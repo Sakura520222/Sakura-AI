@@ -1001,7 +1001,7 @@ billing:
   credits_and_limits: "Credits 与限流权益"
   concurrency_limit: "每用户业务执行上限"
   plan_concurrency_limit: "同时任务上限：{count}"
-  concurrency_limit_help: "同一用户的 PR、Issue、Agent 和仓库扫描共用上限，排队和运行均计入已登记且未记录终态结果的业务执行。记录完成、失败或取消结果后即释放，即使账单仍待核对。服务执行并发另由全局设置限制；留空表示此套餐不设置用户上限。"
+  concurrency_limit_help: "同一用户的 PR、Issue、Agent 和仓库扫描共用上限，排队和运行均计入已登记且未记录终态结果的业务执行。记录完成、失败或取消结果后即释放，即使账单仍待核对。留空表示此套餐不设置用户上限。"
   rate_limits_config: "限流增量配置（JSON）"
   rate_limits_help: "使用非负整数：pr_daily / pr_weekly / pr_monthly、issue_daily / issue_weekly / issue_monthly、agent_daily / agent_weekly / agent_monthly、repo_scan_daily。限流不表示计费余额。"
   legacy_entitlement_help: "以下旧一次性次数仅用于保留历史权益，消费后不随周期重置；周期增量仅用于限流。"

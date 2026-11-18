@@ -215,7 +215,7 @@ async def trigger_scan(
             return error_response(message, status_code=400)
 
         triggered = []
-        for repo_name in candidates[:5]:
+        for repo_name in candidates:
             try:
                 scan_id = await worker.create_scan_record(
                     repo_name=repo_name,

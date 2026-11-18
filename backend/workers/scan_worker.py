@@ -3,9 +3,11 @@
 import asyncio
 import json as _json
 import os
+import re
 import shutil
 import tempfile
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from weakref import WeakValueDictionary
 
@@ -23,8 +25,11 @@ from backend.core.log_context import (
     task_logging,
     update_log_context,
 )
+from backend.core.log_sanitizer import sensitive_log_scope
 from backend.core.time_service import now_utc
 from backend.models.scan_models import RepoScan, ScanFinding, ScanStatus
+from backend.services.agent_team.execution import TrustedGitRunner
+from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.ai_reviewer.token_tracker import TokenTracker
 from backend.services.billing_context import billable_record, get_billing_context
 from backend.services.service_execution_capacity import (
@@ -294,6 +299,8 @@ class ScanWorker:
 
             # 获取 commit SHA
             commit_sha = await self._get_commit_sha(repo_path)
+            if commit_sha is None:
+                raise RuntimeError("无法验证扫描工作区的提交 SHA")
 
             # 5. 索引代码（仅用于语义检索工具；失败不影响扫描，只记日志）
             index_result = await self._index_repository(
@@ -498,57 +505,49 @@ class ScanWorker:
 
     async def _clone_repo(self, repo_name: str) -> str | None:
         """克隆仓库到临时目录"""
+        directory: Path | None = None
+        cloned = False
         try:
-            repo_owner, repo_name_only = repo_name.split("/", 1)
-            github_app = self.github_app
-
-            # 获取 installation access token
-            client = await asyncio.to_thread(
-                github_app.get_installation_client, repo_owner, repo_name_only
+            owner, name = repo_name.split("/")
+            if (
+                not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo_name)
+                or owner in {".", ".."}
+                or name in {".", ".."}
+            ):
+                raise ValueError("Invalid repository name")
+            integration = self.github_app.integration
+            install = await asyncio.to_thread(
+                integration.get_installation, owner=owner, repo=name
             )
-            if not client:
-                logger.error(f"无法获取仓库 {repo_name} 的客户端")
-                return None
+            access = await asyncio.to_thread(integration.get_access_token, install.id)
+            if not access.token:
+                raise RuntimeError("Missing GitHub installation credential")
 
-            # 获取 token 用于 git clone
-            installation = github_app.integration.get_installation(
-                owner=repo_owner, repo=repo_name_only
+            directory = Path(tempfile.mkdtemp(prefix="sakura_scan_"))
+            runner = TrustedGitRunner(
+                directory, AgentTeamWorkspaceService(directory.parent)
             )
-            auth_token = github_app.integration.get_access_token(installation.id)
+            remote = f"https://github.com/{repo_name}.git"
+            with sensitive_log_scope(access.token):
+                result = await runner.run_args(
+                    ["git", "clone", "--depth=1", "--no-tags", remote, "."],
+                    timeout_seconds=90,
+                    credential_token=access.token,
+                    trusted_expected_remote=remote,
+                )
+                if result.returncode != 0:
+                    logger.error("克隆仓库失败: {}", result.stderr[:500])
+                    return None
 
-            # 创建临时目录
-            tmp_dir = tempfile.mkdtemp(prefix="sakura_scan_")
-            clone_url = (
-                f"https://x-access-token:{auth_token.token}@github.com/{repo_name}.git"
-            )
-
-            # 浅克隆，只获取最新 commit
-            proc = await asyncio.create_subprocess_exec(
-                "git",
-                "clone",
-                "--depth",
-                "1",
-                clone_url,
-                tmp_dir,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
-
-            if proc.returncode != 0:
-                logger.error(f"克隆仓库失败: {stderr.decode()[:500]}")
-                shutil.rmtree(tmp_dir, ignore_errors=True)
-                return None
-
-            logger.info(f"仓库 {repo_name} 克隆完成: {tmp_dir}")
-            return tmp_dir
-
-        except TimeoutError:
-            logger.error(f"克隆仓库超时: {repo_name}")
+            logger.info("仓库 {} 克隆完成", repo_name)
+            cloned = True
+            return str(directory)
+        except Exception:
+            logger.exception("克隆仓库异常: {}", repo_name)
             return None
-        except Exception as e:
-            logger.error(f"克隆仓库异常: {e}")
-            return None
+        finally:
+            if directory is not None and not cloned:
+                await asyncio.to_thread(shutil.rmtree, directory, ignore_errors=True)
 
     async def _get_commit_sha(self, repo_path: str) -> str | None:
         """获取仓库最新 commit SHA"""
@@ -564,7 +563,9 @@ class ScanWorker:
             )
             stdout, _ = await proc.communicate()
             if proc.returncode == 0:
-                return stdout.decode().strip()
+                commit = stdout.decode("ascii").strip()
+                if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+                    return commit
         except Exception:
             pass
         return None

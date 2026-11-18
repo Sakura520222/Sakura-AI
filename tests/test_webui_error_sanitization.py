@@ -191,3 +191,28 @@ async def test_scan_trigger_hides_worker_exception(monkeypatch):
 
     assert _payload(response) == {"success": False, "error": "触发扫描失败"}
     assert _SECRET.encode() not in response.body
+
+
+@pytest.mark.asyncio
+async def test_scan_trigger_admits_every_eligible_repository(monkeypatch):
+    repositories = [f"owner/project-{number}" for number in range(1, 9)]
+    worker = SimpleNamespace(
+        get_scan_candidates=AsyncMock(return_value={"candidates": repositories}),
+        create_scan_record=AsyncMock(side_effect=range(1, 9)),
+        process_scan=AsyncMock(),
+    )
+
+    def start_task(coroutine, _name):
+        coroutine.close()
+        return SimpleNamespace(add_done_callback=lambda _: None)
+
+    monkeypatch.setattr(scan_worker, "ScanWorker", lambda: worker)
+    monkeypatch.setattr(api_scans, "create_registered_background_task", start_task)
+    monkeypatch.setattr(api_scans, "_active_scan_tasks", {})
+    trigger = getattr(api_scans.trigger_scan, "__wrapped__", api_scans.trigger_scan)
+
+    response = await trigger(request=object(), user={"user_id": 1, "sub": "admin"})
+
+    assert _payload(response)["data"]["count"] == len(repositories)
+    assert [call.kwargs["repo_name"] for call in worker.create_scan_record.call_args_list] == repositories
+    assert set(api_scans._active_scan_tasks) == set(range(1, 9))

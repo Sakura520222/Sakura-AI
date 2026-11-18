@@ -12,6 +12,49 @@ from backend.workers import scan_worker as scan_worker_module
 from backend.workers.scan_worker import ScanWorker
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["cloned", "failed", "cancelled"])
+async def test_scan_clone_uses_bound_git_credential_and_cleans_up(
+    tmp_path, monkeypatch, outcome
+):
+    workspace = tmp_path / "temporary-scan"
+    workspace.mkdir()
+    monkeypatch.setattr(
+        scan_worker_module.tempfile, "mkdtemp", lambda **_: str(workspace)
+    )
+    runner = SimpleNamespace(run_args=AsyncMock())
+    if outcome == "cancelled":
+        runner.run_args.side_effect = asyncio.CancelledError
+    else:
+        runner.run_args.return_value = SimpleNamespace(
+            returncode=0 if outcome == "cloned" else 1, stderr="fixture error"
+        )
+    monkeypatch.setattr(scan_worker_module, "TrustedGitRunner", lambda *_: runner)
+    worker = ScanWorker.__new__(ScanWorker)
+    token = "opaque-test-token"
+    worker.github_app = SimpleNamespace(
+        integration=SimpleNamespace(
+            get_installation=lambda **_: SimpleNamespace(id=42),
+            get_access_token=lambda _: SimpleNamespace(token=token),
+        )
+    )
+
+    if outcome == "cancelled":
+        with pytest.raises(asyncio.CancelledError):
+            await worker._clone_repo("owner/project")
+    else:
+        assert await worker._clone_repo("owner/project") == (
+            str(workspace) if outcome == "cloned" else None
+        )
+
+    args, kwargs = runner.run_args.await_args
+    remote = "https://github.com/owner/project.git"
+    assert args[0][-2:] == [remote, "."] and token not in repr(args)
+    assert kwargs["trusted_expected_remote"] == remote
+    assert kwargs["credential_token"] == token
+    assert workspace.exists() is (outcome == "cloned")
+
+
 class _AsyncSession:
     def __init__(self, scan):
         self.scan = scan

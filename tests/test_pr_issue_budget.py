@@ -437,8 +437,12 @@ async def test_domain_cancel_between_reads_does_not_read_next_file(sync_harness)
 # Real Worker fixture keeps the pipeline through its main review boundary.
 @pytest.fixture
 def worker_for_budget(monkeypatch):
-    from tests.test_review_worker_timeout import pr_relation_runtime_worker
+    from tests.test_review_worker_timeout import (
+        offline_pr_tree,
+        pr_relation_runtime_worker,
+    )
 
+    offline_pr_tree.__wrapped__(monkeypatch)
     return pr_relation_runtime_worker.__wrapped__(monkeypatch)
 
 
