@@ -2551,10 +2551,13 @@ webui_v2:
   m_049d6b1e6abf: Search users
   m_04c114789c7e: Start update
   m_04f122171112: 'Recent: {0}'
+  m_05109f187983: Newest memories
   m_051187720189: Delete repository workspace?
   m_0515ddc1bf6f: Recently updated
+  m_05296a277e30: Review candidate
   m_054f0ab4d577: Approved
   m_05635e8946e4: Next
+  m_05a03d635372: Close memories
   m_05a8c743928b: No orders yet
   m_05deaec3f65b: No suggestions
   m_05e05db487aa: Update securely
@@ -2575,6 +2578,7 @@ webui_v2:
   m_07e8f9198efb: Tune similarity and confidence thresholds for linking Issues to PRs.
   m_0809cd8c17b2: Task goal
   m_0833311dbaab: Description
+  m_08478007ed40: Memories
   m_084b62b4ca1f: Last activity
   m_0875453a42ed: Restore this backup?
   m_0878ef3bda47: All features
@@ -2601,6 +2605,7 @@ webui_v2:
   m_0c23e6c00763: Test connection
   m_0c2a784cd0d0: Delete permanently
   m_0c385a622d2f: More usage details
+  m_0c6ad484fe0c: Expired
   m_0c8ba1f38680: New analysis task
   m_0c9115f03b39: Inbox
   m_0cbafaf9fd46: No operation charges
@@ -2669,6 +2674,7 @@ webui_v2:
   m_1591efae3da8: Generate new codes
   m_15ac3f44b070: Mark read
   m_15ad11d2b0ec: Revert
+  m_15b8c0b6b028: Save as candidate
   m_15eda6aacfac: Pull request opened
   m_1607a152dc72: Configure the optional Telegram notification binding bot.
   m_16511d4a045a: Last checked
@@ -2703,6 +2709,7 @@ webui_v2:
   m_1abd2278e789: Light
   m_1ac3075466d7: Email
   m_1ac454adc15e: Replay this payment event?
+  m_1ac9259d9f37: Edit memory
   m_1b03d882eb26: You do not have permission to perform this action.
   m_1b4392a4511d: Unable to open this page
   m_1b5b52b46002: No available accounts and models. Configure and enable an AI account above first.
@@ -2742,6 +2749,7 @@ webui_v2:
   m_204d29654398: Result
   m_2056f7c8a65d: Transfer the exact amount using the specified network.
   m_205cbe72daa4: Past alerts
+  m_206b28c74135: Older memories
   m_209fb815f51b: Candidate
   m_20c8d48f791b: Check again
   m_2122e3cdadac: Specify skipped paths, ignored extensions and recognized source code extensions.
@@ -2763,10 +2771,12 @@ webui_v2:
   m_22dd9a3fd874: Find reviews, understand decisions and explore suggested changes.
   m_234eb57947ca: The provider rejected the credentials. Check the API key and model access.
   m_239c6083903d: All users, settings and business records will be deleted. Confirm that you are ready to start again from initial setup.
+  m_23b16e7b11ac: Revision history
   m_23ebb1a8859b: Redis connection
   m_2404a3658e82: Edit code
   m_241909335748: Use server value
   m_244620c0ffb4: Verify the receiver again after replacing its secret.
+  m_245d4ea81583: Search memories
   m_246afc51f2b4: Search GitHub users
   m_2470951cf97e: Working branch
   m_24ade794645e: your workspace
@@ -2795,6 +2805,7 @@ webui_v2:
   m_2736ba717b5b: Active
   m_274091b0934e: Connecting
   m_27667df6f5e2: View all
+  m_2794630cb479: My memories
   m_27b311a0906c: Approval issues a real refund. An unknown outcome remains pending reconciliation; do not initiate a separate refund.
   m_27c859260c13: Connection tests use saved deployment settings. Service operations affect this instance.
   m_27e4cbebb19b: Replay event
@@ -2956,6 +2967,7 @@ webui_v2:
   m_3c34850b752f: No events awaiting reconciliation
   m_3cbdb4952e1a: Creating…
   m_3cc3c5f77e43: Quota must be a nonnegative integer.
+  m_3ce3637e6926: This memory will be removed from future chats.
   m_3d24bc21a7b8: Skipped
   m_3d28304d7552: Useful links
   m_3d86f5101586: Configuration saved, but the audit record could not be written.
@@ -3025,6 +3037,7 @@ webui_v2:
   m_470b613b9ef5: Save configuration and start Sakura AI?
   m_4746510edad3: Analyze this issue again?
   m_476838497525: User authorization GitHub App
+  m_4768417d4280: Verified memories can be used in your future chats without a repository until they expire.
   m_4782dc2653f1: Terms of service
   m_4792bb2869fb: Name
   m_47c36724fdb7: Automatic analysis, assignment & deduplication
@@ -3265,11 +3278,13 @@ webui_v2:
   m_6a18c1b7e5a3: Code review
   m_6a398e613822: 2. Task models & fallback chains
   m_6a4c688b7d1c: Hide notes
+  m_6a6c335c6a3e: This will delete the conversation “{0}” and memories sourced from it.
   m_6aae064d8519: Refresh this page after the service returns. A database reset returns to initial setup.
   m_6ace4f550995: Vector storage
   m_6aedc40ccc1c: Older entries
   m_6af81ae0148f: No entries match these filters
   m_6b41d2de3ec0: Related Issue linking
+  m_6b7b135c40cb: Expires
   m_6bbbd92b5627: Tasks
   m_6bd3bbc03b00: Verify it's you
   m_6bffc8750304: Agent workspaces
@@ -3343,6 +3358,7 @@ webui_v2:
   m_7657a18c40b9: Notifications
   m_765ef60e13e4: Leave settings?
   m_767dbfd7363f: Active
+  m_767f71b27cb1: Verify and use
   m_77002ea6ee6a: Verify
   m_771388c1fc61: Loading models…
   m_774ee1b6725c: Configure GitHub OAuth credentials and redirect URLs for user sign-in.
@@ -3403,6 +3419,7 @@ webui_v2:
   m_801410fafe94: Content (Markdown)
   m_8073cbccceb0: New tasks will use the saved tools, hooks and permission configuration.
   m_8074ed055d37: Messages
+  m_808803802cc4: Message excerpt
   m_809193551843: Requires channel credentials
   m_809542dc43c8: Could not save. Check service IDs, addresses, permissions and credential references; environment credentials must use SAKURA_MCP_*.
   m_809fa044a64b: Submit reconciliation evidence
@@ -3610,6 +3627,7 @@ webui_v2:
   m_9a46ea7816ef: Priority {0}
   m_9a4984fec533: Choose a plan for your usage.
   m_9a634dad2a65: Search repositories
+  m_9a6b47a59dfa: This memory changed. Close the editor and reopen the record.
   m_9a8916c2c50c: Preflight passed
   m_9ad62a468cb1: Feedback was not submitted. Check the task status and try again.
   m_9b204c60495f: Web search
@@ -3719,6 +3737,7 @@ webui_v2:
   m_a82b607f14bd: Model verified.
   m_a82fed991f69: Account name
   m_a83515106e98: Locked
+  m_a851468e3dfd: Remember message
   m_a86575877bb7: All scans
   m_a8726f601875: Changed
   m_a88768377925: Control automatic labeling, confidence threshold and auto-creation.
@@ -3805,6 +3824,7 @@ webui_v2:
   m_b41429271638: Payment events requiring reconciliation
   m_b415dfefb400: Supported
   m_b44ce9c36f3b: Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive.
+  m_b4aa334b62d1: Delete memory
   m_b4cbd0af117d: Verify that the installed Pi can start and report its protocol version.
   m_b4ed2ae2aaae: Update available
   m_b4f6af8fc5d4: Rerank threshold
@@ -3878,6 +3898,7 @@ webui_v2:
   m_beee9b52d339: No audit records
   m_bf014482c474: Monthly
   m_bf5b57d440f0: Application listener & runtime
+  m_bfd2d68dd373: Copy an exact excerpt from this message.
   m_bfe4773ceecc: Input / output tokens
   m_c0280eac7684: Match quick, standard, deep and large review tiers by PR size and customize prompts.
   m_c055e632b1b6: Expiry (with timezone; blank for no expiry)
@@ -3902,6 +3923,7 @@ webui_v2:
   m_c364c9a2fa7e: Search for fallback, timeout, SMTP, quota or a setting key.
   m_c36afb3403e2: Diagnostics
   m_c37483f04163: Not running
+  m_c38a895b8330: Save a memory from a completed chat message.
   m_c39688cc15ff: This content cannot be read right now.
   m_c3bc65946d8c: Choose a backup file
   m_c3d06e89eb38: Describe the goal; leave blank to use the default.
@@ -3939,6 +3961,8 @@ webui_v2:
   m_c93a3445e827: Your wallet, charges and existing orders remain available.
   m_c96ae7e1ed87: Total reviews
   m_c97680a03660: Usage and files
+  m_c99a859bad7b: Delete memory?
+  m_c9ed028eff75: No matching memories.
   m_ca508dd3844d: Order
   m_ca7018465b00: Update target
   m_ca97a036b892: Passkeys
@@ -4005,6 +4029,7 @@ webui_v2:
   m_d221dcc0a573: Editing
   m_d24789b0643b: Reviews and feedback
   m_d2de8275a18b: User ID
+  m_d30d2fa6d77b: Save candidate
   m_d314cc991966: Settled Credits
   m_d332f9374510: '{0} reviews need attention'
   m_d33a88af425f: No plans yet
@@ -4147,8 +4172,10 @@ webui_v2:
   m_e499afaeb3c4: Daily review counts for the last 30 days. Detailed data is available in the table below.
   m_e4c169a04955: Verify
   m_e4cdac946be7: Edit, publish and manage announcement delivery.
+  m_e4f58a725cdf: Verified memories can be used in your future chats for {0} until they expire.
   m_e5150ff2688d: System maintenance & diagnostics
   m_e51672283f3c: Configure timeouts, retries, fallback candidate limits, compression and activity capture.
+  m_e55122e43cf4: Search content or source conversation
   m_e56070211788: Waiting for CI
   m_e5715896f326: Version {0} · Protocol {1}
   m_e5846d3da70d: Audit logs
@@ -4172,6 +4199,7 @@ webui_v2:
   m_e8258905c572: Decision rationale
   m_e861c71d8b10: This task is not accepting feedback in its current state.
   m_e9331d22c2c6: This conversation already has a reply in progress.
+  m_e979dca1aeec: Could not save this memory. Check the content and repository access.
   m_e9d5acf28b04: Private
   m_e9ddecbd8123: Update issue
   m_e9e5c315db2e: Could not load accounts or provider catalog.
@@ -4184,6 +4212,7 @@ webui_v2:
   m_eb0a02631bba: Notification center
   m_eb113a5f77c8: Repository scanning
   m_eb39d25f5c79: System
+  m_eb7949090b88: Capture a memory
   m_eb9005291d5d: Save shared repositories?
   m_eb943af0cd67: Documents
   m_ebb0eb8bd427: Order created
@@ -4302,6 +4331,7 @@ webui_v2:
   m_fcc5f1bdeee7: Changed lines
   m_fced7be4bc2a: Verify receiver
   m_fd32702a490a: Find candidates
+  m_fd3a04ae6c32: A memory from this excerpt was already deleted.
   m_fd560b7e2a76: Advanced JSON editor
   m_fd583de610b9: Cancel
   m_fd78d0dc9a94: Usage & billing

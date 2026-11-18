@@ -1,14 +1,11 @@
 """Durable project memory. Only verified, current records enter task prompts."""
 
 import asyncio
-import hashlib
-import re
 from datetime import timedelta
-from typing import Annotated, Literal
 from uuid import uuid4
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,16 +20,19 @@ from backend.models.database import (
 )
 from backend.services.billing_context import billable_platform
 from backend.services.execution_lease import ExecutionLeaseLost, run_with_lease
+from backend.services.memory_policy import (
+    MemoryContent,
+    MemoryDecision,
+    active_verified,
+    memory_fingerprint,
+    memory_search_terms,
+)
 from backend.services.platform_runtime import get_platform_runtime
 from backend.services.service_execution_capacity import (
     ServiceExecutionLeaseLost,
     service_execution_scope,
 )
 
-MemoryContent = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000)
-]
-MemoryDecision = Literal["candidate", "verified", "deleted"]
 _PENDING = ("pending", "running")
 _CLAIM_SECONDS = 120
 _MAX_ATTEMPTS = 4
@@ -53,11 +53,6 @@ def find_source(repository_id: int, source_kind: str, source_id: int):
     )
 
 
-def _fingerprint(content: str) -> str:
-    normalized = " ".join(content.casefold().split())
-    return hashlib.sha256(normalized.encode()).hexdigest()
-
-
 async def save_candidate(
     db: AsyncSession,
     *,
@@ -69,7 +64,7 @@ async def save_candidate(
     source_revision: str | None,
     candidate: Candidate,
 ) -> None:
-    fingerprint = _fingerprint(candidate.content)
+    fingerprint = memory_fingerprint(candidate.content)
     duplicate = select(RepositoryMemory).where(
         RepositoryMemory.repository_id == repository_id,
         RepositoryMemory.fingerprint == fingerprint,
@@ -150,14 +145,14 @@ async def project_memory_context(
     db: AsyncSession, repository_id: int, query: str
 ) -> str:
     search = RepositoryMemory.content.icontains
-    terms = set(re.findall(r"[\w.-]{2,40}", query[:500].casefold()))
+    terms = memory_search_terms(query)
     statement = select(RepositoryMemory).where(
         RepositoryMemory.repository_id == repository_id,
-        RepositoryMemory.status == "verified",
+        *active_verified(RepositoryMemory),
     )
     if terms:
         statement = statement.where(
-            or_(*(search(term, autoescape=True) for term in sorted(terms)[:12]))
+            or_(*(search(term, autoescape=True) for term in terms))
         )
     entries = await db.scalars(
         statement.order_by(

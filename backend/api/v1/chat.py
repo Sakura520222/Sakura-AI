@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api.v1.chat_memory import router as memory_router
 from backend.api.v1.deps import require_api_auth
 from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
@@ -21,6 +22,7 @@ from backend.services.platform_runtime import get_platform_runtime
 from backend.webui.deps import get_db, require_csrf_header
 
 router = APIRouter(prefix="/chat", tags=["Chat"], route_class=PrivateAPIRoute)
+router.include_router(memory_router)
 
 
 class ChatInput(BaseModel):

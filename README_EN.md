@@ -30,6 +30,7 @@ Use the [hosted service](https://ai.firefly520.top/) with free trial credits aft
 - Use Cloud tasks to submit a goal and a GitHub repository, with an optional branch or issue. Tasks pin the base commit, support pause, continue, and cancel, and publish changes to a draft PR on a dedicated branch.
 - Scans repositories periodically and publishes code quality and security findings as report Issues.
 - Provides a WebUI for repositories, models and tasks, with AI conversations, tool calls, usage tracking and optional Email, Telegram or Webhook subscriptions.
+- Save excerpts from your own chat messages as private memory candidates. Once verified, relevant memories can inform your future chats in the same repository or general-chat scope. You can search, inspect the source, correct or remove a memory.
 
 You can use multiple AI providers or custom compatible endpoints, choose separate models for reviews, summaries and Agent tasks, and reorder fallback chains by dragging. By default, calls try the complete chain in configured order; saved changes apply to the next call. Model capabilities are selected from configured accounts and models. Agents support repository instructions, Skills, MCP and Hooks. Production deployments run commands in a separate Linux container sandbox.
 

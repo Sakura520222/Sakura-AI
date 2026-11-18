@@ -27,7 +27,13 @@ from backend.core.ai_protocol.models import StopReason, UnifiedStreamEvent
 from backend.core.config import get_settings
 from backend.core.time_service import monotonic
 from backend.models.agent_skill_models import AgentSkill
-from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
+from backend.models.chat_models import (
+    ChatAction,
+    ChatConversation,
+    ChatTurn,
+    UserMemory,
+    UserMemoryRevision,
+)
 from backend.models.database import (
     Base,
     RepositoryMemory,
@@ -135,6 +141,8 @@ async def browser_lifespan(application):
                         RepositoryMemoryRevision.__table__,
                         ChatConversation.__table__,
                         ChatTurn.__table__,
+                        UserMemory.__table__,
+                        UserMemoryRevision.__table__,
                         ChatAction.__table__,
                         ServiceExecutionOwnership.__table__,
                         NotificationLockoutRound.__table__,

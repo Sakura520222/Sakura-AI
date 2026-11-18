@@ -20,7 +20,13 @@ from backend.core.ai_protocol.models import (
 )
 from backend.core.time_service import now_utc
 from backend.models import database
-from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
+from backend.models.chat_models import (
+    ChatAction,
+    ChatConversation,
+    ChatTurn,
+    UserMemory,
+    UserMemoryRevision,
+)
 from backend.models.database import AppConfig, RepositoryMemory
 from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.models.telegram_models import TelegramUser
@@ -40,6 +46,8 @@ async def chat_db(monkeypatch):
             ChatConversation,
             ChatTurn,
             ChatAction,
+            UserMemory,
+            UserMemoryRevision,
             RepositoryMemory,
             AppConfig,
             ServiceExecutionOwnership,

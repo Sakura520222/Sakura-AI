@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Plus, Send, Square } from "lucide-react";
 import { api, apiResponse, ApiError } from "../../api/client";
@@ -14,6 +14,7 @@ import {
   Timestamp,
   safeExternalUrl,
 } from "../../components/workflow/Workflow";
+import { ChatMemoryPanel } from "./ChatMemoryPanel";
 import "./chat.css";
 
 const base = "/api/v1/chat";
@@ -131,7 +132,10 @@ function useErrorText() {
       case "chat_interrupted":
         return t("回复已中断。", "The reply was interrupted.");
       case "chat_response_idle_timeout":
-        return t("模型在空闲超时内未发送响应数据。", "The model stopped sending data for longer than the response idle timeout.");
+        return t(
+          "模型在空闲超时内未发送响应数据。",
+          "The model stopped sending data for longer than the response idle timeout.",
+        );
       case "chat_incomplete":
         return t(
           "回复达到本轮运行上限。",
@@ -213,6 +217,7 @@ export default function ChatPage() {
   const confirm = useConfirm();
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
+  const { hash } = useLocation();
   const selected = params.get("id") || "";
   const [query, setQuery] = useState("");
   const [archived, setArchived] = useState(false);
@@ -221,6 +226,10 @@ export default function ChatPage() {
   const [repository, setRepository] = useState("");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [editing, setEditing] = useState<string | null>(null);
+  const [memoryPanel, setMemoryPanel] = useState<{
+    conversation: string;
+    source?: Pick<Turn, "id" | "message">;
+  } | null>(null);
   const [notice, setNotice] = useState<unknown>(null);
   const [live, setLive] = useState<LiveTurn | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -278,7 +287,10 @@ export default function ChatPage() {
       }),
     onSuccess: async (_, { remove }) => {
       setEditing(null);
-      if (remove) select("");
+      if (remove) {
+        select("");
+        await client.invalidateQueries({ queryKey: ["chat-memories"] });
+      }
       await refresh();
     },
   });
@@ -296,12 +308,21 @@ export default function ChatPage() {
     if (follow.current && transcript.current)
       transcript.current.scrollTop = transcript.current.scrollHeight;
   }, [live?.answer, detail.data?.turns]);
+  useEffect(() => {
+    if (!hash.startsWith("#chat-turn-") || !detail.data) return;
+    const source = document.getElementById(hash.slice(1));
+    if (!source) return;
+    follow.current = false;
+    source.scrollIntoView({ block: "nearest" });
+    source.focus({ preventScroll: true });
+  }, [hash, detail.data]);
 
   function select(id: string) {
     if (controller.current) return;
     setTurnOffset(0);
     setNotice(null);
     setEditing(null);
+    setMemoryPanel(null);
     follow.current = true;
     setParams(id ? { id } : {});
   }
@@ -543,6 +564,20 @@ export default function ChatPage() {
                   </div>
                   <div className="chat-actions">
                     <button
+                      type="button"
+                      className="button"
+                      aria-expanded={memoryPanel?.conversation === selected}
+                      onClick={() =>
+                        setMemoryPanel(
+                          memoryPanel?.conversation === selected
+                            ? null
+                            : { conversation: selected },
+                        )
+                      }
+                    >
+                      {t("记忆", "Memories")}
+                    </button>
+                    <button
                       className="button"
                       disabled={!!live || active.running}
                       onClick={() => setEditing(active.title)}
@@ -573,7 +608,11 @@ export default function ChatPage() {
                               "删除此对话？",
                               "Delete this conversation?",
                             ),
-                            description: active.title,
+                            description: t(
+                              "将删除会话「{0}」及来自此会话的记忆。",
+                              "This will delete the conversation “{0}” and memories sourced from it.",
+                              [active.title],
+                            ),
                             destructive: true,
                           })
                         )
@@ -584,6 +623,16 @@ export default function ChatPage() {
                     </button>
                   </div>
                 </header>
+              )}
+              {active && memoryPanel?.conversation === selected && (
+                <ChatMemoryPanel
+                  key={selected + (memoryPanel.source?.id ?? "")}
+                  conversationPath={pathFor(selected)}
+                  repository={active.repository}
+                  source={memoryPanel.source}
+                  onClose={() => setMemoryPanel(null)}
+                  onCaptured={() => setMemoryPanel({ conversation: selected })}
+                />
               )}
               <div
                 className="chat-transcript"
@@ -629,11 +678,27 @@ export default function ChatPage() {
                   .map((turn) => (
                     <TurnView
                       key={turn.id}
+                      id={turn.id}
                       message={turn.message}
                       answer={turn.answer}
                       tools={turn.tool_events}
                       date={turn.created_at}
                       error={turn.error}
+                      onRemember={
+                        turn.status === "completed" && turn.message.trim()
+                          ? () => {
+                              setMemoryPanel({
+                                conversation: selected,
+                                source: turn,
+                              });
+                              requestAnimationFrame(() =>
+                                document
+                                  .getElementById("chat-memory-title")
+                                  ?.scrollIntoView({ block: "nearest" }),
+                              );
+                            }
+                          : undefined
+                      }
                       image={
                         turn.has_image
                           ? `/api/v1/chat/conversations/${encodeURIComponent(selected)}/turns/${encodeURIComponent(turn.id)}/image`
@@ -792,6 +857,7 @@ export default function ChatPage() {
 }
 
 function TurnView({
+  id,
   message,
   answer,
   tools,
@@ -799,8 +865,10 @@ function TurnView({
   image,
   error,
   loading,
+  onRemember,
   children,
 }: {
+  id?: string;
   message: string;
   answer: string;
   tools: ToolEvent[];
@@ -808,12 +876,17 @@ function TurnView({
   image?: string;
   error?: string | null;
   loading?: boolean;
+  onRemember?: () => void;
   children?: React.ReactNode;
 }) {
   const { t } = useLocale();
   const errorText = useErrorText();
   return (
-    <article className="chat-turn">
+    <article
+      className="chat-turn"
+      id={id ? "chat-turn-" + id : undefined}
+      tabIndex={id ? -1 : undefined}
+    >
       <div className="chat-prompt">
         {message && <p>{message}</p>}
         {image && (
@@ -823,10 +896,19 @@ function TurnView({
             loading="lazy"
           />
         )}
-        {date && (
-          <small>
-            <Timestamp value={date} />
-          </small>
+        {(date || onRemember) && (
+          <div className="chat-prompt-meta">
+            {date && (
+              <small>
+                <Timestamp value={date} />
+              </small>
+            )}
+            {onRemember && (
+              <button type="button" className="button" onClick={onRemember}>
+                {t("记住这条消息", "Remember message")}
+              </button>
+            )}
+          </div>
         )}
       </div>
       <div className="chat-answer">

@@ -66,6 +66,56 @@ class ChatTurn(Base):
     finished_at = Column(UTCDateTime, nullable=True)
 
 
+class UserMemory(Base):
+    """A private memory explicitly captured from one owned user message."""
+
+    __tablename__ = "user_memories"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "scope_key", "fingerprint"),
+        Index("ix_user_memories_scope_status", "owner_id", "scope_key", "status"),
+        Index("ix_user_memories_source_conversation", "source_conversation_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_id = Column(
+        Integer, ForeignKey("telegram_users.id", ondelete="CASCADE"), nullable=False
+    )
+    scope_key = Column(String(40), nullable=False)
+    source_conversation_id = Column(
+        String(36),
+        ForeignKey("chat_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_turn_id = Column(
+        String(36), ForeignKey("chat_turns.id", ondelete="CASCADE"), nullable=False
+    )
+    source_digest = Column(String(64), nullable=False)
+    fingerprint = Column(String(64), nullable=False)
+    evidence = Column(Text, nullable=False)
+    content = Column(Text, nullable=False)
+    status = Column(String(16), nullable=False)
+    version = Column(Integer, nullable=False)
+    created_at = Column(UTCDateTime, nullable=False, default=now_utc)
+    updated_at = Column(UTCDateTime, nullable=False, default=now_utc)
+    expires_at = Column(UTCDateTime, nullable=True)
+
+
+class UserMemoryRevision(Base):
+    """Append-only decisions use digests so only the active record holds text."""
+
+    __tablename__ = "user_memory_revisions"
+
+    memory_id = Column(
+        ForeignKey("user_memories.id", ondelete="CASCADE"), primary_key=True
+    )
+    version = Column(Integer, primary_key=True)
+    actor_user_id = Column(Integer, nullable=False)
+    content_digest = Column(String(64), nullable=False)
+    status = Column(String(16), nullable=False)
+    created_at = Column(UTCDateTime, nullable=False, default=now_utc)
+    expires_at = Column(UTCDateTime, nullable=True)
+
+
 class ChatAction(Base):
     """Immutable GitHub intent, with one durable admission to external writes."""
 

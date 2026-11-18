@@ -119,6 +119,10 @@
     "上次：{0}",
     "Recent: {0}"
   ],
+  "[\"最新记忆\",\"Newest memories\"]": [
+    "最新记忆",
+    "Newest memories"
+  ],
   "[\"删除仓库工作区？\",\"Delete repository workspace?\"]": [
     "删除仓库工作区？",
     "Delete repository workspace?"
@@ -127,6 +131,10 @@
     "最近更新",
     "Recently updated"
   ],
+  "[\"审核候选\",\"Review candidate\"]": [
+    "审核候选",
+    "Review candidate"
+  ],
   "[\"已通过\",\"Approved\"]": [
     "已通过",
     "Approved"
@@ -134,6 +142,10 @@
   "[\"下一页\",\"Next\"]": [
     "下一页",
     "Next"
+  ],
+  "[\"关闭记忆面板\",\"Close memories\"]": [
+    "关闭记忆面板",
+    "Close memories"
   ],
   "[\"暂无订单\",\"No orders yet\"]": [
     "暂无订单",
@@ -214,6 +226,10 @@
   "[\"描述\",\"Description\"]": [
     "描述",
     "Description"
+  ],
+  "[\"记忆\",\"Memories\"]": [
+    "记忆",
+    "Memories"
   ],
   "[\"最近活动\",\"Last activity\"]": [
     "最近活动",
@@ -318,6 +334,10 @@
   "[\"更多计量信息\",\"More usage details\"]": [
     "更多计量信息",
     "More usage details"
+  ],
+  "[\"已到期\",\"Expired\"]": [
+    "已到期",
+    "Expired"
   ],
   "[\"新的分析任务\",\"New analysis task\"]": [
     "新的分析任务",
@@ -591,6 +611,10 @@
     "撤销",
     "Revert"
   ],
+  "[\"保留为候选\",\"Save as candidate\"]": [
+    "保留为候选",
+    "Save as candidate"
+  ],
   "[\"已创建 Pull Request\",\"Pull request opened\"]": [
     "已创建 Pull Request",
     "Pull request opened"
@@ -726,6 +750,10 @@
   "[\"重新处理支付事件？\",\"Replay this payment event?\"]": [
     "重新处理支付事件？",
     "Replay this payment event?"
+  ],
+  "[\"编辑记忆\",\"Edit memory\"]": [
+    "编辑记忆",
+    "Edit memory"
   ],
   "[\"没有权限执行此操作。\",\"You do not have permission to perform this action.\"]": [
     "没有权限执行此操作。",
@@ -883,6 +911,10 @@
     "历史提醒",
     "Past alerts"
   ],
+  "[\"更早记忆\",\"Older memories\"]": [
+    "更早记忆",
+    "Older memories"
+  ],
   "[\"候选\",\"Candidate\"]": [
     "候选",
     "Candidate"
@@ -967,6 +999,10 @@
     "所有用户、配置和业务记录都将被删除。请确认你已准备好从首次设置重新开始。",
     "All users, settings and business records will be deleted. Confirm that you are ready to start again from initial setup."
   ],
+  "[\"版本历史\",\"Revision history\"]": [
+    "版本历史",
+    "Revision history"
+  ],
   "[\"Redis 连接\",\"Redis connection\"]": [
     "Redis 连接",
     "Redis connection"
@@ -982,6 +1018,10 @@
   "[\"更换密钥后需要重新验证接收地址。\",\"Verify the receiver again after replacing its secret.\"]": [
     "更换密钥后需要重新验证接收地址。",
     "Verify the receiver again after replacing its secret."
+  ],
+  "[\"搜索记忆\",\"Search memories\"]": [
+    "搜索记忆",
+    "Search memories"
   ],
   "[\"搜索 GitHub 用户\",\"Search GitHub users\"]": [
     "搜索 GitHub 用户",
@@ -1094,6 +1134,10 @@
   "[\"查看全部\",\"View all\"]": [
     "查看全部",
     "View all"
+  ],
+  "[\"我的记忆\",\"My memories\"]": [
+    "我的记忆",
+    "My memories"
   ],
   "[\"批准会触发实际退款。结果未知时将保留待核对状态，请勿重复发起另一笔退款。\",\"Approval issues a real refund. An unknown outcome remains pending reconciliation; do not initiate a separate refund.\"]": [
     "批准会触发实际退款。结果未知时将保留待核对状态，请勿重复发起另一笔退款。",
@@ -1739,6 +1783,10 @@
     "配额必须是非负整数。",
     "Quota must be a nonnegative integer."
   ],
+  "[\"删除后，这条记忆将不再用于后续对话。\",\"This memory will be removed from future chats.\"]": [
+    "删除后，这条记忆将不再用于后续对话。",
+    "This memory will be removed from future chats."
+  ],
   "[\"已跳过\",\"Skipped\"]": [
     "已跳过",
     "Skipped"
@@ -2014,6 +2062,10 @@
   "[\"用户授权 GitHub App\",\"User authorization GitHub App\"]": [
     "用户授权 GitHub App",
     "User authorization GitHub App"
+  ],
+  "[\"已验证的记忆只会用于你未选择仓库的新对话，直到到期。\",\"Verified memories can be used in your future chats without a repository until they expire.\"]": [
+    "已验证的记忆只会用于你未选择仓库的新对话，直到到期。",
+    "Verified memories can be used in your future chats without a repository until they expire."
   ],
   "[\"服务条款\",\"Terms of service\"]": [
     "服务条款",
@@ -2975,6 +3027,10 @@
     "收起说明",
     "Hide notes"
   ],
+  "[\"将删除会话「{0}」及来自此会话的记忆。\",\"This will delete the conversation “{0}” and memories sourced from it.\"]": [
+    "将删除会话「{0}」及来自此会话的记忆。",
+    "This will delete the conversation “{0}” and memories sourced from it."
+  ],
   "[\"服务恢复后刷新此页面。重置数据库后将进入首次设置。\",\"Refresh this page after the service returns. A database reset returns to initial setup.\"]": [
     "服务恢复后刷新此页面。重置数据库后将进入首次设置。",
     "Refresh this page after the service returns. A database reset returns to initial setup."
@@ -2994,6 +3050,10 @@
   "[\"关联 Issue 识别\",\"Related Issue linking\"]": [
     "关联 Issue 识别",
     "Related Issue linking"
+  ],
+  "[\"到期\",\"Expires\"]": [
+    "到期",
+    "Expires"
   ],
   "[\"任务\",\"Tasks\"]": [
     "任务",
@@ -3287,6 +3347,10 @@
     "活跃",
     "Active"
   ],
+  "[\"验证并使用\",\"Verify and use\"]": [
+    "验证并使用",
+    "Verify and use"
+  ],
   "[\"确认验证\",\"Verify\"]": [
     "确认验证",
     "Verify"
@@ -3526,6 +3590,10 @@
   "[\"对话\",\"Messages\"]": [
     "对话",
     "Messages"
+  ],
+  "[\"消息摘录\",\"Message excerpt\"]": [
+    "消息摘录",
+    "Message excerpt"
   ],
   "[\"开启前需配置渠道密钥\",\"Requires channel credentials\"]": [
     "开启前需配置渠道密钥",
@@ -4355,6 +4423,10 @@
     "搜索仓库",
     "Search repositories"
   ],
+  "[\"记忆已被修改。关闭编辑后重新打开该条记忆。\",\"This memory changed. Close the editor and reopen the record.\"]": [
+    "记忆已被修改。关闭编辑后重新打开该条记忆。",
+    "This memory changed. Close the editor and reopen the record."
+  ],
   "[\"预检通过\",\"Preflight passed\"]": [
     "预检通过",
     "Preflight passed"
@@ -4791,6 +4863,10 @@
     "锁定",
     "Locked"
   ],
+  "[\"记住这条消息\",\"Remember message\"]": [
+    "记住这条消息",
+    "Remember message"
+  ],
   "[\"所有扫描\",\"All scans\"]": [
     "所有扫描",
     "All scans"
@@ -5135,6 +5211,10 @@
     "站内通知默认开启。验证外部渠道后，选择希望接收的事件。",
     "Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive."
   ],
+  "[\"删除记忆\",\"Delete memory\"]": [
+    "删除记忆",
+    "Delete memory"
+  ],
   "[\"验证已安装的 Pi 能否启动并报告运行协议。\",\"Verify that the installed Pi can start and report its protocol version.\"]": [
     "验证已安装的 Pi 能否启动并报告运行协议。",
     "Verify that the installed Pi can start and report its protocol version."
@@ -5427,6 +5507,10 @@
     "应用监听与运行基础",
     "Application listener & runtime"
   ],
+  "[\"摘录必须来自这条消息。\",\"Copy an exact excerpt from this message.\"]": [
+    "摘录必须来自这条消息。",
+    "Copy an exact excerpt from this message."
+  ],
   "[\"输入 / 输出 Token\",\"Input / output tokens\"]": [
     "输入 / 输出 Token",
     "Input / output tokens"
@@ -5522,6 +5606,10 @@
   "[\"未运行\",\"Not running\"]": [
     "未运行",
     "Not running"
+  ],
+  "[\"从一条已完成的对话消息保存记忆。\",\"Save a memory from a completed chat message.\"]": [
+    "从一条已完成的对话消息保存记忆。",
+    "Save a memory from a completed chat message."
   ],
   "[\"此内容当前无法读取。\",\"This content cannot be read right now.\"]": [
     "此内容当前无法读取。",
@@ -5670,6 +5758,14 @@
   "[\"使用说明与文件\",\"Usage and files\"]": [
     "使用说明与文件",
     "Usage and files"
+  ],
+  "[\"删除记忆？\",\"Delete memory?\"]": [
+    "删除记忆？",
+    "Delete memory?"
+  ],
+  "[\"没有匹配的记忆。\",\"No matching memories.\"]": [
+    "没有匹配的记忆。",
+    "No matching memories."
   ],
   "[\"订单\",\"Order\"]": [
     "订单",
@@ -5934,6 +6030,10 @@
   "[\"用户 ID\",\"User ID\"]": [
     "用户 ID",
     "User ID"
+  ],
+  "[\"保存候选\",\"Save candidate\"]": [
+    "保存候选",
+    "Save candidate"
   ],
   "[\"已结算 Credits\",\"Settled Credits\"]": [
     "已结算 Credits",
@@ -6503,6 +6603,10 @@
     "编辑、发布和管理公告投递。",
     "Edit, publish and manage announcement delivery."
   ],
+  "[\"已验证的记忆只会用于你在 {0} 中的新对话，直到到期。\",\"Verified memories can be used in your future chats for {0} until they expire.\"]": [
+    "已验证的记忆只会用于你在 {0} 中的新对话，直到到期。",
+    "Verified memories can be used in your future chats for {0} until they expire."
+  ],
   "[\"系统维护与连接诊断\",\"System maintenance & diagnostics\"]": [
     "系统维护与连接诊断",
     "System maintenance & diagnostics"
@@ -6510,6 +6614,10 @@
   "[\"控制请求重试超时、回退候选上限、上下文自动压缩以及运行活动记录范围。\",\"Configure timeouts, retries, fallback candidate limits, compression and activity capture.\"]": [
     "控制请求重试超时、回退候选上限、上下文自动压缩以及运行活动记录范围。",
     "Configure timeouts, retries, fallback candidate limits, compression and activity capture."
+  ],
+  "[\"搜索内容或来源会话\",\"Search content or source conversation\"]": [
+    "搜索内容或来源会话",
+    "Search content or source conversation"
   ],
   "[\"等待 CI 结果\",\"Waiting for CI\"]": [
     "等待 CI 结果",
@@ -6603,6 +6711,10 @@
     "此会话有一条正在生成的回复。",
     "This conversation already has a reply in progress."
   ],
+  "[\"无法保存记忆，请检查内容和仓库权限。\",\"Could not save this memory. Check the content and repository access.\"]": [
+    "无法保存记忆，请检查内容和仓库权限。",
+    "Could not save this memory. Check the content and repository access."
+  ],
   "[\"私有\",\"Private\"]": [
     "私有",
     "Private"
@@ -6650,6 +6762,10 @@
   "[\"跟随系统\",\"System\"]": [
     "跟随系统",
     "System"
+  ],
+  "[\"保存记忆候选\",\"Capture a memory\"]": [
+    "保存记忆候选",
+    "Capture a memory"
   ],
   "[\"保存展示仓库？\",\"Save shared repositories?\"]": [
     "保存展示仓库？",
@@ -7122,6 +7238,10 @@
   "[\"获取候选任务\",\"Find candidates\"]": [
     "获取候选任务",
     "Find candidates"
+  ],
+  "[\"这个摘录已有删除记录。\",\"A memory from this excerpt was already deleted.\"]": [
+    "这个摘录已有删除记录。",
+    "A memory from this excerpt was already deleted."
   ],
   "[\"高级 JSON 编辑\",\"Advanced JSON editor\"]": [
     "高级 JSON 编辑",
