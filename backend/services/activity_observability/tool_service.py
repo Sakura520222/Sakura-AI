@@ -34,6 +34,7 @@ from backend.models.activity_observability_models import (
 from backend.models.database import utc_now
 from backend.services.activity_observability.context_service import (
     ContextService,
+    StaleThreadLeaseError,
     ThreadLeaseToken,
 )
 from backend.services.activity_observability.contracts import ALLOWED_MESSAGE_KINDS
@@ -446,8 +447,23 @@ class ToolService:
 
     @staticmethod
     async def _get_parent_chain(db, work_unit_id: int, thread_id: int | None):
+        invocation_id = (
+            await db.execute(
+                select(ActivityInvocationWorkUnit.invocation_id).where(
+                    ActivityInvocationWorkUnit.id == work_unit_id
+                )
+            )
+        ).scalar_one_or_none()
+        if invocation_id is None:
+            raise ValueError("work unit not found")
+        invocation = await db.get(
+            ActivityInvocation, invocation_id, with_for_update=True
+        )
         work_unit = await db.get(
-            ActivityInvocationWorkUnit, work_unit_id, with_for_update=True
+            ActivityInvocationWorkUnit,
+            work_unit_id,
+            with_for_update=True,
+            populate_existing=True,
         )
         if work_unit is None:
             raise ValueError("work unit not found")
@@ -458,7 +474,6 @@ class ToolService:
             thread = await db.get(ActivityThread, thread_id, with_for_update=True)
             if thread is None or thread.session_id != work_unit.session_id:
                 raise ValueError("invalid work unit thread parent")
-        invocation = await db.get(ActivityInvocation, work_unit.invocation_id)
         if invocation is None or invocation.session_id != work_unit.session_id:
             raise ValueError("invalid work unit invocation parent")
         return work_unit, thread, invocation
@@ -713,17 +728,21 @@ class ToolService:
         origin_attempt_id: int | None = None,
         lease: ThreadLeaseToken | None = None,
         transaction: AsyncSession | None = None,
+        tool_result_error: bool = False,
     ) -> ActivityObservabilityMessage:
         """Append an arbitrary-role conversation message (user/assistant/tool/system).
 
         Used by review/issue workers to persist the reviewer dialogue onto the
         canonical thread so incremental reviews can resume from the same thread.
         ``tool_calls`` on an assistant message create pending ``ActivityToolExecution``
-        rows; ``reasoning_content`` is dropped per the canonical invariant.
+        rows. A tool result closes its tool execution in the transcript transaction.
+        ``reasoning_content`` is dropped per the canonical invariant.
         """
         role = str(message.get("role") or "")
         if not role:
             raise ValueError("message role is required")
+        if lease is not None and lease.owner_work_unit_id != work_unit_id:
+            raise StaleThreadLeaseError("lease token belongs to another work unit")
         async with self._session_scope(transaction) as db:
             async with nullcontext() if transaction is not None else db.begin():
                 work_unit, thread, invocation = await self._get_parent_chain(
@@ -750,6 +769,12 @@ class ToolService:
                     for parsed in (_normalize_tool_call(item) for item in tool_calls)
                     if parsed["id"] and parsed["name"]
                 ]
+                if work_unit.completed_at is not None and (
+                    role == "tool" or (role == "assistant" and normalized_tool_calls)
+                ):
+                    raise ConflictError(
+                        "terminal work unit cannot append tool messages"
+                    )
                 safe = {
                     k: v
                     for k, v in message.items()
@@ -876,23 +901,29 @@ class ToolService:
                                 status=TOOL_STATUS_PENDING,
                             )
                         )
+                tool_execution = None
                 if role == "tool" and message.get("tool_call_id"):
-                    execution = (
+                    tool_execution = (
                         await db.execute(
-                            select(ActivityToolExecution).where(
+                            select(ActivityToolExecution)
+                            .where(
                                 ActivityToolExecution.work_unit_id == work_unit.id,
                                 ActivityToolExecution.tool_call_id
                                 == str(message["tool_call_id"]),
                             )
+                            .with_for_update()
                         )
                     ).scalar_one_or_none()
-                    if execution is not None:
-                        execution.result_json = None
-                        execution.result_sensitivity = SENSITIVITY_INTERNAL
-                        execution.result_hash = self._digest(
+                    if (
+                        tool_execution is not None
+                        and tool_execution.status not in TERMINAL_TOOL_STATUSES
+                    ):
+                        tool_execution.result_json = None
+                        tool_execution.result_sensitivity = SENSITIVITY_INTERNAL
+                        tool_execution.result_hash = self._digest(
                             self._serialized(message.get("content"))
                         )
-                        execution.result_storage_ref = (
+                        tool_execution.result_storage_ref = (
                             f"artifact:{artifact.id}" if artifact is not None else None
                         )
                 await db.flush()
@@ -947,6 +978,16 @@ class ToolService:
                         "phase": work_unit.current_phase,
                     },
                 )
+                if tool_execution is not None:
+                    await self._apply_tool_status(
+                        db,
+                        tool_execution,
+                        work_unit,
+                        invocation,
+                        TOOL_STATUS_FAILED
+                        if tool_result_error or self.is_failed_tool_result(message)
+                        else TOOL_STATUS_COMPLETED,
+                    )
                 return row
         raise RuntimeError("unreachable")
 
@@ -1155,94 +1196,105 @@ class ToolService:
                 return revision
         raise RuntimeError("unreachable")
 
-    async def mark_tool_execution_running(
-        self, work_unit_id: int, tool_call_id: str
+    async def _apply_tool_status(
+        self, db, execution, work_unit, invocation, status: str
     ) -> None:
+        if execution.status in TERMINAL_TOOL_STATUSES or execution.status == status:
+            return
+        now = self._clock()
+        execution.status = status
+        if status == TOOL_STATUS_RUNNING:
+            execution.started_at = now
+            work_unit.current_phase = f"tool:{execution.name}"
+            event_type = "tool_started"
+        else:
+            execution.completed_at = now
+            failed = status == TOOL_STATUS_FAILED
+            execution.error_message = "tool execution failed" if failed else None
+            work_unit.current_phase = "tool_failed" if failed else "model_followup"
+            event_type = "tool_failed" if failed else "tool_completed"
+        invocation.current_phase = work_unit.current_phase
+        session = await db.get(ActivityObservabilitySession, work_unit.session_id)
+        if session is not None:
+            session.last_active_at = now
+        await append_lifecycle_event(
+            db,
+            session_id=work_unit.session_id,
+            invocation_id=invocation.id,
+            work_unit_id=work_unit.id,
+            event_type=event_type,
+            payload={"status": status, "phase": work_unit.current_phase},
+        )
+
+    async def _mark_tool_execution(
+        self,
+        work_unit_id: int,
+        tool_call_id: str,
+        status: str,
+        *,
+        lease: ThreadLeaseToken | None = None,
+    ) -> None:
+        if lease is not None and lease.owner_work_unit_id != work_unit_id:
+            raise StaleThreadLeaseError("lease token belongs to another work unit")
         async with self._session_scope() as db:
             async with db.begin():
+                ref = await db.get(ActivityInvocationWorkUnit, work_unit_id)
+                if ref is None:
+                    return
+                work_unit, thread, invocation = await self._get_parent_chain(
+                    db, work_unit_id, ref.thread_id
+                )
+                if work_unit.completed_at is not None:
+                    return
                 execution = (
                     await db.execute(
-                        select(ActivityToolExecution).where(
+                        select(ActivityToolExecution)
+                        .where(
                             ActivityToolExecution.work_unit_id == work_unit_id,
                             ActivityToolExecution.tool_call_id == tool_call_id,
                         )
+                        .with_for_update()
                     )
                 ).scalar_one_or_none()
-                if execution is None or execution.status == TOOL_STATUS_RUNNING:
+                if (
+                    execution is None
+                    or execution.status in TERMINAL_TOOL_STATUSES
+                    or execution.status == status
+                ):
                     return
-                if execution.status != TOOL_STATUS_PENDING:
-                    return
-                execution.status = TOOL_STATUS_RUNNING
-                execution.started_at = self._clock()
-                work_unit, _, invocation = await self._get_parent_chain(
-                    db, work_unit_id, execution.thread_id
+                if lease is not None:
+                    if thread is None:
+                        raise ValueError("tool lease requires a thread")
+                    await ContextService(db=db)._validate_token(db, thread, lease)
+                await self._apply_tool_status(
+                    db, execution, work_unit, invocation, status
                 )
-                logger.bind(
-                    session_id=work_unit.session_id,
-                    invocation_id=invocation.id,
-                    work_unit_id=work_unit.id,
-                    attempt_id=execution.origin_attempt_id,
-                    tool_call_id=execution.tool_call_id,
-                ).info("Activity tool execution started: {}", execution.name)
-                work_unit.current_phase = f"tool:{execution.name}"
-                invocation.current_phase = work_unit.current_phase
-                session = await db.get(
-                    ActivityObservabilitySession, work_unit.session_id
-                )
-                if session is not None:
-                    session.last_active_at = self._clock()
-                await append_lifecycle_event(
-                    db,
-                    session_id=work_unit.session_id,
-                    invocation_id=invocation.id,
-                    work_unit_id=work_unit.id,
-                    event_type="tool_started",
-                    payload={
-                        "status": execution.status,
-                        "phase": work_unit.current_phase,
-                    },
-                )
-        return
+        if status == TOOL_STATUS_RUNNING:
+            logger.bind(
+                session_id=work_unit.session_id,
+                invocation_id=invocation.id,
+                work_unit_id=work_unit.id,
+                attempt_id=execution.origin_attempt_id,
+                tool_call_id=execution.tool_call_id,
+            ).info("Activity tool execution started: {}", execution.name)
+
+    async def mark_tool_execution_running(
+        self,
+        work_unit_id: int,
+        tool_call_id: str,
+        *,
+        lease: ThreadLeaseToken | None = None,
+    ) -> None:
+        await self._mark_tool_execution(
+            work_unit_id, tool_call_id, TOOL_STATUS_RUNNING, lease=lease
+        )
 
     async def mark_tool_execution_completed(
         self, work_unit_id: int, tool_call_id: str
     ) -> None:
-        async with self._session_scope() as db:
-            async with db.begin():
-                execution = (
-                    await db.execute(
-                        select(ActivityToolExecution).where(
-                            ActivityToolExecution.work_unit_id == work_unit_id,
-                            ActivityToolExecution.tool_call_id == tool_call_id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if execution is None or execution.status == TOOL_STATUS_COMPLETED:
-                    return
-                execution.status = TOOL_STATUS_COMPLETED
-                execution.completed_at = self._clock()
-                work_unit, _, invocation = await self._get_parent_chain(
-                    db, work_unit_id, execution.thread_id
-                )
-                work_unit.current_phase = "model_followup"
-                invocation.current_phase = work_unit.current_phase
-                session = await db.get(
-                    ActivityObservabilitySession, work_unit.session_id
-                )
-                if session is not None:
-                    session.last_active_at = self._clock()
-                await append_lifecycle_event(
-                    db,
-                    session_id=work_unit.session_id,
-                    invocation_id=invocation.id,
-                    work_unit_id=work_unit.id,
-                    event_type="tool_completed",
-                    payload={
-                        "status": execution.status,
-                        "phase": work_unit.current_phase,
-                    },
-                )
-        return
+        await self._mark_tool_execution(
+            work_unit_id, tool_call_id, TOOL_STATUS_COMPLETED
+        )
 
     async def mark_tool_execution_failed(
         self,
@@ -1252,45 +1304,7 @@ class ToolService:
         error_message: str = "tool execution failed",
     ) -> None:
         """Mark an authoritative tool execution failed without storing raw errors."""
-        async with self._session_scope() as db:
-            async with db.begin():
-                execution = (
-                    await db.execute(
-                        select(ActivityToolExecution).where(
-                            ActivityToolExecution.work_unit_id == work_unit_id,
-                            ActivityToolExecution.tool_call_id == tool_call_id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if execution is None or execution.status == TOOL_STATUS_FAILED:
-                    return
-                if execution.status not in {TOOL_STATUS_PENDING, TOOL_STATUS_RUNNING}:
-                    return
-                execution.status = TOOL_STATUS_FAILED
-                execution.completed_at = self._clock()
-                execution.error_message = "tool execution failed"
-                work_unit, _, invocation = await self._get_parent_chain(
-                    db, work_unit_id, execution.thread_id
-                )
-                work_unit.current_phase = "tool_failed"
-                invocation.current_phase = work_unit.current_phase
-                session = await db.get(
-                    ActivityObservabilitySession, work_unit.session_id
-                )
-                if session is not None:
-                    session.last_active_at = self._clock()
-                await append_lifecycle_event(
-                    db,
-                    session_id=work_unit.session_id,
-                    invocation_id=invocation.id,
-                    work_unit_id=work_unit.id,
-                    event_type="tool_failed",
-                    payload={
-                        "status": execution.status,
-                        "phase": work_unit.current_phase,
-                    },
-                )
-        return
+        await self._mark_tool_execution(work_unit_id, tool_call_id, TOOL_STATUS_FAILED)
 
     async def capture_reasoning_artifact(
         self,

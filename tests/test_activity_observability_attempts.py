@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import create_engine, event, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -41,6 +42,8 @@ from backend.models.activity_observability_models import (
     ActivityInvocationWorkUnit,
     ActivityModelAttempt,
     ActivityNativeArtifact,
+    ActivityObservabilityEvent,
+    ActivityObservabilityMessage,
     ActivityObservabilityRoleBindingSnapshot,
     ActivityObservabilitySession,
     ActivityResourceIdentity,
@@ -52,7 +55,10 @@ from backend.services.activity_observability.attempt_service import (
     AttemptService,
     _candidate_parts,
 )
-from backend.services.activity_observability.context_service import ContextService
+from backend.services.activity_observability.context_service import (
+    ContextService,
+    StaleThreadLeaseError,
+)
 from backend.services.activity_observability.contracts import (
     InvocationContext,
     RoleConfigSnapshot,
@@ -72,6 +78,7 @@ from backend.services.activity_observability.reasoning import (
     ReasoningCapturePolicy,
     safe_summary_or_none,
 )
+from backend.services.activity_observability.service import ActivityObservabilityService
 from backend.services.activity_observability.tool_service import (
     SENSITIVITY_SECRET,
     TOOL_STATUS_COMPLETED,
@@ -87,6 +94,7 @@ from backend.services.ai_reviewer.unified_client import (
     _effective_reasoning_snapshot,
     _filter_params_by_capability,
 )
+from backend.workers.review_worker import _retry_activity_write
 
 
 class _Begin:
@@ -210,6 +218,128 @@ def chain(db_session):
     db_session.add(attempt)
     db_session.commit()
     return session, thread, work_unit, attempt
+
+
+@pytest.mark.asyncio
+async def test_canonical_tool_result_uses_fence_and_retries_atomic_rollback(
+    db_session, chain, monkeypatch
+):
+    _, thread, work_unit, attempt = chain
+    adapter = _AsyncAdapter(db_session)
+    tool_service = ToolService(adapter)
+    lease = await ContextService(adapter).acquire_lease(thread.id, work_unit.id)
+    parents = {
+        "thread_id": thread.id,
+        "work_unit_id": work_unit.id,
+        "origin_attempt_id": attempt.id,
+        "lease": lease,
+    }
+    await tool_service.append_conversation_message(
+        **parents,
+        message={
+            "role": "assistant",
+            "tool_calls": [
+                UnifiedToolCall(id="atomic", name="read_file", arguments="{}"),
+            ],
+        },
+    )
+    statement = select(ActivityToolExecution).where(
+        ActivityToolExecution.tool_call_id == "atomic"
+    )
+    reply = {"role": "tool", "tool_call_id": "atomic", "content": "fixture output"}
+    stale = replace(lease, fencing_token=lease.fencing_token + 1)
+    with pytest.raises(StaleThreadLeaseError):
+        await tool_service.mark_tool_execution_running(
+            work_unit.id, "atomic", lease=stale
+        )
+    with pytest.raises(StaleThreadLeaseError):
+        await tool_service.append_conversation_message(
+            **{**parents, "lease": stale}, message=reply
+        )
+    assert db_session.scalar(statement).status == "pending"
+    assert (
+        db_session.scalar(
+            select(ActivityObservabilityMessage).where(
+                ActivityObservabilityMessage.role == "tool"
+            )
+        )
+        is None
+    )
+
+    attempts = 0
+    change_status = tool_service._apply_tool_status
+
+    async def deadlock_once(db, execution, *args):
+        nonlocal attempts
+        attempts += 1
+        assert execution.status == "pending"
+        await change_status(db, execution, *args)
+        if attempts == 1:
+            raise OperationalError(None, None, RuntimeError(1213, "deadlock"))
+
+    monkeypatch.setattr(tool_service, "_apply_tool_status", deadlock_once)
+    message = await _retry_activity_write(
+        tool_service.append_conversation_message, **parents, message=reply
+    )
+    assert attempts == 2
+    assert db_session.scalar(statement).status == TOOL_STATUS_COMPLETED
+    assert db_session.scalars(
+        select(ActivityObservabilityMessage.id).where(
+            ActivityObservabilityMessage.role == "tool"
+        )
+    ).all() == [message.id]
+    assert (
+        len(
+            db_session.scalars(
+                select(ActivityObservabilityEvent.id).where(
+                    ActivityObservabilityEvent.event_type == "tool_completed"
+                )
+            ).all()
+        )
+        == 1
+    )
+
+
+@pytest.mark.asyncio
+async def test_rejected_pi_tool_and_unreturned_tool_have_distinct_terminal_states(
+    db_session, chain
+):
+    _, thread, work_unit, _ = chain
+    adapter = _AsyncAdapter(db_session)
+    tool_service = ToolService(adapter)
+    parents = {"thread_id": thread.id, "work_unit_id": work_unit.id}
+    await tool_service.append_conversation_message(
+        **parents,
+        message={
+            "role": "assistant",
+            "tool_calls": [
+                UnifiedToolCall(id="rejected", name="read_file", arguments="{}"),
+                UnifiedToolCall(id="unreturned", name="read_file", arguments="{}"),
+            ],
+        },
+    )
+    await tool_service.append_conversation_message(
+        **parents,
+        tool_result_error=True,
+        message={
+            "role": "tool",
+            "tool_call_id": "rejected",
+            "content": "Pi rejected the fixture",
+        },
+    )
+    await tool_service.mark_tool_execution_running(work_unit.id, "unreturned")
+    await ActivityObservabilityService(adapter).finish_work_unit(
+        work_unit.id, "completed"
+    )
+    db_session.commit()
+    assert work_unit.status == "completed"
+    rows = {
+        row.tool_call_id: row
+        for row in db_session.scalars(select(ActivityToolExecution))
+    }
+    assert rows["rejected"].status == TOOL_STATUS_FAILED
+    assert rows["unreturned"].status == "cancelled"
+    assert all(row.completed_at is not None for row in rows.values())
 
 
 @pytest.mark.asyncio
@@ -1864,7 +1994,13 @@ async def test_embedding_service_without_context_uses_fake_sdk_production_path(
 
     monkeypatch.setattr(module, "get_settings", lambda: settings)
     monkeypatch.setattr(module, "AsyncOpenAI", _FakeSDK)
-    monkeypatch.setattr(module, "resolve_auxiliary_model", AsyncMock(return_value=retrieval_candidate("embedding", model="embedding-model")))
+    monkeypatch.setattr(
+        module,
+        "resolve_auxiliary_model",
+        AsyncMock(
+            return_value=retrieval_candidate("embedding", model="embedding-model")
+        ),
+    )
     service = module.EmbeddingService()
     assert await service.embed_texts(["hello"]) == [[0.1, 0.2]]
     assert service.client.max_retries == 0

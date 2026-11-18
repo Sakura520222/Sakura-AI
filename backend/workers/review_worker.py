@@ -9,7 +9,7 @@ from functools import wraps
 from typing import Any
 
 from loguru import logger
-from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
 from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.core.config import (
@@ -39,6 +39,7 @@ from backend.services.activity_observability.integration_service import (
     PRHeadEvidenceBusy,
 )
 from backend.services.ai_reviewer import AIReviewer
+from backend.services.ai_reviewer.reviewer import ACTIVITY_TOOL_ERROR_FIELD
 from backend.services.ai_reviewer.token_tracker import TokenTracker
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import (
@@ -70,6 +71,7 @@ from backend.services.pr_repository_snapshot import (
     open_pr_snapshot,
 )
 from backend.services.service_execution_capacity import (
+    _retryable_database_conflict,
     current_service_execution_failure,
     service_execution_scope,
 )
@@ -203,6 +205,17 @@ async def _db_retry(func, max_retries=3, delay=1):
                 await asyncio.sleep(delay * (attempt + 1))
                 continue
             raise
+
+
+async def _retry_activity_write(write, /, *args, **kwargs):
+    """Retry only database conflicts that rolled back the entire Activity write."""
+    for attempt in range(3):
+        try:
+            return await write(*args, **kwargs)
+        except DBAPIError as exc:
+            if not _retryable_database_conflict(exc) or attempt == 2:
+                raise
+            await asyncio.sleep(0.05 * (attempt + 1))
 
 
 class ReviewWorker:
@@ -1287,6 +1300,15 @@ class ReviewWorker:
                         if event_type == "message":
                             if data is latest_incremental_message:
                                 return None
+                            tool_result_error = (
+                                data.get(ACTIVITY_TOOL_ERROR_FIELD) is True
+                            )
+                            if tool_result_error:
+                                data = {
+                                    key: value
+                                    for key, value in data.items()
+                                    if key != ACTIVITY_TOOL_ERROR_FIELD
+                                }
                             origin_attempt_id = (
                                 getattr(
                                     execution.observer,
@@ -1296,31 +1318,26 @@ class ReviewWorker:
                                 if data.get("role") in {"assistant", "tool"}
                                 else None
                             )
-                            msg = await execution.tool_service.append_conversation_message(
+                            msg = await _retry_activity_write(
+                                execution.tool_service.append_conversation_message,
                                 thread_id=execution.thread.id,
                                 work_unit_id=execution.work_unit.id,
                                 message=data,
                                 origin_attempt_id=origin_attempt_id,
                                 lease=execution.lease,
+                                tool_result_error=tool_result_error,
                             )
-                            if data.get("role") == "tool" and data.get("tool_call_id"):
-                                if execution.tool_service.is_failed_tool_result(data):
-                                    await execution.tool_service.mark_tool_execution_failed(
-                                        execution.work_unit.id,
-                                        data["tool_call_id"],
-                                    )
-                                else:
-                                    await execution.tool_service.mark_tool_execution_completed(
-                                        execution.work_unit.id, data["tool_call_id"]
-                                    )
                             if data.get("role") == "assistant" and data.get(
                                 "tool_calls"
                             ):
                                 analysis_tool_call_count += len(data["tool_calls"])
                             return msg
                         elif event_type == "tool_running":
-                            await execution.tool_service.mark_tool_execution_running(
-                                execution.work_unit.id, data
+                            await _retry_activity_write(
+                                execution.tool_service.mark_tool_execution_running,
+                                execution.work_unit.id,
+                                data,
+                                lease=execution.lease,
                             )
                         elif event_type == "progress":
                             # reviewer._run_tool_loop 本轮快照 → Analysis Check
@@ -1343,7 +1360,11 @@ class ReviewWorker:
                                     output_language=output_language,
                                 )
                     except Exception as exc:
-                        logger.debug("checkpoint callback failed: {}", exc)
+                        logger.warning(
+                            "PR Activity event could not be persisted: event_type={} error_type={}",
+                            event_type,
+                            type(exc).__name__,
+                        )
 
                 # 检查是否启用标签推荐功能
                 enable_label_recommendation = _get_label_rec_setting("enabled", True)

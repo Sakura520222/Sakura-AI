@@ -66,6 +66,7 @@ if TYPE_CHECKING:
     from backend.services.pr_repository_snapshot import PRHeadEvidence
 
 PendingUserMessageCallback = Callable[[], Coroutine[Any, Any, dict[str, Any] | None]]
+ACTIVITY_TOOL_ERROR_FIELD = "_activity_tool_error"
 PR_EVIDENCE_TOOLS = frozenset(
     {
         "read_file",
@@ -476,9 +477,12 @@ class AIReviewer:
             except Exception as exc:
                 logger.warning("event_callback failed: {}", exc)
 
-        async def persist_message(message) -> None:
+        async def persist_message(message, *, tool_result_error=False) -> None:
             messages.append(message)
-            await emit("message", message)
+            if tool_result_error:
+                await emit("message", {**message, ACTIVITY_TOOL_ERROR_FIELD: True})
+            else:
+                await emit("message", message)
 
         async def finish_review(text: str) -> dict[str, Any]:
             check_cancelled()
@@ -628,9 +632,9 @@ class AIReviewer:
             pending_tool_count = len(message["tool_calls"])
             await persist_message(message)
 
-        async def persist_tool_result(message):
+        async def persist_tool_result(message, *, is_error=False):
             nonlocal pending_tool_count
-            await persist_message(message)
+            await persist_message(message, tool_result_error=is_error)
             pending_tool_count -= 1
             if pending_tool_count == 0:
                 # The estimate is for the next compression decision. Provider
@@ -652,7 +656,9 @@ class AIReviewer:
             check_cancelled()
             kind = event["type"]
             if kind == "tool_result":
-                await persist_tool_result(event["message"])
+                await persist_tool_result(
+                    event["message"], is_error=bool(event.get("is_error"))
+                )
             elif kind == "assistant" and event["message"].get("tool_calls"):
                 await persist_tool_request(event["message"])
 
@@ -683,7 +689,9 @@ class AIReviewer:
                     await persist_tool_request(reply.message)
                     for call in calls:
                         result = await invoke_tool(call)
-                        await persist_tool_result(result.message)
+                        await persist_tool_result(
+                            result.message, is_error=result.is_error
+                        )
                 elif reply.continue_with is None:
                     return await finish_review(reply.message["content"])
         except asyncio.CancelledError:

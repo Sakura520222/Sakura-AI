@@ -1,11 +1,13 @@
 """Tests for the PR review protocol repair loop (configurable multi-round)."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from backend.services.ai_reviewer import reviewer as reviewer_module
 from backend.services.ai_reviewer.result_parser import ReviewResultParser
-from backend.services.ai_reviewer.reviewer import AIReviewer
+from backend.services.ai_reviewer.reviewer import ACTIVITY_TOOL_ERROR_FIELD, AIReviewer
 from backend.services.ai_reviewer.token_tracker import TokenTracker
 
 VALID_REVIEW = """<SAKURA_REVIEW>
@@ -143,7 +145,6 @@ broken
 @pytest.mark.asyncio
 async def test_repair_respects_configured_max_attempts(monkeypatch):
     """protocol_repair_max_attempts 配置覆盖默认上限 3。"""
-    from backend.services.ai_reviewer import reviewer as reviewer_module
 
     async def _fake_get_dynamic_config(key):
         if key == "protocol_repair_max_attempts":
@@ -188,3 +189,69 @@ async def test_final_assistant_turn_emitted_once():
     # 修复轮次的 assistant 修复输出（VALID_REVIEW）推 1 次
     # final_text（"legacy free-form response"）不再由 _parse_or_repair_review 推送
     assert events == [VALID_REVIEW]
+
+
+@pytest.mark.asyncio
+async def test_native_tool_rejection_is_projected_without_leaking_event_metadata(
+    monkeypatch,
+):
+    reviewer = _reviewer_with_response(VALID_REVIEW)
+    events = []
+    request = {
+        "id": "rejected",
+        "type": "function",
+        "function": {"name": "read_file", "arguments": "{}"},
+    }
+    result = {
+        "role": "tool",
+        "tool_call_id": "rejected",
+        "content": "Tool arguments were rejected",
+    }
+    tool_handler = SimpleNamespace(handle_tool_call=AsyncMock())
+
+    async def call_model(**kwargs):
+        if kwargs["messages"] and kwargs["messages"][-1]["role"] == "tool":
+            assert kwargs["messages"][-1] == result
+            message = SimpleNamespace(content=VALID_REVIEW, tool_calls=[])
+        else:
+            message = SimpleNamespace(content="", tool_calls=[request])
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    async def run(*, messages, tools, on_event, invoke_model, **_kwargs):
+        reply = await invoke_model(messages, tools)
+        await on_event({"type": "assistant", "message": reply.message})
+        await on_event(
+            {
+                "type": "tool_result",
+                "message": result,
+                "is_error": True,
+                "rejected": True,
+            }
+        )
+        final = await invoke_model(messages, tools)
+        return SimpleNamespace(messages=[final.message])
+
+    async def record(kind, data):
+        if kind == "message" and data.get("role") == "tool":
+            events.append(data)
+
+    reviewer.api_client.call_with_retry = call_model
+    monkeypatch.setattr(
+        reviewer_module,
+        "get_platform_runtime",
+        lambda: SimpleNamespace(available=lambda: True, run=run),
+    )
+    await reviewer._run_tool_loop(
+        messages=[],
+        system_prompt="review",
+        strategy="standard",
+        enabled_tools=[{"function": {"name": "read_file"}}],
+        repo=None,
+        pr=None,
+        tracker=TokenTracker(),
+        context={},
+        tool_handler=tool_handler,
+        event_callback=record,
+    )
+    assert events == [{**result, ACTIVITY_TOOL_ERROR_FIELD: True}]
+    tool_handler.handle_tool_call.assert_not_awaited()

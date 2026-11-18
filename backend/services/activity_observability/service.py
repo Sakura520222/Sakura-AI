@@ -22,6 +22,7 @@ from backend.models.activity_observability_models import (
     ActivityObservabilitySession,
     ActivityResourceIdentity,
     ActivityThread,
+    ActivityToolExecution,
     ActivityTrigger,
 )
 from backend.models.database import utc_now
@@ -736,6 +737,26 @@ class ActivityObservabilityService:
                 work_unit.cancelled_at = finished_at
             else:
                 work_unit.cancelled_at = None
+
+            # An interrupted tool can no longer produce a fenced result once its
+            # work unit finishes. Close it without inventing a tool outcome.
+            unfinished_tools = (
+                await db.execute(
+                    select(ActivityToolExecution)
+                    .where(
+                        ActivityToolExecution.work_unit_id == work_unit.id,
+                        ActivityToolExecution.status.in_(("pending", "running")),
+                    )
+                    .order_by(ActivityToolExecution.id)
+                    .with_for_update()
+                )
+            ).scalars()
+            for tool in unfinished_tools:
+                tool.status = "cancelled"
+                tool.completed_at = finished_at
+                tool.error_message = (
+                    "Work unit ended before the tool result was recorded"
+                )
 
             if work_unit.is_primary:
                 invocation.primary_final_provider = final_provider
