@@ -215,6 +215,10 @@
     "启用用户",
     "Enable user"
   ],
+  "[\"为这段对话自动建议记忆\",\"Suggest memories automatically for this conversation\"]": [
+    "为这段对话自动建议记忆",
+    "Suggest memories automatically for this conversation"
+  ],
   "[\"调整语义关联与关闭判定所需的相似度、置信度与数量限制。\",\"Tune similarity and confidence thresholds for linking Issues to PRs.\"]": [
     "调整语义关联与关闭判定所需的相似度、置信度与数量限制。",
     "Tune similarity and confidence thresholds for linking Issues to PRs."
@@ -2903,6 +2907,10 @@
     "名称匹配",
     "Name match"
   ],
+  "[\"刷新建议\",\"Refresh suggestions\"]": [
+    "刷新建议",
+    "Refresh suggestions"
+  ],
   "[\"技能\",\"Skills\"]": [
     "技能",
     "Skills"
@@ -3487,6 +3495,10 @@
     "迭代记录",
     "Iterations"
   ],
+  "[\"自动建议\",\"Suggested\"]": [
+    "自动建议",
+    "Suggested"
+  ],
   "[\"无法完成连接测试，请稍后重试。\",\"Could not complete the connection test. Try again later.\"]": [
     "无法完成连接测试，请稍后重试。",
     "Could not complete the connection test. Try again later."
@@ -3898,6 +3910,10 @@
   "[\"默认：{0}\",\"Default: {0}\"]": [
     "默认：{0}",
     "Default: {0}"
+  ],
+  "[\"无法更新记忆建议设置。\",\"Could not update memory suggestions.\"]": [
+    "无法更新记忆建议设置。",
+    "Could not update memory suggestions."
   ],
   "[\"GitHub App 接收到 Pull Request 后，审查结果会显示在这里。\",\"Reviews will appear here when your GitHub App receives a pull request.\"]": [
     "GitHub App 接收到 Pull Request 后，审查结果会显示在这里。",
@@ -4866,6 +4882,10 @@
   "[\"记住这条消息\",\"Remember message\"]": [
     "记住这条消息",
     "Remember message"
+  ],
+  "[\"开启后，系统会在后台用摘要模型审查你自己的新消息。开启计费的实例可能产生 Chat Credits 用量。\",\"When enabled, the summary model reviews your own new messages in the background. This may use Chat Credits when billing is enabled.\"]": [
+    "开启后，系统会在后台用摘要模型审查你自己的新消息。开启计费的实例可能产生 Chat Credits 用量。",
+    "When enabled, the summary model reviews your own new messages in the background. This may use Chat Credits when billing is enabled."
   ],
   "[\"所有扫描\",\"All scans\"]": [
     "所有扫描",

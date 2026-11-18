@@ -28,6 +28,7 @@ interface Conversation {
   archived_at: string | null;
   updated_at: string;
   running: boolean;
+  memory_suggestions_enabled: boolean;
 }
 interface ToolEvent {
   name: string;
@@ -629,6 +630,7 @@ export default function ChatPage() {
                   key={selected + (memoryPanel.source?.id ?? "")}
                   conversationPath={pathFor(selected)}
                   repository={active.repository}
+                  suggestionsEnabled={active.memory_suggestions_enabled}
                   source={memoryPanel.source}
                   onClose={() => setMemoryPanel(null)}
                   onCaptured={() => setMemoryPanel({ conversation: selected })}

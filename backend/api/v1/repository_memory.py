@@ -11,8 +11,8 @@ from backend.api.v1.deps import require_api_super_admin
 from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.core.time_service import format_rfc3339, now_utc
 from backend.models.database import RepositoryMemory, RepositoryMemoryRevision
+from backend.services.memory_policy import MemoryContent
 from backend.services.repository_memory_service import (
-    MemoryContent,
     MemoryDecision,
     revise_memory,
 )

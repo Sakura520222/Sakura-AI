@@ -28,6 +28,10 @@ from backend.services import chat_tools
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import BillingContext, bind_billing_context
+from backend.services.chat_memory_suggestions import (
+    enqueue_completed_turn,
+    revoke_conversation_suggestions,
+)
 from backend.services.execution_lease import ExecutionLeaseLost, run_with_lease
 from backend.services.platform_runtime import (
     RuntimeReply,
@@ -190,6 +194,7 @@ async def update_conversation(
     if updated.rowcount != 1:
         raise ChatError(409, "chat_turn_in_progress")
     if delete:
+        await revoke_conversation_suggestions(db, conversation_id)
         await erase_conversation_memories(db, conversation_id, owner_id)
     await db.commit()
 
@@ -322,6 +327,9 @@ async def admit_turn(
         status="running",
         answer="",
         tool_events=[],
+        memory_consent_version=conversation.memory_consent_version
+        if conversation.memory_suggestions_enabled
+        else None,
     )
     db.add(turn)
     # Older images remain in the visible transcript. Sending only the current
@@ -388,7 +396,7 @@ async def _finish_turn(
             .values(active_turn_id=None, active_until=None, updated_at=now)
         )
         if released.rowcount == 1:
-            await db.execute(
+            finished = await db.execute(
                 update(ChatTurn)
                 .where(ChatTurn.id == admission.id, ChatTurn.status == "running")
                 .values(
@@ -398,6 +406,14 @@ async def _finish_turn(
                     error_code=error,
                 )
             )
+            if finished.rowcount == 1 and status == "completed":
+                try:
+                    async with db.begin_nested():
+                        await enqueue_completed_turn(db, admission.conversation_id, admission.user_id, admission.id)
+                except Exception as exc:
+                    logger.warning(
+                        "Chat memory enqueue failed: turn={} type={}", admission.id, type(exc).__name__,
+                    )
         await db.commit()
         return released.rowcount == 1
 

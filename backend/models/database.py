@@ -1634,6 +1634,21 @@ async def _auto_migrate():
             await conn.execute(text(sql))
             _logger.info("[auto-migrate] 添加列: %s.%s", table_name, col.name)
 
+        from backend.models.chat_models import ChatTurn
+
+        memory_queue_index = next(
+            index
+            for index in ChatTurn.__table__.indexes
+            if index.name == "ix_chat_turns_memory_pending"
+        )
+        def _ensure_chat_memory_queue_index(sync_conn):
+            names = {item["name"] for item in inspect(sync_conn).get_indexes("chat_turns")}
+            if memory_queue_index.name in names:
+                return False
+            memory_queue_index.create(sync_conn, checkfirst=True)
+            return True
+
+        memory_queue_index_created = await conn.run_sync(_ensure_chat_memory_queue_index)
         from backend.models.billing_schema import ensure_billing_schema
 
         billing_schema_changed = await conn.run_sync(ensure_billing_schema)
@@ -1662,6 +1677,7 @@ async def _auto_migrate():
             and not pr_link_index_created
             and not issue_storage_changed
             and not notification_storage_changed
+            and not memory_queue_index_created
         ):
             return
 

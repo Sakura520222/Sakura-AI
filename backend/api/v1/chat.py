@@ -72,6 +72,7 @@ def _conversation(row: ChatConversation) -> dict:
         "archived_at": _date(row.archived_at),
         "updated_at": _date(row.updated_at),
         "running": bool(row.active_until and row.active_until > now_utc()),
+        "memory_suggestions_enabled": row.memory_suggestions_enabled,
     }
 
 

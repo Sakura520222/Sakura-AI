@@ -14,6 +14,7 @@ from backend.api.v1.deps import require_api_auth
 from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.core.time_service import format_rfc3339, now_utc
 from backend.services import user_memory_service as memory
+from backend.services.chat_memory_suggestions import set_suggestions_enabled
 from backend.services.chat_tools import RepositoryAccessError
 from backend.services.memory_policy import MemoryContent
 from backend.webui.deps import get_db, require_csrf_header
@@ -66,6 +67,12 @@ class SearchMemories(BaseModel):
     before: int | None = Field(default=None, gt=0, le=2**31 - 1)
 
 
+class SuggestionConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    enabled: bool
+
+
 @asynccontextmanager
 async def _scope(db, conversation_id: UUID, user, *, erase: bool = False):
     try:
@@ -90,6 +97,7 @@ def _serialize(row):
         "source_title": title,
         "evidence": record.evidence,
         "content": record.content,
+        "origin": record.origin,
         "status": "expired" if expired else record.status,
         "version": record.version,
         "updated_at": _date(record.updated_at),
@@ -138,6 +146,19 @@ async def capture(
         )
         await db.commit()
         return {"id": memory_id, "created": created}
+
+
+@router.put("/suggestions", dependencies=[Depends(require_csrf_header)])
+async def update_suggestion_consent(
+    conversation_id: UUID,
+    body: SuggestionConsent,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    async with _scope(db, conversation_id, user, erase=not body.enabled) as scope:
+        await set_suggestions_enabled(db, scope, str(conversation_id), body.enabled)
+        await db.commit()
+        return {"enabled": body.enabled}
 
 
 @router.get("/{memory_id}")

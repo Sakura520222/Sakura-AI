@@ -160,6 +160,8 @@ async def capture_message(
     conversation_id: str,
     turn_id: str,
     quote: str,
+    *,
+    suggested_content: str | None = None,
 ) -> tuple[int, bool]:
     conversation = await db.scalar(
         _owned_conversation(conversation_id, scope.owner_id)
@@ -183,6 +185,9 @@ async def capture_message(
     if quote not in source.message:
         raise UserMemoryError(422, "chat_memory_quote_mismatch")
     evidence = sanitize_text(quote)[:2_000]
+    content = sanitize_text(suggested_content) if suggested_content is not None else evidence
+    if not content or len(content) > 2_000:
+        raise UserMemoryError(422, "chat_memory_content_required")
     fingerprint = memory_fingerprint(evidence)
     expiry = now_utc() + timedelta(days=_CANDIDATE_DAYS)
     try:
@@ -195,7 +200,8 @@ async def capture_message(
                 source_digest=source.request_digest,
                 fingerprint=fingerprint,
                 evidence=evidence,
-                content=evidence,
+                content=content,
+                origin="automatic" if suggested_content is not None else "manual",
                 status="candidate",
                 version=1,
                 expires_at=expiry,
@@ -203,7 +209,7 @@ async def capture_message(
             db.add(record)
             await db.flush()
             db.add(
-                _revision(record.id, 1, scope.owner_id, "candidate", evidence, expiry)
+                _revision(record.id, 1, scope.owner_id, "candidate", content, expiry)
             )
     except IntegrityError:
         existing = await db.scalar(

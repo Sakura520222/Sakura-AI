@@ -31,8 +31,21 @@ test("chat memory can be captured, verified, corrected and removed", async ({
     .fill("Indent YAML examples with two spaces.");
   await memories.getByRole("button", { name: "Verify and use" }).click();
   await expect(memories.getByText("Verified", { exact: true })).toBeVisible();
+  const suggestions = memories.getByRole("checkbox", {
+    name: "Suggest memories automatically for this conversation",
+  });
+  await expect(suggestions).not.toBeChecked();
+  await suggestions.check();
+  await expect(
+    memories.getByRole("button", { name: "Refresh suggestions" }),
+  ).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: "Memories", exact: true }).click();
+  await expect(suggestions).toBeChecked();
+  await suggestions.uncheck();
+  await expect(
+    memories.getByRole("button", { name: "Refresh suggestions" }),
+  ).toHaveCount(0);
   await memories
     .getByRole("searchbox", { name: "Search memories" })
     .fill("Indent YAML");

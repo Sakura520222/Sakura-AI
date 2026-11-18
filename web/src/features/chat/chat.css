@@ -163,6 +163,11 @@
   min-width: 0;
 }
 
+.chat-memory-panel label.chat-memory-consent {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+
 .chat-memory-panel textarea {
   resize: vertical;
 }

@@ -2,6 +2,7 @@
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     Column,
     ForeignKey,
     Index,
@@ -9,6 +10,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
+    text,
 )
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 
@@ -34,6 +37,12 @@ class ChatConversation(Base):
     deleted_at = Column(UTCDateTime, nullable=True)
     active_turn_id = Column(String(36), nullable=True)
     active_until = Column(UTCDateTime, nullable=True)
+    memory_suggestions_enabled = Column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    memory_consent_version = Column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     created_at = Column(UTCDateTime, default=now_utc, nullable=False)
     updated_at = Column(UTCDateTime, default=now_utc, nullable=False)
 
@@ -45,6 +54,7 @@ class ChatTurn(Base):
         Index(
             "ix_chat_turns_conversation_created", "conversation_id", "created_at", "id"
         ),
+        Index("ix_chat_turns_memory_pending", "memory_status", "memory_ready_at", "id"),
     )
 
     id = Column(String(36), primary_key=True)
@@ -64,6 +74,14 @@ class ChatTurn(Base):
     tool_events = Column(JSON, nullable=False, default=list)
     created_at = Column(UTCDateTime, default=now_utc, nullable=False)
     finished_at = Column(UTCDateTime, nullable=True)
+    memory_consent_version = Column(Integer, nullable=True)
+    memory_status = Column(String(16), nullable=True)
+    memory_ready_at = Column(UTCDateTime, nullable=True)
+    memory_attempts = Column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    memory_claim_token = Column(String(36), nullable=True)
+    memory_error_code = Column(String(40), nullable=True)
 
 
 class UserMemory(Base):
@@ -92,6 +110,9 @@ class UserMemory(Base):
     source_digest = Column(String(64), nullable=False)
     fingerprint = Column(String(64), nullable=False)
     evidence = Column(Text, nullable=False)
+    origin = Column(
+        String(16), nullable=False, default="manual", server_default="manual"
+    )
     content = Column(Text, nullable=False)
     status = Column(String(16), nullable=False)
     version = Column(Integer, nullable=False)

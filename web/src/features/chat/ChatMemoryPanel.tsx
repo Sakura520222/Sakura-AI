@@ -18,6 +18,7 @@ interface Entry {
   status: Decision | "expired";
   evidence: string;
   content: string;
+  origin: "manual" | "automatic";
   source_title: string;
   source_conversation_id: string;
   source_turn_id: string;
@@ -32,12 +33,14 @@ interface Revision {
 export function ChatMemoryPanel({
   conversationPath,
   repository,
+  suggestionsEnabled,
   source,
   onClose,
   onCaptured,
 }: {
   conversationPath: string;
   repository: string | null;
+  suggestionsEnabled: boolean;
   source?: { id: string; message: string };
   onClose: () => void;
   onCaptured: () => void;
@@ -51,6 +54,7 @@ export function ChatMemoryPanel({
   const [before, setBefore] = useState<number | null>(null);
   const [editing, setEditing] = useState<Entry | null>(null);
   const [content, setContent] = useState("");
+  const [pendingConsent, setPendingConsent] = useState<boolean | null>(null);
   const results = useQuery({
     queryKey: ["chat-memories", path, query, before],
     queryFn: ({ signal }) => {
@@ -95,6 +99,16 @@ export function ChatMemoryPanel({
       setEditing(null);
       if (!variables.entry) onCaptured();
     },
+  });
+  const consent = useMutation({
+    mutationFn: (enabled: boolean) =>
+      api(path + "/suggestions", {
+        method: "PUT",
+        body: JSON.stringify({ enabled }),
+      }),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: ["chat-conversation"] }),
+    onSettled: () => setPendingConsent(null),
   });
   const statusText = (status: Entry["status"]) => {
     switch (status) {
@@ -188,6 +202,48 @@ export function ChatMemoryPanel({
         </form>
       ) : (
         <>
+          <label className="chat-memory-consent">
+            <input
+              type="checkbox"
+              checked={pendingConsent ?? suggestionsEnabled}
+              disabled={pendingConsent !== null}
+              onChange={(event) => {
+                const enabled = event.target.checked;
+                setPendingConsent(enabled);
+                consent.mutate(enabled);
+              }}
+            />
+            {t(
+              "为这段对话自动建议记忆",
+              "Suggest memories automatically for this conversation",
+            )}
+          </label>
+          <p className="muted">
+            {t(
+              "开启后，系统会在后台用摘要模型审查你自己的新消息。开启计费的实例可能产生 Chat Credits 用量。",
+              "When enabled, the summary model reviews your own new messages in the background. This may use Chat Credits when billing is enabled.",
+            )}
+          </p>
+          {consent.isError && (
+            <p className="danger-text" role="alert">
+              {t(
+                "无法更新记忆建议设置。",
+                "Could not update memory suggestions.",
+              )}
+            </p>
+          )}
+          {suggestionsEnabled && (
+            <div className="chat-actions">
+              <button
+                type="button"
+                className="button"
+                disabled={results.isFetching}
+                onClick={() => void results.refetch()}
+              >
+                {t("刷新建议", "Refresh suggestions")}
+              </button>
+            </div>
+          )}
           <input
             type="search"
             aria-label={t("搜索记忆", "Search memories")}
@@ -221,6 +277,9 @@ export function ChatMemoryPanel({
                 <li key={entry.id}>
                   <div className="chat-memory-meta">
                     <strong>{statusText(entry.status)}</strong>
+                    {entry.origin === "automatic" && (
+                      <span>{t("自动建议", "Suggested")}</span>
+                    )}
                     {entry.expires_at && (
                       <span>
                         {t("到期", "Expires")}{" "}

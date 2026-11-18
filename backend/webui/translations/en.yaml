@@ -2575,6 +2575,7 @@ webui_v2:
   m_07a25915e57e: Current refund status
   m_07c372a0c509: Resource type
   m_07d867d04c5d: Enable user
+  m_07e4dc8f32b9: Suggest memories automatically for this conversation
   m_07e8f9198efb: Tune similarity and confidence thresholds for linking Issues to PRs.
   m_0809cd8c17b2: Task goal
   m_0833311dbaab: Description
@@ -3247,6 +3248,7 @@ webui_v2:
   m_65aeb0e22ebc: Retries
   m_65d3eb62f00b: Plugin JSON
   m_65fb19f5739a: Name match
+  m_662084604fc1: Refresh suggestions
   m_6644407510fa: Skills
   m_664cfcb9d5fe: Export configuration or user backups, or restore from a file while preserving deployment connections.
   m_665bf084bfbf: GitHub App private key
@@ -3393,6 +3395,7 @@ webui_v2:
   m_7c8f78500c7e: Turn off
   m_7d120f1c3817: authorized repositories
   m_7d29f1df8e4e: Iterations
+  m_7d3845372635: Suggested
   m_7d3903f51e0f: Could not complete the connection test. Try again later.
   m_7d6d123fc944: e.g. Team primary account
   m_7d7a701a1c9b: Could not save. Check the endpoint, protocol, model and billing configuration.
@@ -3496,6 +3499,7 @@ webui_v2:
   m_88de49b9f8be: Notification preferences
   m_88e1e7b9bdf4: Sign-in OAuth Client Secret
   m_88e43b583283: 'Default: {0}'
+  m_88f3191a69e3: Could not update memory suggestions.
   m_89008ab5317f: Reviews will appear here when your GitHub App receives a pull request.
   m_891db4eff48c: Choose a valid JSON backup exported by Sakura AI.
   m_8958a5748a0c: Use for new version
@@ -3738,6 +3742,7 @@ webui_v2:
   m_a82fed991f69: Account name
   m_a83515106e98: Locked
   m_a851468e3dfd: Remember message
+  m_a85428b12292: When enabled, the summary model reviews your own new messages in the background. This may use Chat Credits when billing is enabled.
   m_a86575877bb7: All scans
   m_a8726f601875: Changed
   m_a88768377925: Control automatic labeling, confidence threshold and auto-creation.

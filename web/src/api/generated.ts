@@ -4467,6 +4467,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/conversations/{conversation_id}/memories/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Suggestion Consent */
+        put: operations["update_suggestion_consent_api_v1_chat_conversations__conversation_id__memories_suggestions_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/conversations/{conversation_id}/memories/{memory_id}": {
         parameters: {
             query?: never;
@@ -6124,6 +6141,11 @@ export interface components {
             has_error: boolean;
             /** Updated At */
             updated_at: string;
+        };
+        /** SuggestionConsent */
+        SuggestionConsent: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** SystemMetadata */
         SystemMetadata: {
@@ -14660,6 +14682,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SearchMemories"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_suggestion_consent_api_v1_chat_conversations__conversation_id__memories_suggestions_put: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestionConsent"];
             };
         };
         responses: {

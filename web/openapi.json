@@ -12000,6 +12000,66 @@
         }
       }
     },
+    "/api/v1/chat/conversations/{conversation_id}/memories/suggestions": {
+      "put": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Update Suggestion Consent",
+        "operationId": "update_suggestion_consent_api_v1_chat_conversations__conversation_id__memories_suggestions_put",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestionConsent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/chat/conversations/{conversation_id}/memories/{memory_id}": {
       "get": {
         "tags": [
@@ -17109,6 +17169,20 @@
           "updated_at"
         ],
         "title": "SkillView"
+      },
+      "SuggestionConsent": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "SuggestionConsent"
       },
       "SystemMetadata": {
         "properties": {

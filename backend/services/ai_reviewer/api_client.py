@@ -69,6 +69,16 @@ class AIApiClient:
         self._logical_call_factory = logical_call_factory
         self._compressor = compressor
         self._compressor_initialized = compressor is not None
+        self._owns_compressor = compressor is None
+
+    async def aclose(self) -> None:
+        """Release transports created by this facade."""
+        try:
+            if self._unified_client is not None:
+                await self._unified_client.aclose()
+        finally:
+            if self._owns_compressor and self._compressor is not None:
+                await self._compressor.aclose()
 
     async def call_with_retry(
         self,
