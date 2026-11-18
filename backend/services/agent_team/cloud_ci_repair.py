@@ -49,6 +49,7 @@ from backend.services.agent_team.execution import (
 from backend.services.agent_team.manual_dispatch import stage_manual_agent_dispatch
 
 _FAILURE_EVENTS = ("check_run", "check_suite", "workflow_job", "workflow_run", "status")
+_DEFAULT_MODEL_TIMEOUT = 300
 
 
 def _positive_id(value) -> bool:
@@ -179,6 +180,7 @@ class CIRepairRule(BaseModel):
     allowed_paths: list[str] = Field(min_length=1, max_length=40)
     test_argv: list[str] = Field(min_length=1, max_length=24)
     test_timeout_seconds: int = Field(default=300, ge=10, le=900)
+    model_timeout_seconds: int = Field(default=_DEFAULT_MODEL_TIMEOUT, ge=30, le=1800)
 
     @field_validator("base_branches")
     @classmethod
@@ -214,7 +216,15 @@ class CIRepairRule(BaseModel):
         return values
 
     def digest(self) -> str:
-        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+        # The new default continues to authorize already-persisted policies.
+        excluded = (
+            {"model_timeout_seconds"}
+            if self.model_timeout_seconds == _DEFAULT_MODEL_TIMEOUT
+            else None
+        )
+        return hashlib.sha256(
+            self.model_dump_json(exclude=excluded).encode()
+        ).hexdigest()
 
 
 def _safe_change_path(value: str) -> bool:
@@ -504,7 +514,11 @@ async def _resolve_claim(key, token, row, rule, verified, *, retry=False):
             title=f"Repair failing CI: {row.name}"[:250],
             summary=(
                 "Repair the recorded failing check on this pull request with a minimal software change. "
-                "Keep the configured verification meaningful and leave the verified worktree for publication."
+                f"The only authorized write paths are {json.dumps(rule.allowed_paths)}. "
+                f"Verify with this command argument list {json.dumps(rule.test_argv)}. "
+                "Keep the test and all other files intact. Clear your generated workspace artifacts, inspect the "
+                "scoped diff, and call finish_task immediately after verification succeeds. "
+                "The worker will repeat the configured verification before publishing."
             ),
             status="queued",
             started_by=username,

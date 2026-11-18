@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -48,6 +49,12 @@ def failure(**overrides):
 
 def test_policy_is_exact_and_excludes_workflow_paths():
     rule = cloud_ci_repair.CIRepairRule.model_validate(CONFIG)
+    previous = rule.model_dump_json(exclude={"model_timeout_seconds"})
+    assert rule.digest() == sha256(previous.encode()).hexdigest()
+    shorter = cloud_ci_repair.CIRepairRule.model_validate(
+        {**CONFIG, "model_timeout_seconds": 45}
+    )
+    assert shorter.digest() != rule.digest()
     cloud_ci_repair._validate_change_scope(rule, ["src/parser.py", "requirements.txt"])
     for path in ("src2/parser.py", ".github/workflows/ci.yaml", "src/../private.txt"):
         with pytest.raises(cloud_tasks.CloudTaskError, match="ci_repair_path_denied"):
@@ -140,6 +147,9 @@ async def test_replayed_or_followup_failure_cannot_admit_second_automatic_repair
         task = tasks[0]
         assert task.pr_number == 12
         assert task.base_commit_sha == SHA
+        assert json.dumps(CONFIG["allowed_paths"]) in task.summary
+        assert json.dumps(CONFIG["test_argv"]) in task.summary
+        assert "call finish_task immediately" in task.summary
         assert task.billing_user_id is None
         receipt = await db.get(AgentCloudCIRepair, ("owner1/project", 12))
         assert receipt.status == "admitted"

@@ -84,12 +84,15 @@ Hook 的独立参数 `{workspace}` 由所选执行后端展开：本地是实际
     "checks": ["tests"],
     "allowed_paths": ["src/"],
     "test_argv": ["python", "-m", "pytest", "-q"],
-    "test_timeout_seconds": 300
+    "test_timeout_seconds": 300,
+    "model_timeout_seconds": 300
   }
 }
 ```
 
 可以使用 Check Run 名、Actions Job 或 Workflow 名、状态 Context，或 `suite:<app-slug>`。GitHub App 需要订阅对应事件，并能查询该检查及更新获准的 PR 分支。服务会复核失败记录、PR、head SHA、运行尝试与当前策略，执行测试后也会确认待提交文件内容保持一致。
+
+`model_timeout_seconds` 限制每次自动修复的模型执行阶段，`test_timeout_seconds` 限制发布前的沙箱验证。超时后任务保留执行证据和工作区，供人工检查。
 
 ## English summary
 
