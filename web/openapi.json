@@ -13795,6 +13795,13 @@
               }
             ],
             "title": "Protocol"
+          },
+          "external_backends": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalRuntimeStatus"
+            },
+            "type": "array",
+            "title": "External Backends"
           }
         },
         "type": "object",
@@ -15837,6 +15844,46 @@
           "enabled"
         ],
         "title": "EndpointUpdate"
+      },
+      "ExternalRuntimeStatus": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "const": "codex_cli",
+            "title": "Backend"
+          },
+          "state": {
+            "type": "string",
+            "const": "unavailable",
+            "title": "State"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "jsonl",
+            "title": "Protocol"
+          },
+          "routable": {
+            "type": "boolean",
+            "const": false,
+            "title": "Routable"
+          },
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blockers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "backend",
+          "state",
+          "protocol",
+          "routable",
+          "blockers"
+        ],
+        "title": "ExternalRuntimeStatus"
       },
       "FeatureState": {
         "properties": {

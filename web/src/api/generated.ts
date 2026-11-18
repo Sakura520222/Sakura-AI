@@ -4929,6 +4929,8 @@ export interface components {
             version: string | null;
             /** Protocol */
             protocol: number | null;
+            /** External Backends */
+            external_backends?: components["schemas"]["ExternalRuntimeStatus"][];
         };
         /** AgentTask */
         AgentTask: {
@@ -5613,6 +5615,31 @@ export interface components {
             enabled: boolean;
             /** Signing Secret */
             signing_secret?: string | null;
+        };
+        /** ExternalRuntimeStatus */
+        ExternalRuntimeStatus: {
+            /**
+             * Backend
+             * @constant
+             */
+            backend: "codex_cli";
+            /**
+             * State
+             * @constant
+             */
+            state: "unavailable";
+            /**
+             * Protocol
+             * @constant
+             */
+            protocol: "jsonl";
+            /**
+             * Routable
+             * @constant
+             */
+            routable: false;
+            /** Blockers */
+            blockers: string[];
         };
         /** FeatureState */
         FeatureState: {

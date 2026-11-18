@@ -99,7 +99,15 @@ Chat 与云端任务共享分支、Issue、PR、Check Run、Actions run/job 和 
 
 `github_ci_diagnostics` 返回同一 PR 和 head SHA 已记录的检查输出、标注和失败步骤，超出体积限制的诊断会计入省略数。`github_workflow_job` 提供对应 GitHub 作业的日志链接。`github_workflow_job_logs` 核对 head、run、attempt 和 job 后读取日志开头最多 64 KiB，返回最多 16 KiB 的脱敏文本并标出是否省略。返回前复核仓库权限和 PR head。安装令牌仅用于 GitHub API，独立下载连接只访问允许的 GitHub Actions 存储主机。审计保留查询范围、结果及预览长度。完整日志由 GitHub 按访问权限展示。
 
+## Codex CLI 外部后端
+
+管理员可通过 `GET /api/v1/agent/runtime` 查询 Codex CLI 适配状态。协议客户端目前通过模拟 JSONL 双工通道验证握手、消息流、取消和空闲会话恢复。每次恢复都核对原线程身份及空闲状态，历史输入由线程持有，恢复请求不提交新任务。适配器拒绝提升权限、读取凭据及未接入的平台工具请求。 [Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+Codex CLI 当前不可路由。sandboxd 的一次性执行端点在命令结束后返回结果，尚无经过验证的双工进程会话和持久线程存储。正式接入还需核验外部进程与自带工具的隔离，以及真实供应商调用与计费记录的对应关系。`thread/tokenUsage/updated` 仅用于识别原生用量事件，任务结算仍使用平台已有的真实计量路径。已编排的任务继续使用已验证的运行时。 [Codex 工具配置](https://learn.chatgpt.com/docs/config-file/config-basic)
+
 ## English summary
+
+The administrator runtime endpoint reports Codex CLI as unavailable for routing. An injected JSONL fixture verifies protocol framing, turn cancellation and idle-thread recovery. Production admission requires independently verified sandbox duplex transport, native tool isolation and provider billing evidence. The adapter has no process-launch or credential path.
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 
