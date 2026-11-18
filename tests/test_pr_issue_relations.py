@@ -547,7 +547,6 @@ async def test_review_worker_records_failed_status_without_injecting_relations(
         context,
         "task",
         "key",
-        None,
         execution,
     )
     assert context == {
@@ -615,7 +614,6 @@ async def test_review_worker_successful_empty_cleanup_uses_real_sync(monkeypatch
         context,
         "task",
         "key",
-        None,
         SimpleNamespace(),
     )
     assert context == {

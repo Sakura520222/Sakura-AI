@@ -322,7 +322,7 @@ async def test_issue_lease_loss_converges_exact_record_and_preserves_terminal_ro
     worker._cancel_events = {}
     execution = SimpleNamespace(finish=AsyncMock())
 
-    async def running(payload, *, deadline, cancel_event, task_id):
+    async def running(payload, *, cancel_event, task_id):
         key = worker._make_task_key(payload)
         worker._bind_analysis_record(
             key, task_id, SimpleNamespace(id=901, analysis_version=1)

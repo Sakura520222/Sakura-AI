@@ -108,12 +108,14 @@ class _FakeEmbeddingClient:
         self.base_url = base_url
         self.api_key = api_key
         self.max_retries = kwargs.get("max_retries")
+        self.timeout = kwargs["timeout"]
 
 
 class _FakeRerankerClient:
-    def __init__(self, base_url, headers, **_kwargs):
+    def __init__(self, base_url, headers, timeout, **_kwargs):
         self.base_url = base_url
         self.headers = headers
+        self.timeout = timeout
 
 
 def _embedding_route(settings):
@@ -132,6 +134,7 @@ def _rerank_route(settings):
 
 def test_embedding_and_reranker_services_refresh_dynamic_clients(monkeypatch):
     settings = SimpleNamespace(
+        ai_api_timeout_seconds=120,
         embedding_provider="openai",
         embedding_base_url="https://old-embedding.example/v1",
         embedding_api_key="old-embedding-key",
@@ -167,6 +170,16 @@ def test_embedding_and_reranker_services_refresh_dynamic_clients(monkeypatch):
     assert reranker.client.base_url == "https://new-rerank.example/"
     assert reranker.client.headers["Authorization"] == "Bearer new-rerank-key"
     assert old_reranker_client in reranker._retired_clients
+
+    embedding_client = embedding.client
+    reranker_client = reranker.client
+    settings.ai_api_timeout_seconds = 45
+    embedding._refresh_client(_embedding_route(settings))
+    reranker._refresh_client(_rerank_route(settings))
+
+    assert embedding.client is not embedding_client
+    assert reranker.client is not reranker_client
+    assert embedding.client.timeout.read == reranker.client.timeout.read == 45
 
 
 def test_sakura_memory_refreshes_main_and_summary_credentials():
@@ -212,6 +225,7 @@ def test_reviewer_runtime_config_creates_web_tools_when_enabled(monkeypatch):
 def test_embedding_service_skips_rebuild_when_config_unchanged(monkeypatch):
     """配置未变化时 _refresh_client 命中缓存，不重建客户端（cache-hit 路径）。"""
     settings = SimpleNamespace(
+        ai_api_timeout_seconds=120,
         embedding_provider="openai",
         embedding_base_url="https://emb.example/v1",
         embedding_api_key="emb-key",
@@ -232,6 +246,7 @@ def test_embedding_service_skips_rebuild_when_config_unchanged(monkeypatch):
 async def test_embedding_service_close_releases_retired_clients(monkeypatch):
     """close() 关闭当前与退役客户端，并清空 _retired_clients。"""
     settings = SimpleNamespace(
+        ai_api_timeout_seconds=120,
         embedding_provider="openai",
         embedding_base_url="https://emb.example/v1",
         embedding_api_key="emb-key",
@@ -264,6 +279,7 @@ async def test_embedding_service_close_releases_retired_clients(monkeypatch):
 async def test_reranker_service_close_releases_retired_clients(monkeypatch):
     """close() 关闭当前与退役 httpx 客户端，并清空 _retired_clients。"""
     settings = SimpleNamespace(
+        ai_api_timeout_seconds=120,
         rerank_provider="siliconflow",
         rerank_base_url="https://rerank.example",
         rerank_api_key="rerank-key",
