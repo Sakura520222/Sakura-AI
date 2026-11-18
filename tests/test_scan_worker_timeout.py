@@ -9,7 +9,7 @@ import pytest
 
 from backend.models.scan_models import ScanStatus
 from backend.workers import scan_worker as scan_worker_module
-from backend.workers.scan_worker import ScanWorker
+from backend.workers.scan_worker import ScanCheckout, ScanWorker
 
 
 @pytest.mark.asyncio
@@ -29,23 +29,25 @@ async def test_scan_clone_uses_bound_git_credential_and_cleans_up(
         runner.run_args.return_value = SimpleNamespace(
             returncode=0 if outcome == "cloned" else 1, stderr="fixture error"
         )
-    monkeypatch.setattr(scan_worker_module, "TrustedGitRunner", lambda *_: runner)
+    def make_runner(path, service):
+        assert path == service.get_base_workspace_path("owner", "project")
+        return runner
+
+    monkeypatch.setattr(scan_worker_module, "TrustedGitRunner", make_runner)
     worker = ScanWorker.__new__(ScanWorker)
     token = "opaque-test-token"
-    worker.github_app = SimpleNamespace(
-        integration=SimpleNamespace(
-            get_installation=lambda **_: SimpleNamespace(id=42),
-            get_access_token=lambda _: SimpleNamespace(token=token),
-        )
-    )
+    worker.github_app = SimpleNamespace(get_repository_git_token=lambda *_: token)
 
     if outcome == "cancelled":
         with pytest.raises(asyncio.CancelledError):
             await worker._clone_repo("owner/project")
     else:
-        assert await worker._clone_repo("owner/project") == (
-            str(workspace) if outcome == "cloned" else None
-        )
+        checkout = await worker._clone_repo("owner/project")
+        if outcome == "cloned":
+            assert checkout.directory == workspace
+            assert checkout.path.is_dir()
+        else:
+            assert checkout is None
 
     args, kwargs = runner.run_args.await_args
     remote = "https://github.com/owner/project.git"
@@ -290,7 +292,9 @@ async def test_protocol_failure_marks_scan_failed_before_side_effects(
     monkeypatch.setattr(
         worker, "_start_threaded_execution", AsyncMock(return_value=execution)
     )
-    monkeypatch.setattr(worker, "_clone_repo", AsyncMock(return_value=str(tmp_path)))
+    monkeypatch.setattr(
+        worker, "_clone_repo", AsyncMock(return_value=ScanCheckout(tmp_path, tmp_path))
+    )
     monkeypatch.setattr(worker, "_get_commit_sha", AsyncMock(return_value="abc"))
     monkeypatch.setattr(
         worker,

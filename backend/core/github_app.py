@@ -334,6 +334,19 @@ class GitHubAppClient:
             logger.error(f"获取仓库 {repo_owner}/{repo_name} 的安装客户端失败: {e}")
             return None
 
+    def get_repository_git_token(self, repo_owner: str, repo_name: str) -> str:
+        """Authenticate a trusted Git operation even before other GitHub traffic."""
+        if self.integration is None:
+            self._init_integration()
+        integration = self.integration
+        if integration is None:
+            raise RuntimeError("GitHub App installation authentication is unavailable")
+        installation = integration.get_installation(owner=repo_owner, repo=repo_name)
+        token = integration.get_access_token(installation.id).token
+        if not token:
+            raise RuntimeError("GitHub App returned an empty installation token")
+        return token
+
     def get_repo_client(self, repo_owner: str, repo_name: str) -> Github | None:
         """根据仓库信息获取GitHub客户端（带重试机制）"""
         max_retries = 2

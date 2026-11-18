@@ -12,6 +12,23 @@ from backend.services.activity_observability.integration_service import (
 )
 
 
+def test_repository_git_token_bootstraps_an_unused_app_client(monkeypatch):
+    client = object.__new__(GitHubAppClient)
+    client.integration = None
+    installation = SimpleNamespace(id=42)
+    integration = SimpleNamespace(
+        get_installation=MagicMock(return_value=installation),
+        get_access_token=MagicMock(return_value=SimpleNamespace(token="fixture-token")),
+    )
+    initialize = MagicMock(side_effect=lambda: setattr(client, "integration", integration))
+    monkeypatch.setattr(client, "_init_integration", initialize)
+
+    assert client.get_repository_git_token("owner", "project") == "fixture-token"
+    initialize.assert_called_once_with()
+    integration.get_installation.assert_called_once_with(owner="owner", repo="project")
+    integration.get_access_token.assert_called_once_with(42)
+
+
 def test_get_pr_number_for_commit_uses_commits_pulls_endpoint(monkeypatch):
     client = GitHubAppClient()
     commit = SimpleNamespace(get_pulls=lambda: [SimpleNamespace(number=42)])

@@ -2,10 +2,10 @@
 
 import asyncio
 import json as _json
-import os
 import re
 import shutil
 import tempfile
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -25,7 +25,7 @@ from backend.core.log_context import (
     task_logging,
     update_log_context,
 )
-from backend.core.log_sanitizer import sensitive_log_scope
+from backend.core.log_sanitizer import sanitize_exception_text, sensitive_log_scope
 from backend.core.time_service import now_utc
 from backend.models.scan_models import RepoScan, ScanFinding, ScanStatus
 from backend.services.agent_team.execution import TrustedGitRunner
@@ -39,6 +39,12 @@ from backend.services.service_execution_capacity import (
 )
 
 _report_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+@dataclass(frozen=True)
+class ScanCheckout:
+    directory: Path
+    path: Path
 
 
 async def _db_retry(func, max_retries=3, delay=1):
@@ -248,7 +254,7 @@ class ScanWorker:
     ) -> None:
         # 轮次与 token 均不设上限，由模型自然停止（与 Issue 分析一致）
         tracker = TokenTracker()
-        repo_path = None
+        checkout = None
         execution = None
         execution_status: str | None = None
         execution_target_status: str | None = None
@@ -283,8 +289,8 @@ class ScanWorker:
             )
 
             # 4. Clone 仓库到临时目录
-            repo_path = await self._clone_repo(repo_name)
-            if not repo_path:
+            checkout = await self._clone_repo(repo_name)
+            if checkout is None:
                 await self._update_scan(
                     scan_id,
                     status=ScanStatus.FAILED.value,
@@ -296,6 +302,7 @@ class ScanWorker:
                         error_message="克隆仓库失败",
                     )
                 return
+            repo_path = str(checkout.path)
 
             # 获取 commit SHA
             commit_sha = await self._get_commit_sha(repo_path)
@@ -478,13 +485,14 @@ class ScanWorker:
                 await _finish_execution("cancelled")
             raise
         except Exception as e:
-            logger.opt(exception=True).error(f"扫描 {scan_id} 执行失败: {e}")
+            reason = sanitize_exception_text(e)[:2000]
+            logger.exception("扫描 {} 执行失败: {}", scan_id, reason)
             if execution is not None:
-                await _finish_execution("failed", error_message=str(e))
+                await _finish_execution("failed", error_message=reason)
             await self._update_scan(
                 scan_id,
                 status=ScanStatus.FAILED.value,
-                error_message=str(e)[:2000],
+                error_message=reason,
             )
         finally:
             if execution is not None and execution_status is None:
@@ -497,13 +505,12 @@ class ScanWorker:
                     ),
                 )
             # 清理临时目录
-            if repo_path and os.path.exists(repo_path):
-                try:
-                    shutil.rmtree(repo_path, ignore_errors=True)
-                except Exception:
-                    pass
+            if checkout is not None:
+                await asyncio.to_thread(
+                    shutil.rmtree, checkout.directory, ignore_errors=True
+                )
 
-    async def _clone_repo(self, repo_name: str) -> str | None:
+    async def _clone_repo(self, repo_name: str) -> ScanCheckout | None:
         """克隆仓库到临时目录"""
         directory: Path | None = None
         cloned = False
@@ -515,24 +522,20 @@ class ScanWorker:
                 or name in {".", ".."}
             ):
                 raise ValueError("Invalid repository name")
-            integration = self.github_app.integration
-            install = await asyncio.to_thread(
-                integration.get_installation, owner=owner, repo=name
+            token = await asyncio.to_thread(
+                self.github_app.get_repository_git_token, owner, name
             )
-            access = await asyncio.to_thread(integration.get_access_token, install.id)
-            if not access.token:
-                raise RuntimeError("Missing GitHub installation credential")
 
             directory = Path(tempfile.mkdtemp(prefix="sakura_scan_"))
-            runner = TrustedGitRunner(
-                directory, AgentTeamWorkspaceService(directory.parent)
-            )
+            workspace_service = AgentTeamWorkspaceService(directory)
+            workspace = workspace_service.ensure_base_workspace(owner, name)
+            runner = TrustedGitRunner(workspace, workspace_service)
             remote = f"https://github.com/{repo_name}.git"
-            with sensitive_log_scope(access.token):
+            with sensitive_log_scope(token):
                 result = await runner.run_args(
                     ["git", "clone", "--depth=1", "--no-tags", remote, "."],
                     timeout_seconds=90,
-                    credential_token=access.token,
+                    credential_token=token,
                     trusted_expected_remote=remote,
                 )
                 if result.returncode != 0:
@@ -541,7 +544,7 @@ class ScanWorker:
 
             logger.info("仓库 {} 克隆完成", repo_name)
             cloned = True
-            return str(directory)
+            return ScanCheckout(directory, workspace)
         except Exception:
             logger.exception("克隆仓库异常: {}", repo_name)
             return None

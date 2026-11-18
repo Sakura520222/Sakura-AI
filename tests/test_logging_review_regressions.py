@@ -204,7 +204,9 @@ async def test_scan_failure_is_retrievable_and_parallel_sessions_are_isolated(
         worker = ScanWorker.__new__(ScanWorker)
         worker._start_threaded_execution = AsyncMock(return_value=execution)
         worker._update_scan = AsyncMock()
-        worker._clone_repo = AsyncMock(return_value=str(workspace))
+        worker._clone_repo = AsyncMock(
+            return_value=scan_module.ScanCheckout(workspace, workspace)
+        )
         worker._get_commit_sha = AsyncMock(return_value="abc")
         worker._index_repository = AsyncMock(
             return_value={"indexed": 1, "total_chunks": 1}
