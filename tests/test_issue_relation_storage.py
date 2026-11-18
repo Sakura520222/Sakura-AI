@@ -106,6 +106,11 @@ class _Inspector:
         assert name == "issue_analyses"
         return list(self.connection.columns.values())
 
+    def get_indexes(self, name):
+        assert name == "chat_turns"
+        # The unrelated Chat index is already present in this schema fixture.
+        return [{"name": "ix_chat_turns_memory_pending"}]
+
 
 def _legacy_columns():
     return {
