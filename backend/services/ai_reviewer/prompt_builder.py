@@ -260,7 +260,10 @@ class PromptBuilder:
 
         # Inject verified database memory as supporting project evidence.
         sakura_docs = context.get("sakura_docs_context", {})
-        if sakura_docs:
+        sakura_md = sakura_docs.get("sakura_md", "")
+        memory_md = sakura_docs.get("memory_md", "")
+        shared_experience = sakura_docs.get("global_experience_md", "")
+        if sakura_md or memory_md:
             message_parts.append("\n## 项目记忆（辅助证据，以当前代码与任务为准）")
             message_parts.append(
                 "以下是该项目积累的审查经验和知识，请在审查中参考：\n"
@@ -268,14 +271,16 @@ class PromptBuilder:
                 "- 如果项目记忆中记录了常见问题，重点排查类似问题是否重现\n"
                 "- 避免提出与项目记忆中已确认的做法相矛盾的建议\n"
             )
-            sakura_md = sakura_docs.get("sakura_md", "")
-            memory_md = sakura_docs.get("memory_md", "")
             if sakura_md:
                 message_parts.append("\n### 项目概述")
                 message_parts.append(sakura_md)
             if memory_md:
                 message_parts.append("\n### 项目记忆")
                 message_parts.append(memory_md)
+            message_parts.append("")
+        if shared_experience:
+            message_parts.append("\n## 已发布的全局经验（以当前代码和任务证据为准）")
+            message_parts.append(shared_experience)
             message_parts.append("")
 
         # 添加工具说明（如果需要）

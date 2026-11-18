@@ -40,6 +40,10 @@ from backend.models.database import (
     RepositoryMemoryRevision,
     ReviewQueue,
 )
+from backend.models.global_memory_models import (
+    GlobalExperience,
+    GlobalExperienceRevision,
+)
 from backend.models.notification_models import NotificationLockoutRound
 from backend.models.scan_models import RepoScan, ScanFinding
 from backend.models.service_execution_models import ServiceExecutionOwnership
@@ -139,6 +143,8 @@ async def browser_lifespan(application):
                         ReviewQueue.__table__,
                         RepositoryMemory.__table__,
                         RepositoryMemoryRevision.__table__,
+                        GlobalExperience.__table__,
+                        GlobalExperienceRevision.__table__,
                         ChatConversation.__table__,
                         ChatTurn.__table__,
                         UserMemory.__table__,

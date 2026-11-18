@@ -2525,6 +2525,7 @@ webui_v2:
   m_0056773352f0: Showing the first 80 of {0} results. Add another keyword to narrow down.
   m_01062ca78304: Skip to content
   m_010bb9b5b006: Issue analyses
+  m_01192036a71c: Search global experience
   m_013651f206ac: Return home
   m_01401880e784: Redeem a code
   m_0176dc07f928: Documentation index
@@ -2594,6 +2595,7 @@ webui_v2:
   m_0a62899e96f6: Cancel task
   m_0a7afbe10d98: The credential rotates on every restart. Use the latest .setup-token file.
   m_0a82523abe8e: The primary model is unavailable. Check accounts and credentials, then select an enabled account and model under task models.
+  m_0b085406f642: Global experience
   m_0b270533d8c7: Configure the primary GitHub App ID, private key and webhook secret.
   m_0b3caf95797e: All configuration
   m_0b3e6f3de1c9: Configure MCP services, lifecycle hooks and workspace permission profiles.
@@ -2630,6 +2632,7 @@ webui_v2:
   m_0fea6d61c705: Unsupported historical currency ({0})
   m_0ffec27b9ccf: Collection
   m_101d422a8332: Existing authenticators and passkeys are retained. Users required to enroll must complete security setup first.
+  m_1047165fb341: Retrieval keywords (comma separated)
   m_10a3ee0b4078: Discard model changes
   m_10bb246cbd19: New conversation
   m_10d2982bb8c0: Version details
@@ -2643,6 +2646,7 @@ webui_v2:
   m_11fc3275dc97: Authorize GitHub
   m_11fda2710549: No delivery history
   m_11fdc80ef076: Loading…
+  m_121dcf02a4aa: Draft a candidate with the summary model
   m_12320975b402: Setup cannot continue
   m_1275e2934b50: High
   m_1298b6d74cf0: Per-model capabilities
@@ -2711,6 +2715,7 @@ webui_v2:
   m_1ac3075466d7: Email
   m_1ac454adc15e: Replay this payment event?
   m_1ac9259d9f37: Edit memory
+  m_1aff40e72630: Edited entries return to verification before publication.
   m_1b03d882eb26: You do not have permission to perform this action.
   m_1b4392a4511d: Unable to open this page
   m_1b5b52b46002: No available accounts and models. Configure and enable an AI account above first.
@@ -2765,6 +2770,7 @@ webui_v2:
   m_2225353fd2c7: Wallet
   m_2225f0c5bcbf: No reviews yet
   m_223b523f67c0: Remove global verification requirement?
+  m_22553fb8b63c: Global experience entries
   m_22bdc0beec6c: 0 = full chain
   m_22c9bca04e1a: Notifications (optional)
   m_22d7fb77b527: Page name or setting keyword…
@@ -2820,6 +2826,7 @@ webui_v2:
   m_294be1dcee8a: Model test failed. Check the model capability, endpoint, and credentials.
   m_29665382ccbf: Time
   m_29775c3ba4e8: Setup will verify your existing primary model before finishing.
+  m_298977d2b66a: The experience could not be saved. Check the input and try again.
   m_29b3c439176b: Reset database
   m_29b9e4fc2117: The task will be returned to the pending queue.
   m_29c966c15789: Thread
@@ -2900,6 +2907,7 @@ webui_v2:
   m_33aac21fe5e2: Release history
   m_33d3c0415e44: Delete {0} selected documents?
   m_33d54c724e11: Internal
+  m_34230e97a0a1: Add general experience
   m_34407ed68cfd: Model call
   m_3473d55589e2: Setup expired. Please start again.
   m_349f43d80b07: The reply reached its execution limit.
@@ -2963,6 +2971,7 @@ webui_v2:
   m_3bcc5678b105: Check the quantities and expiration date.
   m_3bce14209e5d: Backup validation failed. Check its type, version and connection settings. No restore was applied.
   m_3bd785e584df: Choose plan
+  m_3bd8f4bf6723: Choose confidence
   m_3bdc65a7a84c: New invocation
   m_3be87163df5a: Check your connection and retry. Your changes are kept.
   m_3c34850b752f: No events awaiting reconciliation
@@ -3009,6 +3018,7 @@ webui_v2:
   m_429aa3ad6bbc: Delete {0}
   m_42ab0f73262e: Display name (optional)
   m_42b377818478: All repositories
+  m_42f73cc8da84: Supported
   m_4300d8c2afac: View data table
   m_4312416ea113: Full analysis
   m_4342da4b13b5: Not set
@@ -3021,6 +3031,7 @@ webui_v2:
   m_44324e2b540f: Publish
   m_44500e72453d: Could not refresh release history.
   m_4451b4465994: Could not update the skill. Refresh and try again.
+  m_446239bbdb4d: General experience text
   m_44c5b7d68c83: PR dependency graph prompts
   m_44d386341d17: Payment status
   m_453299d9362d: Grant a plan
@@ -3137,6 +3148,7 @@ webui_v2:
   m_54189cef33bf: Install from GitHub or upload a SKILL.md / ZIP file.
   m_54520fe4e978: Newest
   m_5466a7f14cb5: Passkeys require a supported browser and an HTTPS connection.
+  m_548b82eb3e96: Edit note
   m_54e3d09bc7ee: An issued code retains its purchased offer. Generate a new code to use a different plan.
   m_54eeaa052ba9: PR summary prompts
   m_54fc6b5824e3: Execution details
@@ -3206,6 +3218,7 @@ webui_v2:
   m_5ea3aa338840: This deletes the installed files and record for {0}.
   m_5ea83cc7f824: Check the billing source and model. JSON amounts must be quoted decimal strings.
   m_5eb0437d4d3e: Save configuration
+  m_5ecc3d3f334f: Revoked
   m_5ed4942601cf: Display order
   m_5efb120c2c0e: Manage {0}
   m_5efb82c4d6f8: Refresh
@@ -3259,12 +3272,14 @@ webui_v2:
   m_674cfed0f773: Not checked yet
   m_6799a01a299b: Connect GitHub, set up your administrator, and verify the AI model for reviews and analysis.
   m_67b43e8352c6: Change role
+  m_67ddbed30831: I confirm this source is general text authorized for sharing across projects.
   m_67e2b26d9ce3: Shared repository management
   m_68043f88235c: No external channels yet
   m_6839525b28fb: Unable to load this page
   m_684549cc0cef: No default model
   m_6858329a428a: Saving configuration…
   m_686fee1b5706: Require verification globally
+  m_6872a7a896ff: Published
   m_687d91fc8373: Calls
   m_6880b5f37372: Conversation title
   m_68c1ce795077: Positive adds Credits; negative deducts Credits.
@@ -3313,6 +3328,7 @@ webui_v2:
   m_6f4d5f1c7328: Date
   m_6f5611800192: SMTP username
   m_6f7df93de4de: Request failed; retry when ready.
+  m_6f7fda81fb10: Model-assisted draft
   m_6f93e4b985f4: Review changes
   m_6f9798549837: Search members
   m_6fa3b433580c: AI provider accounts
@@ -3367,6 +3383,7 @@ webui_v2:
   m_7763e1a2e8e6: Balance alert updated
   m_7787667847b0: '{0} lines · {1} chars ({2}…)'
   m_778bc94ad04a: Check the user ID and amount (Credits allow up to six decimal places).
+  m_77a49a0b623b: Audit reason
   m_77bee6301e1c: Account security
   m_77d0e70fc105: Install the GitHub App on this repository first.
   m_78298e5f96fd: Repository name
@@ -3375,6 +3392,7 @@ webui_v2:
   m_78865b3e6994: Issue index
   m_78ba7907d4ef: All decisions
   m_7944d36ea16b: Maintenance
+  m_799c24c37e70: No matching experience.
   m_79db5ab8907a: Clear search
   m_79f048036fb6: Available versions
   m_7a20c60e8b6c: Test embeddings
@@ -3422,6 +3440,7 @@ webui_v2:
   m_801410fafe94: Content (Markdown)
   m_8073cbccceb0: New tasks will use the saved tools, hooks and permission configuration.
   m_8074ed055d37: Messages
+  m_80771bf5818f: This entry changed. Close the editor and reopen it.
   m_808803802cc4: Message excerpt
   m_809193551843: Requires channel credentials
   m_809542dc43c8: Could not save. Check service IDs, addresses, permissions and credential references; environment credentials must use SAKURA_MCP_*.
@@ -3537,6 +3556,7 @@ webui_v2:
   m_8de7072edbc7: List ({0} items)
   m_8e6611ce7dc0: Default language & output
   m_8e6db71bdf64: Pick up where you left off with your reviews, issues and Agent tasks.
+  m_8e945de02be6: User {0}
   m_8eaf4ef3f83f: This change takes effect immediately for this user.
   m_8ecf894b5201: Review details
   m_8edc716fb19d: Configure execution leases and GitHub Check Runs.
@@ -3563,6 +3583,7 @@ webui_v2:
   m_921160999ed6: Retry this scan?
   m_922aa9e6d222: Search members…
   m_925538222947: The requester will see this decision.
+  m_925d3aaaa100: Publish general engineering practices. Relevant entries inform pull request reviews and issue analysis.
   m_926c334d2657: Configure mutually exclusive label groups.
   m_926e26a15b07: Administrator Telegram ID (optional)
   m_92925c1224bf: decimal places
@@ -3686,6 +3707,7 @@ webui_v2:
   m_a01d95c3015c: Personal
   m_a01d96e16b7a: No matching reviews
   m_a04f5000f7d6: Application restarting
+  m_a05fce72293a: This content already exists.
   m_a0603e6d31ab: Copied
   m_a09e5ff43932: Use reported usage semantics
   m_a0eb56e54ce8: Publish model pricing
@@ -3727,6 +3749,7 @@ webui_v2:
   m_a6598d012d65: Signing secret
   m_a65ef6d11a21: Organization
   m_a6727b7613d6: Saved {0} item(s) ({1} require application restart)
+  m_a67d9bc34fca: Choose one to eight short keywords.
   m_a6a59ac138aa: Save plan
   m_a704adad1edb: Arguments
   m_a717906cbfa6: Call kind
@@ -3788,8 +3811,10 @@ webui_v2:
   m_ae52342a2436: Security
   m_ae5519560e68: Delete skill?
   m_ae82259d8d71: Select all visible rows
+  m_ae88f2f8ebe9: Revoke experience
   m_af1c7eeb45e1: Issued plan
   m_af9769309e51: Agent management
+  m_af9f98f2b2c9: Attested source
   m_afa508a8dde5: Remove file
   m_afe2f4d4b4a3: Leave blank to keep the saved key
   m_b006836bd854: Activity appears here when tasks start running.
@@ -3932,6 +3957,7 @@ webui_v2:
   m_c39688cc15ff: This content cannot be read right now.
   m_c3bc65946d8c: Choose a backup file
   m_c3d06e89eb38: Describe the goal; leave blank to use the default.
+  m_c3e4161684e7: Add experience
   m_c461cafecb64: Suggested milestone
   m_c46240a2c01a: Administration navigation
   m_c46383b3b381: Error and above
@@ -3945,6 +3971,7 @@ webui_v2:
   m_c645951da6b3: Unable to complete this action. Try again later.
   m_c67d82626c17: Reload the plugin and permission configuration saved on the server.
   m_c67e6afb376e: A reply is still in progress.
+  m_c683d26d4789: I reviewed the evidence and confirm that this version can be shared across projects.
   m_c68dbd98c8e2: Users
   m_c6aea3fc9d28: Enter an account name and check the credential format.
   m_c6e557f952e0: Discover models
@@ -4001,6 +4028,7 @@ webui_v2:
   m_cea225db1aa7: View protected content
   m_ceccd72fb60d: All queue records
   m_ced4a6c0425b: Install the GitHub App for your account or organization, then refresh this page.
+  m_cee213838184: Verify and publish
   m_cf1f93877d34: Check database connection
   m_cf46de558e9d: Labels & scans
   m_cf6f93797fbb: Toggle enabled
@@ -4203,6 +4231,7 @@ webui_v2:
   m_e81d1bacf19a: Validation output
   m_e8258905c572: Decision rationale
   m_e861c71d8b10: This task is not accepting feedback in its current state.
+  m_e90388073b23: Select an experience entry
   m_e9331d22c2c6: This conversation already has a reply in progress.
   m_e979dca1aeec: Could not save this memory. Check the content and repository access.
   m_e9d5acf28b04: Private
@@ -4278,6 +4307,7 @@ webui_v2:
   m_f46bda1a6aa2: The current model route cannot process images.
   m_f4838009bb37: Input tokens
   m_f48ede8cbacb: Updated
+  m_f4a9d208875d: Administrator note
   m_f4bafe36d89a: There are no unsaved setting changes.
   m_f4d509b48cb8: Connect GitHub
   m_f4e28a6a12a3: Refund policy
@@ -4288,12 +4318,14 @@ webui_v2:
   m_f57aca2e721c: This release has no notes.
   m_f587e342638d: Keep pending verification
   m_f5f623e77c67: Member sort order
+  m_f6043b97e467: Use general prose and remove credentials, repository identifiers, links, or logs.
   m_f6307f445889: Model ID
   m_f65f6e1e6009: Amounts and IDs must be positive integers.
   m_f6684186983a: Apply
   m_f68f1c3a1eb2: Settings unavailable
   m_f69039679280: Test chat
   m_f70e5eb0a78e: Needs attention
+  m_f721113932ae: Publication days
   m_f728949e790e: Read announcement
   m_f733ce5bcab7: Code index
   m_f759f8a7faf8: Clean inactive worktrees?
@@ -4318,6 +4350,7 @@ webui_v2:
   m_f917a29c1f6b: The task status could not be confirmed. Check before trying again.
   m_f93e5d0d5476: Start analysis
   m_f94c71d5992b: Balance adjustment
+  m_f968c43bee14: Evidence confidence
   m_f9815978b5f1: Load issue & preview
   m_f9b93925d63f: Select account
   m_f9fe2520677c: Task submitted
@@ -4328,8 +4361,10 @@ webui_v2:
   m_fad9d8279690: Secure your account
   m_faf42acc16ab: Pagination
   m_fb3e52a2364e: Discard your draft and load the current server value?
+  m_fb6983f38015: Well supported
   m_fbc31281df67: 'For example: email me when an Agent task needs attention.'
   m_fc6871eeffad: Install from
+  m_fc79e515a579: Confidence
   m_fc8e644fc752: Administration
   m_fca5b6d1f87e: Customized
   m_fcc3456bcb9c: 1. Connect AI accounts

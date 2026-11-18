@@ -647,6 +647,12 @@ class IssueAnalyzer:
                         sakura_section += f"\n### 项目概述\n{sakura_md}"
                     if memory_md:
                         sakura_section += f"\n\n### 项目记忆\n{memory_md}"
+                shared_experience = sakura_context.get("global_experience_md", "")
+                if shared_experience:
+                    sakura_section += (
+                        "\n\n## 已发布的全局经验（以当前代码和任务证据为准）\n"
+                        + shared_experience
+                    )
         except ReviewCancelledError:
             raise
         except Exception as e:

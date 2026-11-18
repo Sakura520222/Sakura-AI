@@ -20,6 +20,7 @@ from backend.models.database import (
 )
 from backend.services.billing_context import billable_platform
 from backend.services.execution_lease import ExecutionLeaseLost, run_with_lease
+from backend.services.global_memory_service import global_experience_context
 from backend.services.memory_policy import (
     MemoryDecision,
     active_verified,
@@ -376,7 +377,16 @@ class RepositoryMemoryService:
             return {}
         async with database.async_session() as db:
             memory = await project_memory_context(db, repository_id, query)
-        return {"memory_md": memory} if memory else {}
+            try:
+                shared = await global_experience_context(db, query)
+            except Exception as exc:
+                logger.warning("Global experience retrieval failed: type={}", type(exc).__name__)
+                shared = ""
+        return {
+            name: value
+            for name, value in (("memory_md", memory), ("global_experience_md", shared))
+            if value
+        }
 
     async def reflect(
         self, *, repo, repo_full_name, pr, review_result, review_id, **_context

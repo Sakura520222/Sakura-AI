@@ -1669,6 +1669,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/memory/global/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Experiences */
+        get: operations["experiences_api_v1_console_memory_global_entries_get"];
+        put?: never;
+        /** Create Record */
+        post: operations["create_record_api_v1_console_memory_global_entries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/memory/global/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search */
+        post: operations["search_api_v1_console_memory_global_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/memory/global/entries/{experience_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Experience */
+        get: operations["experience_api_v1_console_memory_global_entries__experience_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Record */
+        patch: operations["change_record_api_v1_console_memory_global_entries__experience_id__patch"];
+        trace?: never;
+    };
     "/api/v1/console/memory": {
         parameters: {
             query?: never;
@@ -5387,6 +5440,20 @@ export interface components {
             /** Task Id */
             task_id: number;
         };
+        /** CreateExperience */
+        CreateExperience: {
+            /** Source */
+            source: string;
+            /** Keywords */
+            keywords: string[];
+            /** Attested */
+            attested: boolean;
+            /**
+             * Assisted
+             * @default false
+             */
+            assisted: boolean;
+        };
         /** CreateIssueTask */
         CreateIssueTask: {
             /**
@@ -6024,6 +6091,34 @@ export interface components {
              */
             review_note: string;
         };
+        /** ReviseExperience */
+        ReviseExperience: {
+            /** Version */
+            version: number;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "edit" | "publish" | "revoke";
+            /** Content */
+            content?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Confidence */
+            confidence?: ("moderate" | "high") | null;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Days
+             * @default 180
+             */
+            days: number;
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+        };
         /** ReviseMemory */
         ReviseMemory: {
             /** Version */
@@ -6055,6 +6150,22 @@ export interface components {
             values: {
                 [key: string]: string;
             };
+        };
+        /** SearchExperience */
+        SearchExperience: {
+            /**
+             * Q
+             * @default
+             */
+            q: string;
+            /**
+             * Status
+             * @default all
+             * @enum {string}
+             */
+            status: "all" | "candidate" | "verified" | "revoked" | "expired";
+            /** Before */
+            before?: number | null;
         };
         /** SearchMemories */
         SearchMemories: {
@@ -9321,6 +9432,176 @@ export interface operations {
                      */
                     confirmed?: boolean;
                 };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    experiences_api_v1_console_memory_global_entries_get: {
+        parameters: {
+            query?: {
+                status?: "all" | "candidate" | "verified" | "revoked" | "expired";
+                before?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_record_api_v1_console_memory_global_entries_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateExperience"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_api_v1_console_memory_global_search_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchExperience"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    experience_api_v1_console_memory_global_entries__experience_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                experience_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_record_api_v1_console_memory_global_entries__experience_id__patch: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                experience_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviseExperience"];
             };
         };
         responses: {

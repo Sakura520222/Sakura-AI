@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../../api/client";
 import { useLocale } from "../../app/locale";
@@ -14,6 +14,7 @@ import {
   Timestamp,
 } from "../../components/workflow/Workflow";
 import { MutationError } from "../billing/BillingCommon";
+import { GlobalExperiencePanel } from "./GlobalExperiencePanel";
 import "./memory.css";
 
 type Status = "candidate" | "verified" | "expired" | "deleted";
@@ -40,9 +41,14 @@ interface Revision {
 const base = "/api/v1/console/memory";
 
 export default function MemoryPage() {
+  const [params] = useSearchParams();
   return (
     <PermissionGuard permission="super_admin">
-      <MemoryWorkspace />
+      {params.get("scope") === "global" ? (
+        <GlobalExperiencePanel />
+      ) : (
+        <MemoryWorkspace />
+      )}
     </PermissionGuard>
   );
 }
@@ -114,6 +120,11 @@ function MemoryWorkspace() {
           "核实任务提炼的候选记忆。已核实的条目可用于同一仓库的后续任务。",
           "Verify notes extracted from tasks. Verified entries can inform future tasks in the same repository.",
         )}
+        actions={
+          <Link className="button" to="?scope=global">
+            {t("全局经验", "Global experience")}
+          </Link>
+        }
       />
       {repositories.isPending ? (
         <LoadingState />

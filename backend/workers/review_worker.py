@@ -1075,8 +1075,12 @@ class ReviewWorker:
                             parts.append(
                                 f"memory.md({len(sakura_context['memory_md'])}字)"
                             )
+                        if "global_experience_md" in sakura_context:
+                            parts.append(
+                                f"已发布全局经验({len(sakura_context['global_experience_md'])}字)"
+                            )
                         logger.info(
-                            "[{}] 已注入项目记忆: {}",
+                            "[{}] 已注入任务记忆: {}",
                             task_id,
                             ", ".join(parts) or "空",
                         )

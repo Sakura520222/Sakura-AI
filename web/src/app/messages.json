@@ -15,6 +15,10 @@
     "Issue 分析次数",
     "Issue analyses"
   ],
+  "[\"搜索全局经验\",\"Search global experience\"]": [
+    "搜索全局经验",
+    "Search global experience"
+  ],
   "[\"返回首页\",\"Return home\"]": [
     "返回首页",
     "Return home"
@@ -291,6 +295,10 @@
     "主模型尚未就绪。检查账号和凭据，再在任务模型中选择启用的账号与模型。",
     "The primary model is unavailable. Check accounts and credentials, then select an enabled account and model under task models."
   ],
+  "[\"全局经验\",\"Global experience\"]": [
+    "全局经验",
+    "Global experience"
+  ],
   "[\"配置接收 Webhook 与执行仓库审查操作的主 GitHub App 凭据。\",\"Configure the primary GitHub App ID, private key and webhook secret.\"]": [
     "配置接收 Webhook 与执行仓库审查操作的主 GitHub App 凭据。",
     "Configure the primary GitHub App ID, private key and webhook secret."
@@ -435,6 +443,10 @@
     "已有的身份验证器与通行密钥会保留。被要求启用验证的用户需要先完成安全设置。",
     "Existing authenticators and passkeys are retained. Users required to enroll must complete security setup first."
   ],
+  "[\"检索关键词（以逗号分隔）\",\"Retrieval keywords (comma separated)\"]": [
+    "检索关键词（以逗号分隔）",
+    "Retrieval keywords (comma separated)"
+  ],
   "[\"放弃此模型的修改\",\"Discard model changes\"]": [
     "放弃此模型的修改",
     "Discard model changes"
@@ -486,6 +498,10 @@
   "[\"正在加载…\",\"Loading…\"]": [
     "正在加载…",
     "Loading…"
+  ],
+  "[\"使用摘要模型起草候选\",\"Draft a candidate with the summary model\"]": [
+    "使用摘要模型起草候选",
+    "Draft a candidate with the summary model"
   ],
   "[\"初始化无法继续\",\"Setup cannot continue\"]": [
     "初始化无法继续",
@@ -759,6 +775,10 @@
     "编辑记忆",
     "Edit memory"
   ],
+  "[\"修改后的条目会回到待核实状态。\",\"Edited entries return to verification before publication.\"]": [
+    "修改后的条目会回到待核实状态。",
+    "Edited entries return to verification before publication."
+  ],
   "[\"没有权限执行此操作。\",\"You do not have permission to perform this action.\"]": [
     "没有权限执行此操作。",
     "You do not have permission to perform this action."
@@ -974,6 +994,10 @@
   "[\"取消全局强制验证？\",\"Remove global verification requirement?\"]": [
     "取消全局强制验证？",
     "Remove global verification requirement?"
+  ],
+  "[\"全局经验条目\",\"Global experience entries\"]": [
+    "全局经验条目",
+    "Global experience entries"
   ],
   "[\"0 = 完整回退链\",\"0 = full chain\"]": [
     "0 = 完整回退链",
@@ -1194,6 +1218,10 @@
   "[\"完成配置时将验证已有的主模型。\",\"Setup will verify your existing primary model before finishing.\"]": [
     "完成配置时将验证已有的主模型。",
     "Setup will verify your existing primary model before finishing."
+  ],
+  "[\"未能保存经验。请检查输入并重试。\",\"The experience could not be saved. Check the input and try again.\"]": [
+    "未能保存经验。请检查输入并重试。",
+    "The experience could not be saved. Check the input and try again."
   ],
   "[\"重置数据库\",\"Reset database\"]": [
     "重置数据库",
@@ -1515,6 +1543,10 @@
     "内部",
     "Internal"
   ],
+  "[\"录入通用经验\",\"Add general experience\"]": [
+    "录入通用经验",
+    "Add general experience"
+  ],
   "[\"模型调用\",\"Model call\"]": [
     "模型调用",
     "Model call"
@@ -1767,6 +1799,10 @@
     "选择套餐",
     "Choose plan"
   ],
+  "[\"选择置信度\",\"Choose confidence\"]": [
+    "选择置信度",
+    "Choose confidence"
+  ],
   "[\"新的执行\",\"New invocation\"]": [
     "新的执行",
     "New invocation"
@@ -1951,6 +1987,10 @@
     "全部仓库",
     "All repositories"
   ],
+  "[\"有依据\",\"Supported\"]": [
+    "有依据",
+    "Supported"
+  ],
   "[\"查看数据表\",\"View data table\"]": [
     "查看数据表",
     "View data table"
@@ -1998,6 +2038,10 @@
   "[\"未能更新技能，请刷新后重试。\",\"Could not update the skill. Refresh and try again.\"]": [
     "未能更新技能，请刷新后重试。",
     "Could not update the skill. Refresh and try again."
+  ],
+  "[\"通用经验文本\",\"General experience text\"]": [
+    "通用经验文本",
+    "General experience text"
   ],
   "[\"PR 依赖图提示词\",\"PR dependency graph prompts\"]": [
     "PR 依赖图提示词",
@@ -2463,6 +2507,10 @@
     "通行密钥需要支持的浏览器与 HTTPS 连接。",
     "Passkeys require a supported browser and an HTTPS connection."
   ],
+  "[\"修改草案\",\"Edit note\"]": [
+    "修改草案",
+    "Edit note"
+  ],
   "[\"已发行兑换码的套餐快照保持不变。更换套餐请生成新兑换码。\",\"An issued code retains its purchased offer. Generate a new code to use a different plan.\"]": [
     "已发行兑换码的套餐快照保持不变。更换套餐请生成新兑换码。",
     "An issued code retains its purchased offer. Generate a new code to use a different plan."
@@ -2739,6 +2787,10 @@
     "保存配置",
     "Save configuration"
   ],
+  "[\"已撤销\",\"Revoked\"]": [
+    "已撤销",
+    "Revoked"
+  ],
   "[\"显示顺序\",\"Display order\"]": [
     "显示顺序",
     "Display order"
@@ -2951,6 +3003,10 @@
     "更改角色",
     "Change role"
   ],
+  "[\"我确认原文为可跨项目分享的通用文本。\",\"I confirm this source is general text authorized for sharing across projects.\"]": [
+    "我确认原文为可跨项目分享的通用文本。",
+    "I confirm this source is general text authorized for sharing across projects."
+  ],
   "[\"展示仓库管理\",\"Shared repository management\"]": [
     "展示仓库管理",
     "Shared repository management"
@@ -2974,6 +3030,10 @@
   "[\"启用全局强制验证\",\"Require verification globally\"]": [
     "启用全局强制验证",
     "Require verification globally"
+  ],
+  "[\"已发布\",\"Published\"]": [
+    "已发布",
+    "Published"
   ],
   "[\"调用数\",\"Calls\"]": [
     "调用数",
@@ -3166,6 +3226,10 @@
   "[\"网络请求失败，可稍后重试。\",\"Request failed; retry when ready.\"]": [
     "网络请求失败，可稍后重试。",
     "Request failed; retry when ready."
+  ],
+  "[\"模型辅助草案\",\"Model-assisted draft\"]": [
+    "模型辅助草案",
+    "Model-assisted draft"
   ],
   "[\"查看修改\",\"Review changes\"]": [
     "查看修改",
@@ -3383,6 +3447,10 @@
     "检查用户 ID 和金额（Credits 最多六位小数）。",
     "Check the user ID and amount (Credits allow up to six decimal places)."
   ],
+  "[\"审计理由\",\"Audit reason\"]": [
+    "审计理由",
+    "Audit reason"
+  ],
   "[\"账号安全\",\"Account security\"]": [
     "账号安全",
     "Account security"
@@ -3414,6 +3482,10 @@
   "[\"维护\",\"Maintenance\"]": [
     "维护",
     "Maintenance"
+  ],
+  "[\"没有匹配的经验。\",\"No matching experience.\"]": [
+    "没有匹配的经验。",
+    "No matching experience."
   ],
   "[\"清除搜索\",\"Clear search\"]": [
     "清除搜索",
@@ -3602,6 +3674,10 @@
   "[\"对话\",\"Messages\"]": [
     "对话",
     "Messages"
+  ],
+  "[\"条目已变化。退出编辑并重新打开。\",\"This entry changed. Close the editor and reopen it.\"]": [
+    "条目已变化。退出编辑并重新打开。",
+    "This entry changed. Close the editor and reopen it."
   ],
   "[\"消息摘录\",\"Message excerpt\"]": [
     "消息摘录",
@@ -4063,6 +4139,10 @@
     "代码审查、Issue 分析与 Agent 任务，从这里继续。",
     "Pick up where you left off with your reviews, issues and Agent tasks."
   ],
+  "[\"用户 {0}\",\"User {0}\"]": [
+    "用户 {0}",
+    "User {0}"
+  ],
   "[\"该变更将立即应用于此用户。\",\"This change takes effect immediately for this user.\"]": [
     "该变更将立即应用于此用户。",
     "This change takes effect immediately for this user."
@@ -4166,6 +4246,10 @@
   "[\"申请人将看到此审核结果。\",\"The requester will see this decision.\"]": [
     "申请人将看到此审核结果。",
     "The requester will see this decision."
+  ],
+  "[\"发布可跨项目复用的通用做法。相关经验会在 PR 审查和 Issue 分析时用作参考。\",\"Publish general engineering practices. Relevant entries inform pull request reviews and issue analysis.\"]": [
+    "发布可跨项目复用的通用做法。相关经验会在 PR 审查和 Issue 分析时用作参考。",
+    "Publish general engineering practices. Relevant entries inform pull request reviews and issue analysis."
   ],
   "[\"配置不能同时应用在同一 PR 或 Issue 上的互斥标签列表。\",\"Configure mutually exclusive label groups.\"]": [
     "配置不能同时应用在同一 PR 或 Issue 上的互斥标签列表。",
@@ -4659,6 +4743,10 @@
     "正在重启应用",
     "Application restarting"
   ],
+  "[\"相同内容已存在。\",\"This content already exists.\"]": [
+    "相同内容已存在。",
+    "This content already exists."
+  ],
   "[\"已复制\",\"Copied\"]": [
     "已复制",
     "Copied"
@@ -4822,6 +4910,10 @@
   "[\"已保存 {0} 项（其中 {1} 项需重启应用生效）\",\"Saved {0} item(s) ({1} require application restart)\"]": [
     "已保存 {0} 项（其中 {1} 项需重启应用生效）",
     "Saved {0} item(s) ({1} require application restart)"
+  ],
+  "[\"请选择 1 至 8 个简短关键词。\",\"Choose one to eight short keywords.\"]": [
+    "请选择 1 至 8 个简短关键词。",
+    "Choose one to eight short keywords."
   ],
   "[\"保存套餐\",\"Save plan\"]": [
     "保存套餐",
@@ -5067,6 +5159,10 @@
     "全选当前列表",
     "Select all visible rows"
   ],
+  "[\"撤销经验\",\"Revoke experience\"]": [
+    "撤销经验",
+    "Revoke experience"
+  ],
   "[\"已发行的套餐\",\"Issued plan\"]": [
     "已发行的套餐",
     "Issued plan"
@@ -5074,6 +5170,10 @@
   "[\"Agent 管理\",\"Agent management\"]": [
     "Agent 管理",
     "Agent management"
+  ],
+  "[\"授权来源\",\"Attested source\"]": [
+    "授权来源",
+    "Attested source"
   ],
   "[\"移除文件\",\"Remove file\"]": [
     "移除文件",
@@ -5643,6 +5743,10 @@
     "说明要完成的目标；留空使用默认目标。",
     "Describe the goal; leave blank to use the default."
   ],
+  "[\"录入经验\",\"Add experience\"]": [
+    "录入经验",
+    "Add experience"
+  ],
   "[\"建议里程碑\",\"Suggested milestone\"]": [
     "建议里程碑",
     "Suggested milestone"
@@ -5694,6 +5798,10 @@
   "[\"回复仍在生成。\",\"A reply is still in progress.\"]": [
     "回复仍在生成。",
     "A reply is still in progress."
+  ],
+  "[\"我已核对证据，并确认当前版本可跨项目发布。\",\"I reviewed the evidence and confirm that this version can be shared across projects.\"]": [
+    "我已核对证据，并确认当前版本可跨项目发布。",
+    "I reviewed the evidence and confirm that this version can be shared across projects."
   ],
   "[\"用户\",\"Users\"]": [
     "用户",
@@ -5918,6 +6026,10 @@
   "[\"为你的账号或组织安装 GitHub App 后，刷新此页。\",\"Install the GitHub App for your account or organization, then refresh this page.\"]": [
     "为你的账号或组织安装 GitHub App 后，刷新此页。",
     "Install the GitHub App for your account or organization, then refresh this page."
+  ],
+  "[\"核实并发布\",\"Verify and publish\"]": [
+    "核实并发布",
+    "Verify and publish"
   ],
   "[\"检查数据库连接\",\"Check database connection\"]": [
     "检查数据库连接",
@@ -6727,6 +6839,10 @@
     "当前任务状态不接受新反馈。",
     "This task is not accepting feedback in its current state."
   ],
+  "[\"选择经验条目\",\"Select an experience entry\"]": [
+    "选择经验条目",
+    "Select an experience entry"
+  ],
   "[\"此会话有一条正在生成的回复。\",\"This conversation already has a reply in progress.\"]": [
     "此会话有一条正在生成的回复。",
     "This conversation already has a reply in progress."
@@ -7027,6 +7143,10 @@
     "已更新",
     "Updated"
   ],
+  "[\"管理员录入\",\"Administrator note\"]": [
+    "管理员录入",
+    "Administrator note"
+  ],
   "[\"当前没有未保存的设置修改。\",\"There are no unsaved setting changes.\"]": [
     "当前没有未保存的设置修改。",
     "There are no unsaved setting changes."
@@ -7067,6 +7187,10 @@
     "成员排序方向",
     "Member sort order"
   ],
+  "[\"请使用通用描述，去掉凭据、仓库标识、链接或日志。\",\"Use general prose and remove credentials, repository identifiers, links, or logs.\"]": [
+    "请使用通用描述，去掉凭据、仓库标识、链接或日志。",
+    "Use general prose and remove credentials, repository identifiers, links, or logs."
+  ],
   "[\"模型 ID\",\"Model ID\"]": [
     "模型 ID",
     "Model ID"
@@ -7090,6 +7214,10 @@
   "[\"校验或保存未通过\",\"Needs attention\"]": [
     "校验或保存未通过",
     "Needs attention"
+  ],
+  "[\"发布有效天数\",\"Publication days\"]": [
+    "发布有效天数",
+    "Publication days"
   ],
   "[\"阅读全文\",\"Read announcement\"]": [
     "阅读全文",
@@ -7187,6 +7315,10 @@
     "余额调整",
     "Balance adjustment"
   ],
+  "[\"证据置信度\",\"Evidence confidence\"]": [
+    "证据置信度",
+    "Evidence confidence"
+  ],
   "[\"读取 Issue 与预览\",\"Load issue & preview\"]": [
     "读取 Issue 与预览",
     "Load issue & preview"
@@ -7227,6 +7359,10 @@
     "放弃本地草稿并读取当前服务端值？",
     "Discard your draft and load the current server value?"
   ],
+  "[\"依据充分\",\"Well supported\"]": [
+    "依据充分",
+    "Well supported"
+  ],
   "[\"例如：仅在 Agent 需要处理时发送邮件。\",\"For example: email me when an Agent task needs attention.\"]": [
     "例如：仅在 Agent 需要处理时发送邮件。",
     "For example: email me when an Agent task needs attention."
@@ -7234,6 +7370,10 @@
   "[\"安装方式\",\"Install from\"]": [
     "安装方式",
     "Install from"
+  ],
+  "[\"依据\",\"Confidence\"]": [
+    "依据",
+    "Confidence"
   ],
   "[\"管理中心\",\"Administration\"]": [
     "管理中心",

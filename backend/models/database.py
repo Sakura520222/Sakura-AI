@@ -786,6 +786,7 @@ def _ensure_model_modules_imported() -> None:
         announcement_models,
         billing_models,
         chat_models,
+        global_memory_models,
         identity_models,
         legacy_entitlement_models,
         notification_models,
