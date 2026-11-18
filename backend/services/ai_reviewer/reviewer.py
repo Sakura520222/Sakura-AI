@@ -19,16 +19,25 @@ from backend.core.config import (
     get_strategy_config,
     get_user_dynamic_config,
 )
+from backend.core.log_sanitizer import sanitize_exception_text
 from backend.core.model_context import get_model_context_manager
 from backend.core.time_service import filename_timestamp
 from backend.services.activity_observability.publication_service import (
     coordinate_publication,
 )
 from backend.services.ai_task_deadline import AITaskDeadline
+from backend.services.platform_runtime import (
+    TRUNCATED_STOP_REASONS,
+    RuntimeReply,
+    RuntimeToolReply,
+    get_platform_runtime,
+)
 from backend.services.protocol_repair import (
+    TIMEOUT_TOOL_ERROR,
     append_skipped_tool_results,
     run_protocol_repair_loop,
 )
+from backend.utils.message_utils import tool_call_from_dict
 
 from .api_client import AIApiClient, AIEmptyResponseError
 from .compact_diff import build_tool_handler_with_diff
@@ -443,64 +452,67 @@ class AIReviewer:
         # 发送给 AI 前统一规范化为标准 dict，避免上游反序列化失败（400）
         _normalize_tool_calls_inplace(messages)
         iteration = 0
+        pending_tool_count = 0
+        reported_context_tokens = None
+        reported_context_window = context_window_tokens
 
-        async def _append_assistant_tool_turn(tool_calls: list[Any]) -> None:
-            """Persist an assistant tool-call turn without executing its tools."""
-            assistant_message = response.choices[0].message
-            assistant_msg_dict = {
-                "role": "assistant",
-                "content": assistant_message.content,
-                "tool_calls": [_coerce_tool_call_to_dict(tc) for tc in tool_calls],
-            }
-            # 判定优先用实际 winner 的有效能力（已含 ai_model_override
-            # 覆盖，管理员关闭某模型的 reasoning_content 时此处为 False）；
-            # 响应未携带能力信息时回退模型名判定（Issue #529）
-            served_caps = getattr(
-                getattr(response, "meta", None), "served_capabilities", None
-            )
-            if served_caps is not None:
-                supports_reasoning = served_caps.reasoning_content
-            else:
-                supports_reasoning = (
-                    get_strategy_config().is_model_supports_reasoning_content(
-                        context_model or ""
-                    )
-                )
-            if (
-                hasattr(assistant_message, "reasoning_content")
-                and assistant_message.reasoning_content
-                and supports_reasoning
-            ):
-                assistant_msg_dict["reasoning_content"] = (
-                    assistant_message.reasoning_content
-                )
-            messages.append(assistant_msg_dict)
-            if event_callback:
-                try:
-                    await event_callback("message", assistant_msg_dict)
-                except Exception as exc:
-                    logger.warning("event_callback failed: {}", exc)
-
-        while True:
-            iteration += 1
-
-            # 取消信号：PR 关闭等外部信号已触发时，立即中止工具循环
+        def check_cancelled() -> None:
             if cancel_event is not None and cancel_event.is_set():
                 raise ReviewCancelledError()
 
+        async def emit(kind: str, data: Any) -> None:
+            if event_callback is None:
+                return
+            try:
+                await event_callback(kind, data)
+            except ReviewCancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("event_callback failed: {}", exc)
+
+        async def persist_message(message) -> None:
+            messages.append(message)
+            await emit("message", message)
+
+        async def finish_review(text: str) -> dict[str, Any]:
+            check_cancelled()
+            await emit("message", {"role": "assistant", "content": text})
+            result = await self._parse_or_repair_review(
+                text,
+                messages,
+                strategy,
+                tracker,
+                event_callback,
+                invocation_context=invocation_context,
+                observer=observer,
+                cancel_event=cancel_event,
+                deadline=task_deadline,
+            )
+            check_cancelled()
+            result["token_usage"] = tracker.to_dict()
+            logger.info("AI审查完成（使用了{}轮对话），策略: {}", iteration, strategy)
+            return result
+
+        async def model_turn(_history, tools):
+            nonlocal \
+                iteration, \
+                context_model, \
+                reported_context_tokens, \
+                reported_context_window
+            iteration += 1
+            check_cancelled()
             await self._append_pending_user_message_if_any(
                 messages,
                 pending_user_message_callback,
                 event_callback,
             )
+            check_cancelled()
 
-            # 调用AI API。软 deadline 只在下一次调用前切换成最终回答模式，
-            # 不取消已经在 provider 中执行的请求。
             prompt_was_sent = task_deadline.timeout_prompt_sent
             call_kwargs = {
                 "model": "",
                 "messages": messages,
-                "tools": enabled_tools,
+                "tools": tools,
                 "tool_choice": "auto",
                 "role": "main",
                 "cancel_event": cancel_event,
@@ -508,203 +520,187 @@ class AIReviewer:
                 "observer": observer,
             }
             call_kwargs.update(task_deadline.prepare_call(messages))
-            if (
-                not prompt_was_sent
-                and task_deadline.timeout_prompt_sent
-                and event_callback
-            ):
-                try:
-                    await event_callback("message", messages[-1])
-                except Exception as exc:
-                    logger.warning("event_callback failed: {}", exc)
+            if not prompt_was_sent and task_deadline.timeout_prompt_sent:
+                await emit("message", messages[-1])
             response = await self.api_client.call_with_retry(**call_kwargs)
+            check_cancelled()
+
             tracker.accumulate(response)
-            effective_messages = getattr(
-                getattr(response, "meta", None),
-                "effective_messages",
-                None,
-            )
+            meta = getattr(response, "meta", None)
+            effective_messages = getattr(meta, "effective_messages", None)
             if effective_messages is not None:
                 messages[:] = messages_to_legacy(effective_messages)
-            # fallback 可能切换到不同能力的模型，reasoning_content 等模型
-            # 相关判断必须基于实际 winner（Issue #529：此前判定传空字符串
-            # 导致思考轨迹在工具循环中恒被丢弃）
             context_model = _resolve_served_model(response, context_model)
             reported_context_tokens = tracker.log_context_usage(
                 response,
                 context_window_tokens,
                 iteration,
             )
-            response_meta = getattr(response, "meta", None)
             reported_context_window = (
-                getattr(
-                    response_meta,
-                    "context_window_tokens",
-                    None,
-                )
-                or context_window_tokens
+                getattr(meta, "context_window_tokens", None) or context_window_tokens
             )
-
-            # 防御性检查：确保响应有效
             if not response.choices:
                 logger.error("AI 返回空 choices")
                 raise AIEmptyResponseError("AI 返回空响应")
 
-            # 检查是否有工具调用
-            tool_calls = response.choices[0].message.tool_calls or []
+            answer = response.choices[0].message
+            content = answer.content or ""
+            message = {"role": "assistant", "content": content}
+            raw_stop = getattr(response, "stop_reason", None)
+            stop_reason = getattr(raw_stop, "value", raw_stop)
+            calls = answer.tool_calls or []
+            if not calls:
+                return RuntimeReply(message, stop_reason=stop_reason)
+            if stop_reason in TRUNCATED_STOP_REASONS:
+                if task_deadline.tools_disabled:
+                    return RuntimeReply(message, stop_reason=stop_reason)
+                # A partial request must never become an Activity tool row.
+                await persist_message(message)
+                reminder = {
+                    "role": "user",
+                    "content": "Continue from the evidence already gathered. Reissue only complete tool calls or return the review.",
+                }
+                await persist_message(reminder)
+                return RuntimeReply(
+                    message, stop_reason=stop_reason, continue_with=reminder
+                )
 
-            if not tool_calls:
-                # AI完成了审查，返回结果
-                review_text = response.choices[0].message.content or ""
-                # 通知前端：最终 assistant 消息（无工具调用）
-                if event_callback:
-                    try:
-                        await event_callback(
-                            "message",
-                            {
-                                "role": "assistant",
-                                "content": review_text,
-                            },
-                        )
-                    except Exception as exc:
-                        logger.warning("event_callback failed: {}", exc)
-                result = await self._parse_or_repair_review(
-                    review_text,
-                    messages,
-                    strategy,
-                    tracker,
-                    event_callback,
-                    invocation_context=invocation_context,
-                    observer=observer,
-                    cancel_event=cancel_event,
-                    deadline=task_deadline,
+            message["tool_calls"] = [_coerce_tool_call_to_dict(call) for call in calls]
+            served_caps = getattr(meta, "served_capabilities", None)
+            supports_reasoning = (
+                served_caps.reasoning_content
+                if served_caps is not None
+                else get_strategy_config().is_model_supports_reasoning_content(
+                    context_model or ""
                 )
-                result["token_usage"] = tracker.to_dict()
-                logger.info(
-                    "AI审查完成（使用了{}轮对话），策略: {}",
-                    iteration,
-                    strategy,
-                )
-                return result
+            )
+            reasoning = getattr(answer, "reasoning_content", None)
+            if supports_reasoning and reasoning:
+                message["reasoning_content"] = reasoning
 
-            # 即使 provider 在 deadline 前开始、在 deadline 后返回了 tool call，
-            # 也不能执行该工具。把这轮 assistant 请求保留到累计上下文，
-            # 下一轮会追加一次 timeout prompt 并以 tools=[] 收尾。
-            if task_deadline.tools_disabled:
-                await _append_assistant_tool_turn(tool_calls)
-                await append_skipped_tool_results(
-                    messages,
-                    tool_calls,
-                    event_callback=event_callback,
+            if task_deadline.tools_disabled or task_deadline.is_expired():
+                await persist_message(message)
+                await append_skipped_tool_results(messages, calls, event_callback=emit)
+                # The native continuation starts the next turn. The deadline
+                # service injects its final-only prompt into the actual history.
+                continuation = (
+                    {"role": "user", "content": "Return only the review result."}
+                    if not task_deadline.tools_disabled
+                    else None
                 )
-                review_text = response.choices[0].message.content or ""
-                result = await self._parse_or_repair_review(
-                    review_text,
-                    messages,
-                    strategy,
-                    tracker,
-                    event_callback,
-                    invocation_context=invocation_context,
-                    observer=observer,
-                    cancel_event=cancel_event,
-                    deadline=task_deadline,
+                return RuntimeReply(
+                    {"role": "assistant", "content": content},
+                    stop_reason=stop_reason,
+                    continue_with=continuation,
                 )
-                result["token_usage"] = tracker.to_dict()
-                logger.info(
-                    "AI审查在软超时后完成最终回答（使用了{}轮对话），策略: {}",
-                    iteration,
-                    strategy,
+            return RuntimeReply(message, stop_reason=stop_reason)
+
+        async def invoke_tool(call):
+            check_cancelled()
+            tool_call = tool_call_from_dict(call)
+            ident = tool_call.id
+
+            def deadline_result() -> RuntimeToolReply:
+                return RuntimeToolReply(
+                    {
+                        "role": "tool",
+                        "tool_call_id": ident,
+                        "content": json.dumps({"error": TIMEOUT_TOOL_ERROR}),
+                    },
+                    is_error=True,
                 )
-                return result
 
             if task_deadline.is_expired():
-                await _append_assistant_tool_turn(tool_calls)
-                await append_skipped_tool_results(
-                    messages,
-                    tool_calls,
-                    event_callback=event_callback,
+                return deadline_result()
+            await emit("tool_running", ident)
+            check_cancelled()
+            if task_deadline.is_expired():
+                return deadline_result()
+            try:
+                result = await active_tool_handler.handle_tool_call(tool_call, repo, pr)
+                check_cancelled()
+                payload = json.dumps(result, ensure_ascii=False)
+                logger.info("执行审查工具 {}", tool_call.function.name)
+            except ReviewCancelledError:
+                raise
+            except Exception as exc:
+                logger.exception("审查工具执行失败")
+                result = {"error": sanitize_exception_text(exc)}
+                payload = json.dumps(result, ensure_ascii=False)
+
+            return RuntimeToolReply(
+                {"role": "tool", "tool_call_id": ident, "content": payload},
+                is_error=isinstance(result, dict) and "error" in result,
+            )
+
+        async def persist_tool_request(message):
+            nonlocal pending_tool_count
+            pending_tool_count = len(message["tool_calls"])
+            await persist_message(message)
+
+        async def persist_tool_result(message):
+            nonlocal pending_tool_count
+            await persist_message(message)
+            pending_tool_count -= 1
+            if pending_tool_count == 0:
+                # The estimate is for the next compression decision. Provider
+                # context and token fields still come from the observed call.
+                await emit(
+                    "progress",
+                    {
+                        "iteration": iteration,
+                        "token_usage": tracker.to_dict(),
+                        "current_tokens": reported_context_tokens,
+                        "safe_context": reported_context_window,
+                        "estimated_message_tokens": estimate_messages_tokens(messages),
+                        "context_source": "provider",
+                        "model": context_model or "",
+                    },
                 )
-                continue
 
-            # 处理工具调用
-            await _append_assistant_tool_turn(tool_calls)
+        async def on_runtime_event(event):
+            check_cancelled()
+            kind = event["type"]
+            if kind == "tool_result":
+                await persist_tool_result(event["message"])
+            elif kind == "assistant" and event["message"].get("tool_calls"):
+                await persist_tool_request(event["message"])
 
-            # 执行每个工具调用
-            for tool_index, tool_call in enumerate(tool_calls):
-                if task_deadline.is_expired():
-                    await append_skipped_tool_results(
-                        messages,
-                        tool_calls[tool_index:],
-                        event_callback=event_callback,
-                    )
-                    break
-                try:
-                    # 通知前端：工具开始运行
-                    if event_callback:
-                        try:
-                            await event_callback("tool_running", tool_call.id)
-                        except Exception as exc:
-                            logger.warning("event_callback failed: {}", exc)
-                    result = await active_tool_handler.handle_tool_call(
-                        tool_call, repo, pr
-                    )
-                    tool_msg = {
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": json.dumps(result, ensure_ascii=False),
-                    }
-                    messages.append(tool_msg)
-                    logger.info(
-                        "执行工具 {}: {}",
-                        tool_call.function.name,
-                        tool_call.function.arguments,
-                    )
-                    # 通知前端：tool 消息 → 自动更新 ToolCall 行
-                    if event_callback:
-                        try:
-                            await event_callback("message", tool_msg)
-                        except Exception as exc:
-                            logger.warning("event_callback failed: {}", exc)
-                except Exception as e:
-                    error_tool_msg = {
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": json.dumps({"error": str(e)}),
-                    }
-                    messages.append(error_tool_msg)
-                    logger.error(
-                        "执行工具 {} 失败: {}", tool_call.function.name, str(e)
-                    )
-                    # 通知前端：tool 错误消息
-                    if event_callback:
-                        try:
-                            await event_callback("message", error_tool_msg)
-                        except Exception as exc:
-                            logger.warning("event_callback failed: {}", exc)
+        runtime = get_platform_runtime()
+        try:
+            if runtime.available():
+                outcome = await runtime.run(
+                    messages=messages,
+                    tools=enabled_tools,
+                    invoke_model=model_turn,
+                    invoke_tool=invoke_tool,
+                    on_event=on_runtime_event,
+                    cancel_event=cancel_event,
+                )
+                answer = next(
+                    message
+                    for message in reversed(outcome.messages)
+                    if message["role"] == "assistant"
+                )
+                return await finish_review(answer.get("content") or "")
 
-            # 本地估算仅用于预测下一次发送前是否应压缩；不得展示为
-            # Provider 精确上下文使用量。
-            estimated_message_tokens = estimate_messages_tokens(messages)
-
-            # 通知 Check Run：本轮进度快照（轮次/工具调用/Token/上下文/模型）。
-            # worker 侧 _review_event_callback 识别 "progress" 事件桥接到 Analysis Check。
-            # 异常仅记日志，不中断审查（与现有 "message"/"tool_running" 回调一致）。
-            if event_callback:
-                try:
-                    await event_callback(
-                        "progress",
-                        {
-                            "iteration": iteration,
-                            "token_usage": tracker.to_dict(),
-                            "current_tokens": reported_context_tokens,
-                            "safe_context": reported_context_window,
-                            "estimated_message_tokens": estimated_message_tokens,
-                            "context_source": "provider",
-                            "model": context_model or "",
-                        },
-                    )
-                except Exception as exc:
-                    logger.warning("event_callback progress failed: {}", exc)
+            # Source installs without Pi keep the same model, tool, checkpoint
+            # and publication callbacks through the compatibility driver.
+            while True:
+                reply = await model_turn(messages, enabled_tools)
+                calls = reply.message.get("tool_calls", [])
+                if calls:
+                    await persist_tool_request(reply.message)
+                    for call in calls:
+                        result = await invoke_tool(call)
+                        await persist_tool_result(result.message)
+                elif reply.continue_with is None:
+                    return await finish_review(reply.message["content"])
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if current is None or not current.cancelling():
+                check_cancelled()
+            raise
 
     async def _append_pending_user_message_if_any(
         self,
