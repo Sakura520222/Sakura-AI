@@ -26,8 +26,9 @@ from backend.services.activity_observability.integration_service import (
     ActivityIntegrationService,
     AdmissionError,
 )
+from backend.services.activity_observability.service import ActivityObservabilityService
 from backend.services.billing_context import context_for_payload
-from backend.services.pr_diff_scope import load_pr_diff_scope
+from backend.services.pr_diff_scope import PRDiffScope, load_pr_diff_scope
 
 PENDING_QUEUE_STATES = ("pending", "dispatching", "running")
 
@@ -39,6 +40,7 @@ class PreparedIncrementalMessage:
     head_sha: str | None = None
     observability_session_id: int | None = None
     observability_trigger_ids: list[int] | None = None
+    diff_scope: PRDiffScope | None = None
 
 
 class PRReviewIncrementalQueueService:
@@ -400,7 +402,69 @@ class PRReviewIncrementalQueueService:
                     for item in pending
                     if item.observability_trigger_id is not None
                 ],
+                diff_scope=comparison,
             )
+
+    async def commit_evidence_switch(
+        self, prepared: PreparedIncrementalMessage, *, execution, review_id: int
+    ) -> None:
+        """Attach triggers, checkpoint new evidence and consume the queue together."""
+        trigger_ids = prepared.observability_trigger_ids or []
+        if (
+            not trigger_ids
+            or len(trigger_ids) != len(prepared.queue_ids)
+            or prepared.observability_session_id != execution.session.id
+            or execution.lease is None
+        ):
+            raise RuntimeError("PR evidence switch has no durable trigger ownership")
+
+        async with db_module.async_session() as db, db.begin():
+            invocation = await ActivityObservabilityService(
+                db
+            ).merge_invocation_triggers(execution.invocation.id, trigger_ids)
+            if invocation.final_head_sha != prepared.head_sha:
+                raise RuntimeError(
+                    "PR evidence head does not match the consumed triggers"
+                )
+            rows = list(
+                (
+                    await db.scalars(
+                        select(PRReviewIncrementalQueue)
+                        .where(PRReviewIncrementalQueue.id.in_(prepared.queue_ids))
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                ).all()
+            )
+            by_id = {row.id: row for row in rows}
+            if len(by_id) != len(prepared.queue_ids):
+                raise RuntimeError("PR evidence queue changed before consumption")
+            rows = [by_id[row_id] for row_id in prepared.queue_ids]
+            for row, trigger_id in zip(rows, trigger_ids, strict=True):
+                if (
+                    row.status not in PENDING_QUEUE_STATES
+                    or row.observability_session_id != execution.session.id
+                    or row.observability_trigger_id != trigger_id
+                ):
+                    raise RuntimeError("PR evidence queue ownership changed")
+            if rows[-1].head_sha != prepared.head_sha:
+                raise RuntimeError("PR evidence queue head changed")
+
+            message = await execution.tool_service.append_conversation_message(
+                thread_id=execution.thread.id,
+                work_unit_id=execution.work_unit.id,
+                lease=execution.lease,
+                message=prepared.message,
+                transaction=db,
+            )
+            consumed_at = now_utc()
+            for row in rows:
+                row.status = "consumed"
+                row.consumed_review_id = review_id
+                row.consumed_session_id = execution.session.id
+                row.consumed_message_id = message.id
+                row.observability_revision_id = message.revision_id
+                row.consumed_at = consumed_at
 
     async def mark_consumed(
         self,

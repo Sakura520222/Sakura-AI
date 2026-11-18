@@ -61,6 +61,10 @@ class AdmissionError(ValueError):
     """Raised when an external event cannot be safely admitted."""
 
 
+class PRHeadEvidenceBusy(RuntimeError):
+    """An invocation still owns the PR at a different admitted head."""
+
+
 @dataclass(frozen=True, slots=True)
 class NormalizedResource:
     """Validated immutable resource identity plus current display metadata."""
@@ -519,6 +523,7 @@ class ActivityIntegrationService:
         task_type: str = "pr",
         task_id: int | None = None,
         lease_ttl: Any = None,
+        evidence_head_sha: str | None = None,
     ) -> ReviewStartResult:
         """Consume pending PR triggers, merging only under the active lease.
 
@@ -553,11 +558,25 @@ class ActivityIntegrationService:
             selected = await self._select_pending_triggers(db, session.id, trigger_ids)
             if not selected:
                 raise AdmissionError("no pending triggers available for review")
+            if (
+                evidence_head_sha is not None
+                and selected[-1].head_sha != evidence_head_sha
+            ):
+                raise AdmissionError(
+                    "Review trigger does not match the admitted evidence head"
+                )
 
             active = await self._active_review_with_live_lease(db, session.id, role)
             obs = ActivityObservabilityService(db=db)
             if active is not None:
                 invocation, thread, work_unit, _lease = active
+                if (
+                    evidence_head_sha is not None
+                    and invocation.final_head_sha != evidence_head_sha
+                ):
+                    raise PRHeadEvidenceBusy(
+                        "Another review owns the PR at a different head"
+                    )
                 await obs.merge_invocation_triggers(
                     invocation.id, [t.id for t in selected]
                 )
@@ -878,6 +897,7 @@ class ActivityIntegrationService:
         task_id: int | None = None,
         lease_ttl: Any = None,
         publication_coordinator: Any = None,
+        evidence_head_sha: str | None = None,
     ) -> ObservedExecutionBundle:
         """Start/merge a threaded execution and return its complete bundle."""
         started = await self.start_or_merge_review(
@@ -889,6 +909,7 @@ class ActivityIntegrationService:
             task_type=task_type,
             task_id=task_id,
             lease_ttl=lease_ttl,
+            evidence_head_sha=evidence_head_sha,
         )
         bundle: ObservedExecutionBundle | None = None
         try:

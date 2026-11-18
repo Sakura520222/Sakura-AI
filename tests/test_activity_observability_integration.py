@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -16,10 +17,12 @@ from backend.models.activity_observability_models import (
     ActivityInvocation,
     ActivityInvocationTrigger,
     ActivityInvocationWorkUnit,
+    ActivityObservabilityMessage,
     ActivityObservabilitySession,
     ActivityThreadLease,
+    ActivityTrigger,
 )
-from backend.models.database import Base
+from backend.models.database import Base, PRReview, PRReviewIncrementalQueue
 from backend.services.activity_observability.context_service import (
     ContextService,
     StaleThreadLeaseError,
@@ -29,6 +32,7 @@ from backend.services.activity_observability.integration_service import (
     ActivityIntegrationService,
     AdmissionError,
     ObservedExecutionBundle,
+    PRHeadEvidenceBusy,
 )
 
 
@@ -67,6 +71,15 @@ class _AsyncAdapter:
     async def execute(self, statement):
         return self.session.execute(statement)
 
+    async def scalars(self, statement):
+        return self.session.scalars(statement)
+
+    def in_transaction(self):
+        return self.session.in_transaction()
+
+    def begin(self):
+        return _AsyncNested(self.session.begin())
+
     async def get(self, model, ident, **kwargs):
         return self.session.get(model, ident, **kwargs)
 
@@ -103,7 +116,9 @@ def db():
         for name, table in Base.metadata.tables.items()
         if name.startswith("activity_observability_")
     ]
-    Base.metadata.create_all(engine, tables=tables)
+    Base.metadata.create_all(
+        engine, tables=[*tables, PRReview.__table__, PRReviewIncrementalQueue.__table__]
+    )
     session = sessionmaker(bind=engine, expire_on_commit=False)()
     try:
         yield _AsyncAdapter(session)
@@ -702,3 +717,145 @@ async def test_pr_incremental_liveness_tracks_the_resource_scoped_lease(
         )
         await db.commit()
         await execution.finish("cancelled")
+
+
+@pytest.mark.asyncio
+async def test_pr_evidence_switch_rolls_back_triggers_and_queue_on_stale_lease(
+    db, resource, snapshot, monkeypatch
+):
+    from backend.services import pr_review_incremental_queue as queue_module
+
+    switch_sessions = []
+
+    def open_switch_session():
+        session = sessionmaker(bind=db.session.get_bind(), expire_on_commit=False)()
+        switch_sessions.append(session)
+        return _AsyncAdapter(session)
+
+    monkeypatch.setattr(queue_module.db_module, "async_session", open_switch_session)
+    activity = ActivityIntegrationService(db=db)
+    old_head, new_head = "a" * 40, "b" * 40
+    initial = await activity.admit_synchronize(
+        resource, delivery_id="old-head", head_sha=old_head
+    )
+    execution = await activity.start_execution(
+        session_id=initial.session_id,
+        trigger_ids=[initial.trigger_id],
+        role_snapshot=snapshot,
+        role="reviewer",
+        task_type="pr",
+    )
+    await execution._stop_lease_heartbeat()
+    next_event = await activity.admit_synchronize(
+        resource, delivery_id="new-head", base_sha=old_head, head_sha=new_head
+    )
+    queue = PRReviewIncrementalQueue(
+        repo_owner="old-owner",
+        repo_name="repo",
+        repo_full_name=resource["repo_full_name"],
+        pr_number=resource["pr_number"],
+        base_sha=old_head,
+        head_sha=new_head,
+        observability_session_id=next_event.session_id,
+        observability_trigger_id=next_event.trigger_id,
+        status="pending",
+    )
+    db.add(queue)
+    await db.commit()
+    prepared = queue_module.PreparedIncrementalMessage(
+        message={"role": "user", "content": "Review the moved head"},
+        queue_ids=[queue.id],
+        head_sha=new_head,
+        observability_session_id=next_event.session_id,
+        observability_trigger_ids=[next_event.trigger_id],
+    )
+    service = queue_module.PRReviewIncrementalQueueService()
+    valid_lease = execution.lease
+    try:
+        stale = replace(
+            execution,
+            lease=replace(valid_lease, fencing_token=valid_lease.fencing_token + 1),
+        )
+        await db.commit()
+        with pytest.raises(StaleThreadLeaseError):
+            await service.commit_evidence_switch(
+                prepared, execution=stale, review_id=None
+            )
+        db.session.expire_all()
+        assert (
+            await db.get(ActivityInvocation, execution.invocation.id)
+        ).final_head_sha == old_head
+        assert (
+            await db.get(ActivityTrigger, next_event.trigger_id)
+        ).status == "pending"
+        assert queue.status == "pending"
+        assert db.session.scalar(select(ActivityObservabilityMessage)) is None
+        await db.commit()
+
+        await service.commit_evidence_switch(
+            prepared, execution=execution, review_id=None
+        )
+        db.session.expire_all()
+        assert (
+            await db.get(ActivityInvocation, execution.invocation.id)
+        ).final_head_sha == new_head
+        assert (
+            await db.get(ActivityTrigger, next_event.trigger_id)
+        ).status == "consumed"
+        assert queue.status == "consumed"
+        assert (
+            queue.consumed_message_id
+            == db.session.scalar(select(ActivityObservabilityMessage)).id
+        )
+        await db.commit()
+    finally:
+        await db.commit()
+        await execution.finish("cancelled")
+        for session in switch_sessions:
+            session.close()
+
+
+@pytest.mark.asyncio
+async def test_direct_delivery_cannot_merge_a_different_unrealized_pr_head(
+    db, resource, snapshot
+):
+    activity = ActivityIntegrationService(db=db)
+    old_head, new_head = "a" * 40, "b" * 40
+    initial = await activity.admit_synchronize(
+        resource, delivery_id="old", head_sha=old_head
+    )
+    running = await activity.start_execution(
+        session_id=initial.session_id,
+        trigger_ids=[initial.trigger_id],
+        role_snapshot=snapshot,
+        evidence_head_sha=old_head,
+    )
+    await running._stop_lease_heartbeat()
+    next_event = await activity.admit_synchronize(
+        resource, delivery_id="new", head_sha=new_head
+    )
+    await db.commit()
+    with pytest.raises(PRHeadEvidenceBusy):
+        await activity.start_or_merge_review(
+            session_id=initial.session_id,
+            trigger_ids=[next_event.trigger_id],
+            role_snapshot=snapshot,
+            evidence_head_sha=new_head,
+        )
+    assert (
+        await db.get(ActivityInvocation, running.invocation.id)
+    ).final_head_sha == old_head
+    assert (await db.get(ActivityTrigger, next_event.trigger_id)).status == "pending"
+    await running.finish("completed")
+
+    new = await activity.start_execution(
+        session_id=initial.session_id,
+        trigger_ids=[next_event.trigger_id],
+        role_snapshot=snapshot,
+        evidence_head_sha=new_head,
+    )
+    try:
+        assert new.invocation.id != running.invocation.id
+        assert new.invocation.final_head_sha == new_head
+    finally:
+        await new.finish("completed")

@@ -4,6 +4,7 @@ import asyncio
 import subprocess
 import time
 import uuid
+from contextlib import AsyncExitStack
 from functools import wraps
 from typing import Any
 
@@ -34,6 +35,9 @@ from backend.models.database import (
     ReviewDecision,
     ReviewStrategy,
 )
+from backend.services.activity_observability.integration_service import (
+    PRHeadEvidenceBusy,
+)
 from backend.services.ai_reviewer import AIReviewer
 from backend.services.ai_reviewer.token_tracker import TokenTracker
 from backend.services.ai_usage_service import finish_billing_operation
@@ -60,6 +64,7 @@ from backend.services.database_reset_runtime_service import (
 from backend.services.decision_engine import get_decision_engine
 from backend.services.label_service import label_service
 from backend.services.pr_analyzer import PRAnalysis, PRAnalyzer
+from backend.services.pr_repository_snapshot import PRHeadEvidence, open_pr_snapshot
 from backend.services.service_execution_capacity import (
     current_service_execution_failure,
     service_execution_scope,
@@ -574,7 +579,7 @@ class ReviewWorker:
         execution_status = None
         execution_target_status = None
         output_language = None  # 用户级输出语言；异常路径会复用该值
-        head_sha = pr_info.get("head_sha")  # 审查绑定的 head；增量消费后切换到新 commit
+        head_sha = pr_info.get("after") or pr_info.get("head_sha")
         # try 外预初始化，防止异常路径（analyze_pr / _create_review_record 等早期失败）
         # 引用未定义的 check_run_stages，UnboundLocalError 会掩盖原始异常并跳过
         # 失败 Check Run / error_reference 收敛
@@ -604,8 +609,11 @@ class ReviewWorker:
         # Cancel event was already registered in submit_review_task
         # before asyncio.create_task, so cancel_task works immediately
 
-        async with service_execution_scope(
-            "pr_review", cancel_event=self._cancel_events[task_key]
+        async with (
+            service_execution_scope(
+                "pr_review", cancel_event=self._cancel_events[task_key]
+            ),
+            AsyncExitStack() as evidence_lifetime,
         ):
             try:
                 logger.info(
@@ -652,14 +660,24 @@ class ReviewWorker:
                 )
                 if resolver is not None:
                     role_snapshot = await resolver("main")
-                execution = await self.activity_integration.start_execution(
-                    session_id=admission.session_id,
-                    trigger_ids=[admission.trigger_id],
-                    role_snapshot=role_snapshot,
-                    role="main",
-                    task_type="pr",
-                    task_id=None,
-                )
+                while True:
+                    if self._cancel_events[task_key].is_set():
+                        raise ReviewCancelledError()
+                    try:
+                        execution = await self.activity_integration.start_execution(
+                            session_id=admission.session_id,
+                            trigger_ids=[admission.trigger_id],
+                            role_snapshot=role_snapshot,
+                            role="main",
+                            task_type="pr",
+                            task_id=None,
+                            evidence_head_sha=head_sha,
+                        )
+                        break
+                    except PRHeadEvidenceBusy:
+                        # Different-head deliveries stay pending until the current owner
+                        # releases its lease. A queue handoff can switch heads earlier.
+                        await asyncio.sleep(1)
                 update_log_context(
                     **invocation_log_fields(
                         getattr(execution, "invocation_context", None)
@@ -927,6 +945,9 @@ class ReviewWorker:
                     client.get_repo, pr_info["repo_full_name"]
                 )
                 pr = await asyncio.to_thread(repo.get_pull, pr_info["pr_number"])
+                code_repo = await evidence_lifetime.enter_async_context(
+                    open_pr_snapshot(self.github_app, repo, pr_info, analysis.head_sha)
+                )
 
                 # Cancel checkpoint: before PR summary and AI review
                 if self._check_cancelled(task_key):
@@ -986,7 +1007,7 @@ class ReviewWorker:
                             model="",
                         )
                         await depgraph_service.generate_dependency_graph(
-                            analysis, pr_info, pr
+                            analysis, pr_info, pr, code_repo=code_repo
                         )
                         logger.info("[{}] PR 依赖图已生成并注入", task_id)
                     except Exception as e:
@@ -1003,7 +1024,10 @@ class ReviewWorker:
                 )
 
                 # 6. 准备审查上下文
-                context = await self.analyzer.prepare_review_context(analysis, pr)
+                context = await self.analyzer.prepare_review_context(
+                    analysis, pr, code_repo=code_repo
+                )
+                evidence = PRHeadEvidence(head_sha, code_repo, analysis, context)
                 context["user_id"] = pr_info.get("user_id")
                 context["output_language"] = output_language
 
@@ -1155,75 +1179,94 @@ class ReviewWorker:
                 )
 
                 queue_service = PRReviewIncrementalQueueService()
-                pending_incremental = None
+                latest_incremental_message = None
 
                 async def _pending_incremental_message():
-                    nonlocal pending_incremental, head_sha, run_key
-                    if pending_incremental is not None:
+                    nonlocal \
+                        evidence, \
+                        latest_incremental_message, \
+                        head_sha, \
+                        run_key, \
+                        pr_info
+                    pending = await queue_service.prepare_pending_for_review(
+                        pr_info=pr_info, repo=repo
+                    )
+                    if pending is None:
                         return None
-                    pending_incremental = (
-                        await queue_service.prepare_pending_for_review(
-                            pr_info=pr_info,
-                            repo=repo,
+                    if pending.diff_scope is None:
+                        raise RuntimeError(
+                            "Prepared PR event does not have a checked diff"
                         )
+                    new_head = pending.diff_scope.head_sha
+                    next_payload = {
+                        **pr_info,
+                        "head_sha": new_head,
+                        "after": new_head,
+                    }
+                    next_analysis = self.analyzer.analyze_scope(
+                        next_payload, pending.diff_scope
                     )
-                    if pending_incremental is None:
-                        return None
-                    trigger_ids = list(
-                        getattr(
-                            pending_incremental,
-                            "observability_trigger_ids",
-                            None,
-                        )
-                        or []
-                    )
-                    pending_session_id = getattr(
-                        pending_incremental,
-                        "observability_session_id",
-                        None,
-                    )
-                    if trigger_ids:
-                        if pending_session_id is not None and int(
-                            pending_session_id
-                        ) != int(execution.session.id):
-                            raise RuntimeError(
-                                "pending incremental triggers belong to another session"
+                    async with AsyncExitStack() as candidate:
+                        new_repo = await candidate.enter_async_context(
+                            open_pr_snapshot(
+                                self.github_app, repo, next_payload, new_head
                             )
-                        await execution.observability.merge_invocation_triggers(
-                            execution.invocation.id,
-                            trigger_ids,
                         )
-                    # 增量消费：PR head 已推进到新 commit。GitHub 不允许修改已创建
-                    # check run 的 head_sha，因此收尾旧 head 的 check run（标注为被
-                    # 增量取代），后续 report 切换到新 head，使审查完成 conclusion
-                    # 体现在 PR 最新 commit 上（否则 check 留在旧 commit，面板看不到）。
-                    # 同步重建 run_key，使后续 report/finalize/持久化都基于新 head
-                    # （否则 external_id 写入旧 commit、缓存键错位、副 Check 收敛失效）。
-                    new_head = getattr(pending_incremental, "head_sha", None)
-                    if new_head and new_head != head_sha:
-                        old_head = head_sha
-                        head_sha = new_head
-                        run_key = ReviewRunKey(
-                            repo_full_name=run_key.repo_full_name,
-                            pr_number=run_key.pr_number,
-                            head_sha=new_head,
-                            review_job_id=run_key.review_job_id,
+                        next_context = await self.analyzer.prepare_review_context(
+                            next_analysis,
+                            pr,
+                            code_repo=new_repo,
                         )
-                        if old_head:
-                            await self.check_run_service.cancel_active_runs_by_sha(
-                                pr_info["repo_owner"],
-                                pr_info["repo_name"],
-                                old_head,
-                                cancel_reason="superseded",
-                                output_language=output_language,
-                            )
-                        await self.check_run_service.report_stage_progress(
-                            run_key,
-                            stage="reviewing",
-                            completed_stages=list(check_run_stages),
+                        next_context.update(
+                            user_id=pr_info.get("user_id"),
                             output_language=output_language,
                         )
-                    return pending_incremental.message
+                        await self._inject_external_ci_failures(
+                            next_context, next_payload, task_id
+                        )
+                        next_evidence = PRHeadEvidence(
+                            new_head, new_repo, next_analysis, next_context
+                        )
+                        await queue_service.commit_evidence_switch(
+                            pending,
+                            execution=execution,
+                            review_id=review_id,
+                        )
+                        evidence_lifetime.push_async_callback(
+                            candidate.pop_all().aclose
+                        )
+                    old_head = head_sha
+                    evidence = next_evidence
+                    pr_info = next_payload
+                    head_sha = new_head
+                    latest_incremental_message = pending.message
+                    run_key = ReviewRunKey(
+                        repo_full_name=run_key.repo_full_name,
+                        pr_number=run_key.pr_number,
+                        head_sha=new_head,
+                        review_job_id=run_key.review_job_id,
+                    )
+                    if old_head != new_head:
+                        try:
+                            if old_head:
+                                await self.check_run_service.cancel_active_runs_by_sha(
+                                    pr_info["repo_owner"],
+                                    pr_info["repo_name"],
+                                    old_head,
+                                    cancel_reason="superseded",
+                                    output_language=output_language,
+                                )
+                            await self.check_run_service.report_stage_progress(
+                                run_key,
+                                stage="reviewing",
+                                completed_stages=list(check_run_stages),
+                                output_language=output_language,
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Could not update Check Runs after switching PR evidence"
+                            )
+                    return latest_incremental_message
 
                 # 构造事件回调：将 AI 审查过程中的消息持久化到新可观测性 Canonical
                 # Transcript（同一 PR 的长期 reviewer Thread），替代旧 checkpoint 表。
@@ -1233,14 +1276,13 @@ class ReviewWorker:
                     额外处理 "progress" 事件（reviewer._run_tool_loop 每轮快照），
                     桥接到 Analysis Check；并累计 AI 工具调用次数。
                     """
-                    nonlocal \
-                        pending_incremental, \
-                        analysis_tool_call_count, \
-                        last_analysis_snapshot
+                    nonlocal analysis_tool_call_count, last_analysis_snapshot
                     if execution is None or execution.thread is None:
                         return
                     try:
                         if event_type == "message":
+                            if data is latest_incremental_message:
+                                return None
                             origin_attempt_id = (
                                 getattr(
                                     execution.observer,
@@ -1271,24 +1313,6 @@ class ReviewWorker:
                                 "tool_calls"
                             ):
                                 analysis_tool_call_count += len(data["tool_calls"])
-                            if (
-                                pending_incremental is not None
-                                and data is pending_incremental.message
-                            ):
-                                try:
-                                    await queue_service.mark_consumed(
-                                        pending_incremental.queue_ids,
-                                        review_id=review_id,
-                                        session_id=execution.session.id,
-                                        consumed_message_id=msg.id,
-                                    )
-                                    pending_incremental = None
-                                except Exception as consume_exc:
-                                    logger.warning(
-                                        "mark_consumed failed, queue items remain pending: {}",
-                                        consume_exc,
-                                    )
-                                    pending_incremental = None
                             return msg
                         elif event_type == "tool_running":
                             await execution.tool_service.mark_tool_execution_running(
@@ -1370,6 +1394,7 @@ class ReviewWorker:
                             invocation_context=execution.invocation_context,
                             observer=execution.observer,
                             publication_coordinator=execution.publication_coordinator,
+                            head_evidence=lambda: evidence,
                         )
                     )
                 else:
@@ -1503,7 +1528,8 @@ class ReviewWorker:
                 if pending_billing_failure is not None:
                     raise pending_billing_failure
 
-                # 解析结果
+                # Normalize and publish using the same evidence used by the final model turn.
+                analysis, context = evidence.analysis, evidence.context
                 review_result = results[0]
                 if not isinstance(review_result, Exception):
                     review_result = self._normalize_review_result_for_diff(
@@ -1608,6 +1634,8 @@ class ReviewWorker:
                     output_language=output_language,
                     execution=execution,
                     approval_files=context.get("files") or [],
+                    evidence_head_sha=evidence.head_sha,
+                    evidence_base_sha=analysis.pr_base_sha,
                     cancel_event=self._cancel_events.get(task_key),
                 )
 
@@ -2185,6 +2213,8 @@ class ReviewWorker:
         output_language: str | None = None,
         execution: Any = None,
         approval_files: list[dict] | None = None,
+        evidence_head_sha: str | None = None,
+        evidence_base_sha: str | None = None,
         cancel_event: asyncio.Event | None = None,
     ) -> tuple[ReviewDecision | None, str | None, dict[str, Any] | None]:
         """做出审查决定并提交到GitHub（包含行内评论）
@@ -2351,6 +2381,8 @@ class ReviewWorker:
                     inline_comments=inline_comments,
                     bot_username=bot_username,
                     output_language=output_language,
+                    evidence_head_sha=evidence_head_sha,
+                    evidence_base_sha=evidence_base_sha,
                 )
             else:
                 legacy_publish_args = {
@@ -2363,7 +2395,10 @@ class ReviewWorker:
                     "enable_idempotency_check": enable_idempotency,
                     "output_language": output_language,
                 }
-                if review_event == "APPROVE":
+                if evidence_head_sha is not None:
+                    legacy_publish_args["expected_head_sha"] = evidence_head_sha
+                    legacy_publish_args["expected_base_sha"] = evidence_base_sha
+                elif review_event == "APPROVE":
                     legacy_publish_args["expected_approval_sha"] = approval_sha
                 for attempt in range(max_retries + 1):
                     _submit_result = await asyncio.to_thread(
@@ -2477,6 +2512,8 @@ class ReviewWorker:
         inline_comments: list[dict[str, Any]],
         bot_username: str | None,
         output_language: str | None = None,
+        evidence_head_sha: str | None = None,
+        evidence_base_sha: str | None = None,
     ) -> tuple[bool, dict[str, Any]]:
         """Publish exactly once under the authoritative Publication state machine."""
         external_key = (
@@ -2520,11 +2557,18 @@ class ReviewWorker:
                 output_language=output_language,
                 **(
                     {
-                        "expected_approval_sha": pr_info.get("after")
-                        or pr_info.get("head_sha")
+                        "expected_head_sha": evidence_head_sha,
+                        "expected_base_sha": evidence_base_sha,
                     }
-                    if review_event == "APPROVE"
-                    else {}
+                    if evidence_head_sha is not None
+                    else (
+                        {
+                            "expected_approval_sha": pr_info.get("after")
+                            or pr_info.get("head_sha")
+                        }
+                        if review_event == "APPROVE"
+                        else {}
+                    )
                 ),
             )
             if isinstance(response, dict):

@@ -92,8 +92,13 @@ def _installation_token(github_app, owner: str, name: str) -> str:
 
 
 async def _materialize(
-    directory: Path, repository: str, commit: str, token: str
-) -> None:
+    directory: Path,
+    repository: str,
+    commit: str,
+    token: str,
+    *,
+    fetch_ref: str | None = None,
+) -> Path:
     if not _COMMIT.fullmatch(commit) or not token:
         raise IssueSnapshotUnavailable(
             "Issue repository snapshot admission is incomplete"
@@ -109,7 +114,7 @@ async def _materialize(
                 "Could not initialize Issue repository snapshot"
             )
         fetched = await runner.run_args(
-            ["git", "fetch", "--depth=1", "--no-tags", remote, commit],
+            ["git", "fetch", "--depth=1", "--no-tags", remote, fetch_ref or commit],
             timeout_seconds=90,
             credential_token=token,
             trusted_expected_remote=remote,

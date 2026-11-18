@@ -121,6 +121,8 @@ class PRDependencyGraphService:
         analysis: PRAnalysis,
         pr_info: dict[str, Any],
         pr: Any,
+        *,
+        code_repo: Any = None,
     ) -> str | None:
         """生成 PR 依赖图并注入到 PR Body
 
@@ -148,7 +150,10 @@ class PRDependencyGraphService:
 
         # 获取文件内容
         file_contents = await asyncio.to_thread(
-            self._fetch_file_contents_sync, content_files, pr
+            self._fetch_file_contents_sync,
+            content_files,
+            pr,
+            **({"code_repo": code_repo} if code_repo is not None else {}),
         )
 
         graph_mode = await self._get_graph_mode()
@@ -269,6 +274,12 @@ class PRDependencyGraphService:
             return list(analysis.code_files), analysis.total_files
 
         strategy_config = get_strategy_config()
+        if analysis.pr_files is not None:
+            return [
+                file
+                for file in analysis.pr_files
+                if file.is_code_file and not strategy_config.should_skip_file(file.path)
+            ], len(analysis.pr_files)
         pr_files = list(pr.get_files())
         code_files: list[PRFileInfo] = []
         for file in pr_files:
@@ -354,22 +365,26 @@ class PRDependencyGraphService:
         ]
 
     @staticmethod
-    def _fetch_file_contents_sync(files: list[PRFileInfo], pr: Any) -> dict[str, str]:
+    def _fetch_file_contents_sync(
+        files: list[PRFileInfo], pr: Any, *, code_repo: Any = None
+    ) -> dict[str, str]:
         """同步获取变更文件的代码内容"""
         import base64
 
-        repo = pr.base.repo
-        ref = pr.head.sha
+        repo = code_repo if code_repo is not None else pr.base.repo
+        ref = code_repo.commit_sha if code_repo is not None else pr.head.sha
         file_contents: dict[str, str] = {}
 
         for file_info in files:
             try:
                 content_file = repo.get_contents(file_info.path, ref=ref)
-                if content_file and hasattr(content_file, "content"):
-                    content = base64.b64decode(content_file.content).decode(
-                        "utf-8", errors="ignore"
-                    )
-                    file_contents[file_info.path] = content
+                if code_repo is not None:
+                    content = content_file.decoded_content
+                elif content_file and hasattr(content_file, "content"):
+                    content = base64.b64decode(content_file.content)
+                else:
+                    continue
+                file_contents[file_info.path] = content.decode("utf-8", errors="ignore")
             except Exception as e:
                 logger.warning(f"无法获取文件 {file_info.path}: {e}")
 

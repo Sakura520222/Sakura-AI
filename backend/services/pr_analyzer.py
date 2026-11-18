@@ -1,7 +1,7 @@
 """PR分析服务"""
 
 import asyncio
-from typing import TypedDict
+from typing import Any, TypedDict
 
 try:
     from typing import NotRequired
@@ -16,7 +16,7 @@ from backend.core.config import get_strategy_config
 from backend.core.github_app import GitHubAppClient
 from backend.models import database as db_module
 from backend.models.database import PRReview, PRStatus, ReviewStrategy
-from backend.services.pr_diff_scope import load_pr_diff_scope
+from backend.services.pr_diff_scope import PRDiffScope, load_pr_diff_scope
 
 
 class CommitInfo(TypedDict):
@@ -89,6 +89,8 @@ class PRAnalysis:
     # Summary counts, file list and commits must come from this same snapshot.
     pr_files: list[PRFileInfo] | None = None
     pr_commits: list[CommitInfo] | None = None
+    head_sha: str | None = None
+    pr_base_sha: str | None = None
 
 
 class PRAnalyzer:
@@ -176,96 +178,109 @@ class PRAnalyzer:
                 before_sha=before_sha if incremental_requested else None,
                 head_sha=after_sha or pr_info.get("head_sha"),
             )
-            is_incremental = scope.is_incremental
-            file_list = scope.files
-            new_commits = (
-                [self._commit_info(commit) for commit in scope.commits]
-                if is_incremental
-                else None
-            )
-            if is_incremental:
-                logger.info(
-                    f"增量审查模式: 对比 {before_sha[:8]}... → {after_sha[:8]}..., "
-                    f"变更文件数: {len(file_list)}, 新提交数: {len(new_commits)}"
-                )
-
-            # 分析文件
-            code_files = []
-            total_additions = 0
-            total_deletions = 0
-            total_changes = 0
-
-            for file in file_list:
-                file_info = self._file_info(file)
-
-                # 检查是否应该跳过
-                if get_strategy_config().should_skip_file(file.filename):
-                    logger.debug(f"跳过文件: {file.filename}")
-                    continue
-
-                total_additions += file.additions
-                total_deletions += file.deletions
-                total_changes += file.changes
-
-                # 只收集代码文件
-                if file_info.is_code_file:
-                    code_files.append(file_info)
-
-            # 计算代码变更
-            code_changes = sum(f.changes for f in code_files)
-
-            # 判断是否应该跳过审查
-            should_skip, skip_reason = self._should_skip_review(
-                len(code_files), code_changes, len(file_list)
-            )
-
-            # 确定审查策略
-            if should_skip:
-                strategy = "skip"
-            else:
-                strategy = get_strategy_config().determine_strategy(
-                    len(code_files), code_changes
-                )
-
-            # 提取 diff 安全区白名单、hunk 边界和原代码缩进
-            changed_lines_map, hunk_boundaries, original_indent_map = (
-                self._extract_changed_lines(code_files)
-            )
-
-            analysis = PRAnalysis(
-                pr_id=pr_info["pr_id"],
-                pr_number=pr_info["pr_number"],
-                repo_full_name=pr_info["repo_full_name"],
-                total_files=len(file_list),
-                total_additions=total_additions,
-                total_deletions=total_deletions,
-                total_changes=total_changes,
-                code_files=code_files,
-                code_file_count=len(code_files),
-                code_changes=code_changes,
-                strategy=strategy,
-                should_skip=should_skip,
-                skip_reason=skip_reason,
-                changed_lines_map=changed_lines_map,
-                hunk_boundaries=hunk_boundaries,
-                original_indent_map=original_indent_map,
-                is_incremental=is_incremental,
-                new_commits=new_commits,
-                pr_files=[self._file_info(file) for file in scope.pr_files],
-                pr_commits=[self._commit_info(commit) for commit in scope.pr_commits],
-            )
-
-            logger.info(
-                f"PR分析完成: {pr_info['repo_full_name']}#{pr_info['pr_number']}, "
-                f"文件数: {len(code_files)}, 变更行数: {code_changes}, "
-                f"策略: {strategy}"
-            )
-
-            return analysis
+            return self.analyze_scope(pr_info, scope)
 
         except Exception as e:
             logger.opt(exception=True).error(f"分析PR时出错: {e}")
             raise
+
+    def analyze_scope(self, pr_info: dict[str, Any], scope: PRDiffScope) -> PRAnalysis:
+        """Derive typed context and immutable net-diff publication anchors."""
+        is_incremental = scope.is_incremental
+        file_list = scope.files
+        new_commits = (
+            [self._commit_info(commit) for commit in scope.commits]
+            if is_incremental
+            else None
+        )
+        if is_incremental:
+            logger.info(
+                f"增量审查模式: 对比 {scope.base_sha[:8]}... → {scope.head_sha[:8]}..., "
+                f"变更文件数: {len(file_list)}, 新提交数: {len(new_commits)}"
+            )
+
+        # 分析文件
+        code_files = []
+        total_additions = 0
+        total_deletions = 0
+        total_changes = 0
+
+        for file in file_list:
+            file_info = self._file_info(file)
+
+            # 检查是否应该跳过
+            if get_strategy_config().should_skip_file(file.filename):
+                logger.debug(f"跳过文件: {file.filename}")
+                continue
+
+            total_additions += file.additions
+            total_deletions += file.deletions
+            total_changes += file.changes
+
+            # 只收集代码文件
+            if file_info.is_code_file:
+                code_files.append(file_info)
+
+        # 计算代码变更
+        code_changes = sum(f.changes for f in code_files)
+
+        # 判断是否应该跳过审查
+        should_skip, skip_reason = self._should_skip_review(
+            len(code_files), code_changes, len(file_list)
+        )
+
+        # 确定审查策略
+        if should_skip:
+            strategy = "skip"
+        else:
+            strategy = get_strategy_config().determine_strategy(
+                len(code_files), code_changes
+            )
+
+        # GitHub accepts inline anchors on the complete net PR diff.
+        # An incremental patch alone can expose lines outside that diff.
+        net_code_files = [
+            info
+            for file in scope.pr_files
+            if (info := self._file_info(file)).is_code_file
+            and not get_strategy_config().should_skip_file(file.filename)
+        ]
+        changed_lines_map, hunk_boundaries, original_indent_map = (
+            self._extract_changed_lines(net_code_files)
+        )
+
+        analysis = PRAnalysis(
+            pr_id=pr_info["pr_id"],
+            pr_number=pr_info["pr_number"],
+            repo_full_name=pr_info["repo_full_name"],
+            total_files=len(file_list),
+            total_additions=total_additions,
+            total_deletions=total_deletions,
+            total_changes=total_changes,
+            code_files=code_files,
+            code_file_count=len(code_files),
+            code_changes=code_changes,
+            strategy=strategy,
+            should_skip=should_skip,
+            skip_reason=skip_reason,
+            changed_lines_map=changed_lines_map,
+            hunk_boundaries=hunk_boundaries,
+            original_indent_map=original_indent_map,
+            is_incremental=is_incremental,
+            new_commits=new_commits,
+            pr_files=[self._file_info(file) for file in scope.pr_files],
+            pr_commits=[self._commit_info(commit) for commit in scope.pr_commits],
+            head_sha=scope.head_sha,
+            pr_base_sha=scope.pr_base_sha,
+        )
+
+        logger.info(
+            f"PR分析完成: {pr_info['repo_full_name']}#{pr_info['pr_number']}, "
+            f"文件数: {len(code_files)}, 变更行数: {code_changes}, "
+            f"策略: {strategy}"
+        )
+
+        return analysis
 
     @staticmethod
     def _file_info(file) -> PRFileInfo:
@@ -531,13 +546,15 @@ class PRAnalyzer:
             return []
 
     async def prepare_review_context(
-        self, analysis: PRAnalysis, pr: any
+        self, analysis: PRAnalysis, pr: any, *, code_repo=None
     ) -> dict[str, any]:
         """准备审查上下文（将 PyGithub 同步调用移到线程池）"""
-        return await asyncio.to_thread(self._prepare_review_context_sync, analysis, pr)
+        return await asyncio.to_thread(
+            self._prepare_review_context_sync, analysis, pr, code_repo=code_repo
+        )
 
     def _prepare_review_context_sync(
-        self, analysis: PRAnalysis, pr: any
+        self, analysis: PRAnalysis, pr: any, *, code_repo=None
     ) -> dict[str, any]:
         """准备审查上下文
 
@@ -551,7 +568,7 @@ class PRAnalyzer:
             strategy_name = analysis.strategy
 
             # 获取仓库对象 - 使用 pr.base.repo 而不是 pr.repository
-            repo = pr.base.repo
+            repo = code_repo if code_repo is not None else pr.base.repo
 
             # 获取项目结构
             max_structure = self._get_max_structure_files()

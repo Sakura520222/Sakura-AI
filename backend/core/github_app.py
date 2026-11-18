@@ -942,6 +942,8 @@ class GitHubAppClient:
         raise_on_error: bool = False,
         output_language: str | None = None,
         expected_approval_sha: str | None = None,
+        expected_head_sha: str | None = None,
+        expected_base_sha: str | None = None,
     ) -> bool | dict[str, object]:
         """提交审查决定到GitHub（包含行内评论）
 
@@ -969,11 +971,15 @@ class GitHubAppClient:
 
             repo = client.get_repo(f"{repo_owner}/{repo_name}")
             pr = repo.get_pull(pr_number)
-            if expected_approval_sha is not None:
-                if pr.head.sha != expected_approval_sha:
-                    logger.warning("PR head changed before approval")
+            review_sha = expected_head_sha or expected_approval_sha
+            if expected_base_sha is not None and pr.base.sha != expected_base_sha:
+                logger.warning("PR base changed before publishing review")
+                return False
+            if review_sha is not None:
+                if pr.head.sha != review_sha:
+                    logger.warning("PR head changed before publishing review")
                     return False
-                commit_arguments["commit"] = repo.get_commit(expected_approval_sha)
+                commit_arguments["commit"] = repo.get_commit(review_sha)
 
             # 幂等性检查：避免重复提交相同类型的Review
             if enable_idempotency_check and bot_username:

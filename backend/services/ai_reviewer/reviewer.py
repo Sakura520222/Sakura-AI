@@ -4,11 +4,13 @@
 保持与原 ai_reviewer.py 中 AIReviewer 类相同的公共接口。
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import re
 from collections.abc import Callable, Coroutine
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
@@ -60,7 +62,21 @@ from .tools import (
 )
 from .unified_client import messages_to_legacy
 
+if TYPE_CHECKING:
+    from backend.services.pr_repository_snapshot import PRHeadEvidence
+
 PendingUserMessageCallback = Callable[[], Coroutine[Any, Any, dict[str, Any] | None]]
+PR_EVIDENCE_TOOLS = frozenset(
+    {
+        "read_file",
+        "list_directory",
+        "search_in_files",
+        "get_file_diff",
+        "list_changed_files",
+        "search_web",
+        "fetch_url",
+    }
+)
 
 
 def _dump_protocol_failure(strategy: str, review_text: str) -> None:
@@ -404,6 +420,7 @@ class AIReviewer:
         publication_coordinator: Any = None,
         invocation_context: Any = None,
         observer: Any = None,
+        head_evidence: Callable[[], PRHeadEvidence] | None = None,
     ) -> dict[str, Any]:
         """执行多轮工具调用循环
 
@@ -438,6 +455,12 @@ class AIReviewer:
         pending_tool_count = 0
         reported_context_tokens = None
         reported_context_window = context_window_tokens
+        active_evidence = head_evidence() if head_evidence is not None else None
+        admitted_tools = {
+            tool["function"]["name"]
+            for tool in enabled_tools
+            if isinstance(tool, dict) and "function" in tool
+        }
 
         def check_cancelled() -> None:
             if cancel_event is not None and cancel_event.is_set():
@@ -480,7 +503,8 @@ class AIReviewer:
                 iteration, \
                 context_model, \
                 reported_context_tokens, \
-                reported_context_window
+                reported_context_window, \
+                active_evidence
             iteration += 1
             check_cancelled()
             await self._append_pending_user_message_if_any(
@@ -489,6 +513,13 @@ class AIReviewer:
                 event_callback,
             )
             check_cancelled()
+            if head_evidence is not None:
+                selected = head_evidence()
+                if selected is not active_evidence:
+                    active_tool_handler.diff_tool.set_files_data(
+                        selected.context["files"]
+                    )
+                    active_evidence = selected
 
             call_kwargs = {
                 "model": "",
@@ -564,7 +595,19 @@ class AIReviewer:
             await emit("tool_running", ident)
             check_cancelled()
             try:
-                result = await active_tool_handler.handle_tool_call(tool_call, repo, pr)
+                if active_evidence is not None:
+                    if tool_call.function.name not in admitted_tools:
+                        result = {
+                            "error": "Tool is outside the admitted repository evidence scope"
+                        }
+                    else:
+                        result = await active_tool_handler.handle_tool_call(
+                            tool_call, active_evidence.repo, None
+                        )
+                else:
+                    result = await active_tool_handler.handle_tool_call(
+                        tool_call, repo, pr
+                    )
                 check_cancelled()
                 payload = json.dumps(result, ensure_ascii=False)
                 logger.info("执行审查工具 {}", tool_call.function.name)
@@ -707,6 +750,7 @@ class AIReviewer:
         publication_coordinator: Any = None,
         invocation_context: Any = None,
         observer: Any = None,
+        head_evidence: Callable[[], PRHeadEvidence] | None = None,
     ) -> dict[str, Any]:
         """使用函数工具审查 PR（唯一审查入口）
 
@@ -788,7 +832,13 @@ class AIReviewer:
             # 初始化 DiffToolHandler，加载文件 diff 数据
             diff_tool = DiffToolHandler()
             diff_tool.set_files_data(context.get("files", []))
-            if diff_tool.has_data:
+            if head_evidence is not None:
+                enabled_tools = [
+                    tool
+                    for tool in enabled_tools
+                    if tool["function"]["name"] in PR_EVIDENCE_TOOLS
+                ]
+            if diff_tool.has_data or head_evidence is not None:
                 # 注册 diff 工具到工具处理器
                 active_tool_handler = build_tool_handler_with_diff(
                     self.tool_handler, diff_tool
@@ -818,13 +868,23 @@ class AIReviewer:
                     publication_coordinator=publication_coordinator,
                     invocation_context=invocation_context,
                     observer=observer,
+                    head_evidence=head_evidence,
                 )
-                analysis = context.get("analysis")
-                files = context.get("files") or []
+                final_evidence = head_evidence() if head_evidence is not None else None
+                final_context = (
+                    final_evidence.context if final_evidence is not None else context
+                )
+                analysis = final_context.get("analysis")
+                files = final_context.get("files") or []
                 expected = getattr(analysis, "total_files", 0)
                 complete = bool(expected) and expected == len(files) == len(
                     diff_tool.delivered_patch_paths
                 )
+                if (
+                    final_evidence is not None
+                    and final_evidence.analysis.is_incremental
+                ):
+                    complete = False
                 if complete:
                     from backend.services.issues.unified_diff import parse_file_patch
 
@@ -841,8 +901,14 @@ class AIReviewer:
                     "expected_files": expected,
                     "delivered_patches": len(diff_tool.delivered_patch_paths),
                     "complete": complete,
-                    "external_ci_failure": bool(context.get("external_ci_failures")),
-                    "head_sha": getattr(getattr(pr, "head", None), "sha", None),
+                    "external_ci_failure": bool(
+                        final_context.get("external_ci_failures")
+                    ),
+                    "head_sha": (
+                        final_evidence.head_sha
+                        if final_evidence is not None
+                        else getattr(getattr(pr, "head", None), "sha", None)
+                    ),
                 }
                 return result
 

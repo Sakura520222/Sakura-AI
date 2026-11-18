@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -203,7 +203,12 @@ class ToolService:
         self._clock = clock
 
     @asynccontextmanager
-    async def _session_scope(self):
+    async def _session_scope(self, transaction: AsyncSession | None = None):
+        if transaction is not None:
+            if not transaction.in_transaction():
+                raise ValueError("Conversation append requires an active transaction")
+            yield transaction
+            return
         if self._db is not None:
             yield self._db
             return
@@ -707,6 +712,7 @@ class ToolService:
         message: dict[str, Any],
         origin_attempt_id: int | None = None,
         lease: ThreadLeaseToken | None = None,
+        transaction: AsyncSession | None = None,
     ) -> ActivityObservabilityMessage:
         """Append an arbitrary-role conversation message (user/assistant/tool/system).
 
@@ -718,8 +724,8 @@ class ToolService:
         role = str(message.get("role") or "")
         if not role:
             raise ValueError("message role is required")
-        async with self._session_scope() as db:
-            async with db.begin():
+        async with self._session_scope(transaction) as db:
+            async with nullcontext() if transaction is not None else db.begin():
                 work_unit, thread, invocation = await self._get_parent_chain(
                     db, work_unit_id, thread_id
                 )

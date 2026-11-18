@@ -2,6 +2,7 @@
 
 import asyncio
 from builtins import BaseExceptionGroup
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -40,6 +41,15 @@ budgets = test_pr_issue_budget.budgets
 @pytest.fixture(autouse=True)
 def isolated_capacity_boundary(monkeypatch):
     install_unit_worker_capacity(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def offline_pr_tree(monkeypatch):
+    @asynccontextmanager
+    async def snapshot(_github_app, _repo, _payload, head_sha):
+        yield SimpleNamespace(commit_sha=head_sha)
+
+    monkeypatch.setattr(review_worker, "open_pr_snapshot", snapshot)
 
 
 @pytest.fixture(autouse=True)
@@ -281,6 +291,8 @@ async def test_early_cancel_finishes_execution_once(monkeypatch, cancel_check_co
                 pr_id=pr_info["pr_id"],
                 pr_number=pr_info["pr_number"],
                 repo_full_name=pr_info["repo_full_name"],
+                head_sha=pr_info.get("after") or pr_info.get("head_sha"),
+                pr_base_sha=None,
                 total_files=0,
                 total_changes=0,
                 code_file_count=0,
@@ -292,7 +304,7 @@ async def test_early_cancel_finishes_execution_once(monkeypatch, cancel_check_co
                 hunk_boundaries={},
             )
 
-        async def prepare_review_context(self, _analysis, _pr_info):
+        async def prepare_review_context(self, _analysis, _pr_info, *, code_repo):
             return {"files": []}
 
     worker = ReviewWorker.__new__(ReviewWorker)
@@ -983,6 +995,8 @@ async def test_incremental_review_restores_messages_and_passes_pending_callback(
                 pr_id=pr_info["pr_id"],
                 pr_number=pr_info["pr_number"],
                 repo_full_name=pr_info["repo_full_name"],
+                head_sha=pr_info.get("after") or pr_info.get("head_sha"),
+                pr_base_sha=None,
                 total_files=1,
                 total_changes=2,
                 code_file_count=1,
@@ -994,7 +1008,18 @@ async def test_incremental_review_restores_messages_and_passes_pending_callback(
                 hunk_boundaries={},
             )
 
-        async def prepare_review_context(self, analysis, pr):
+        def analyze_scope(self, pr_info, scope):
+            return SimpleNamespace(
+                head_sha=scope.head_sha,
+                pr_base_sha=None,
+                strategy="standard",
+                is_incremental=True,
+                changed_lines_map={},
+                hunk_boundaries={},
+                original_indent_map={},
+            )
+
+        async def prepare_review_context(self, analysis, pr, *, code_repo):
             return {"files": [], "analysis": analysis}
 
     class FakeCommentService:
@@ -1019,9 +1044,10 @@ async def test_incremental_review_restores_messages_and_passes_pending_callback(
             return SimpleNamespace(
                 message={"role": "user", "content": "queued increment"},
                 queue_ids=[1],
+                diff_scope=SimpleNamespace(head_sha=None),
             )
 
-        async def mark_consumed(self, *args, **kwargs):
+        async def commit_evidence_switch(self, *args, **kwargs):
             captured["marked_consumed"] = (args, kwargs)
 
     captured = {}
@@ -1176,6 +1202,8 @@ async def test_incremental_review_migrates_check_run_to_new_head(monkeypatch):
                 pr_id=pr_info["pr_id"],
                 pr_number=pr_info["pr_number"],
                 repo_full_name=pr_info["repo_full_name"],
+                head_sha=pr_info.get("after") or pr_info.get("head_sha"),
+                pr_base_sha=None,
                 total_files=1,
                 total_changes=2,
                 code_file_count=1,
@@ -1187,7 +1215,18 @@ async def test_incremental_review_migrates_check_run_to_new_head(monkeypatch):
                 hunk_boundaries={},
             )
 
-        async def prepare_review_context(self, analysis, pr):
+        def analyze_scope(self, pr_info, scope):
+            return SimpleNamespace(
+                head_sha=scope.head_sha,
+                pr_base_sha=None,
+                strategy="standard",
+                is_incremental=True,
+                changed_lines_map={},
+                hunk_boundaries={},
+                original_indent_map={},
+            )
+
+        async def prepare_review_context(self, analysis, pr, *, code_repo):
             return {"files": [], "analysis": analysis}
 
     class FakeCommentService:
@@ -1213,9 +1252,10 @@ async def test_incremental_review_migrates_check_run_to_new_head(monkeypatch):
                 message={"role": "user", "content": "queued increment"},
                 queue_ids=[1],
                 head_sha=NEW_SHA,
+                diff_scope=SimpleNamespace(head_sha=NEW_SHA),
             )
 
-        async def mark_consumed(self, *a, **kw):
+        async def commit_evidence_switch(self, *a, **kw):
             return None
 
     class FakeAIReviewer:
@@ -1386,6 +1426,8 @@ async def test_review_record_created_before_code_indexing(monkeypatch):
                 pr_id=pr_info["pr_id"],
                 pr_number=pr_info["pr_number"],
                 repo_full_name=pr_info["repo_full_name"],
+                head_sha=pr_info.get("after") or pr_info.get("head_sha"),
+                pr_base_sha=None,
                 total_files=1,
                 total_changes=2,
                 code_file_count=1,
@@ -1397,7 +1439,7 @@ async def test_review_record_created_before_code_indexing(monkeypatch):
                 hunk_boundaries={},
             )
 
-        async def prepare_review_context(self, analysis, pr):
+        async def prepare_review_context(self, analysis, pr, *, code_repo):
             return {"files": [], "analysis": analysis}
 
     class FakeCommentService:
@@ -1523,6 +1565,8 @@ async def test_process_review_runs_optional_relations_and_preserves_outcome(
         pr_id=618,
         pr_number=618,
         repo_full_name="o/r",
+        head_sha=None,
+        pr_base_sha=None,
         total_files=1,
         total_changes=2,
         code_file_count=1,
@@ -1650,6 +1694,8 @@ def pr_relation_runtime_worker(monkeypatch):
         pr_id=618,
         pr_number=618,
         repo_full_name="o/r",
+        head_sha=None,
+        pr_base_sha=None,
         total_files=1,
         total_changes=2,
         code_file_count=1,

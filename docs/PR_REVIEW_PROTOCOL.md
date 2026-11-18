@@ -115,6 +115,13 @@ keeps the review eligible to consume new commits. After its owner disappears,
 normal dispatch can start a replacement review. The age of a review row does
 not affect this decision.
 
+Review evidence records the checked GitHub base and head commits. Repository
+file and search tools read the local head fetched through the base repository's
+authenticated PR ref, including for fork contributions. Inline anchors come
+from the checked net PR diff. A queued update switches the diff and local tree
+after the Activity transcript, trigger, and queue checkpoint commit together.
+GitHub publication verifies both commits again and attaches the reviewed head.
+
 ---
 
 *Last updated: 2026-8-22 · Found an error? [Submit an Issue](https://github.com/Sakura520222/Sakura-AI/issues)*

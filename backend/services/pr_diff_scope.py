@@ -19,6 +19,7 @@ class PRDiffScope:
     base_sha: str
     head_sha: str
     is_incremental: bool = False
+    pr_base_sha: str | None = None
 
 
 def load_pr_diff_scope(
@@ -60,6 +61,7 @@ def load_pr_diff_scope(
         pr_commits=pr_commits,
         base_sha=snapshot_base,
         head_sha=snapshot_head,
+        pr_base_sha=snapshot_base,
     )
     if before_sha and before_sha != "0" * 40:
         reason = None
