@@ -270,6 +270,7 @@ async def retry_scan(
     # operation, provider costs and financial evidence under its original ID.
     scan.trigger_type = "manual"
     scan.triggered_by = f"api:{user['user_id']}"
+    scan.commit_sha = None
     from backend.services.billing_context import admit_scan_billing
 
     await admit_scan_billing(db, scan)

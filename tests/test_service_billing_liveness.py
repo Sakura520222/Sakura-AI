@@ -194,7 +194,8 @@ async def test_scan_holds_ownership_from_claim_through_publication(
         )
         db.commit()
 
-    async def run_claimed(_worker, scan_id, _repo_name, _triggered_by):
+    async def run_claimed(_worker, scan_id, _repo_name, _triggered_by, pinned_commit):
+        assert pinned_commit is None
         async with limiter.session_factory() as db:
             row = await db.get(RepoScan, scan_id)
             assert row.status == ScanStatus.INDEXING.value

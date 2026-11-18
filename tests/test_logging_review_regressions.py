@@ -181,6 +181,7 @@ async def test_scan_failure_is_retrievable_and_parallel_sessions_are_isolated(
                 status=ScanStatus.PENDING.value,
                 repo_name=f"owner/repo-{get_log_context()['request_id']}",
                 triggered_by="webui:1",
+                commit_sha=None,
             )
         ),
     )
@@ -204,6 +205,7 @@ async def test_scan_failure_is_retrievable_and_parallel_sessions_are_isolated(
         worker = ScanWorker.__new__(ScanWorker)
         worker._start_threaded_execution = AsyncMock(return_value=execution)
         worker._update_scan = AsyncMock()
+        worker._pin_scan_head = AsyncMock(return_value=True)
         worker._clone_repo = AsyncMock(
             return_value=scan_module.ScanCheckout(workspace, workspace)
         )
@@ -396,6 +398,7 @@ async def test_scan_without_activity_keeps_degraded_failure_behavior_and_resets_
                 status=ScanStatus.PENDING.value,
                 repo_name="owner/repo",
                 triggered_by="scheduled",
+                commit_sha=None,
             )
         ),
     )

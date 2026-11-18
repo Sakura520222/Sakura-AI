@@ -40,9 +40,9 @@ async def test_scan_clone_uses_bound_git_credential_and_cleans_up(
 
     if outcome == "cancelled":
         with pytest.raises(asyncio.CancelledError):
-            await worker._clone_repo("owner/project")
+            await worker._clone_repo("owner/project", None)
     else:
-        checkout = await worker._clone_repo("owner/project")
+        checkout = await worker._clone_repo("owner/project", None)
         if outcome == "cloned":
             assert checkout.directory == workspace
             assert checkout.path.is_dir()
@@ -55,6 +55,56 @@ async def test_scan_clone_uses_bound_git_credential_and_cleans_up(
     assert kwargs["trusted_expected_remote"] == remote
     assert kwargs["credential_token"] == token
     assert workspace.exists() is (outcome == "cloned")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("matches", [True, False])
+async def test_scan_resume_fetches_only_its_admitted_commit(
+    tmp_path, monkeypatch, matches
+):
+    root = tmp_path / "recovering-scan"
+    root.mkdir()
+    sha = "c" * 40
+    fetched = sha if matches else "d" * 40
+    ok = SimpleNamespace(returncode=0, stderr="", stdout="")
+    runner = SimpleNamespace(
+        run_args=AsyncMock(
+            side_effect=[
+                ok,
+                ok,
+                SimpleNamespace(returncode=0, stdout=fetched),
+                ok,
+            ]
+        )
+    )
+    monkeypatch.setattr(scan_worker_module.tempfile, "mkdtemp", lambda **_: str(root))
+    monkeypatch.setattr(scan_worker_module, "TrustedGitRunner", lambda *_: runner)
+    worker = ScanWorker.__new__(ScanWorker)
+    worker.github_app = SimpleNamespace(
+        get_repository_git_token=lambda *_: "fixture-token"
+    )
+
+    checkout = await worker._clone_repo("owner/project", sha)
+
+    calls = [call.args[0] for call in runner.run_args.await_args_list]
+    assert calls[:3] == [
+        ["git", "init", "--quiet"],
+        [
+            "git",
+            "fetch",
+            "--depth=1",
+            "--no-tags",
+            "https://github.com/owner/project.git",
+            sha,
+        ],
+        ["git", "rev-parse", "FETCH_HEAD^{commit}"],
+    ]
+    if matches:
+        assert checkout is not None
+        assert calls[3:] == [["git", "checkout", "--detach", sha]]
+    else:
+        assert checkout is None
+        assert len(calls) == 3 and not root.exists()
 
 
 class _AsyncSession:
@@ -72,6 +122,34 @@ class _AsyncSession:
 
     async def commit(self):
         pass
+
+
+@pytest.mark.asyncio
+async def test_scan_records_commit_before_reading_and_preserves_it_on_recovery(
+    monkeypatch,
+):
+    from backend.models import database
+
+    saved = SimpleNamespace(
+        repo_name="owner/project",
+        triggered_by="api:1",
+        commit_sha=None,
+        status=ScanStatus.PENDING.value,
+    )
+    monkeypatch.setattr(database, "async_session", lambda: _AsyncSession(saved))
+    worker = ScanWorker.__new__(ScanWorker)
+    assert await worker._claim_scan(1) == ("owner/project", "api:1", None)
+    sha = "a" * 40
+    assert await worker._pin_scan_head(1, sha)
+
+    saved.status = ScanStatus.PENDING.value
+    assert await worker._claim_scan(1) == ("owner/project", "api:1", sha)
+    with pytest.raises(RuntimeError, match="已登记提交"):
+        await worker._pin_scan_head(1, "b" * 40)
+    assert saved.commit_sha == sha
+
+    saved.status = ScanStatus.CANCELLED.value
+    assert not await worker._pin_scan_head(1, sha)
 
 
 class _Execution:
@@ -259,6 +337,7 @@ async def test_protocol_failure_marks_scan_failed_before_side_effects(
         status=ScanStatus.PENDING.value,
         repo_name="owner/repo",
         triggered_by="webui:1",
+        commit_sha=None,
     )
 
     import backend.models.database as database_module
@@ -341,6 +420,7 @@ async def test_scan_cancellation_finishes_execution_and_propagates(monkeypatch):
         status=ScanStatus.PENDING.value,
         repo_name="owner/repo",
         triggered_by="webui:1",
+        commit_sha=None,
     )
 
     import backend.models.database as database_module

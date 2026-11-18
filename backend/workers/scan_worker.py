@@ -39,6 +39,7 @@ from backend.services.service_execution_capacity import (
 )
 
 _report_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+_COMMIT_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
@@ -183,7 +184,9 @@ class ScanWorker:
         # and validates the original operation before entering any provider call.
         await self._process_scan_inner(scan_id)
 
-    async def _claim_scan(self, scan_id: int) -> tuple[str, str | None] | None:
+    async def _claim_scan(
+        self, scan_id: int
+    ) -> tuple[str, str | None, str | None] | None:
         """Start one scan record atomically while preserving its ORM outbox."""
         from backend.models.database import async_session
 
@@ -195,7 +198,7 @@ class ScanWorker:
                     ScanStatus.FAILED.value,
                 ):
                     return None
-                reference = (scan.repo_name, scan.triggered_by)
+                reference = (scan.repo_name, scan.triggered_by, scan.commit_sha)
                 scan.status = ScanStatus.INDEXING.value
                 scan.current_phase = "indexing"
                 scan.progress = 10
@@ -204,6 +207,31 @@ class ScanWorker:
                 return reference
 
         return await _db_retry(_claim)
+
+    async def _pin_scan_head(self, scan_id: int, commit_sha: str) -> bool:
+        from backend.models.database import async_session
+
+        context = get_billing_context()
+
+        async def pin():
+            async with async_session() as session:
+                scan = await session.get(RepoScan, scan_id, with_for_update=True)
+                if (
+                    scan is None
+                    or scan.status != ScanStatus.INDEXING.value
+                    or (
+                        context is not None
+                        and scan.billing_operation_id != context.operation_id
+                    )
+                ):
+                    return False
+                if scan.commit_sha and scan.commit_sha != commit_sha:
+                    raise RuntimeError("扫描工作区与已登记提交不一致")
+                scan.commit_sha = commit_sha
+                await session.commit()
+                return True
+
+        return await _db_retry(pin)
 
     async def _start_threaded_execution(self, scan_id: int, repo_name: str):
         """接入活动观测（threaded）：失败降级为 None，不阻断扫描。"""
@@ -250,7 +278,11 @@ class ScanWorker:
             raise
 
     async def _run_claimed_scan(
-        self, scan_id: int, repo_name: str, triggered_by: str | None
+        self,
+        scan_id: int,
+        repo_name: str,
+        triggered_by: str | None,
+        pinned_commit: str | None,
     ) -> None:
         # 轮次与 token 均不设上限，由模型自然停止（与 Issue 分析一致）
         tracker = TokenTracker()
@@ -289,7 +321,7 @@ class ScanWorker:
             )
 
             # 4. Clone 仓库到临时目录
-            checkout = await self._clone_repo(repo_name)
+            checkout = await self._clone_repo(repo_name, pinned_commit)
             if checkout is None:
                 await self._update_scan(
                     scan_id,
@@ -308,6 +340,10 @@ class ScanWorker:
             commit_sha = await self._get_commit_sha(repo_path)
             if commit_sha is None:
                 raise RuntimeError("无法验证扫描工作区的提交 SHA")
+            if not await self._pin_scan_head(scan_id, commit_sha):
+                if execution is not None:
+                    await _finish_execution("cancelled")
+                return
 
             # 5. 索引代码（仅用于语义检索工具；失败不影响扫描，只记日志）
             index_result = await self._index_repository(
@@ -332,7 +368,6 @@ class ScanWorker:
                     file_count=0,
                     code_file_count=0,
                     indexed_chunks=indexed_chunks,
-                    commit_sha=commit_sha,
                     error_message=message,
                 )
                 if execution is not None:
@@ -341,7 +376,6 @@ class ScanWorker:
 
             await self._update_scan(
                 scan_id,
-                commit_sha=commit_sha,
                 file_count=len(file_list),
                 code_file_count=len(file_list),
                 indexed_chunks=indexed_chunks,
@@ -510,7 +544,9 @@ class ScanWorker:
                     shutil.rmtree, checkout.directory, ignore_errors=True
                 )
 
-    async def _clone_repo(self, repo_name: str) -> ScanCheckout | None:
+    async def _clone_repo(
+        self, repo_name: str, pinned_commit: str | None
+    ) -> ScanCheckout | None:
         """克隆仓库到临时目录"""
         directory: Path | None = None
         cloned = False
@@ -522,6 +558,8 @@ class ScanWorker:
                 or name in {".", ".."}
             ):
                 raise ValueError("Invalid repository name")
+            if pinned_commit is not None and not _COMMIT_SHA.fullmatch(pinned_commit):
+                raise ValueError("Invalid pinned scan commit")
             token = await asyncio.to_thread(
                 self.github_app.get_repository_git_token, owner, name
             )
@@ -532,8 +570,22 @@ class ScanWorker:
             runner = TrustedGitRunner(workspace, workspace_service)
             remote = f"https://github.com/{repo_name}.git"
             with sensitive_log_scope(token):
+                if pinned_commit is not None:
+                    initialized = await runner.run_args(["git", "init", "--quiet"])
+                    if initialized.returncode != 0:
+                        raise RuntimeError("无法初始化扫描工作区")
+                    git_args = [
+                        "git",
+                        "fetch",
+                        "--depth=1",
+                        "--no-tags",
+                        remote,
+                        pinned_commit,
+                    ]
+                else:
+                    git_args = ["git", "clone", "--depth=1", "--no-tags", remote, "."]
                 result = await runner.run_args(
-                    ["git", "clone", "--depth=1", "--no-tags", remote, "."],
+                    git_args,
                     timeout_seconds=90,
                     credential_token=token,
                     trusted_expected_remote=remote,
@@ -541,6 +593,20 @@ class ScanWorker:
                 if result.returncode != 0:
                     logger.error("克隆仓库失败: {}", result.stderr[:500])
                     return None
+                if pinned_commit is not None:
+                    verified = await runner.run_args(
+                        ["git", "rev-parse", "FETCH_HEAD^{commit}"]
+                    )
+                    if (
+                        verified.returncode != 0
+                        or verified.stdout.strip() != pinned_commit
+                    ):
+                        raise RuntimeError("扫描工作区与所需提交不一致")
+                    checkout = await runner.run_args(
+                        ["git", "checkout", "--detach", pinned_commit]
+                    )
+                    if checkout.returncode != 0:
+                        raise RuntimeError("无法检出扫描提交")
 
             logger.info("仓库 {} 克隆完成", repo_name)
             cloned = True
@@ -567,7 +633,7 @@ class ScanWorker:
             stdout, _ = await proc.communicate()
             if proc.returncode == 0:
                 commit = stdout.decode("ascii").strip()
-                if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+                if _COMMIT_SHA.fullmatch(commit):
                     return commit
         except Exception:
             pass
