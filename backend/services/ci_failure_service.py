@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from backend.core.config import get_strategy_config
 from backend.core.github_app import GitHubAppClient
@@ -267,20 +267,35 @@ class CIFailureService:
         """
         if not self._is_enabled():
             return []
+        return await self._fetch_saved_failures(repo_full_name, head_sha)
+
+    async def fetch_for_pull_request(
+        self, repo_full_name: str, pr_number: int, head_sha: str
+    ) -> list[dict]:
+        """Project stored diagnostics only after the caller authorizes the PR scope."""
+        return await self._fetch_saved_failures(repo_full_name, head_sha, pr_number)
+
+    async def _fetch_saved_failures(
+        self, repo_full_name: str, head_sha: str, pr_number: int | None = None
+    ) -> list[dict]:
         try:
             cfg = self._config()
             max_records = int(cfg.get("max_records", 10))
             retention_days = int(cfg.get("retention_days", 7))
             cutoff = _utcnow() - timedelta(days=retention_days)
+            statement = select(CIFailure).where(
+                CIFailure.head_sha == head_sha, CIFailure.created_at >= cutoff
+            )
+            if pr_number is None:
+                statement = statement.where(CIFailure.repo_full_name == repo_full_name)
+            else:
+                statement = statement.where(
+                    func.lower(CIFailure.repo_full_name) == repo_full_name.casefold(),
+                    CIFailure.pr_number == pr_number,
+                )
             async with db_module.async_session() as session:
                 result = await session.execute(
-                    select(CIFailure)
-                    .where(
-                        CIFailure.repo_full_name == repo_full_name,
-                        CIFailure.head_sha == head_sha,
-                        CIFailure.created_at >= cutoff,
-                    )
-                    .order_by(CIFailure.created_at.desc())
+                    statement.order_by(CIFailure.created_at.desc(), CIFailure.id.desc())
                 )
                 rows = list(result.scalars().all())
             if not rows:
@@ -317,6 +332,7 @@ class CIFailureService:
         omitted_annotations = max(0, total - len(annotations))
         return {
             "source": row.source,
+            "external_id": row.external_id,
             "name": row.name,
             "conclusion": row.conclusion,
             "output_title": row.output_title,

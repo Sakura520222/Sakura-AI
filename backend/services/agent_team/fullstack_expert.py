@@ -521,6 +521,7 @@ class FullStackExpertAgent:
         """Run the Agent until completion or cancellation."""
         self._cancel_event = cancel_event
         ctx = self._build_context(skills_context)
+        ctx.extra["cloud_github_read"] = source_type == "cloud"
         self._active_context = ctx
         try:
             await self._initialize_subagents(ctx)

@@ -568,9 +568,7 @@ async def _run_chat(
                         "pr_url": row.pr_url,
                     }
             else:
-                result = await asyncio.to_thread(
-                    chat_tools.read_github_tool, current_repo, name, args
-                )
+                result = await chat_tools.read_github_tool(current_repo, name, args)
         except Exception:
             result = {"error": "tool_unavailable_or_denied"}
         item = {

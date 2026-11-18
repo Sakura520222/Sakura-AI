@@ -236,6 +236,8 @@ async def test_git_diff_places_file_paths_after_option_terminator(tmp_path):
 
 
 def test_registry_has_all_agent_tools():
+    from backend.services.github_read_tools import GITHUB_READ_TOOLS
+
     tools = get_agent_tools()
     names = {t.name for t in tools}
     expected = {
@@ -259,7 +261,7 @@ def test_registry_has_all_agent_tools():
         "wait_agent",
         "cancel_agent",
     }
-    assert expected == names
+    assert expected | GITHUB_READ_TOOLS.keys() == names
 
 
 def test_registry_has_no_reviewer_split_or_submit_review_tool():

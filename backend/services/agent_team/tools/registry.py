@@ -20,6 +20,7 @@ from backend.services.agent_team.tools.edit_tool import EditTool
 from backend.services.agent_team.tools.fetch_url_tool import FetchUrlTool
 from backend.services.agent_team.tools.finish_task_tool import FinishTaskTool
 from backend.services.agent_team.tools.git_diff_tool import GitDiffTool
+from backend.services.agent_team.tools.github_read_tool import GitHubReadTool
 from backend.services.agent_team.tools.glob_tool import GlobTool
 from backend.services.agent_team.tools.grep_tool import GrepTool
 from backend.services.agent_team.tools.insert_lines_tool import InsertLinesTool
@@ -37,6 +38,7 @@ from backend.services.agent_team.tools.subagent_tools import (
 from backend.services.agent_team.tools.use_skill_tool import UseSkillTool
 from backend.services.agent_team.tools.web_search_tool import WebSearchTool
 from backend.services.agent_team.tools.write_tool import WriteTool
+from backend.services.github_read_tools import GITHUB_READ_TOOLS
 
 # ── 工具实例 ──────────────────────────────────────────
 
@@ -61,6 +63,7 @@ AGENT_TOOL_INSTANCES: list[BaseTool] = [
     SpawnAgentTool(),
     WaitAgentTool(),
     CancelAgentTool(),
+    *(GitHubReadTool(name) for name in GITHUB_READ_TOOLS),
 ]
 
 # Legacy name retained for callers that still import the old implementation list.
@@ -202,6 +205,14 @@ async def get_tool_definitions_fresh(
             schema["function"]["name"] != "use_skill"
             or enabled
             or (ctx is not None and ctx.active_skill_tools)
+        )
+        and (
+            schema["function"]["name"] not in GITHUB_READ_TOOLS
+            or (
+                ctx is not None
+                and ctx.extra.get("cloud_github_read") is True
+                and policy is not AgentTeamNetworkPolicy.OFFLINE
+            )
         )
     ]
     if ctx:

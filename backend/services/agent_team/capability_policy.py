@@ -333,6 +333,11 @@ def tool_capabilities(tool, args=None) -> tuple[str, ...]:
         return (Capability.GIT_READ,)
     if name in {"search_web", "fetch_url"}:
         return (Capability.NETWORK_WEB,)
+    if name.startswith("github_"):
+        from backend.services.github_read_tools import GITHUB_READ_TOOLS
+
+        if name in GITHUB_READ_TOOLS:
+            return (Capability.GITHUB_READ, Capability.NETWORK_WEB)
     if name == "spawn_agent":
         return (Capability.SUBAGENT_SPAWN,)
     if name in {"finish_task", "wait_agent", "cancel_agent"}:
