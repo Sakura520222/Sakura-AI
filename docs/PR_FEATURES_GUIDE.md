@@ -28,7 +28,7 @@ GitHub App 接收到 `opened`、`synchronize`、`reopened` 等 PR 事件后，�
 
 默认评论显示结论、摘要和具体问题。文件位置、问题等级和修复建议可以在详情或行内评论中查看。PR 作者与有写权限的协作者可以勾选或取消勾选来应用或移除标签。
 
-自动批准仍由仓库审查策略授权。批准前，Sakura AI 检查是否向模型提供了所有变更文件的完整 diff，以及该提交是否已有失败 CI 记录。覆盖不足、达到软超时或证据无法与 PR 当前提交匹配时，结果交由人工复核。GitHub 批准提交绑定已审查的 SHA。
+自动批准仍由仓库审查策略授权。批准前，Sakura AI 检查是否向模型提供了所有变更文件的完整 diff，以及该提交是否已有失败 CI 记录。覆盖不足、独立复核未能完成或证据无法与 PR 当前提交匹配时，结果交由人工复核。GitHub 批准提交绑定已审查的 SHA。
 
 升级后，内容与历史内置模板一致的配置会使用当前内置模板。自定义模板可以继续使用原占位符，包括 `{score}`。默认模板不显示评分或标签置信度。
 
@@ -59,14 +59,7 @@ compact diff 与上下文压缩配合使用：前者降低初始 prompt 大小�
 
 ### AI API 超时治理
 
-PR 审查通常包含模型调用、工具调用、摘要生成、依赖图生成等多个步骤。为避免单次请求或重试循环无限等待，系统提供两类超时配置：
-
-| 配置项 | 说明 |
-| --- | --- |
-| `ai_api_timeout_seconds` | 单次 AI HTTP 请求超时 |
-| `ai_api_total_timeout_seconds` | 一次 AI 调用在重试循环中的总耗时上限 |
-
-当模型服务响应慢、网络不稳定或大型 PR 触发长输出时，可适当调大总超时；当需要快速失败和释放队列资源时，可适当调小。
+PR 审查、Issue 分析、扫描、Chat 和 Agent 共用 `ai_api_timeout_seconds`，用于等待 AI 响应首包或两次读入之间的空闲时间。持续收到上游数据时，生成可以继续。重试和回退按失败类别与重试次数执行。
 
 ## 审查生命周期
 
@@ -88,8 +81,7 @@ GitHub Checks 的主 Check 按五个阶段展示进度，`Analysis` 和 `Finding
 | 单模型 `context_window_tokens` / `max_output_tokens` | 自动/手动 | AI 配置中的模型级上下文与输出上限，用于 compact diff、压缩预检和最终请求 |
 | `enable_context_compression` | `true` | 是否启用多轮审查历史压缩 |
 | `context_compression_threshold` | 默认值 | 压缩触发阈值 |
-| `ai_api_timeout_seconds` | 默认值 | 单次 AI 请求超时 |
-| `ai_api_total_timeout_seconds` | 默认值 | 单次 AI 调用重试循环总超时 |
+| `ai_api_timeout_seconds` | 默认值 | 上游响应空闲超时 |
 
 ## 使用建议
 
@@ -97,7 +89,7 @@ GitHub Checks 的主 Check 按五个阶段展示进度，`Analysis` 和 `Finding
 - 如果 PR 涉及动态导入、框架约定、跨语言关系或需要更高层语义理解，可使用 `ai` 模式。
 - 对大型 PR，适当降低 `pr_dependency_graph_max_nodes` 和 `pr_dependency_graph_max_files`，避免 PR 描述过长。
 - 对大型 PR，保持 compact diff 和上下文压缩开启，避免初始 diff 或多轮工具调用占满上下文。
-- 如果模型服务偶发慢响应，可先调整 `ai_api_total_timeout_seconds`，避免重试循环过早终止。
+- 如果供应商在首包或响应片段之间长时间不发送数据，可在 AI 设置中调整 `ai_api_timeout_seconds`。
 - PR 变更总结和依赖图都会修改 PR 描述，建议避免手动删除 Sakura marker 块；如需移除功能，请在 WebUI 中关闭对应开关。
 
 ## 常见问题

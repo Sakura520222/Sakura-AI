@@ -283,12 +283,12 @@ it("preserves drafts across categories and global search while guarding leaving 
     searchText: "ai_api_max_retries Max API retries fallback retries",
   };
   const reviewField: ConfigField = {
-    ...field("global/review_timeout_seconds", "review"),
-    key: "review_timeout_seconds",
+    ...field("global/service_execution_lease_seconds", "review"),
+    key: "service_execution_lease_seconds",
     category: "review",
-    label: "Review timeout",
-    description: "Soft deadline for review tasks.",
-    searchText: "review_timeout_seconds Review timeout deadline",
+    label: "Execution lease",
+    description: "Ownership lease for active tasks.",
+    searchText: "service_execution_lease_seconds Execution lease recovery",
   };
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === "/api/v1/config/ai/accounts") return { data: { accounts } };
@@ -316,7 +316,7 @@ it("preserves drafts across categories and global search while guarding leaving 
   // Navigate to Review category inside Settings: no confirmation prompt, draft preserved!
   fireEvent.click(screen.getByRole("link", { name: "Code review" }));
   const reviewInput = await screen.findByRole("spinbutton", {
-    name: "Review timeout",
+    name: "Execution lease",
   });
   expect(confirm).not.toHaveBeenCalled();
   expect(screen.getByText(/1 unsaved/)).toBeVisible();
@@ -355,11 +355,11 @@ it("preserves drafts across categories and global search while guarding leaving 
 
 it("reviews pending diffs, masks secret drafts without storage leaks, reverts single items, and confirms sensitive batch saves", async () => {
   const normalField: ConfigField = {
-    ...field("global/review_timeout_seconds", "review"),
-    key: "review_timeout_seconds",
+    ...field("global/service_execution_lease_seconds", "review"),
+    key: "service_execution_lease_seconds",
     category: "review",
-    label: "Review timeout",
-    description: "Soft deadline for review tasks.",
+    label: "Execution lease",
+    description: "Ownership lease for active tasks.",
     requiresRestart: true,
     effect: "restart_required",
   };
@@ -408,7 +408,7 @@ it("reviews pending diffs, masks secret drafts without storage leaks, reverts si
 
   mount("/settings/review");
   const numInput = await screen.findByRole("spinbutton", {
-    name: "Review timeout",
+    name: "Execution lease",
   });
   const secretInput = screen.getByLabelText("Webhook signing secret", {
     selector: "input",
@@ -438,7 +438,7 @@ it("reviews pending diffs, masks secret drafts without storage leaks, reverts si
 
   // Revert normalField from inside ChangesDialog, leaving only secretField dirty
   fireEvent.click(
-    screen.getByRole("button", { name: "Revert: Review timeout" }),
+    screen.getByRole("button", { name: "Revert: Execution lease" }),
   );
   expect(numInput).toHaveValue(2);
 

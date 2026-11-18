@@ -1607,10 +1607,6 @@
     "尝试 {0} 次",
     "{0} attempts"
   ],
-  "[\"设置任务超时、执行租约及 GitHub Check Runs。\",\"Configure task timeouts, execution leases and GitHub Check Runs.\"]": [
-    "设置任务超时、执行租约及 GitHub Check Runs。",
-    "Configure task timeouts, execution leases and GitHub Check Runs."
-  ],
   "[\"把 Issue 交给 Agent，跟进计划、修改与审查。\",\"Delegate an issue and follow its plan, changes, and reviews.\"]": [
     "把 Issue 交给 Agent，跟进计划、修改与审查。",
     "Delegate an issue and follow its plan, changes, and reviews."
@@ -3967,6 +3963,10 @@
     "审查详情",
     "Review details"
   ],
+  "[\"设置执行租约及 GitHub Check Runs。\",\"Configure execution leases and GitHub Check Runs.\"]": [
+    "设置执行租约及 GitHub Check Runs。",
+    "Configure execution leases and GitHub Check Runs."
+  ],
   "[\"我的展示仓库\",\"My shared repositories\"]": [
     "我的展示仓库",
     "My shared repositories"
@@ -5738,6 +5738,10 @@
   "[\"分支与执行选项\",\"Branch and execution options\"]": [
     "分支与执行选项",
     "Branch and execution options"
+  ],
+  "[\"模型在空闲超时内未发送响应数据。\",\"The model stopped sending data for longer than the response idle timeout.\"]": [
+    "模型在空闲超时内未发送响应数据。",
+    "The model stopped sending data for longer than the response idle timeout."
   ],
   "[\"目标\",\"Target\"]": [
     "目标",

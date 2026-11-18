@@ -32,7 +32,6 @@ from backend.services.ai_reviewer.tools import (
     ToolHandler,
     ToolManager,
 )
-from backend.services.ai_task_deadline import AITaskDeadline
 from backend.services.issue_image_service import (
     collect_issue_images,
     extract_image_references,
@@ -55,7 +54,6 @@ from backend.services.platform_runtime import (
     get_platform_runtime,
 )
 from backend.services.protocol_repair import (
-    append_skipped_tool_results,
     run_protocol_repair_loop,
 )
 from backend.utils.message_utils import tool_call_from_dict, tool_call_to_dict
@@ -420,7 +418,6 @@ class IssueAnalyzer:
         invocation_context: Any = None,
         observer: Any = None,
         cancel_event: Any = None,
-        deadline: AITaskDeadline | None = None,
     ) -> dict[str, Any]:
         """解析最终 Issue 分析；失败时委托公共 helper 进行累积式修复。"""
         self._raise_if_cancelled(cancel_event)
@@ -459,7 +456,6 @@ class IssueAnalyzer:
             observer=observer,
             event_callback=event_callback,
             cancel_event=cancel_event,
-            deadline=deadline,
         )
         self._raise_if_cancelled(cancel_event)
         return result
@@ -517,7 +513,6 @@ class IssueAnalyzer:
         invocation_context: Any = None,
         observer: Any = None,
         cancel_event: asyncio.Event | None = None,
-        deadline: AITaskDeadline | None = None,
         relation_context: IssueRelationResult | None = None,
         code_snapshot: Callable[[], Awaitable[Any]] | None = None,
     ) -> dict[str, Any]:
@@ -534,10 +529,6 @@ class IssueAnalyzer:
             分析结果字典，包含 token 和 cost 信息
         """
         self._raise_if_cancelled(cancel_event)
-
-        task_deadline = deadline or AITaskDeadline.from_timeout(
-            get_settings().review_timeout_seconds
-        )
 
         self._refresh_ai_client()
         self._refresh_runtime_config()
@@ -615,7 +606,6 @@ class IssueAnalyzer:
                             issue_info,
                             comments=comments,
                             cancel_event=cancel_event,
-                            deadline=task_deadline,
                             context=invocation_context,
                             observer=observer,
                             output_language=output_language or "zh-CN",
@@ -779,7 +769,6 @@ class IssueAnalyzer:
                 invocation_context=invocation_context,
                 observer=observer,
                 cancel_event=cancel_event,
-                deadline=task_deadline,
             )
             self._raise_if_cancelled(cancel_event)
 
@@ -853,7 +842,6 @@ class IssueAnalyzer:
             iteration += 1
             self._raise_if_cancelled(cancel_event)
             try:
-                prompt_was_sent = task_deadline.timeout_prompt_sent
                 call_kwargs = {
                     "model": "",
                     "messages": messages,
@@ -864,9 +852,6 @@ class IssueAnalyzer:
                     "context": invocation_context,
                     "observer": observer,
                 }
-                call_kwargs.update(task_deadline.prepare_call(messages))
-                if not prompt_was_sent and task_deadline.timeout_prompt_sent:
-                    await emit("message", messages[-1])
                 response = await self.api_client.call_with_retry(**call_kwargs)
             except ReviewCancelledError:
                 raise
@@ -896,8 +881,6 @@ class IssueAnalyzer:
             if not calls:
                 return RuntimeReply(message, stop_reason=stop_reason)
             if stop_reason in TRUNCATED_STOP_REASONS:
-                if task_deadline.tools_disabled:
-                    return RuntimeReply(message, stop_reason=stop_reason)
                 # Partial arguments must not create recoverable tool rows.
                 await persist_message(message)
                 reminder = {
@@ -925,25 +908,6 @@ class IssueAnalyzer:
             if supports_reasoning and reasoning:
                 message["reasoning_content"] = reasoning
 
-            if task_deadline.tools_disabled or task_deadline.is_expired():
-                await persist_message(message)
-                await append_skipped_tool_results(
-                    messages,
-                    calls,
-                    event_callback=emit,
-                )
-                # The SDK continuation queues the next turn. prepare_call
-                # injects the real deadline prompt once into the transcript.
-                continuation = (
-                    {"role": "user", "content": "Return only the final issue analysis."}
-                    if not task_deadline.tools_disabled
-                    else None
-                )
-                return RuntimeReply(
-                    {"role": "assistant", "content": content},
-                    stop_reason=stop_reason,
-                    continue_with=continuation,
-                )
             return RuntimeReply(message, stop_reason=stop_reason)
 
         async def invoke_tool(call):
@@ -951,26 +915,8 @@ class IssueAnalyzer:
             tool_call = tool_call_from_dict(call)
             ident = tool_call.id
 
-            def deadline_result() -> RuntimeToolReply:
-                return RuntimeToolReply(
-                    {
-                        "role": "tool",
-                        "tool_call_id": ident,
-                        "content": json.dumps(
-                            {
-                                "error": "Task deadline reached; this tool call was not executed."
-                            }
-                        ),
-                    },
-                    is_error=True,
-                )
-
-            if task_deadline.is_expired():
-                return deadline_result()
             await emit("tool_running", ident)
             self._raise_if_cancelled(cancel_event)
-            if task_deadline.is_expired():
-                return deadline_result()
             if (
                 code_snapshot is None
                 or tool_call.function.name not in admitted_tool_names
@@ -989,8 +935,6 @@ class IssueAnalyzer:
             # Never retry a live file API after authorization or fetch fails.
             snapshot = await code_snapshot()
             self._raise_if_cancelled(cancel_event)
-            if task_deadline.is_expired():
-                return deadline_result()
             try:
                 result = await self.tool_handler.handle_tool_call(
                     tool_call, snapshot, None

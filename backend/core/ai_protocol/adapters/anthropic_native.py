@@ -36,6 +36,7 @@ from backend.core.ai_protocol.models import (
     safe_provider_event_metadata,
     usage_from_mapping,
 )
+from backend.core.ai_protocol.stream_response import response_events
 from backend.core.log_context import provider_log_fields, traced_operation
 
 _ANTHROPIC_VERSION = "2023-06-01"
@@ -433,7 +434,7 @@ class AnthropicNativeAdapter(ProtocolAdapter):
         body = self.serialize_request(request)
         headers = self.build_headers(credential, endpoint)
         try:
-            resp = await client.post(url, json=body, headers=headers, timeout=timeout)
+            resp = await client.post(url, json=body, headers=headers, timeout=self.transport_timeout(timeout))
         except httpx.HTTPError as exc:
             raise self.raise_error(
                 AIErrorCategory.NETWORK,
@@ -477,8 +478,14 @@ class AnthropicNativeAdapter(ProtocolAdapter):
         headers["Accept"] = "text/event-stream"
         try:
             async with client.stream(
-                "POST", url, json=body, headers=headers, timeout=timeout
+                "POST", url, json=body, headers=headers, timeout=self.transport_timeout(timeout)
             ) as resp:
+                if self.accepts_json_stream_fallback(resp, request):
+                    await resp.aread()
+                    payload = self.parse_json_response(resp, endpoint, model=request.model)
+                    for event in response_events(self.parse_response(payload, raw=resp)):
+                        yield event
+                    return
                 if (
                     not 200 <= resp.status_code < 300
                     or "text/event-stream"
@@ -494,7 +501,8 @@ class AnthropicNativeAdapter(ProtocolAdapter):
                     operation="Anthropic stream 请求",
                 )
                 event_type = ""
-                current_tool: dict[str, Any] = {}
+                tools: dict[int | None, UnifiedToolCall] = {}
+                ended = False
                 async for line in resp.aiter_lines():
                     if not line:
                         continue
@@ -508,9 +516,22 @@ class AnthropicNativeAdapter(ProtocolAdapter):
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
                         continue
-                    event = self._parse_stream_event(event_type, chunk, current_tool)
+                    if not isinstance(chunk, dict):
+                        continue
+                    kind = str(chunk.get("type") or event_type)
+                    if kind == "error":
+                        raise self.raise_error(
+                            AIErrorCategory.SERVER_ERROR,
+                            "Anthropic provider reported a streaming failure",
+                            provider=endpoint.base_url, model=request.model, usage_complete=False,
+                        )
+                    event = self._parse_stream_event(kind, chunk, tools)
                     if event is not None:
+                        ended = ended or event.type == "done"
                         yield event
+                        if ended:
+                            break
+                self.require_stream_completion(ended, endpoint, request)
         except httpx.HTTPError as exc:
             raise self.raise_error(
                 AIErrorCategory.NETWORK,
@@ -518,19 +539,24 @@ class AnthropicNativeAdapter(ProtocolAdapter):
                 provider=endpoint.base_url,
                 model=request.model,
                 cause=exc,
+                usage_complete=False,
             )
 
     @staticmethod
     def _parse_stream_event(
         event_type: str,
         chunk: dict[str, Any],
-        current_tool: dict[str, Any],
+        tools: dict[int | None, UnifiedToolCall],
     ) -> UnifiedStreamEvent | None:
+        index = chunk.get("index")
+        tool_index = index if type(index) is int and index >= 0 else None
         if event_type == "message_stop":
             return UnifiedStreamEvent(type="done")
         if event_type == "content_block_start":
             block = chunk.get("content_block") or {}
             block_type = block.get("type")
+            if block_type == "text" and block.get("text"):
+                return UnifiedStreamEvent(type="text_delta", text=block["text"])
             if block_type in {"thinking", "redacted_thinking"}:
                 opaque = block_type == "redacted_thinking"
                 return UnifiedStreamEvent(
@@ -546,15 +572,16 @@ class AnthropicNativeAdapter(ProtocolAdapter):
                     ),
                 )
             if block_type == "tool_use":
-                current_tool.clear()
-                current_tool["id"] = block.get("id", "")
-                current_tool["name"] = block.get("name", "")
-                current_tool["arguments"] = ""
+                arguments = block.get("input")
+                call = UnifiedToolCall(
+                    id=block.get("id") or "", name=block.get("name") or "",
+                    arguments=json.dumps(arguments, ensure_ascii=False) if arguments else "",
+                )
+                tools[tool_index] = call
                 return UnifiedStreamEvent(
                     type="tool_call_start",
-                    tool_call=UnifiedToolCall(
-                        id=current_tool["id"], name=current_tool["name"], arguments=""
-                    ),
+                    tool_call=call,
+                    tool_index=tool_index,
                 )
         if event_type == "content_block_delta":
             delta = chunk.get("delta") or {}
@@ -591,16 +618,15 @@ class AnthropicNativeAdapter(ProtocolAdapter):
                     type="text_delta", text=delta.get("text") or ""
                 )
             if dtype == "input_json_delta":
-                current_tool["arguments"] = current_tool.get("arguments", "") + (
-                    delta.get("partial_json") or ""
-                )
+                call = tools.get(tool_index)
                 return UnifiedStreamEvent(
                     type="tool_call_delta",
                     tool_call=UnifiedToolCall(
-                        id=current_tool.get("id", ""),
-                        name=current_tool.get("name", ""),
-                        arguments=current_tool.get("arguments", ""),
+                        id=call.id if call else "",
+                        name=call.name if call else "",
+                        arguments=delta.get("partial_json") or "",
                     ),
+                    tool_index=tool_index,
                 )
         if event_type == "content_block_stop":
             return UnifiedStreamEvent(
@@ -628,7 +654,7 @@ class AnthropicNativeAdapter(ProtocolAdapter):
                     stop_reason=stop_reason,
                 )
             if stop_reason is not None:
-                return UnifiedStreamEvent(type="done", stop_reason=stop_reason)
+                return UnifiedStreamEvent(type="usage", stop_reason=stop_reason)
         if event_type == "message_start":
             message = chunk.get("message") or {}
             usage = message.get("usage") if isinstance(message, dict) else None

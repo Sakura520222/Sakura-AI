@@ -1162,6 +1162,9 @@ class ProviderUsageMeter:
         self, exc_type: object, exc: BaseException | None, tb: object
     ) -> None:
         if exc is not None:
+            explicit_completeness = getattr(exc, "usage_complete", None)
+            if explicit_completeness is not None:
+                self.usage_complete = bool(explicit_completeness)
             exception_usage = getattr(exc, "usage", None)
             if exception_usage is None:
                 exception_usage = getattr(
@@ -1179,7 +1182,6 @@ class ProviderUsageMeter:
                     if self.usage is not None and hasattr(self.usage, "merge_snapshot")
                     else exception_usage
                 )
-                self.usage_complete = bool(getattr(exc, "usage_complete", True))
         from backend.core.ai_protocol.errors import ReviewCancelledError
 
         outcome = (

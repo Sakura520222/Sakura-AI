@@ -20,24 +20,22 @@ from backend.services.issues.relation_runtime import check_relation_boundary
 
 
 async def _read_candidate_comments(
-    repo, candidate, max_comments, max_chars, cancel_event, deadline
+    repo, candidate, max_comments, max_chars, cancel_event
 ):
     """Read newest REST pages lazily, never traverse an entire discussion."""
-    check_relation_boundary(cancel_event, deadline)
+    check_relation_boundary(cancel_event)
     issue = await _controlled(
         lambda: asyncio.to_thread(repo.get_issue, candidate["number"]),
         cancel_event,
-        deadline,
     )
     facts = await _controlled(
         lambda: asyncio.to_thread(snapshot_issue, issue),
         cancel_event,
-        deadline,
     )
     if facts != {key: candidate[key] for key in facts}:
         raise ValueError("GitHub Issue candidate changed during retrieval")
     raw = await _controlled(
-        lambda: asyncio.to_thread(lambda: issue.raw_data), cancel_event, deadline
+        lambda: asyncio.to_thread(lambda: issue.raw_data), cancel_event
     )
     total = raw.get("comments")
     if type(total) is not int or total < 0:
@@ -47,7 +45,6 @@ async def _read_candidate_comments(
     iterator = await _controlled(
         lambda: asyncio.to_thread(lambda: iter(reversed(issue.get_comments()))),
         cancel_event,
-        deadline,
     )
     comments = []
     for _ in range(max_comments):
@@ -56,7 +53,6 @@ async def _read_candidate_comments(
         comment = await _controlled(
             lambda: asyncio.to_thread(next, iterator, None),
             cancel_event,
-            deadline,
         )
         if comment is None:
             break
@@ -95,7 +91,7 @@ async def _read_candidate_comments(
                 "body_truncated": len(body) > max_chars,
             }
         )
-    check_relation_boundary(cancel_event, deadline)
+    check_relation_boundary(cancel_event)
     if total < len(comments):
         raise ValueError("Inconsistent GitHub Issue comment count")
     return comments, {
@@ -131,10 +127,9 @@ class IssueCandidateRetriever:
         top_k: int,
         similarity_threshold: float,
         cancel_event=None,
-        deadline=None,
         include_comments: bool = False,
     ) -> list[dict]:
-        check_relation_boundary(cancel_event, deadline)
+        check_relation_boundary(cancel_event)
         if state not in {"open", "closed", "all"}:
             raise ValueError("Invalid Issue candidate state")
         if top_k <= 0 or not math.isfinite(similarity_threshold):
@@ -142,7 +137,6 @@ class IssueCandidateRetriever:
         multiplier = await _controlled(
             lambda: get_dynamic_config("issue_candidate_pool_multiplier", fresh=True),
             cancel_event,
-            deadline,
         )
         minimum, maximum = ISSUE_CANDIDATE_POOL_MULTIPLIER_RANGE
         if type(multiplier) is not int or not minimum <= multiplier <= maximum:
@@ -168,14 +162,12 @@ class IssueCandidateRetriever:
                 peak,
             )
 
-        await self.corpus.reconcile(
-            repo_owner, repo_name, cancel_event=cancel_event, deadline=deadline
-        )
+        await self.corpus.reconcile(repo_owner, repo_name, cancel_event=cancel_event)
         collection = await self.corpus.collection(
-            repo_owner, repo_name, cancel_event=cancel_event, deadline=deadline
+            repo_owner, repo_name, cancel_event=cancel_event
         )
         count = await _controlled(
-            lambda: asyncio.to_thread(collection.count), cancel_event, deadline
+            lambda: asyncio.to_thread(collection.count), cancel_event
         )
         if not count:
             log_recall(0)
@@ -183,7 +175,6 @@ class IssueCandidateRetriever:
         query = await _controlled(
             lambda: self.service.embedding_service.embed_query(text),
             cancel_event,
-            deadline,
         )
         if not query or any(not math.isfinite(v) for v in query) or not any(query):
             raise ValueError("Invalid Issue query embedding")
@@ -201,19 +192,17 @@ class IssueCandidateRetriever:
                 include=["documents", "metadatas", "embeddings"],
             ),
             cancel_event,
-            deadline,
         )
         repo = await _controlled(
             lambda: asyncio.to_thread(self.corpus.get_repo, repo_owner, repo_name),
             cancel_event,
-            deadline,
         )
         recalled_count = min(pool_size, len(found["ids"][0]))
         excluded = set(exclude_numbers)
         docs = []
         seen = set()
         for i, doc_id in enumerate(found["ids"][0][:pool_size]):
-            check_relation_boundary(cancel_event, deadline)
+            check_relation_boundary(cancel_event)
             number = self.service._safe_parse_number(
                 found["metadatas"][0][i].get("number")
             )
@@ -253,7 +242,6 @@ class IssueCandidateRetriever:
                         lambda: snapshot_issue(repo.get_issue(number))
                     ),
                     cancel_event,
-                    deadline,
                 )
             except UnknownObjectException as error:
                 if error.status != 404:
@@ -266,7 +254,6 @@ class IssueCandidateRetriever:
                     repo_name,
                     number,
                     cancel_event=cancel_event,
-                    deadline=deadline,
                 )
                 continue
             if not facts:
@@ -292,7 +279,6 @@ class IssueCandidateRetriever:
                 query=text, docs=docs, top_k=top_k, strict=True
             ),
             cancel_event,
-            deadline,
         )
         if include_comments and results:
             max_comments = await get_dynamic_config(
@@ -313,10 +299,9 @@ class IssueCandidateRetriever:
                     max_comments,
                     max_chars,
                     cancel_event,
-                    deadline,
                 )
                 candidate["comments"] = comments
                 candidate["comments_context"] = context
-        check_relation_boundary(cancel_event, deadline)
+        check_relation_boundary(cancel_event)
         log_recall(len(results), len(docs))
         return results

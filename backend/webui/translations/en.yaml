@@ -360,10 +360,9 @@ config:
   ai_strategy: "AI Call & Context Strategy"
   ai_strategy_desc: "Centralize AI request timeout, retry, cross-protocol fallback, and context compression settings. Changes take effect immediately."
   ai_call_strategy: "Call Strategy"
-  ai_api_timeout_seconds: "Per-request Timeout (seconds)"
+  ai_api_timeout_seconds: "AI Response Idle Timeout (seconds)"
   ai_api_max_retries: "Retries After Initial Failure"
   ai_api_initial_retry_delay_seconds: "Initial Retry Delay (seconds)"
-  ai_api_total_timeout_seconds: "Total Retry Timeout (seconds)"
   ai_fallback_enabled: "Enable Cross-Protocol Fallback"
   ai_fallback_max_candidates: "Max Candidate Models"
   ai_fallback_sticky_candidate: "Sticky Last-Winning Candidate (per role)"
@@ -488,7 +487,6 @@ config:
     registration_quota: "Self-registration Quota Config"
   label:
     service_execution_lease_seconds: "Task execution lease duration (seconds)"
-    review_timeout_seconds: "PR/Issue/repository scan soft timeout (seconds)"
     enable_check_runs: "Enable Check Runs progress"
     enable_analysis_check: "Enable secondary Analysis Check"
     enable_findings_check: "Enable secondary Findings Check"
@@ -500,10 +498,9 @@ config:
     web_search_max_results: "Max results"
     web_search_max_content_length: "Max content length"
     web_search_timeout: "Search timeout (seconds)"
-    ai_api_timeout_seconds: "AI API Request Timeout (seconds)"
+    ai_api_timeout_seconds: "AI Response Idle Timeout (seconds)"
     ai_api_max_retries: "AI API Retries After Initial Failure"
     ai_api_initial_retry_delay_seconds: "AI API Initial Retry Delay (seconds)"
-    ai_api_total_timeout_seconds: "AI API Total Retry Timeout (seconds)"
     enable_rag: "Enable RAG"
     chroma_persist_dir: "ChromaDB Storage Path"
     embedding_model: "Embedding Model"
@@ -632,7 +629,6 @@ config:
     billing_reservation_ttl_seconds: "Recovery marks expired unfinished operations for reconciliation and releases reservations. Minimum 60 seconds."
     payment_partial_refund_policy: "Reject partial refunds by default. Optional proportional refunds apply only to unused Credits from Credits-only orders and require an idempotent event key."
     service_execution_lease_seconds: "How long a worker holds a task execution lease (30–3600 seconds). Running workers renew it periodically. Interrupted executions can be recovered after it expires."
-    review_timeout_seconds: "Shared soft timeout in seconds for PR reviews, Issue analysis, and repository scans; the next AI call is prompted after it elapses"
     enable_check_runs: "Sync review progress to the GitHub Checks panel"
     enable_analysis_check: "Enable the secondary Analysis Check (AI runtime metrics); tool mode only"
     enable_findings_check: "Enable the secondary Findings Check (some issues found); only when publishable findings exist"
@@ -644,10 +640,9 @@ config:
     web_search_max_results: "Maximum number of results per search"
     web_search_max_content_length: "Maximum characters injected per result"
     web_search_timeout: "Per-request search timeout in seconds"
-    ai_api_timeout_seconds: "Per-request timeout passed to the OpenAI-compatible SDK; different from the overall review task timeout"
+    ai_api_timeout_seconds: "Maximum idle time before the first response data or between reads. Generation continues while data arrives."
     ai_api_max_retries: "Retries after the initial AI request fails or returns an empty response; 0 sends only the initial request"
     ai_api_initial_retry_delay_seconds: "Base delay before the first retry; later retries use exponential backoff"
-    ai_api_total_timeout_seconds: "Maximum total duration allowed for one AI call retry loop"
     pr_issue_max_files: "Read PR files lazily up to this limit; preserve semantic links when exceeded, pages are missing, or patches are incomplete"
     pr_issue_max_input_tokens: "Estimated input limit for the entire request including PR description, Issues, JSON, and system instructions; summary candidate context, output budget, and protocol reserve also apply"
     issue_corpus_freshness_seconds: "Minimum interval between Issue corpus reconciliations; 0 reconciles every retrieval"
@@ -2928,7 +2923,6 @@ webui_v2:
   m_385111cde8ec: All threads
   m_38599207e662: Pending deliveries to this channel will be cancelled.
   m_386e9652a91b: '{0} attempts'
-  m_387ca6e85cec: Configure task timeouts, execution leases and GitHub Check Runs.
   m_38a31d01833f: Delegate an issue and follow its plan, changes, and reviews.
   m_38d57dd614fe: Warning and above
   m_38ed249e843f: All invocations
@@ -3518,6 +3512,7 @@ webui_v2:
   m_8e6db71bdf64: Pick up where you left off with your reviews, issues and Agent tasks.
   m_8eaf4ef3f83f: This change takes effect immediately for this user.
   m_8ecf894b5201: Review details
+  m_8edc716fb19d: Configure execution leases and GitHub Check Runs.
   m_8f480380bd5a: My shared repositories
   m_8f5d7d9d582b: Redis URL
   m_8fa3c728f12a: Cache read support
@@ -3961,6 +3956,7 @@ webui_v2:
   m_cd6be42fb89e: Confirm sensitive updates?
   m_cdbe94f00dd9: This updates the repository community state.
   m_ce38d9f6be09: Branch and execution options
+  m_ce4bffaa1e63: The model stopped sending data for longer than the response idle timeout.
   m_ce6cb799a805: Target
   m_ce7f09c7301c: PR reviews
   m_cea225db1aa7: View protected content

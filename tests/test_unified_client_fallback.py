@@ -14,7 +14,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from backend.core.ai_protocol import registry as registry_module
-from backend.core.ai_protocol.errors import AIError, AllCandidatesFailedError
+from backend.core.ai_protocol.errors import (
+    AIError,
+    AllCandidatesFailedError,
+    ReviewCancelledError,
+)
 from backend.core.ai_protocol.models import (
     AIErrorCategory,
     AuthScheme,
@@ -315,7 +319,7 @@ async def test_concurrent_retry_keeps_each_call_on_its_own_observer(monkeypatch)
         fallback_config=FallbackConfig(
             max_retries=2,
             initial_retry_delay=0,
-            total_timeout=10,
+            inactivity_timeout=10,
         )
     )
 
@@ -386,7 +390,7 @@ async def test_recoverable_failure_exhausts_then_falls_back(monkeypatch):
             enabled=True,
             max_candidates=2,
             max_retries=3,
-            total_timeout=10,
+            inactivity_timeout=10,
             initial_retry_delay=0,
         )
     )
@@ -450,7 +454,7 @@ async def test_non_json_response_exhausts_then_falls_back(monkeypatch):
             enabled=True,
             max_candidates=2,
             max_retries=1,
-            total_timeout=10,
+            inactivity_timeout=10,
             initial_retry_delay=0,
         )
     )
@@ -495,7 +499,7 @@ async def test_bad_request_retries_then_falls_back(monkeypatch):
             enabled=True,
             max_candidates=2,
             max_retries=1,
-            total_timeout=10,
+            inactivity_timeout=10,
             initial_retry_delay=0,
         )
     )
@@ -546,7 +550,7 @@ async def test_identity_or_model_error_fails_over_without_retry(monkeypatch, cat
             enabled=True,
             max_candidates=2,
             max_retries=3,
-            total_timeout=10,
+            inactivity_timeout=10,
             initial_retry_delay=0,
         )
     )
@@ -650,7 +654,7 @@ async def test_sticky_candidate_promotes_last_successful(monkeypatch):
             enabled=True,
             max_candidates=2,
             max_retries=2,
-            total_timeout=10,
+            inactivity_timeout=10,
             initial_retry_delay=0,
             sticky_candidate=True,
         )
@@ -720,7 +724,7 @@ async def test_zero_max_retries_sends_one_chat_and_stream_attempt_then_falls_bac
             enabled=True,
             max_candidates=2,
             max_retries=0,
-            total_timeout=10,
+            inactivity_timeout=10,
             initial_retry_delay=0,
         )
     )
@@ -800,8 +804,8 @@ class _DelayedSuccessStreamAdapter:
 
 
 @pytest.mark.asyncio
-async def test_stream_total_timeout_stops_retry_and_fallback(monkeypatch):
-    """A slow failure cannot consume retry/fallback slots past total_timeout."""
+async def test_stream_retries_and_fallback_do_not_share_a_wall_clock_budget(monkeypatch):
+    """Adapter failures can consume their configured retry and fallback slots."""
     primary = _SlowFailStreamAdapter()
     fallback = _SlowFailStreamAdapter()
     monkeypatch.setattr(
@@ -816,7 +820,7 @@ async def test_stream_total_timeout_stops_retry_and_fallback(monkeypatch):
             enabled=True,
             max_candidates=2,
             max_retries=1,
-            total_timeout=0.01,
+            inactivity_timeout=0.01,
             initial_retry_delay=0,
         )
     )
@@ -825,7 +829,6 @@ async def test_stream_total_timeout_stops_retry_and_fallback(monkeypatch):
         _candidate(ProtocolFamily.ANTHROPIC_NATIVE, "fallback"),
     ]
 
-    started = time.monotonic()
     with pytest.raises(AllCandidatesFailedError):
         async for _event in client.stream_with_retry(
             candidates,
@@ -834,41 +837,41 @@ async def test_stream_total_timeout_stops_retry_and_fallback(monkeypatch):
         ):
             pass
 
-    assert time.monotonic() - started < 0.2
-    assert primary.calls == 1
-    assert primary.closed == 1
-    assert fallback.calls == 0
+    assert primary.calls == 2
+    assert primary.closed == 2
+    assert fallback.calls == 2
+    assert fallback.closed == 2
     await client.aclose()
 
 
 @pytest.mark.asyncio
-async def test_stream_hanging_attempt_is_closed_at_total_timeout(monkeypatch):
+async def test_explicit_cancel_event_closes_hanging_provider_stream(monkeypatch):
     hanging = _HangingStreamAdapter()
     monkeypatch.setattr(registry_module, "get_adapter", lambda _family: hanging)
-    client = UnifiedAIClient(
-        fallback_config=FallbackConfig(
-            enabled=True,
-            max_candidates=1,
-            max_retries=0,
-            total_timeout=0.01,
-        )
-    )
+    client = UnifiedAIClient(fallback_config=FallbackConfig(max_retries=0))
+    cancel = asyncio.Event()
 
-    with pytest.raises(AllCandidatesFailedError):
-        async for _event in client.stream_with_retry(
+    async def consume():
+        async for _ in client.stream_with_retry(
             [_candidate(ProtocolFamily.OPENAI_COMPATIBLE, "hanging")],
             [UnifiedMessage(role="user", content="hello")],
             role="main",
+            cancel_event=cancel,
         ):
             pass
 
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.01)
+    cancel.set()
+    with pytest.raises(ReviewCancelledError):
+        await asyncio.wait_for(task, timeout=1)
     assert hanging.calls == 1
     assert hanging.closed == 1
     await client.aclose()
 
 
 @pytest.mark.asyncio
-async def test_stream_backoff_checks_remaining_total_budget(monkeypatch):
+async def test_retry_backoff_is_not_limited_by_read_inactivity(monkeypatch):
     failing = _SlowFailStreamAdapter(delay=0)
     monkeypatch.setattr(registry_module, "get_adapter", lambda _family: failing)
     client = UnifiedAIClient(
@@ -876,8 +879,8 @@ async def test_stream_backoff_checks_remaining_total_budget(monkeypatch):
             enabled=True,
             max_candidates=1,
             max_retries=1,
-            total_timeout=0.01,
-            initial_retry_delay=1,
+            inactivity_timeout=0.01,
+            initial_retry_delay=0.02,
         )
     )
 
@@ -889,35 +892,7 @@ async def test_stream_backoff_checks_remaining_total_budget(monkeypatch):
         ):
             pass
 
-    assert failing.calls == 1
-    await client.aclose()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("total_timeout", [None, 0, -1])
-async def test_stream_non_positive_total_timeout_keeps_unlimited_legacy_behavior(
-    monkeypatch, total_timeout
-):
-    adapter = _DelayedSuccessStreamAdapter(delay=0.01)
-    monkeypatch.setattr(registry_module, "get_adapter", lambda _family: adapter)
-    client = UnifiedAIClient(
-        fallback_config=FallbackConfig(
-            enabled=True,
-            max_candidates=1,
-            max_retries=0,
-            total_timeout=total_timeout,
-        )
-    )
-
-    events = [
-        event
-        async for event in client.stream_with_retry(
-            [_candidate(ProtocolFamily.OPENAI_COMPATIBLE, "unlimited")],
-            [UnifiedMessage(role="user", content="hello")],
-            role="main",
-        )
-    ]
-    assert [event.type for event in events] == ["text_delta", "done"]
+    assert failing.calls == 2
     await client.aclose()
 
 
@@ -933,7 +908,7 @@ async def test_stream_non_positive_request_timeout_keeps_legacy_adapter_behavior
             enabled=True,
             max_candidates=1,
             max_retries=0,
-            total_timeout=0.1,
+            inactivity_timeout=0.1,
         )
     )
 
@@ -959,7 +934,7 @@ async def test_stream_task_cancellation_closes_hanging_attempt(monkeypatch):
             enabled=True,
             max_candidates=1,
             max_retries=0,
-            total_timeout=1,
+            inactivity_timeout=1,
         )
     )
 
@@ -1006,7 +981,7 @@ async def test_sticky_identity_distinguishes_same_provider_model_accounts(monkey
             enabled=True,
             max_candidates=2,
             max_retries=0,
-            total_timeout=10,
+            inactivity_timeout=10,
             initial_retry_delay=0,
             sticky_candidate=True,
         )
@@ -1106,7 +1081,7 @@ async def test_logs_selected_and_successful_fallback_candidate(monkeypatch):
             enabled=True,
             max_candidates=2,
             max_retries=1,
-            total_timeout=10,
+            inactivity_timeout=10,
             initial_retry_delay=0,
         )
     )
@@ -1152,7 +1127,7 @@ async def test_sticky_candidate_disabled_keeps_original_order(monkeypatch):
             enabled=True,
             max_candidates=2,
             max_retries=1,
-            total_timeout=10,
+            inactivity_timeout=10,
             initial_retry_delay=0,
             sticky_candidate=False,
         )
@@ -1188,7 +1163,6 @@ async def test_sticky_candidate_disabled_keeps_original_order(monkeypatch):
 async def test_cancel_event_aborts_backoff(monkeypatch):
     """退避等待期间 set cancel_event → 立即抛 ReviewCancelledError."""
     import asyncio
-    import time
 
     from backend.core.ai_protocol.errors import ReviewCancelledError
 
@@ -1203,7 +1177,7 @@ async def test_cancel_event_aborts_backoff(monkeypatch):
             enabled=True,
             max_candidates=1,
             max_retries=5,
-            total_timeout=30,
+            inactivity_timeout=30,
             initial_retry_delay=2.0,
         )
     )
@@ -1269,7 +1243,7 @@ async def test_call_with_retry_records_winner_context_window(monkeypatch):
             enabled=True,
             max_candidates=2,
             max_retries=1,
-            total_timeout=10,
+            inactivity_timeout=10,
             initial_retry_delay=0,
         )
     )

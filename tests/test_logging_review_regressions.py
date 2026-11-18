@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import quote
@@ -30,6 +31,11 @@ from backend.workers import scan_worker as scan_module
 from backend.workers.scan_worker import ScanWorker
 from tests.test_scan_worker_timeout import _AsyncSession as _ScanSession
 from tests.test_unified_client_fallback import _candidate
+
+
+@asynccontextmanager
+async def _mock_scan_execution_scope(*_args, **_kwargs):
+    yield
 
 
 class _AsyncSession(_ScanSession):
@@ -166,6 +172,7 @@ async def test_scan_failure_is_retrievable_and_parallel_sessions_are_isolated(
 
     _, _, records = output
     barrier = asyncio.Barrier(2)
+    monkeypatch.setattr(scan_module, "service_execution_scope", _mock_scan_execution_scope)
     monkeypatch.setattr(
         database_module,
         "async_session",
@@ -378,6 +385,7 @@ async def test_scan_without_activity_keeps_degraded_failure_behavior_and_resets_
     import backend.models.database as database_module
 
     _, _, records = output
+    monkeypatch.setattr(scan_module, "service_execution_scope", _mock_scan_execution_scope)
     monkeypatch.setattr(
         database_module,
         "async_session",

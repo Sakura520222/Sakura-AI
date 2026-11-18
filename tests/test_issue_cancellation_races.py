@@ -90,11 +90,6 @@ async def test_cancel_task_cancels_and_awaits_semaphore_wait(monkeypatch):
     monkeypatch.setattr(
         issue_worker_module, "service_execution_scope", get_blocked_semaphore
     )
-    monkeypatch.setattr(
-        issue_worker_module,
-        "get_settings",
-        lambda: SimpleNamespace(review_timeout_seconds=60),
-    )
 
     task = asyncio.create_task(worker.process_issue_analysis(_issue_info()))
     task_key = "owner/repo#7"
@@ -129,11 +124,6 @@ async def test_admission_rejection_unregisters_pre_registered_issue_task(monkeyp
         issue_worker_module, "register_background_task", reject_registration
     )
     monkeypatch.setattr(issue_worker_module, "get_issue_worker", lambda: worker)
-    monkeypatch.setattr(
-        issue_worker_module,
-        "get_settings",
-        lambda: SimpleNamespace(review_timeout_seconds=60),
-    )
 
     with pytest.raises(DatabaseResetRuntimeAdmissionClosed):
         await issue_worker_module.submit_issue_analysis_task(_issue_info())
@@ -313,11 +303,6 @@ async def test_terminal_analysis_does_not_emit_cancelled_or_change_execution(
         "service_execution_scope",
         lambda *_a, **_kw: _ready_semaphore(),
     )
-    monkeypatch.setattr(
-        issue_worker_module,
-        "get_settings",
-        lambda: SimpleNamespace(review_timeout_seconds=60),
-    )
 
     def _ready_semaphore():
         return asyncio.Semaphore(1)
@@ -406,11 +391,6 @@ async def test_task_cancel_refreshes_terminal_execution_status(
         issue_worker_module,
         "service_execution_scope",
         lambda *_a, **_kw: _ready_semaphore(),
-    )
-    monkeypatch.setattr(
-        issue_worker_module,
-        "get_settings",
-        lambda: SimpleNamespace(review_timeout_seconds=60),
     )
     publish_event = AsyncMock()
     monkeypatch.setattr("backend.webui.sse.publish_event", publish_event)

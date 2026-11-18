@@ -4563,8 +4563,6 @@ export interface components {
             ai_api_max_retries?: number | null;
             /** Ai Api Initial Retry Delay Seconds */
             ai_api_initial_retry_delay_seconds?: number | null;
-            /** Ai Api Total Timeout Seconds */
-            ai_api_total_timeout_seconds?: number | null;
             /** Ai Fallback Enabled */
             ai_fallback_enabled?: boolean | null;
             /** Ai Fallback Max Candidates */

@@ -356,11 +356,6 @@ async def test_issue_submission_registers_before_coroutine_runs_and_cleans_own_e
     monkeypatch.setattr(
         issue_worker_module, "register_background_task", lambda *_: None
     )
-    monkeypatch.setattr(
-        issue_worker_module,
-        "get_settings",
-        lambda: SimpleNamespace(review_timeout_seconds=60),
-    )
 
     issue_info = {
         "repo_owner": "owner",
@@ -443,11 +438,6 @@ async def test_review_cancelled_error_marks_active_issue_cancelled_and_skips_sav
     monkeypatch.setattr(issue_worker_module, "async_session", lambda: _Session())
     monkeypatch.setattr(
         issue_worker_module,
-        "get_settings",
-        lambda: SimpleNamespace(review_timeout_seconds=60),
-    )
-    monkeypatch.setattr(
-        issue_worker_module,
         "service_execution_scope",
         lambda *_a, **_kw: _ready_semaphore(),
     )
@@ -493,12 +483,6 @@ async def test_issue_cancellation_while_waiting_for_semaphore_finishes_execution
     worker = IssueWorker.__new__(IssueWorker)
     worker.activity_integration = integration
     worker.analyzer = SimpleNamespace(api_client=None)
-
-    monkeypatch.setattr(
-        issue_worker_module,
-        "get_settings",
-        lambda: SimpleNamespace(review_timeout_seconds=60),
-    )
 
     blocked_semaphore = asyncio.Semaphore(0)
 

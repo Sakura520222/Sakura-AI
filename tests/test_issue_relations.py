@@ -662,32 +662,6 @@ async def test_none_then_historical_relation_and_observer_context(setup_relation
 
 
 @pytest.mark.asyncio
-async def test_soft_deadline_skips_auxiliary_calls_without_hard_timeout(setup_relation):
-    analyzer, current, retriever, client, _ = setup_relation
-    deadline = SimpleNamespace(is_expired=lambda: True)
-    result = await analyzer.analyze("owner", "repo", current, deadline=deadline)
-    assert result.status == "skipped" and result.failure == "deadline"
-    assert retriever.retrieve.call_count == client.call_with_retry.call_count == 0
-
-
-@pytest.mark.asyncio
-async def test_deadline_crossed_in_open_phase_skips_closed_recall(setup_relation):
-    analyzer, current, retriever, client, _ = setup_relation
-    expired = False
-    deadline = SimpleNamespace(is_expired=lambda: expired)
-
-    async def complete(**kwargs):
-        nonlocal expired
-        expired = True
-        return response([decision("related")])
-
-    client.call_with_retry.side_effect = complete
-    result = await analyzer.analyze("owner", "repo", current, deadline=deadline)
-    assert result.duplicate_of is None and result.status == "skipped"
-    assert retriever.retrieve.call_count == 1
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "invalid",
     [

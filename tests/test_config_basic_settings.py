@@ -16,7 +16,7 @@ from backend.core.config import (
 def test_basic_review_config_fields_support_live_update():
     required_fields = {
         "analysis_min_interval_sec",
-        "review_timeout_seconds",
+        "service_execution_lease_seconds",
         "enable_check_runs",
     }
     assert required_fields.issubset(Settings.model_fields)
@@ -25,11 +25,11 @@ def test_basic_review_config_fields_support_live_update():
     old_values = {key: getattr(settings, key) for key in required_fields}
     try:
         update_settings_field("analysis_min_interval_sec", "7")
-        update_settings_field("review_timeout_seconds", "45")
+        update_settings_field("service_execution_lease_seconds", "45")
         update_settings_field("enable_check_runs", "false")
 
         assert settings.analysis_min_interval_sec == 7
-        assert settings.review_timeout_seconds == 45
+        assert settings.service_execution_lease_seconds == 45
         assert settings.enable_check_runs is False
     finally:
         for key, value in old_values.items():
@@ -104,7 +104,6 @@ def test_ai_api_config_fields_support_live_update():
         "ai_api_timeout_seconds",
         "ai_api_max_retries",
         "ai_api_initial_retry_delay_seconds",
-        "ai_api_total_timeout_seconds",
     }
     assert required_fields.issubset(Settings.model_fields)
     # AI API 调用策略已迁移到「AI 配置」页，不再出现在全局动态配置页
@@ -118,15 +117,19 @@ def test_ai_api_config_fields_support_live_update():
         update_settings_field("ai_api_timeout_seconds", "42.5")
         update_settings_field("ai_api_max_retries", "3")
         update_settings_field("ai_api_initial_retry_delay_seconds", "1.5")
-        update_settings_field("ai_api_total_timeout_seconds", "600.5")
 
         assert settings.ai_api_timeout_seconds == 42.5
         assert settings.ai_api_max_retries == 3
         assert settings.ai_api_initial_retry_delay_seconds == 1.5
-        assert settings.ai_api_total_timeout_seconds == 600.5
     finally:
         for key, value in old_values.items():
             setattr(settings, key, value)
+
+
+def test_retired_model_wall_clock_settings_are_not_loaded():
+    retired = {"review_timeout_seconds", "ai_api_total_timeout_seconds"}
+    assert retired.isdisjoint(Settings.model_fields)
+    assert retired.isdisjoint(get_all_db_config_keys())
 
 
 def test_embedding_provider_options_exclude_local_huggingface():

@@ -14,7 +14,6 @@ from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.core.config import (
     get_dynamic_config,
     get_sakura_memory_config,
-    get_settings,
 )
 from backend.core.github_app import GitHubAppClient
 from backend.core.log_context import (
@@ -27,7 +26,6 @@ from backend.models.database import (
     IssueAnalysisStatus,
     async_session,
 )
-from backend.services.ai_task_deadline import AITaskDeadline
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import (
     billable_payload,
@@ -638,7 +636,6 @@ class IssueWorker:
         self,
         issue_info: dict[str, Any],
         *,
-        deadline: AITaskDeadline | None = None,
         cancel_event: asyncio.Event | None = None,
     ) -> str:
         """Register and run one Issue analysis task.
@@ -672,7 +669,6 @@ class IssueWorker:
         try:
             return await self._run_issue_analysis(
                 issue_info,
-                deadline=deadline,
                 cancel_event=registered_event,
                 task_id=task_id,
             )
@@ -762,7 +758,6 @@ class IssueWorker:
         self,
         issue_info: dict[str, Any],
         *,
-        deadline: AITaskDeadline | None = None,
         cancel_event: asyncio.Event,
         task_id: str,
     ) -> str:
@@ -774,11 +769,6 @@ class IssueWorker:
         Returns:
             任务ID
         """
-        # Start the task budget before admission; callers that already
-        # created it (the background submission path) retain the same deadline.
-        task_deadline = deadline or AITaskDeadline.from_timeout(
-            get_settings().review_timeout_seconds
-        )
         repo_owner = issue_info.get("repo_owner", "")
         repo_name = issue_info.get("repo_name", "")
         issue_number = issue_info.get("issue_number", 0)
@@ -1140,7 +1130,6 @@ class IssueWorker:
                             if execution is not None
                             else None,
                             cancel_event=cancel_event,
-                            deadline=task_deadline,
                         )
                     self._raise_if_cancelled(cancel_event)
 
@@ -1222,7 +1211,7 @@ class IssueWorker:
                         )
 
                         summary = analysis_result.get("summary", "")
-                        if summary and not task_deadline.is_expired():
+                        if summary:
                             emb_service = IssueEmbeddingService()
                             analysis_metadata = {
                                 "category": analysis_result.get("category", ""),
@@ -1245,11 +1234,6 @@ class IssueWorker:
                                 )
                             else:
                                 logger.warning(f"[{task_id}] Issue 向量更新未完成")
-                        elif summary:
-                            logger.info(
-                                f"[{task_id}] 软 deadline 已到达，"
-                                "跳过 Issue 向量辅助调用"
-                            )
                     except ReviewCancelledError:
                         raise
                     except Exception as e:
@@ -1506,13 +1490,9 @@ class IssueWorker:
                     self._raise_if_cancelled(cancel_event)
                     try:
                         sm_config = get_sakura_memory_config()
-                        if (
-                            not task_deadline.is_expired()
-                            and sm_config.get("enabled", True)
-                            and sm_config.get("issue_reflection", {}).get(
-                                "enabled", True
-                            )
-                        ):
+                        if sm_config.get("enabled", True) and sm_config.get(
+                            "issue_reflection", {}
+                        ).get("enabled", True):
                             self._raise_if_cancelled(cancel_event)
                             from backend.services.sakura_memory_service import (
                                 get_sakura_memory_service,
@@ -1781,7 +1761,6 @@ async def submit_issue_analysis_task(issue_info: dict[str, Any]) -> str:
         )
         if existing_handle is not None and not existing_handle.done():
             return task_id  # A duplicate local delivery must not replace its event.
-    deadline = AITaskDeadline.from_timeout(get_settings().review_timeout_seconds)
     task_key = worker._make_task_key(issue_info)
     cancel_event = worker._register_task(
         task_key,
@@ -1793,7 +1772,6 @@ async def submit_issue_analysis_task(issue_info: dict[str, Any]) -> str:
             task = asyncio.create_task(
                 worker.process_issue_analysis(
                     issue_info,
-                    deadline=deadline,
                     cancel_event=cancel_event,
                 )
             )

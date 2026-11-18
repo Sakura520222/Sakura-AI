@@ -160,37 +160,26 @@ async def test_valid_recall_threshold_allows_empty_replacement(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("control", ["cancel", "deadline", "both"])
 @pytest.mark.parametrize("raises", [False, True])
 async def test_recall_config_controls_win_before_retrieval(
-    config_db, sync_case, monkeypatch, control, raises
+    config_db, sync_case, monkeypatch, raises
 ):
     event = asyncio.Event()
-    state = {"expired": False}
-    deadline = SimpleNamespace(is_expired=lambda: state["expired"])
     original = config.get_dynamic_config
 
     async def read(key, **kwargs):
         if key != THRESHOLD:
             return await original(key, **kwargs)
-        if control in {"cancel", "both"}:
-            event.set()
-        state["expired"] = control in {"deadline", "both"}
+        event.set()
         if raises:
             raise RuntimeError("private provider detail")
         return float("nan")
 
     monkeypatch.setattr(config, "get_dynamic_config", read)
     case = sync_case([changed_file()], candidates=[])
-    call = case.service.synchronize(
-        case.repo, "o", "r", 618, cancel_event=event, deadline=deadline
-    )
-    if control == "deadline":
-        result = await call
-        assert not result.succeeded and result.failure == "deadline"
-    else:
-        with pytest.raises(ReviewCancelledError):
-            await call
+    call = case.service.synchronize(case.repo, "o", "r", 618, cancel_event=event)
+    with pytest.raises(ReviewCancelledError):
+        await call
     assert_preserved(config_db, case)
     case.retriever.retrieve.assert_not_awaited()
     case.client.call_with_retry.assert_not_awaited()

@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from loguru import logger
 
+from backend.core.ai_protocol.adapters.base import ProtocolAdapter
 from backend.core.ai_protocol.models import (
     ResolvedModel,
     UnifiedMessage,
@@ -31,6 +32,7 @@ from backend.core.ai_protocol.request_policy import (
     estimate_unified_tools,
     filter_reasoning_params,
 )
+from backend.core.ai_protocol.stream_response import complete_provider_response
 from backend.core.config import get_settings
 from backend.core.log_sanitizer import sanitize_exception_text
 from backend.core.model_context import get_model_context_manager
@@ -129,7 +131,9 @@ class UnifiedContextCompressor:
             import httpx
 
             self._http_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(120.0, connect=10.0)
+                timeout=ProtocolAdapter.transport_timeout(
+                    get_settings().ai_api_timeout_seconds
+                )
             )
         return self._http_client
 
@@ -353,12 +357,12 @@ class UnifiedContextCompressor:
                 role="summary",
                 logical_call_id=str(uuid4()),
             ) as usage_meter:
-                response = await adapter.chat(
+                response = await complete_provider_response(
+                    adapter,
                     self.http_client,
-                    candidate.endpoint,
-                    candidate.credential,
+                    candidate,
                     request,
-                    timeout=120.0,
+                    timeout=get_settings().ai_api_timeout_seconds,
                 )
                 usage_meter.usage = response.usage
         except Exception as exc:

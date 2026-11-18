@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -212,7 +213,7 @@ def _add_queue(store, *, base_sha, head_sha, created_offset=0):
 @pytest.mark.asyncio
 async def test_enqueue_is_idempotent_by_delivery_and_pending_head(queue_store):
     _add_review(queue_store, "reviewing")
-    service = PRReviewIncrementalQueueService()
+    service = PRReviewIncrementalQueueService(task_active_checker=lambda _: True)
     pr_info = _pr_info(head_sha="head2")
 
     first = await service.enqueue_from_webhook(pr_info, delivery_id="delivery-1")
@@ -243,13 +244,9 @@ async def test_find_active_review_only_returns_pending_or_reviewing(queue_store)
 
 
 @pytest.mark.asyncio
-async def test_enqueue_skips_stale_zombie_review(queue_store, monkeypatch):
-    """超过 review_timeout_seconds 仍 PENDING/REVIEWING 的 review 视为僵尸，
-    增量不应挂到它身上（否则永远 pending 死锁）。"""
-    _add_review(queue_store, "reviewing", created_offset=-2)
-    service = PRReviewIncrementalQueueService()
-    # 直接模拟 _is_stale_review 判定 active review 为僵尸
-    monkeypatch.setattr(service, "_is_stale_review", lambda _review: True)
+async def test_enqueue_does_not_attach_to_ownerless_review(queue_store):
+    _add_review(queue_store, "reviewing")
+    service = PRReviewIncrementalQueueService(task_active_checker=lambda _: False)
 
     result = await service.enqueue_from_webhook(_pr_info(head_sha="stale-head"))
 
@@ -258,22 +255,23 @@ async def test_enqueue_skips_stale_zombie_review(queue_store, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_enqueue_keeps_age_old_review_when_worker_task_is_active(
-    queue_store,
-    monkeypatch,
+@pytest.mark.parametrize("local", [True, False])
+async def test_enqueue_attaches_to_old_review_with_live_owner(
+    queue_store, monkeypatch, local
 ):
-    """活动 worker 注册优先于年龄阈值，避免慢任务被误判为 zombie。"""
-    _add_review(queue_store, "reviewing", created_offset=-2)
+    _add_review(queue_store, "reviewing", created_offset=-3600 * 24)
     service = PRReviewIncrementalQueueService(
-        task_active_checker=lambda task_key: task_key == "owner/repo#7"
+        task_active_checker=lambda task_key: local and task_key == "owner/repo#7"
     )
-    monkeypatch.setattr(service, "_is_stale_review", lambda _review: True)
+    lease = AsyncMock(return_value=not local)
+    monkeypatch.setattr(service, "_has_live_review_lease", lease)
 
     result = await service.enqueue_from_webhook(_pr_info(head_sha="active-head"))
 
     assert result is not None
     assert result.active_review_id == 1
     assert len(queue_store["queue"]) == 1
+    assert lease.await_count == (0 if local else 1)
 
 
 @pytest.mark.asyncio

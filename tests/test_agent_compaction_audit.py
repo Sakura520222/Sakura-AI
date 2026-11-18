@@ -125,7 +125,9 @@ def provider(monkeypatch):
     provider = Provider()
     _install_stub(monkeypatch, provider)
     provider.settings = SimpleNamespace(
-        enable_context_compression=True, context_compression_threshold=0.5
+        enable_context_compression=True,
+        context_compression_threshold=0.5,
+        ai_api_timeout_seconds=120.0,
     )
     monkeypatch.setattr(
         shared,
@@ -266,10 +268,12 @@ async def test_cancelled_summary_releases_owned_client_and_propagates(
             history(), candidate=candidate(), audit_callback=sink
         )
     )
-    await provider.entered.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    try:
+        await asyncio.wait_for(provider.entered.wait(), timeout=3)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
     http.aclose.assert_awaited_once()
     assert all(call.args[0]["outcome"] != "applied" for call in sink.await_args_list)
 
@@ -495,10 +499,12 @@ async def test_audit_is_awaited_before_compressed_context_can_escape(provider):
             history(), candidate=candidate(), audit_callback=persist
         )
     )
-    await entered.wait()
-    assert not task.done() and not records
-    release.set()
-    result = await task
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        assert not task.done() and not records
+    finally:
+        release.set()
+    result = await asyncio.wait_for(task, timeout=3)
     assert records[0]["outcome"] == "applied"
     assert_evidence(result)
 

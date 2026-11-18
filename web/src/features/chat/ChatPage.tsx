@@ -130,6 +130,8 @@ function useErrorText() {
         );
       case "chat_interrupted":
         return t("回复已中断。", "The reply was interrupted.");
+      case "chat_response_idle_timeout":
+        return t("模型在空闲超时内未发送响应数据。", "The model stopped sending data for longer than the response idle timeout.");
       case "chat_incomplete":
         return t(
           "回复达到本轮运行上限。",

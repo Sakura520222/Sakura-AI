@@ -16,7 +16,6 @@ from backend.services.issues.pr_candidate_freshness import (
     capture_candidate_versions,
     revalidate_candidates,
 )
-from backend.services.issues.relation_runtime import RelationDeadlineExceeded
 from backend.services.issues.unified_diff import parse_file_patch
 
 _LOCKS = weakref.WeakKeyDictionary()
@@ -129,7 +128,6 @@ class PRRelationSyncService:
         number,
         *,
         cancel_event=None,
-        deadline=None,
         context=None,
         observer=None,
     ):
@@ -143,8 +141,6 @@ class PRRelationSyncService:
 
         async with pr_relation_ownership(f"{owner}/{name}", number):
             check_cancelled()
-            if deadline is not None and deadline.is_expired():
-                return PRVerificationResult(False, failure="deadline")
             try:
                 from backend.services.issues.candidate_retriever import (
                     IssueCandidateRetriever,
@@ -161,13 +157,11 @@ class PRRelationSyncService:
                     if callable(getattr(self.verifier, "resolve_budget", None))
                     else PRRelationVerifier()
                 )
-                budget = await budget_verifier.resolve_budget(
-                    cancel_event=cancel_event, deadline=deadline
-                )
+                budget = await budget_verifier.resolve_budget(cancel_event=cancel_event)
                 # Only one lazy iterator read is allowed between boundary checks.
                 # Do not materialize PaginatedList: that requests every GitHub page.
                 pr = await read_source(repo.get_pull, number)
-                check_boundary(cancel_event, deadline)
+                check_boundary(cancel_event)
                 sha, base_sha, title, body = (
                     pr.head.sha,
                     pr.base.sha,
@@ -182,7 +176,7 @@ class PRRelationSyncService:
                 iterator = await read_source(lambda: iter(pr.get_files()))
                 files, end = [], object()
                 while len(files) < expected:
-                    check_boundary(cancel_event, deadline)
+                    check_boundary(cancel_event)
                     if len(files) >= budget.max_files:
                         raise PRBudgetError("snapshot_incomplete")
                     # If even the smallest file envelope cannot fit, do not
@@ -204,7 +198,7 @@ class PRRelationSyncService:
                         candidates=[],
                     )
                     f = await read_source(next, iterator, end)
-                    check_boundary(cancel_event, deadline)
+                    check_boundary(cancel_event)
                     if f is end:
                         raise PRBudgetError("snapshot_incomplete")
                     patch = f.patch
@@ -236,20 +230,18 @@ class PRRelationSyncService:
                     # Zero-line changes are complete metadata, never code quotes.
                     source["complete"] = True
                     files.append(source)
-                check_boundary(cancel_event, deadline)
+                check_boundary(cancel_event)
                 explicit = await self.linker.parse_issue_references(human)
                 check_cancelled()
-                if deadline is not None and deadline.is_expired():
-                    return PRVerificationResult(False, failure="deadline")
                 top_k = await get_dynamic_config("semantic_issue_max_links", fresh=True)
-                check_boundary(cancel_event, deadline)
+                check_boundary(cancel_event)
                 minimum, maximum = PR_ISSUE_MAX_LINKS_RANGE
                 if type(top_k) is not int or not minimum <= top_k <= maximum:
                     raise ValueError("invalid semantic Issue candidate limit")
                 threshold = await get_dynamic_config(
                     "semantic_issue_similarity_threshold", fresh=True
                 )
-                check_boundary(cancel_event, deadline)
+                check_boundary(cancel_event)
                 if (
                     type(threshold) not in (float, int)
                     or not math.isfinite(threshold)
@@ -265,9 +257,8 @@ class PRRelationSyncService:
                     top_k=top_k,
                     similarity_threshold=threshold,
                     cancel_event=cancel_event,
-                    deadline=deadline,
                 )
-                check_boundary(cancel_event, deadline)
+                check_boundary(cancel_event)
                 candidate_versions = capture_candidate_versions(candidates)
                 result = await self.verifier.verify(
                     pr_title=title,
@@ -275,17 +266,14 @@ class PRRelationSyncService:
                     candidates=candidates,
                     files=files,
                     cancel_event=cancel_event,
-                    deadline=deadline,
                     context=context,
                     observer=observer,
                 )
                 if not result.succeeded:
                     return result
                 check_cancelled()
-                if deadline is not None and deadline.is_expired():
-                    return PRVerificationResult(False, failure="deadline")
                 latest = await read_source(repo.get_pull, number)
-                check_boundary(cancel_event, deadline)
+                check_boundary(cancel_event)
                 if (
                     latest.head.sha != sha
                     or latest.base.sha != base_sha
@@ -298,26 +286,24 @@ class PRRelationSyncService:
                     candidate_versions,
                     result.relations,
                     cancel_event=cancel_event,
-                    deadline=deadline,
                 )
 
                 async def publish():
-                    check_boundary(cancel_event, deadline)
+                    check_boundary(cancel_event)
                     async with self.session_factory() as db:
                         try:
                             await replace_semantic_links(
                                 db, f"{owner}/{name}", number, result.relations
                             )
-                            check_boundary(cancel_event, deadline)
+                            check_boundary(cancel_event)
                             await revalidate_candidates(
                                 repo,
                                 candidate_versions,
                                 result.relations,
                                 cancel_event=cancel_event,
-                                deadline=deadline,
                             )
                             fresh = await read_source(repo.get_pull, number)
-                            check_boundary(cancel_event, deadline)
+                            check_boundary(cancel_event)
                             if (
                                 fresh.head.sha != sha
                                 or fresh.base.sha != base_sha
@@ -371,13 +357,9 @@ class PRRelationSyncService:
 
                 if cancel_event is not None and cancel_event.is_set():
                     raise ReviewCancelledError() from exc
-                if deadline is not None and deadline.is_expired():
-                    return PRVerificationResult(False, failure="deadline")
                 failure = (
                     exc.failure
                     if isinstance(exc, PRBudgetError)
-                    else "deadline"
-                    if isinstance(exc, RelationDeadlineExceeded)
                     else type(exc).__name__
                 )
                 logger.warning("PR relation synchronization failed: {}", failure)

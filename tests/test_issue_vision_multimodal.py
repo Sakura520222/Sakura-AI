@@ -1295,7 +1295,6 @@ async def _result(value):
 @pytest.mark.asyncio
 async def test_analyze_issue_attaches_images_and_sanitizes_callback(monkeypatch):
     class _Settings:
-        review_timeout_seconds = 120
         ai_temperature = 0.2
         issue_price_per_1k_prompt = 1
         issue_price_per_1k_completion = 1
@@ -1440,7 +1439,6 @@ async def test_analyze_issue_attaches_images_and_sanitizes_callback(monkeypatch)
 @pytest.mark.asyncio
 async def test_analyze_issue_skips_images_when_disabled(monkeypatch):
     class _Settings:
-        review_timeout_seconds = 120
         ai_temperature = 0.2
         issue_price_per_1k_prompt = 1
         issue_price_per_1k_completion = 1
@@ -1555,7 +1553,6 @@ async def test_analyze_issue_collects_images_when_only_fallback_sees_vision(
 ):
     """primary 无 vision 但 fallback 候选支持时仍应收集图片，并透传取消信号。"""
     class _Settings:
-        review_timeout_seconds = 120
         ai_temperature = 0.2
         issue_price_per_1k_prompt = 1
         issue_price_per_1k_completion = 1

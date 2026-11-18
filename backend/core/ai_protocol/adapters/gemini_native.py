@@ -13,8 +13,9 @@ dependency on google-generativeai.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
+from uuid import uuid4
 
 import httpx
 from loguru import logger
@@ -38,6 +39,7 @@ from backend.core.ai_protocol.models import (
     safe_provider_event_metadata,
     usage_from_mapping,
 )
+from backend.core.ai_protocol.stream_response import response_events
 from backend.core.log_context import provider_log_fields, traced_operation
 
 # Gemini finishReason → 归一化 / Gemini finishReason → normalized
@@ -460,7 +462,7 @@ class GeminiNativeAdapter(ProtocolAdapter):
         body = self.serialize_request(request)
         headers = self.build_headers(credential, endpoint)
         try:
-            resp = await client.post(url, json=body, headers=headers, timeout=timeout)
+            resp = await client.post(url, json=body, headers=headers, timeout=self.transport_timeout(timeout))
         except httpx.HTTPError as exc:
             raise self.raise_error(
                 AIErrorCategory.NETWORK,
@@ -516,8 +518,14 @@ class GeminiNativeAdapter(ProtocolAdapter):
         headers["Accept"] = "text/event-stream"
         try:
             async with client.stream(
-                "POST", url, json=body, headers=headers, timeout=timeout
+                "POST", url, json=body, headers=headers, timeout=self.transport_timeout(timeout)
             ) as resp:
+                if self.accepts_json_stream_fallback(resp, request):
+                    await resp.aread()
+                    payload = self.parse_json_response(resp, endpoint, model=request.model)
+                    for event in response_events(self.parse_response(payload, raw=resp, request_model=request.model)):
+                        yield event
+                    return
                 if (
                     not 200 <= resp.status_code < 300
                     or "text/event-stream"
@@ -532,6 +540,7 @@ class GeminiNativeAdapter(ProtocolAdapter):
                     model=request.model,
                     operation="Gemini stream 请求",
                 )
+                ended = False
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -540,9 +549,21 @@ class GeminiNativeAdapter(ProtocolAdapter):
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
                         continue
-                    event = self._parse_stream_chunk(chunk)
-                    if event is not None:
+                    if not isinstance(chunk, dict):
+                        continue
+                    if chunk.get("error"):
+                        raise self.raise_error(
+                            AIErrorCategory.SERVER_ERROR, "Gemini provider reported a streaming failure",
+                            provider=endpoint.base_url, model=request.model, usage_complete=False,
+                        )
+                    has_terminal_usage = False
+                    for event in self._parse_stream_chunk(chunk):
+                        ended = ended or event.type == "done"
+                        has_terminal_usage = ended and event.usage is not None and bool(event.usage.reported_fields)
                         yield event
+                    if has_terminal_usage:
+                        break
+                self.require_stream_completion(ended, endpoint, request)
         except httpx.HTTPError as exc:
             raise self.raise_error(
                 AIErrorCategory.NETWORK,
@@ -550,19 +571,24 @@ class GeminiNativeAdapter(ProtocolAdapter):
                 provider=endpoint.base_url,
                 model=request.model,
                 cause=exc,
+                usage_complete=False,
             )
 
     @staticmethod
-    def _parse_stream_chunk(chunk: dict[str, Any]) -> UnifiedStreamEvent | None:
+    def _parse_stream_chunk(chunk: dict[str, Any]) -> Iterator[UnifiedStreamEvent]:
         candidates = chunk.get("candidates") or []
+        finish_reason = None
+        usage = chunk.get("usageMetadata")
         if candidates:
-            parts = candidates[0].get("content", {}).get("parts") or []
+            candidate = candidates[0]
+            finish_reason = candidate.get("finishReason")
+            parts = candidate.get("content", {}).get("parts") or []
             for part in parts:
                 thought = part.get("thought")
                 signature = part.get("thoughtSignature")
                 if isinstance(thought, bool) and thought:
                     if isinstance(part.get("text"), str) and part["text"]:
-                        return UnifiedStreamEvent(
+                        yield UnifiedStreamEvent(
                             type="reasoning_delta",
                             text=part["text"],
                             reasoning_availability="provider_exposed",
@@ -573,16 +599,17 @@ class GeminiNativeAdapter(ProtocolAdapter):
                                 }
                             ),
                         )
-                    return UnifiedStreamEvent(
-                        type="reasoning_start",
-                        text=None,
-                        reasoning_availability="omitted",
-                        provider_event_metadata=safe_provider_event_metadata(
-                            {"event": "candidate.content.part", "item_type": "thought"}
-                        ),
-                    )
+                    else:
+                        yield UnifiedStreamEvent(
+                            type="reasoning_start",
+                            text=None,
+                            reasoning_availability="omitted",
+                            provider_event_metadata=safe_provider_event_metadata(
+                                {"event": "candidate.content.part", "item_type": "thought"}
+                            ),
+                        )
                 if signature is not None:
-                    return UnifiedStreamEvent(
+                    yield UnifiedStreamEvent(
                         type="reasoning_end",
                         text=None,
                         reasoning_availability="encrypted_opaque",
@@ -595,38 +622,33 @@ class GeminiNativeAdapter(ProtocolAdapter):
                             }
                         ),
                     )
-                if "text" in part and isinstance(part["text"], str):
-                    return UnifiedStreamEvent(type="text_delta", text=part["text"])
+                if not thought and isinstance(part.get("text"), str):
+                    yield UnifiedStreamEvent(type="text_delta", text=part["text"])
                 if "functionCall" in part:
                     fc = part["functionCall"]
                     try:
                         arguments = json.dumps(fc.get("args") or {}, ensure_ascii=False)
                     except TypeError, ValueError:
                         arguments = "{}"
-                    return UnifiedStreamEvent(
+                    yield UnifiedStreamEvent(
                         type="tool_call_start",
                         tool_call=UnifiedToolCall(
-                            id=fc.get("id") or f"call_{fc.get('name', '')}",
+                            id=fc.get("id") or f"call_{uuid4().hex}",
                             name=fc.get("name") or "",
                             arguments=arguments,
                         ),
+                        tool_arguments_complete=True,
                     )
-        usage = chunk.get("usageMetadata")
-        if usage:
-            candidates = chunk.get("candidates") or []
-            finish_reason = (
-                candidates[0].get("finishReason")
-                if candidates and isinstance(candidates[0], dict)
-                else None
-            )
-            return UnifiedStreamEvent(
+        if finish_reason is not None:
+            yield UnifiedStreamEvent(
                 type="done",
-                usage=GeminiNativeAdapter._parse_usage(usage),
+                usage=GeminiNativeAdapter._parse_usage(usage) if usage else None,
                 stop_reason=_GEMINI_STOP_MAP.get(
                     str(finish_reason), StopReason.END_TURN
                 ),
             )
-        return None
+        elif usage:
+            yield UnifiedStreamEvent(type="usage", usage=GeminiNativeAdapter._parse_usage(usage))
 
     def supports_capability(self, capability: ModelCapabilitySet) -> bool:
         # Gemini 原生支持 tools / streaming / vision；不支持 reasoning_content

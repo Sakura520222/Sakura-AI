@@ -597,7 +597,11 @@ async def test_strict_reranker_rejects_malformed_provider_results(
     service._refresh_client = lambda _: service.client
     from tests.retrieval_model_fixtures import retrieval_candidate
 
-    monkeypatch.setattr(module, "resolve_auxiliary_model", AsyncMock(return_value=retrieval_candidate("rerank")))
+    monkeypatch.setattr(
+        module,
+        "resolve_auxiliary_model",
+        AsyncMock(return_value=retrieval_candidate("rerank")),
+    )
     monkeypatch.setattr(
         module,
         "get_settings",
@@ -1163,22 +1167,16 @@ async def test_cancelled_candidate_pruning_drains_delete_before_next_writer(
         )
 
 
-class MutableDeadline:
-    expired = False
-
-    def is_expired(self):
-        return self.expired
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ["raw", "embedding", "write", "count", "checkpoint"])
-async def test_reconcile_soft_expiry_retains_previous_cursor(foundation, stage):
+async def test_reconcile_cancellation_retains_previous_cursor(foundation, stage):
+    from backend.core.ai_protocol.errors import ReviewCancelledError
     from backend.services.issues.corpus_service import IssueCorpusService
 
     service, collection, repo, _ = foundation
     await service.index_repo_issues("owner", "repo")
     previous = deepcopy(collection.metadata)
-    deadline = MutableDeadline()
+    event = asyncio.Event()
     repo.rows = [issue(i) for i in range(1, 1001)]
     raw_reads = []
     original_source = repo.get_issues
@@ -1187,7 +1185,7 @@ async def test_reconcile_soft_expiry_retains_previous_cursor(foundation, stage):
         for row in original_source(**kwargs):
             raw_reads.append(row)
             if stage == "raw":
-                deadline.expired = True
+                event.set()
             yield row
 
     repo.get_issues = source
@@ -1195,7 +1193,7 @@ async def test_reconcile_soft_expiry_retains_previous_cursor(foundation, stage):
 
     async def embed(texts):
         if stage == "embedding":
-            deadline.expired = True
+            event.set()
         return original_embed(texts)
 
     service._embedding_service.embed_texts.side_effect = embed
@@ -1204,7 +1202,7 @@ async def test_reconcile_soft_expiry_retains_previous_cursor(foundation, stage):
     def write(**kwargs):
         original_write(**kwargs)
         if stage == "write":
-            deadline.expired = True
+            event.set()
 
     collection.upsert = write
     original_count = collection.count
@@ -1214,7 +1212,7 @@ async def test_reconcile_soft_expiry_retains_previous_cursor(foundation, stage):
         nonlocal count_calls
         count_calls += 1
         if stage == "count" and count_calls > 1:
-            deadline.expired = True
+            event.set()
         return original_count()
 
     collection.count = count
@@ -1223,11 +1221,11 @@ async def test_reconcile_soft_expiry_retains_previous_cursor(foundation, stage):
     def modify(**kwargs):
         original_modify(**kwargs)
         if stage == "checkpoint":
-            deadline.expired = True
+            event.set()
 
     collection.modify = modify
-    with pytest.raises(TimeoutError, match="deadline"):
-        await IssueCorpusService(service).reconcile("owner", "repo", deadline=deadline)
+    with pytest.raises(ReviewCancelledError):
+        await IssueCorpusService(service).reconcile("owner", "repo", cancel_event=event)
     assert collection.metadata == previous
     assert len(raw_reads) <= (1000 if stage in {"count", "checkpoint"} else 1)
     if stage in {"raw", "embedding"}:
@@ -1259,16 +1257,14 @@ async def test_reconcile_pr_only_pages_stop_at_raw_boundary(foundation):
     assert "issue_corpus_cursor" not in collection.metadata
 
 
-def test_relation_domain_cancellation_precedes_soft_deadline():
+def test_relation_observes_domain_cancellation():
     from backend.core.ai_protocol.errors import ReviewCancelledError
     from backend.services.issues.relation_runtime import check_relation_boundary
 
     event = asyncio.Event()
     event.set()
-    deadline = MutableDeadline()
-    deadline.expired = True
     with pytest.raises(ReviewCancelledError):
-        check_relation_boundary(event, deadline)
+        check_relation_boundary(event)
 
 
 class NewestComments:
@@ -1392,27 +1388,19 @@ async def test_candidate_empty_discussion_differs_from_unavailable(foundation, f
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ["query_embedding", "hydration", "rerank", "prune"])
-@pytest.mark.parametrize("signal", ["deadline", "domain"])
-async def test_retriever_controls_cover_all_candidate_boundaries(
-    foundation, stage, signal
-):
+async def test_retriever_controls_cover_all_candidate_boundaries(foundation, stage):
     from github import UnknownObjectException
 
     from backend.core.ai_protocol.errors import ReviewCancelledError
     from backend.services.issues.candidate_retriever import IssueCandidateRetriever
-    from backend.services.issues.relation_runtime import RelationDeadlineExceeded
 
     service, collection, repo, values = foundation
     await service.index_repo_issues("owner", "repo")
     values["issue_corpus_freshness_seconds"] = 3600
     event = asyncio.Event()
-    deadline = MutableDeadline()
 
     def stop():
-        if signal == "deadline":
-            deadline.expired = True
-        else:
-            event.set()
+        event.set()
 
     async def embed(text):
         if stage == "query_embedding":
@@ -1440,10 +1428,7 @@ async def test_retriever_controls_cover_all_candidate_boundaries(
         return kwargs["docs"]
 
     service._reranker_service.rerank.side_effect = rerank
-    expected = (
-        RelationDeadlineExceeded if signal == "deadline" else ReviewCancelledError
-    )
-    with pytest.raises(expected):
+    with pytest.raises(ReviewCancelledError):
         await IssueCandidateRetriever(service).retrieve(
             "owner",
             "repo",
@@ -1453,7 +1438,6 @@ async def test_retriever_controls_cover_all_candidate_boundaries(
             top_k=1,
             similarity_threshold=0.8,
             cancel_event=event,
-            deadline=deadline,
         )
     assert "issue_1" in collection.docs
     if stage == "query_embedding":
@@ -1574,13 +1558,12 @@ async def test_comments_use_installed_pygithub_last_page_without_full_scan(found
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("signal", ["deadline", "domain", "task"])
+@pytest.mark.parametrize("signal", ["domain", "task"])
 async def test_reconcile_drains_inflight_embedding_without_forced_cancellation(
     foundation, signal
 ):
     from backend.core.ai_protocol.errors import ReviewCancelledError
     from backend.services.issues.corpus_service import IssueCorpusService
-    from backend.services.issues.relation_runtime import RelationDeadlineExceeded
 
     service, collection, _, _ = foundation
     await service.index_repo_issues("owner", "repo")
@@ -1589,7 +1572,6 @@ async def test_reconcile_drains_inflight_embedding_without_forced_cancellation(
     release = asyncio.Event()
     finished = asyncio.Event()
     event = asyncio.Event()
-    deadline = MutableDeadline()
 
     async def embed(texts):
         started.set()
@@ -1599,14 +1581,10 @@ async def test_reconcile_drains_inflight_embedding_without_forced_cancellation(
 
     service._embedding_service.embed_texts.side_effect = embed
     task = asyncio.create_task(
-        IssueCorpusService(service).reconcile(
-            "owner", "repo", cancel_event=event, deadline=deadline
-        )
+        IssueCorpusService(service).reconcile("owner", "repo", cancel_event=event)
     )
     await started.wait()
-    if signal == "deadline":
-        deadline.expired = True
-    elif signal == "domain":
+    if signal == "domain":
         event.set()
     else:
         task.cancel()
@@ -1615,7 +1593,6 @@ async def test_reconcile_drains_inflight_embedding_without_forced_cancellation(
     assert not finished.is_set()
     release.set()
     error = {
-        "deadline": RelationDeadlineExceeded,
         "domain": ReviewCancelledError,
         "task": asyncio.CancelledError,
     }[signal]
@@ -1626,23 +1603,23 @@ async def test_reconcile_drains_inflight_embedding_without_forced_cancellation(
 
 
 @pytest.mark.asyncio
-async def test_comments_check_deadline_between_raw_records(foundation):
+async def test_comments_check_cancellation_between_raw_records(foundation):
+    from backend.core.ai_protocol.errors import ReviewCancelledError
     from backend.services.issues.candidate_retriever import IssueCandidateRetriever
-    from backend.services.issues.relation_runtime import RelationDeadlineExceeded
 
     service, _, repo, values = foundation
     values.update(
         issue_relation_candidate_max_comments=20,
         issue_relation_candidate_comment_max_chars=4000,
     )
-    deadline = MutableDeadline()
+    event = asyncio.Event()
     reads = []
 
     class Comments:
         def __reversed__(self):
             for number in range(100):
                 reads.append(number)
-                deadline.expired = True
+                event.set()
                 yield SimpleNamespace(raw_data={})
 
     original_get = repo.get_issue
@@ -1654,7 +1631,7 @@ async def test_comments_check_deadline_between_raw_records(foundation):
         return obj
 
     repo.get_issue = get_issue
-    with pytest.raises(RelationDeadlineExceeded):
+    with pytest.raises(ReviewCancelledError):
         await IssueCandidateRetriever(service).retrieve(
             "owner",
             "repo",
@@ -1664,6 +1641,6 @@ async def test_comments_check_deadline_between_raw_records(foundation):
             top_k=1,
             similarity_threshold=0.8,
             include_comments=True,
-            deadline=deadline,
+            cancel_event=event,
         )
     assert reads == [0]

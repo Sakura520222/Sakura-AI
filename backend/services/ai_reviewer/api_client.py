@@ -250,7 +250,7 @@ class AIApiClient:
             enabled=getattr(settings, "ai_fallback_enabled", True),
             max_candidates=int(getattr(settings, "ai_fallback_max_candidates", 0)),
             max_retries=settings.ai_api_max_retries,
-            total_timeout=settings.ai_api_total_timeout_seconds,
+            inactivity_timeout=getattr(settings, "ai_api_timeout_seconds", 120.0),
             initial_retry_delay=settings.ai_api_initial_retry_delay_seconds,
             sticky_candidate=getattr(settings, "ai_fallback_sticky_candidate", False),
         )

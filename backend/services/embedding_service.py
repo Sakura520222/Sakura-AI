@@ -9,6 +9,7 @@ import httpx
 from loguru import logger
 from openai import AsyncOpenAI
 
+from backend.core.ai_protocol.adapters.base import ProtocolAdapter
 from backend.core.ai_protocol.models import ResolvedModel
 from backend.core.ai_protocol.role_config import (
     ROLE_EMBEDDING,
@@ -42,10 +43,12 @@ class EmbeddingService:
         self._retired_clients = []
 
     def _refresh_client(self, candidate: ResolvedModel):
+        read_timeout = get_settings().ai_api_timeout_seconds
         config = (
             candidate.account_id,
             candidate.endpoint.base_url,
             candidate.credential,
+            read_timeout,
         )
         if self._client_config != config:
             with sensitive_log_scope(candidate.credential):
@@ -53,6 +56,7 @@ class EmbeddingService:
                     base_url=candidate.endpoint.base_url,
                     api_key=candidate.credential or "unused",
                     max_retries=0,
+                    timeout=ProtocolAdapter.transport_timeout(read_timeout),
                 )
             if self.client is not None:
                 self._retired_clients.append(self.client)
@@ -268,10 +272,12 @@ class RerankerService:
         self._retired_clients = []
 
     def _refresh_client(self, candidate: ResolvedModel):
+        read_timeout = get_settings().ai_api_timeout_seconds
         config = (
             candidate.account_id,
             candidate.endpoint.base_url,
             candidate.credential,
+            read_timeout,
         )
         if self._client_config != config:
             with sensitive_log_scope(candidate.credential):
@@ -280,7 +286,7 @@ class RerankerService:
                     headers={"Authorization": f"Bearer {candidate.credential}"}
                     if candidate.credential
                     else {},
-                    timeout=30.0,
+                    timeout=ProtocolAdapter.transport_timeout(read_timeout),
                     follow_redirects=False,
                 )
             if self.client is not None:

@@ -146,7 +146,7 @@ def test_backup_skips_unknown_legacy_keys_instead_of_rejecting(version):
         "scope": "global",
         "sections": {
             "global": {
-                "count": 3,
+                "count": 5,
                 "configs": [
                     {
                         "key": "analysis_min_interval_sec",
@@ -163,6 +163,8 @@ def test_backup_skips_unknown_legacy_keys_instead_of_rejecting(version):
                         "value": "true",
                         "description": None,
                     },
+                    {"key": "review_timeout_seconds", "value": "120", "description": None},
+                    {"key": "ai_api_total_timeout_seconds", "value": "120", "description": None},
                 ],
             }
         },

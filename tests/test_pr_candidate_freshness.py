@@ -248,68 +248,43 @@ async def test_empty_verification_cleans_up_without_candidate_freshness(freshnes
 
 
 @pytest.mark.asyncio
-async def test_retrieval_soft_deadline_is_optional_failure_and_preserves_set(freshness):
-    from backend.services.issues.relation_runtime import RelationDeadlineExceeded
+async def test_retrieval_transport_failure_preserves_previous_set(freshness):
 
-    deadline = SimpleNamespace(is_expired=lambda: False)
     event = asyncio.Event()
-    freshness.retriever.retrieve.side_effect = RelationDeadlineExceeded()
+    freshness.retriever.retrieve.side_effect = ConnectionError()
     result = await freshness.service.synchronize(
         freshness.repo,
         "o",
         "r",
         618,
         cancel_event=event,
-        deadline=deadline,
     )
-    assert result.failure == "deadline" and not result.succeeded
+    assert result.failure == "ConnectionError" and not result.succeeded
     assert freshness.retriever.retrieve.await_args.kwargs["cancel_event"] is event
-    assert freshness.retriever.retrieve.await_args.kwargs["deadline"] is deadline
     assert_preserved(freshness)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["model", "flush"])
-@pytest.mark.parametrize("control", ["deadline", "domain", "both"])
-async def test_candidate_read_boundary_retains_deadline_and_domain_semantics(
-    freshness, phase, control
-):
+async def test_candidate_read_boundary_preserves_domain_cancellation(freshness, phase):
     from backend.core.ai_protocol.errors import ReviewCancelledError
 
     event = asyncio.Event()
-    expired = False
-    deadline = SimpleNamespace(is_expired=lambda: expired)
 
     def interrupt(_):
-        nonlocal expired
-        if control in {"deadline", "both"}:
-            expired = True
-        if control in {"domain", "both"}:
-            event.set()
+        event.set()
 
     setattr(
         freshness.actions, phase, lambda: setattr(freshness.actions, "read", interrupt)
     )
-    if control == "deadline":
-        result = await freshness.service.synchronize(
+    with pytest.raises(ReviewCancelledError):
+        await freshness.service.synchronize(
             freshness.repo,
             "o",
             "r",
             618,
             cancel_event=event,
-            deadline=deadline,
         )
-        assert result.failure == "deadline" and not result.succeeded
-    else:
-        with pytest.raises(ReviewCancelledError):
-            await freshness.service.synchronize(
-                freshness.repo,
-                "o",
-                "r",
-                618,
-                cancel_event=event,
-                deadline=deadline,
-            )
     assert_preserved(freshness)
     if phase == "flush":
         assert "rollback" in freshness.transactions
@@ -350,14 +325,15 @@ async def test_task_cancellation_drains_candidate_read_before_releasing_ownershi
 
 
 @pytest.mark.asyncio
-async def test_soft_deadline_waits_for_existing_candidate_read_and_stops_before_next(
+async def test_domain_cancellation_waits_for_existing_candidate_read(
     freshness,
 ):
     import threading
 
+    from backend.core.ai_protocol.errors import ReviewCancelledError
+
     started, release = threading.Event(), threading.Event()
-    expired = False
-    deadline = SimpleNamespace(is_expired=lambda: expired)
+    event = asyncio.Event()
 
     def read(_):
         started.set()
@@ -365,50 +341,36 @@ async def test_soft_deadline_waits_for_existing_candidate_read_and_stops_before_
 
     freshness.actions.read = read
     task = asyncio.create_task(
-        freshness.service.synchronize(freshness.repo, "o", "r", 618, deadline=deadline)
+        freshness.service.synchronize(freshness.repo, "o", "r", 618, cancel_event=event)
     )
     try:
         assert await asyncio.to_thread(started.wait, 2)
-        expired = True
+        event.set()
         await asyncio.sleep(0.02)
         assert not task.done()
     finally:
         release.set()
-    result = await task
-    assert result.failure == "deadline" and freshness.reads == [612]
+    with pytest.raises(ReviewCancelledError):
+        await task
+    assert freshness.reads == [612]
     assert_preserved(freshness)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("control", ["domain", "deadline"])
-async def test_candidate_read_error_retains_pending_control_semantics(
-    freshness, control
-):
+async def test_candidate_read_error_retains_pending_control_semantics(freshness):
     event = asyncio.Event()
-    expired = False
-    deadline = SimpleNamespace(is_expired=lambda: expired)
 
     def read(_):
-        nonlocal expired
-        if control == "domain":
-            event.set()
-        else:
-            expired = True
+        event.set()
         raise ConnectionError("failed during interruption")
 
     freshness.actions.read = read
-    if control == "domain":
-        from backend.core.ai_protocol.errors import ReviewCancelledError
+    from backend.core.ai_protocol.errors import ReviewCancelledError
 
-        with pytest.raises(ReviewCancelledError):
-            await freshness.service.synchronize(
-                freshness.repo, "o", "r", 618, cancel_event=event, deadline=deadline
-            )
-    else:
-        result = await freshness.service.synchronize(
-            freshness.repo, "o", "r", 618, cancel_event=event, deadline=deadline
+    with pytest.raises(ReviewCancelledError):
+        await freshness.service.synchronize(
+            freshness.repo, "o", "r", 618, cancel_event=event
         )
-        assert result.failure == "deadline"
     assert_preserved(freshness)
 
 

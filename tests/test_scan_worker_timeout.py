@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from backend.models.scan_models import ScanStatus
-from backend.services.ai_task_deadline import TIMEOUT_PROMPT, AITaskDeadline
 from backend.workers import scan_worker as scan_worker_module
 from backend.workers.scan_worker import ScanWorker
 
@@ -41,26 +40,6 @@ class _ScanTracker:
 
     def log_context_usage(self, *_args):
         pass
-
-
-class _ManualDeadline:
-    timeout_prompt_sent = False
-    tools_disabled = False
-
-    def __init__(self):
-        self._expired = False
-
-    def is_expired(self):
-        return self._expired
-
-    def prepare_call(self, messages):
-        if self.tools_disabled or self._expired:
-            self.tools_disabled = True
-            if not self.timeout_prompt_sent:
-                messages.append({"role": "user", "content": TIMEOUT_PROMPT})
-                self.timeout_prompt_sent = True
-            return {"tools": [], "tool_choice": "none"}
-        return {}
 
 
 class _ScanApiClient:
@@ -193,7 +172,6 @@ def _prepare_scan_worker(monkeypatch, api_client, tool_handler, *, config_value=
         lambda: SimpleNamespace(
             ai_temperature=0.2,
             context_compression_threshold=0.8,
-            review_timeout_seconds=120,
         ),
     )
 
@@ -295,7 +273,6 @@ async def test_protocol_failure_marks_scan_failed_before_side_effects(
 
     await worker._process_scan_inner(
         7,
-        deadline=AITaskDeadline.from_timeout(60),
     )
 
     assert any(update.get("status") == ScanStatus.FAILED.value for update in updates)
@@ -340,176 +317,29 @@ async def test_scan_cancellation_finishes_execution_and_propagates(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await worker._process_scan_inner(
             8,
-            deadline=AITaskDeadline.from_timeout(60),
         )
 
     execution.finish.assert_awaited_once_with("cancelled", error_message=None)
 
 
 @pytest.mark.asyncio
-async def test_process_scan_passes_one_deadline(monkeypatch):
+async def test_process_scan_delegates_without_elapsed_budget(monkeypatch):
     worker = ScanWorker.__new__(ScanWorker)
     observed = {}
 
-    async def _inner(scan_id, *, deadline):
+    async def _inner(scan_id):
         observed["scan_id"] = scan_id
-        observed["deadline"] = deadline
 
     monkeypatch.setattr(worker, "_process_scan_inner", _inner)
 
     await worker.process_scan(11)
 
     assert observed["scan_id"] == 11
-    assert isinstance(observed["deadline"], AITaskDeadline)
-
-
-@pytest.mark.asyncio
-async def test_scan_tool_calls_returned_after_deadline_are_closed_before_timeout_call(
-    monkeypatch, tmp_path
-):
-    """跨 deadline 返回的扫描工具调用必须先闭合再发送最终请求。"""
-    deadline = _ManualDeadline()
-    tool_calls = [_tool_call("scan-call-1"), _tool_call("scan-call-2")]
-
-    def _expire_after_first_call(call_count):
-        if call_count == 1:
-            deadline._expired = True
-
-    client = _ScanApiClient(
-        [
-            _response("partial scan", tool_calls),
-            _response("final scan", []),
-        ],
-        after_call=_expire_after_first_call,
-    )
-    tool_handler = AsyncMock(return_value={"ok": True})
-    execution = _ObservingExecution()
-    worker = _prepare_scan_worker(
-        monkeypatch,
-        client,
-        tool_handler,
-    )
-    repair_calls = _capture_scan_repair(monkeypatch)
-
-    result, iteration = await worker._full_scan_with_tools(
-        21,
-        "owner/repo",
-        str(tmp_path),
-        "sha-cross-deadline",
-        _ScanTracker(),
-        [],
-        execution=execution,
-        deadline=deadline,
-    )
-
-    assert result["parse_source"] == "tagged"
-    assert iteration == 2
-    assert tool_handler.await_count == 0
-    assert len(client.calls) == 2
-
-    final_call = client.calls[1]
-    assert final_call["tools"] == []
-    assert final_call["tool_choice"] == "none"
-    assert (
-        sum(
-            message.get("content") == TIMEOUT_PROMPT
-            for message in final_call["messages"]
-        )
-        == 1
-    )
-
-    assistant_turns = [
-        message
-        for message in final_call["messages"]
-        if message.get("role") == "assistant" and message.get("tool_calls")
-    ]
-    tool_messages = [
-        message for message in final_call["messages"] if message.get("role") == "tool"
-    ]
-    assert len(assistant_turns) == 1
-    assert {
-        tool_call["id"] if isinstance(tool_call, dict) else tool_call.id
-        for tool_call in assistant_turns[0]["tool_calls"]
-    } == {
-        "scan-call-1",
-        "scan-call-2",
-    }
-    assert {message["tool_call_id"] for message in tool_messages} == {
-        "scan-call-1",
-        "scan-call-2",
-    }
-    assert all(
-        json.loads(message["content"])["error"]
-        == "Task deadline reached; this tool call was not executed."
-        for message in tool_messages
-    )
-
-    assert len(repair_calls) == 1
-    assert {
-        message["tool_call_id"]
-        for message in repair_calls[0]["base_messages"]
-        if message.get("role") == "tool"
-    } == {"scan-call-1", "scan-call-2"}
-    assert {
-        message["tool_call_id"]
-        for message in execution.tool_service.messages
-        if message.get("role") == "tool"
-    } == {"scan-call-1", "scan-call-2"}
-
-
-@pytest.mark.asyncio
-async def test_scan_tools_disabled_provider_tool_calls_close_and_use_configured_repair_attempts(
-    monkeypatch, tmp_path
-):
-    """tools_disabled 状态下的违规工具响应仍须闭合并进入协议修复。"""
-    deadline = AITaskDeadline.from_timeout(0)
-    tool_calls = [_tool_call("disabled-call-1"), _tool_call("disabled-call-2")]
-    client = _ScanApiClient([_response("provider violated tool-free mode", tool_calls)])
-    tool_handler = AsyncMock(return_value={"unexpected": True})
-    execution = _ObservingExecution()
-    worker = _prepare_scan_worker(
-        monkeypatch,
-        client,
-        tool_handler,
-        config_value="2",
-    )
-    repair_calls = _capture_scan_repair(monkeypatch)
-
-    result, iteration = await worker._full_scan_with_tools(
-        22,
-        "owner/repo",
-        str(tmp_path),
-        "sha-tools-disabled",
-        _ScanTracker(),
-        [],
-        execution=execution,
-        deadline=deadline,
-    )
-
-    assert result["parse_source"] == "tagged"
-    assert iteration == 1
-    assert tool_handler.await_count == 0
-    assert len(client.calls) == 1
-    assert client.calls[0]["tools"] == []
-    assert client.calls[0]["tool_choice"] == "none"
-    assert len(repair_calls) == 1
-    assert repair_calls[0]["max_attempts"] == 2
-
-    repair_tool_messages = [
-        message
-        for message in repair_calls[0]["base_messages"]
-        if message.get("role") == "tool"
-    ]
-    assert {message["tool_call_id"] for message in repair_tool_messages} == {
-        "disabled-call-1",
-        "disabled-call-2",
-    }
 
 
 @pytest.mark.asyncio
 async def test_scan_normal_tool_call_path_remains_executable(monkeypatch, tmp_path):
     """未到 deadline 时，扫描仍执行工具并把正常结果交给下一轮。"""
-    deadline = _ManualDeadline()
     tool_call = _tool_call("normal-call")
     client = _ScanApiClient(
         [
@@ -534,7 +364,6 @@ async def test_scan_normal_tool_call_path_remains_executable(monkeypatch, tmp_pa
         _ScanTracker(),
         [],
         execution=execution,
-        deadline=deadline,
     )
 
     assert result["parse_source"] == "tagged"
@@ -555,82 +384,4 @@ async def test_scan_normal_tool_call_path_remains_executable(monkeypatch, tmp_pa
     assert len(tool_messages) == 1
     assert tool_messages[0]["tool_call_id"] == "normal-call"
     assert json.loads(tool_messages[0]["content"]) == {"path": "app.py"}
-    assert TIMEOUT_PROMPT not in [
-        message.get("content") for message in client.calls[1]["messages"]
-    ]
     assert len(repair_calls) == 1
-
-
-@pytest.mark.asyncio
-async def test_scan_deadline_during_multiple_tools_skips_remaining_calls(
-    monkeypatch, tmp_path
-):
-    """多工具执行中到期时，只执行已开始的调用并闭合其余调用。"""
-    deadline = _ManualDeadline()
-    first_call = _tool_call("running-call")
-    skipped_call = _tool_call("skipped-call")
-    client = _ScanApiClient(
-        [
-            _response("need two files", [first_call, skipped_call]),
-            _response("final scan", []),
-        ]
-    )
-
-    async def _handle_tool_call(tool_call, *_args):
-        if tool_call.id == "running-call":
-            deadline._expired = True
-        return {"executed": tool_call.id}
-
-    execution = _ObservingExecution()
-    worker = _prepare_scan_worker(
-        monkeypatch,
-        client,
-        _handle_tool_call,
-    )
-    repair_calls = _capture_scan_repair(monkeypatch)
-
-    result, iteration = await worker._full_scan_with_tools(
-        24,
-        "owner/repo",
-        str(tmp_path),
-        "sha-mid-tool-loop",
-        _ScanTracker(),
-        [],
-        execution=execution,
-        deadline=deadline,
-    )
-
-    assert result["parse_source"] == "tagged"
-    assert iteration == 2
-    assert len(client.calls) == 2
-    assert client.calls[1]["tools"] == []
-
-    tool_messages = [
-        message
-        for message in client.calls[1]["messages"]
-        if message.get("role") == "tool"
-    ]
-    assert {message["tool_call_id"] for message in tool_messages} == {
-        "running-call",
-        "skipped-call",
-    }
-    running_message = next(
-        message
-        for message in tool_messages
-        if message["tool_call_id"] == "running-call"
-    )
-    skipped_message = next(
-        message
-        for message in tool_messages
-        if message["tool_call_id"] == "skipped-call"
-    )
-    assert json.loads(running_message["content"]) == {"executed": "running-call"}
-    assert json.loads(skipped_message["content"])["error"] == (
-        "Task deadline reached; this tool call was not executed."
-    )
-    assert len(repair_calls) == 1
-    assert {
-        message["tool_call_id"]
-        for message in execution.tool_service.messages
-        if message.get("role") == "tool"
-    } == {"running-call", "skipped-call"}

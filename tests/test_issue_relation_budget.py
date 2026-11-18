@@ -194,14 +194,12 @@ async def test_valid_request_uses_full_uncropped_packet_and_controls(bounded_rel
     comments = [{"body": "A crashes on input x", "author": "reporter"}]
     analyzer.source_reader.comments = comments
     event = asyncio.Event()
-    deadline = SimpleNamespace(is_expired=lambda: False)
     result = await analyzer.analyze(
         "owner",
         "repo",
         current,
         comments=comments,
         cancel_event=event,
-        deadline=deadline,
         output_language="en",
     )
     assert result.duplicate_of == 2
@@ -215,11 +213,7 @@ async def test_valid_request_uses_full_uncropped_packet_and_controls(bounded_rel
     assert packet["candidates"][0]["comments"] == fact["comments"]
     assert packet["candidates"][0]["comments_context"] == fact["comments_context"]
     call = analyzer.retriever.retrieve.call_args.kwargs
-    assert (
-        call["cancel_event"] is event
-        and call["deadline"] is deadline
-        and call["include_comments"] is True
-    )
+    assert call["cancel_event"] is event and call["include_comments"] is True
 
 
 @pytest.mark.asyncio
@@ -263,19 +257,18 @@ def test_issue_budget_settings_have_registered_defaults():
 
 
 @pytest.mark.asyncio
-async def test_retrieval_deadline_is_skipped_with_open_usage(bounded_relation):
-    from backend.services.issues.relation_runtime import RelationDeadlineExceeded
+async def test_retrieval_failure_retains_open_usage(bounded_relation):
 
     analyzer, current, _, _ = bounded_relation
     analyzer.retriever.retrieve.side_effect = [
         [candidate()],
-        RelationDeadlineExceeded(),
+        ConnectionError(),
     ]
     analyzer.client.call_with_retry.return_value = response([decision("related")])
     result = await analyzer.analyze("owner", "repo", current)
     assert (
-        result.status == "skipped"
-        and result.failure == "deadline"
+        result.status == "failed"
+        and result.failure == "ConnectionError"
         and result.phase == "closed"
     )
     assert (result.prompt_tokens, result.completion_tokens) == (3, 5)

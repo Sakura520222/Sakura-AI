@@ -160,38 +160,38 @@ test("flow 2: search, cross-category drafts, and partial review settings retry",
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/app/settings/ai");
 
-  // Search globally for the review timeout
+  // Search globally for the execution lease
   const searchInput = page.getByRole("textbox", { name: "搜索所有设置" });
-  await searchInput.fill("review_timeout_seconds");
+  await searchInput.fill("service_execution_lease_seconds");
   const firstHit = page.locator(".settings-search-result").first();
   await expect(firstHit).toContainText("代码审查 ›");
-  await expect(firstHit).toContainText("review_timeout_seconds");
+  await expect(firstHit).toContainText("service_execution_lease_seconds");
   await searchInput.press("Enter");
 
   await expect(page).toHaveURL(
-    /settings\/review#global%2Freview_timeout_seconds/,
+    /settings\/review#global%2Fservice_execution_lease_seconds/,
   );
   await expect(
     page.getByRole("button", {
-      name: /返回“review_timeout_seconds”的搜索结果/,
+      name: /返回“service_execution_lease_seconds”的搜索结果/,
     }),
   ).toBeVisible();
 
   // Edit multiple related review settings (including cross-field chunk size & overlap)
-  const timeoutRow = page.locator(
-    '[id="setting-global/review_timeout_seconds"]',
+  const leaseRow = page.locator(
+    '[id="setting-global/service_execution_lease_seconds"]',
   );
   const chunkSizeRow = page.locator('[id="setting-global/code_chunk_size"]');
   const chunkOverlapRow = page.locator(
     '[id="setting-global/code_chunk_overlap"]',
   );
 
-  await expect(timeoutRow).toBeFocused();
-  await timeoutRow.getByRole("spinbutton").fill("6");
+  await expect(leaseRow).toBeFocused();
+  await leaseRow.getByRole("spinbutton").fill("600");
   await chunkSizeRow.getByRole("spinbutton").fill("1800");
   await chunkOverlapRow.getByRole("spinbutton").fill("300");
   await page.goBack();
-  await expect(searchInput).toHaveValue("review_timeout_seconds");
+  await expect(searchInput).toHaveValue("service_execution_lease_seconds");
   await page.goForward();
   await expect(chunkSizeRow.getByRole("spinbutton")).toHaveValue("1800");
 
@@ -217,12 +217,12 @@ test("flow 2: search, cross-category drafts, and partial review settings retry",
     path: "artifacts/settings-changes-dialog-738.png",
   });
 
-  // Simulate partial failure on review_timeout_seconds once while allowing chunk settings to succeed
+  // Simulate partial failure on service_execution_lease_seconds once while allowing chunk settings to succeed
   let failOnce = true;
   await page.route("**/api/v1/config-center", async (route) => {
     if (route.request().method() === "PATCH") {
       const body = route.request().postDataJSON() as { field?: string };
-      if (body.field === "global/review_timeout_seconds" && failOnce) {
+      if (body.field === "global/service_execution_lease_seconds" && failOnce) {
         failOnce = false;
         await route.fulfill({
           status: 503,
@@ -259,12 +259,12 @@ test("flow 2: search, cross-category drafts, and partial review settings retry",
         body.fields.map((f: { id: string; value: unknown }) => [f.id, f.value]),
       );
       return {
-        timeout: map["global/review_timeout_seconds"],
+        lease: map["global/service_execution_lease_seconds"],
         size: map["global/code_chunk_size"],
         overlap: map["global/code_chunk_overlap"],
       };
     })
-    .toEqual({ timeout: 6, size: 1800, overlap: 300 });
+    .toEqual({ lease: 600, size: 1800, overlap: 300 });
   await page.unroute("**/api/v1/config-center");
 });
 
@@ -343,7 +343,7 @@ test("flow 3: system settings, restart effect, secret masking, responsive mobile
     .getByRole("link", { name: /代码审查/ })
     .click();
   await expect(
-    page.locator('[id="setting-global/review_timeout_seconds"]'),
+    page.locator('[id="setting-global/service_execution_lease_seconds"]'),
   ).toBeVisible();
   await page.screenshot({
     animations: "disabled",

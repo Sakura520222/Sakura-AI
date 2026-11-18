@@ -241,9 +241,7 @@ class ProfessionalReviewAgent:
             sakura_ref=sakura_ref,
         )
         tool_schemas = await get_tool_definitions_fresh("reviewer")
-        # 工具循环不设轮次与时长上限：依赖模型自然停止（submit_review / 纯文本
-        # 完成）与手动取消（cancel_check / cancel_event）。agent_team_timeout_seconds
-        # 仅约束单次 AI 请求的 HTTP 超时，不约束整体轮数与时长。
+        # 工具循环通过模型提交结果或调用方取消结束。
 
         await self._ensure_system_checkpoint()
         if not self.restored_messages and not has_missing_tool_results(self.messages):

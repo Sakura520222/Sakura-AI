@@ -41,8 +41,8 @@
 | `issue_max_directory_depth` | 原为死配置（无消费点），直接删除 |
 | `agent_team_max_lines_changed` | 原为死配置（无消费点），直接删除 |
 | `agent_team_max_tool_rounds` / `agent_team_reviewer_max_tool_rounds` | 全栈专家与审查专家工具循环不设轮次与时长上限，依赖模型自然停止（无工具调用即交付）与手动取消 |
-| `context_enhancement.max_tool_iterations`（节叶） | PR 审查工具循环不设轮次上限，时长由 `review_timeout_seconds` 软超时兜底 |
-| `issue_max_tool_iterations` | Issue 分析工具循环不设轮次与时长上限（删除了直查 DB 的旁路读取），依赖模型自然停止（无工具调用即交付）；同一 `review_timeout_seconds` 软超时也适用于 Issue 分析与仓库扫描 |
+| `context_enhancement.max_tool_iterations`（节叶） | PR 审查工具循环由模型自然结束，模型连接使用流响应空闲超时 |
+| `issue_max_tool_iterations` | Issue 分析工具循环不设轮次与时长上限（删除了直查 DB 的旁路读取），依赖模型自然停止（无工具调用即交付） |
 | `agent_team_max_files_changed` | 修改文件数硬检查删除（顺带删除 pr_service 中硬编码 >20 文件检查），Agent 不再因改动规模被拒 |
 | `fetch_url_max_calls_per_session` | 会话抓取计数删除，不再限制抓取次数 |
 | `issue_max_analysis_versions` | 分析版本永不归档，行自然增长 |
@@ -117,8 +117,7 @@ WebUI「配置管理 → 备份」支持按节导出/恢复 `app_config`：
 | WebUI「AI 配置」 | 账号管理 | 保存 OpenAI、Anthropic、Gemini、DeepSeek、Qwen、GLM、MiniMax、Kimi、Grok、Mistral、聚合网关、本地模型或自定义兼容账号（provider、protocol、region、base URL、API Key、默认模型） |
 | WebUI「AI 配置」 | 角色绑定 | 为 `main`、`summary`、`agent_team` 配置主账号与故障转移链；模型列表可被发现并持久化，标签可快速选择 |
 | WebUI 模型高级配置 | 每模型独立 | 上下文窗口、最大输出、图片多模态、思考模式/等级、temperature/top_p/top_k 能力/默认值 |
-| WebUI「AI 配置」 | `ai_api_timeout_seconds` | 单次请求超时 |
-| WebUI「AI 配置」 | `ai_api_total_timeout_seconds` | 一次 AI 调用重试循环的最长总耗时 |
+| WebUI「AI 配置」 | `ai_api_timeout_seconds` | 流响应空闲超时。首包和后续读入各自计时 |
 
 **endpoint 约束**：内置远程账号仅允许官方 HTTPS endpoint；`custom` / `custom-anthropic` 可配置 HTTPS 公网 endpoint，以及 HTTP/HTTPS 本机或私网兼容 endpoint。
 
@@ -179,7 +178,7 @@ WebUI「配置管理 → 备份」支持按节导出/恢复 `app_config`：
 | WebUI「AI 配置」 | `enable_context_compression` | 自动压缩开关 |
 | WebUI「AI 配置」 | `context_compression_threshold` | 压缩触发阈值 |
 | WebUI 配置管理 | `enable_ai_tools` | AI 工具开关 |
-| —（无上限） | `context_enhancement.max_tool_iterations`（已移除） | PR 审查工具循环不设轮次上限，依赖模型自然停止，整体时长由 `review_timeout_seconds` 软超时兜底 |
+| —（无上限） | `context_enhancement.max_tool_iterations`（已移除） | PR 审查工具循环不设轮次上限，依赖模型自然停止 |
 | WebUI 配置管理 | `web_search_provider` | `duckduckgo`（免费，使用 `duckduckgo-search`）/ `tavily`（高级） |
 | WebUI 审查策略 | `context_enhancement.search_in_files` | 跨文件搜索：GitHub Search API 优先策略、上下文行数、最大结果数 |
 | WebUI 审查策略 | `context_enhancement.git_tools` | Git 信息工具：默认分支、提交返回数量 |

@@ -9,7 +9,6 @@ import pytest
 import backend.services.issue_analyzer as issue_analyzer_module
 import backend.services.protocol_repair as protocol_repair_module
 from backend.core.ai_protocol.errors import ReviewCancelledError
-from backend.services.ai_task_deadline import AITaskDeadline
 from backend.services.issue_analyzer import IssueAnalyzer
 from backend.services.issue_protocol import IssueProtocolError
 from backend.services.protocol_repair import run_protocol_repair_loop
@@ -21,7 +20,6 @@ async def _async_result(value):
 
 def _configure_analyzer(monkeypatch, analyzer, client):
     class _Settings:
-        review_timeout_seconds = 120
         ai_temperature = 0.2
         issue_price_per_1k_prompt = 1
         issue_price_per_1k_completion = 1
@@ -113,7 +111,6 @@ async def test_issue_analyzer_reraises_provider_cancellation(monkeypatch):
             "owner",
             "repo",
             cancel_event=asyncio.Event(),
-            deadline=AITaskDeadline.from_timeout(120),
         )
 
     assert raised.value is cancellation

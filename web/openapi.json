@@ -12358,17 +12358,6 @@
             ],
             "title": "Ai Api Initial Retry Delay Seconds"
           },
-          "ai_api_total_timeout_seconds": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ai Api Total Timeout Seconds"
-          },
           "ai_fallback_enabled": {
             "anyOf": [
               {

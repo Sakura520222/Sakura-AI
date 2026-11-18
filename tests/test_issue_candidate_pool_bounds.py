@@ -16,7 +16,6 @@ from backend.models import database
 from backend.services.issues import candidate_retriever, relation_analyzer
 from backend.services.issues.candidate_retriever import IssueCandidateRetriever
 from backend.services.issues.issue_source_freshness import IssueSourceReader
-from backend.services.issues.relation_runtime import RelationDeadlineExceeded
 from tests import (
     test_issue_candidate_foundation,
     test_issue_relations,
@@ -166,32 +165,24 @@ async def test_allowed_multipliers_bound_actual_recall_and_hydration(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("signal", ["domain", "deadline", "both"])
 @pytest.mark.parametrize("outcome", ["valid", "invalid", "error"])
 async def test_configuration_read_preserves_pending_control_priority(
-    foundation, dynamic_config, signal, outcome
+    foundation, dynamic_config, outcome
 ):
     event = asyncio.Event()
-    deadline = test_issue_candidate_foundation.MutableDeadline()
     failure = RuntimeError("configuration unavailable")
     dynamic_config.settings.issue_candidate_pool_multiplier = (
         3 if outcome == "valid" else 0
     )
 
     def signal_during_read():
-        if signal in {"domain", "both"}:
-            event.set()
-        if signal in {"deadline", "both"}:
-            deadline.expired = True
+        event.set()
         if outcome == "error":
             raise failure
 
     dynamic_config.controls.before_read = signal_during_read
-    expected = (
-        RelationDeadlineExceeded if signal == "deadline" else ReviewCancelledError
-    )
-    with pytest.raises(expected) as captured:
-        await _retrieve(foundation[0], cancel_event=event, deadline=deadline)
+    with pytest.raises(ReviewCancelledError) as captured:
+        await _retrieve(foundation[0], cancel_event=event)
     if outcome == "error":
         assert captured.value.__cause__ is failure
     _assert_no_candidate_work(foundation)

@@ -6,6 +6,7 @@ from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 import pytest_asyncio
 from PIL import Image
@@ -22,7 +23,8 @@ from backend.core.ai_protocol.models import (
 from backend.core.time_service import now_utc
 from backend.models import database
 from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
-from backend.models.database import RepositoryMemory
+from backend.models.database import AppConfig, RepositoryMemory
+from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.models.telegram_models import TelegramUser
 from backend.services import chat_service, chat_tools
 from backend.services.billing_context import get_billing_context
@@ -41,6 +43,8 @@ async def chat_db(monkeypatch):
             ChatTurn,
             ChatAction,
             RepositoryMemory,
+            AppConfig,
+            ServiceExecutionOwnership,
         ):
             await conn.run_sync(model.__table__.create)
     factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -281,3 +285,21 @@ def test_images_require_exact_file_type():
     chat_service.validate_image(content, "image/png")
     with pytest.raises(chat_service.ChatError, match="chat_invalid_image"):
         chat_service.validate_image(content, "image/webp")
+
+
+@pytest.mark.asyncio
+async def test_chat_reports_upstream_response_inactivity(chat_db, monkeypatch):
+    monkeypatch.setattr(
+        chat_service,
+        "get_platform_runtime",
+        lambda: SimpleNamespace(available=lambda: True),
+    )
+
+    async def stall(*_args):
+        raise RuntimeError("provider failed") from httpx.ReadTimeout("idle")
+
+    monkeypatch.setattr(chat_service, "_run_chat", stall)
+    conversation = await create(chat_db)
+    turn = await admit(chat_db, conversation)
+    events = [event async for event in chat_service.stream_turn(turn)]
+    assert events[-1]["error"] == "chat_response_idle_timeout"

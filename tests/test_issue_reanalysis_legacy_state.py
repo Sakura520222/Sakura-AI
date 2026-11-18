@@ -334,7 +334,6 @@ async def test_legacy_open_payload_reaches_real_worker_relation_and_persists_ope
             repo_name,
             issue_info,
             cancel_event=kwargs["cancel_event"],
-            deadline=kwargs["deadline"],
         )
         relation_results.append(result)
         return {
@@ -388,11 +387,6 @@ async def test_legacy_open_payload_reaches_real_worker_relation_and_persists_ope
     worker._background_tasks = set()
     worker._log_activity = AsyncMock()
     monkeypatch.setattr(worker_module, "async_session", WorkerDb)
-    monkeypatch.setattr(
-        worker_module,
-        "get_settings",
-        lambda: SimpleNamespace(review_timeout_seconds=60),
-    )
     monkeypatch.setattr(
         worker_module,
         "service_execution_scope",

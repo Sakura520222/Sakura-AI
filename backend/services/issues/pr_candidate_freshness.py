@@ -7,7 +7,6 @@ from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.services.issues.corpus_service import snapshot_issue
 from backend.services.issues.pr_budget import PRBudgetError, read_source
 from backend.services.issues.relation_runtime import (
-    RelationDeadlineExceeded,
     check_relation_boundary,
 )
 
@@ -82,16 +81,14 @@ def capture_candidate_versions(
     return versions
 
 
-async def revalidate_candidates(
-    repo, versions, relations, *, cancel_event=None, deadline=None
-):
+async def revalidate_candidates(repo, versions, relations, *, cancel_event=None):
     """Read only accepted candidates through the supplied repository source.
 
     Repeating this after SQL flush narrows the publication window. GitHub offers
     no atomic compare-and-swap spanning these source reads and the PR body edit.
     """
     for relation in relations:
-        check_relation_boundary(cancel_event, deadline)
+        check_relation_boundary(cancel_event)
         number = relation.get("number")
         expected = versions.get(number) if type(number) is int else None
         if expected is None:
@@ -103,11 +100,11 @@ async def revalidate_candidates(
         except Exception as exc:
             # Control exceptions retain their domain semantics, even if a source
             # double raises them within the blocking read.
-            if isinstance(exc, (ReviewCancelledError, RelationDeadlineExceeded)):
+            if isinstance(exc, ReviewCancelledError):
                 raise
-            check_relation_boundary(cancel_event, deadline)
+            check_relation_boundary(cancel_event)
             raise PRBudgetError("candidate_facts_unavailable") from exc
-        check_relation_boundary(cancel_event, deadline)
+        check_relation_boundary(cancel_event)
         if current != expected:
             raise PRBudgetError("stale_candidate")
-    check_relation_boundary(cancel_event, deadline)
+    check_relation_boundary(cancel_event)

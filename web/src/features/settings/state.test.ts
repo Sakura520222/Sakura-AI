@@ -384,8 +384,8 @@ describe("SettingsStore batch planning, snapshot isolation, and session fencing"
       constraints: { ge: 10, le: 100 },
     };
     const failing = {
-      ...field("global/review_timeout_seconds", 2),
-      key: "review_timeout_seconds",
+      ...field("global/service_execution_lease_seconds", 2),
+      key: "service_execution_lease_seconds",
       category: "review" as const,
       constraints: { ge: 1, le: 20 },
     };

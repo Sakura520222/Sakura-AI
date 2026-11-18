@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from github import GithubException
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -49,7 +49,6 @@ from backend.services.agent_team.execution import (
 from backend.services.agent_team.manual_dispatch import stage_manual_agent_dispatch
 
 _FAILURE_EVENTS = ("check_run", "check_suite", "workflow_job", "workflow_run", "status")
-_DEFAULT_MODEL_TIMEOUT = 300
 
 
 def _positive_id(value) -> bool:
@@ -180,7 +179,14 @@ class CIRepairRule(BaseModel):
     allowed_paths: list[str] = Field(min_length=1, max_length=40)
     test_argv: list[str] = Field(min_length=1, max_length=24)
     test_timeout_seconds: int = Field(default=300, ge=10, le=900)
-    model_timeout_seconds: int = Field(default=_DEFAULT_MODEL_TIMEOUT, ge=30, le=1800)
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_retired_timeout(cls, value):
+        if isinstance(value, dict) and "model_timeout_seconds" in value:
+            value = value.copy()
+            value.pop("model_timeout_seconds")
+        return value
 
     @field_validator("base_branches")
     @classmethod
@@ -216,15 +222,23 @@ class CIRepairRule(BaseModel):
         return values
 
     def digest(self) -> str:
-        # The new default continues to authorize already-persisted policies.
-        excluded = (
-            {"model_timeout_seconds"}
-            if self.model_timeout_seconds == _DEFAULT_MODEL_TIMEOUT
-            else None
-        )
-        return hashlib.sha256(
-            self.model_dump_json(exclude=excluded).encode()
-        ).hexdigest()
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+
+    def matches_digest(self, admitted: str | None) -> bool:
+        if not admitted or len(admitted) != 64:
+            return False
+        value = self.model_dump_json().encode()
+        if hashlib.sha256(value).hexdigest() == admitted:
+            return True
+        # Older receipts included only a nondefault model timeout at the end.
+        # Compare that historical form even if the admin has removed the key.
+        prefix = hashlib.sha256(value[:-1] + b',"model_timeout_seconds":')
+        for seconds in range(30, 1801):
+            candidate = prefix.copy()
+            candidate.update(b"%d}" % seconds)
+            if candidate.hexdigest() == admitted:
+                return True
+        return False
 
 
 def _safe_change_path(value: str) -> bool:
@@ -702,7 +716,11 @@ async def reconcile_cloud_ci_outcomes() -> None:
         rule = policies.get(repository_key)
         transient = False
         phase = "ci_followup_unconfirmed"
-        if rule is not None and rule.digest() == repair.policy_digest and conclusion:
+        if (
+            rule is not None
+            and rule.matches_digest(repair.policy_digest)
+            and conclusion
+        ):
             identifier = str(repair.observed_event_id)
             if repair.event_type == "workflow_run":
                 identifier += f":{repair.observed_run_attempt}"
@@ -789,7 +807,7 @@ async def load_ci_repair_rule(task: AgentTeamTask) -> CIRepairRule:
         repair is None
         or source is None
         or rule is None
-        or rule.digest() != repair.policy_digest
+        or not rule.matches_digest(repair.policy_digest)
         or task.pr_number != repair.pr_number
         or task.pr_head_sha != repair.head_sha
         or task.pr_head_branch != repair.head_branch

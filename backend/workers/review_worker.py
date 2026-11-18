@@ -36,7 +36,6 @@ from backend.models.database import (
 )
 from backend.services.ai_reviewer import AIReviewer
 from backend.services.ai_reviewer.token_tracker import TokenTracker
-from backend.services.ai_task_deadline import AITaskDeadline
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import (
     billable_payload,
@@ -111,14 +110,11 @@ def _review_admission_cleanup(function):
     return wrapped
 
 
-def _reflection_is_admissible(
-    sm_config: dict[str, Any], task_deadline: AITaskDeadline
-) -> bool:
-    """Return whether the optional PR reflection may start within the budget."""
+def _reflection_is_admissible(sm_config: dict[str, Any]) -> bool:
+    """Return whether project memory reflection is enabled."""
     return bool(
         sm_config.get("enabled", True)
         and sm_config.get("reflection", {}).get("enabled", True)
-        and not task_deadline.is_expired()
     )
 
 
@@ -514,7 +510,7 @@ class ReviewWorker:
             logger.debug("持久化 error_reference 失败: {}", exc)
 
     async def _sync_pr_issue_relations(
-        self, repo, pr_info, context, task_id, task_key, deadline, execution
+        self, repo, pr_info, context, task_id, task_key, execution
     ):
         from backend.services.issues.pr_link_sync import PRRelationSyncService
         from backend.services.issues.pr_verifier import PRVerificationResult
@@ -522,35 +518,31 @@ class ReviewWorker:
         event = self._cancel_events.get(task_key)
         if event is not None and event.is_set():
             raise ReviewCancelledError()
-        if deadline is not None and deadline.is_expired():
-            result = PRVerificationResult(False, failure="deadline")
+        try:
+            enabled = await get_dynamic_config(
+                "enable_semantic_issue_linking", fresh=True
+            )
+        except asyncio.CancelledError, ReviewCancelledError:
+            raise
+        except Exception as exc:
+            # Unknown auxiliary admission policy must not guess enabled or
+            # abort an otherwise available main review.
+            result = PRVerificationResult(
+                False, failure=f"configuration:{type(exc).__name__}"
+            )
         else:
-            try:
-                enabled = await get_dynamic_config(
-                    "enable_semantic_issue_linking", fresh=True
-                )
-            except asyncio.CancelledError, ReviewCancelledError:
-                raise
-            except Exception as exc:
-                # Unknown auxiliary admission policy must not guess enabled or
-                # abort an otherwise available main review.
-                result = PRVerificationResult(
-                    False, failure=f"configuration:{type(exc).__name__}"
+            if enabled:
+                result = await PRRelationSyncService().synchronize(
+                    repo,
+                    pr_info["repo_owner"],
+                    pr_info["repo_name"],
+                    pr_info["pr_number"],
+                    cancel_event=event,
+                    context=getattr(execution, "invocation_context", None),
+                    observer=getattr(execution, "observer", None),
                 )
             else:
-                if enabled:
-                    result = await PRRelationSyncService().synchronize(
-                        repo,
-                        pr_info["repo_owner"],
-                        pr_info["repo_name"],
-                        pr_info["pr_number"],
-                        cancel_event=event,
-                        deadline=deadline,
-                        context=getattr(execution, "invocation_context", None),
-                        observer=getattr(execution, "observer", None),
-                    )
-                else:
-                    result = PRVerificationResult(False, failure="disabled")
+                result = PRVerificationResult(False, failure="disabled")
         context["pr_issue_relation_status"] = (
             "verified" if result.succeeded else result.failure
         )
@@ -567,15 +559,10 @@ class ReviewWorker:
     async def process_review_task(
         self,
         pr_info: dict[str, Any],
-        *,
-        deadline: AITaskDeadline | None = None,
     ) -> str:
         """处理审查任务"""
         if pr_info.get("_delivery_receipt_id"):
             mark_registered_operation(get_billing_context().operation_id)
-        task_deadline = deadline or AITaskDeadline.from_timeout(
-            get_settings().review_timeout_seconds
-        )
         task_id = str(uuid.uuid4())
         update_log_context(task_id=task_id)
         task_key = self._make_task_key(pr_info)
@@ -960,7 +947,7 @@ class ReviewWorker:
 
                 # 4.5 PR 变更总结（如果启用）
                 pr_summary_text = None
-                if settings.enable_pr_summary and not task_deadline.is_expired():
+                if settings.enable_pr_summary:
                     try:
                         from backend.services.ai_reviewer.pr_summary import (
                             PRSummaryService,
@@ -988,10 +975,7 @@ class ReviewWorker:
                         logger.warning("[{}] PR 变更总结生成失败: {}", task_id, str(e))
 
                 # 4.6 PR 依赖图生成（如果启用）
-                if (
-                    settings.enable_pr_dependency_graph
-                    and not task_deadline.is_expired()
-                ):
+                if settings.enable_pr_dependency_graph:
                     try:
                         from backend.services.ai_reviewer.pr_dependency_graph import (
                             PRDependencyGraphService,
@@ -1099,16 +1083,14 @@ class ReviewWorker:
 
                 # 6.6 Evidence-based semantic relations; successful empty sets
                 # retract previous machine links. Failures preserve prior state.
-                if not task_deadline.is_expired():
-                    await self._sync_pr_issue_relations(
-                        repo,
-                        pr_info,
-                        context,
-                        task_id,
-                        task_key,
-                        task_deadline,
-                        execution,
-                    )
+                await self._sync_pr_issue_relations(
+                    repo,
+                    pr_info,
+                    context,
+                    task_id,
+                    task_key,
+                    execution,
+                )
 
                 # Cancel checkpoint: before AI review (critical — most expensive step)
                 if self._check_cancelled(task_key):
@@ -1338,7 +1320,7 @@ class ReviewWorker:
                 # 检查是否启用标签推荐功能
                 enable_label_recommendation = _get_label_rec_setting("enabled", True)
                 label_execution = None
-                if enable_label_recommendation and not task_deadline.is_expired():
+                if enable_label_recommendation:
                     try:
                         summary_snapshot = (
                             await resolver("summary") if resolver is not None else None
@@ -1388,7 +1370,6 @@ class ReviewWorker:
                             invocation_context=execution.invocation_context,
                             observer=execution.observer,
                             publication_coordinator=execution.publication_coordinator,
-                            deadline=task_deadline,
                         )
                     )
                 else:
@@ -1401,7 +1382,6 @@ class ReviewWorker:
                             invocation_context=execution.invocation_context,
                             observer=execution.observer,
                             publication_coordinator=execution.publication_coordinator,
-                            deadline=task_deadline,
                         )
                     )
 
@@ -1412,13 +1392,6 @@ class ReviewWorker:
                     async def run_label_recommendation():
                         label_status = "completed"
                         try:
-                            if task_deadline.is_expired():
-                                logger.info(
-                                    "[{}] 软 deadline 已到达，跳过标签推荐辅助调用",
-                                    task_id,
-                                )
-                                return None
-
                             # 获取仓库可用标签
                             available_labels = await label_service.get_repo_labels(
                                 pr_info["repo_owner"], pr_info["repo_name"]
@@ -1444,12 +1417,6 @@ class ReviewWorker:
                             )
 
                             # AI推荐标签（传入已有标签）
-                            if task_deadline.is_expired():
-                                logger.info(
-                                    "[{}] 软 deadline 已到达，跳过标签推荐 AI 调用",
-                                    task_id,
-                                )
-                                return None
                             recommendations = await self.ai_reviewer.recommend_labels(
                                 context,
                                 available_labels,
@@ -1467,7 +1434,6 @@ class ReviewWorker:
                                 ),
                                 event_callback=label_callback,
                                 propagate_errors=True,
-                                deadline=task_deadline,
                             )
 
                             if recommendations:
@@ -1642,7 +1608,7 @@ class ReviewWorker:
                     output_language=output_language,
                     execution=execution,
                     approval_files=context.get("files") or [],
-                    remaining=task_deadline.remaining(),
+                    cancel_event=self._cancel_events.get(task_key),
                 )
 
                 # 11. 更新状态为完成
@@ -1722,7 +1688,7 @@ class ReviewWorker:
                 # 11.5 异步触发 .sakura/ 反思 / Trigger .sakura/ reflection async
                 try:
                     sm_config = get_sakura_memory_config()
-                    if _reflection_is_admissible(sm_config, task_deadline):
+                    if _reflection_is_admissible(sm_config):
                         from backend.services.sakura_memory_service import (
                             get_sakura_memory_service,
                         )
@@ -1742,23 +1708,11 @@ class ReviewWorker:
                             "independent_repository_memory_maintenance",
                         )
                         async def _reflect_with_history() -> None:
-                            if task_deadline.is_expired():
-                                logger.info(
-                                    "[{}] 审查已超时，跳过 .sakura/ 反思历史摘要",
-                                    task_id,
-                                )
-                                return
                             history_summary = (
                                 await self._fetch_reflection_history_summary(
                                     analysis, pr_info, task_id
                                 )
                             )
-                            if task_deadline.is_expired():
-                                logger.info(
-                                    "[{}] 审查已超时，跳过 .sakura/ 反思调用",
-                                    task_id,
-                                )
-                                return
                             await sakura_memory_service.reflect(
                                 repo=pr.base.repo,
                                 repo_full_name=pr_info["repo_full_name"],
@@ -1898,7 +1852,7 @@ class ReviewWorker:
                 raise
             except asyncio.CancelledError:
                 # 外部取消：except Exception 不接 CancelledError，需单独收尾
-                # review 状态，防止僵尸。配置 deadline 不会走这里的硬取消路径。
+                # review 状态，防止僵尸。
                 # Ownership heartbeat loss also interrupts this await. Classify
                 # it before the immutable operation's terminal financial write;
                 # the scope will then raise ServiceExecutionLeaseLost.
@@ -1919,7 +1873,7 @@ class ReviewWorker:
                     _error_reference = uuid.uuid4().hex[:8]
                     _failed_stage = self._infer_failed_stage(check_run_stages)
                     logger.error(
-                        "[{}] 审查被取消/超时，故障编号 {}（阶段={}）",
+                        "[{}] 审查执行中断，故障编号 {}（阶段={}）",
                         task_id,
                         _error_reference,
                         _failed_stage,
@@ -2231,7 +2185,7 @@ class ReviewWorker:
         output_language: str | None = None,
         execution: Any = None,
         approval_files: list[dict] | None = None,
-        remaining: float = 0.0,
+        cancel_event: asyncio.Event | None = None,
     ) -> tuple[ReviewDecision | None, str | None, dict[str, Any] | None]:
         """做出审查决定并提交到GitHub（包含行内评论）
 
@@ -2275,15 +2229,23 @@ class ReviewWorker:
                     corroborate_approval,
                 )
 
-                evidence_check = await corroborate_approval(approval_files or [], approval_sha, remaining=remaining)
+                evidence_check = await corroborate_approval(
+                    approval_files or [], approval_sha, cancel_event=cancel_event
+                )
                 review_result["approval_corroboration"] = evidence_check
-                await self._log_activity(review_id, "approval_corroboration", {"verdict": evidence_check, "head_sha": approval_sha})
+                await self._log_activity(
+                    review_id,
+                    "approval_corroboration",
+                    {"verdict": evidence_check, "head_sha": approval_sha},
+                )
                 if evidence_check != "clear":
                     decision = ReviewDecision.COMMENT
                     if output_language == "en":
                         decision_reason = "A separate evidence check could not support automatic approval. Review the changes before merging."
                     else:
-                        decision_reason = "独立证据复核未确认可自动批准。合并前请人工复核变更。"
+                        decision_reason = (
+                            "独立证据复核未确认可自动批准。合并前请人工复核变更。"
+                        )
 
             logger.info(
                 f"[{task_id}] 决策引擎结果: decision={decision.value}, "
@@ -2391,23 +2353,23 @@ class ReviewWorker:
                     output_language=output_language,
                 )
             else:
+                legacy_publish_args = {
+                    "repo_owner": pr_info["repo_owner"],
+                    "repo_name": pr_info["repo_name"],
+                    "pr_number": pr_info["pr_number"],
+                    "event": review_event,
+                    "body": review_body,
+                    "bot_username": bot_username,
+                    "enable_idempotency_check": enable_idempotency,
+                    "output_language": output_language,
+                }
+                if review_event == "APPROVE":
+                    legacy_publish_args["expected_approval_sha"] = approval_sha
                 for attempt in range(max_retries + 1):
                     _submit_result = await asyncio.to_thread(
                         self.github_app.submit_review_with_inline_comments,
-                        repo_owner=pr_info["repo_owner"],
-                        repo_name=pr_info["repo_name"],
-                        pr_number=pr_info["pr_number"],
-                        event=review_event,
-                        body=review_body,
                         inline_comments=inline_comments,
-                        bot_username=bot_username,
-                        enable_idempotency_check=enable_idempotency,
-                        output_language=output_language,
-                        **(
-                            {"expected_approval_sha": approval_sha}
-                            if review_event == "APPROVE"
-                            else {}
-                        ),
+                        **legacy_publish_args,
                     )
                     # 兼容旧 bool 返回
                     if isinstance(_submit_result, bool):
@@ -2434,14 +2396,14 @@ class ReviewWorker:
                     logger.warning(
                         f"[{task_id}] 带行内评论的Review提交失败，尝试仅提交Review Body..."
                     )
-                    success = self.github_app.submit_review(
-                        repo_owner=pr_info["repo_owner"],
-                        repo_name=pr_info["repo_name"],
-                        pr_number=pr_info["pr_number"],
-                        event=review_event,
-                        body=review_body,
-                        bot_username=bot_username,
-                        enable_idempotency_check=enable_idempotency,
+                    body_result = await asyncio.to_thread(
+                        self.github_app.submit_review_with_inline_comments,
+                        **legacy_publish_args,
+                    )
+                    success = (
+                        bool(body_result.get("success"))
+                        if isinstance(body_result, dict)
+                        else bool(body_result)
                     )
                     if success:
                         # submit_review 仅提交 body，inline 评论未发布 → fallback 语义
@@ -2495,6 +2457,8 @@ class ReviewWorker:
             }
             return decision, decision_reason, _publish_result
 
+        except ReviewCancelledError:
+            raise
         except Exception as e:
             logger.opt(exception=True).error(
                 "[{}] 决策引擎执行失败: {}", task_id, str(e)
@@ -2628,9 +2592,7 @@ async def submit_review_task(pr_info: dict[str, Any]) -> str:
 
     # 直接异步执行，并保留后台任务引用避免被 GC。
     with detached_delivery_context():
-        task = asyncio.create_task(
-            _run_review_task_with_timeout(worker, pr_info, task_key)
-        )
+        task = asyncio.create_task(_run_review_task(worker, pr_info, task_key))
     try:
         register_background_task(task, "review")
     except DatabaseResetRuntimeAdmissionClosed:
@@ -2647,17 +2609,12 @@ async def submit_review_task(pr_info: dict[str, Any]) -> str:
     return task_key
 
 
-async def _run_review_task_with_timeout(
+async def _run_review_task(
     worker: ReviewWorker,
     pr_info: dict[str, Any],
     task_key: str,
 ) -> str:
-    """Run a review with a soft task deadline and no timeout cancellation.
-
-    The deadline is created before the worker coroutine is scheduled. The
-    worker changes only the next AI request to final-only mode after expiry;
-    explicit task cancellation still follows the existing cancellation path.
-    """
+    """Run a queued review and retain its cancellation and dispatch ownership."""
     from backend.services.pr_review_incremental_queue import (
         PRReviewIncrementalQueueService,
     )
@@ -2667,10 +2624,7 @@ async def _run_review_task_with_timeout(
         pr_info
     ):
         return "deduplicated_incremental"
-    deadline = AITaskDeadline.from_timeout(get_settings().review_timeout_seconds)
-    review_task = asyncio.create_task(
-        worker.process_review_task(pr_info, deadline=deadline)
-    )
+    review_task = asyncio.create_task(worker.process_review_task(pr_info))
     try:
         register_background_task(review_task, "review_process")
     except DatabaseResetRuntimeAdmissionClosed:

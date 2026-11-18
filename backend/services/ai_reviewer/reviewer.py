@@ -25,7 +25,6 @@ from backend.core.time_service import filename_timestamp
 from backend.services.activity_observability.publication_service import (
     coordinate_publication,
 )
-from backend.services.ai_task_deadline import AITaskDeadline
 from backend.services.platform_runtime import (
     TRUNCATED_STOP_REASONS,
     RuntimeReply,
@@ -33,8 +32,6 @@ from backend.services.platform_runtime import (
     get_platform_runtime,
 )
 from backend.services.protocol_repair import (
-    TIMEOUT_TOOL_ERROR,
-    append_skipped_tool_results,
     run_protocol_repair_loop,
 )
 from backend.utils.message_utils import tool_call_from_dict
@@ -251,7 +248,6 @@ class AIReviewer:
         invocation_context: Any = None,
         observer: Any = None,
         cancel_event: asyncio.Event | None = None,
-        deadline: AITaskDeadline | None = None,
     ) -> dict[str, Any]:
         """Parse a final review; delegate to the shared repair loop on failure."""
         # 注意：不在此推送 final assistant turn——_run_tool_loop 两个退出分支
@@ -289,7 +285,6 @@ class AIReviewer:
             on_repaired=self._check_finding_consistency,
             on_parse_failure=_dump_failure,
             cancel_event=cancel_event,
-            deadline=deadline,
         )
 
     @staticmethod
@@ -318,7 +313,6 @@ class AIReviewer:
         publication_coordinator: Any = None,
         invocation_context: Any = None,
         observer: Any = None,
-        deadline: AITaskDeadline | None = None,
     ) -> dict[str, Any]:
         """审查PR（标准模式，不使用工具）
 
@@ -329,9 +323,6 @@ class AIReviewer:
         Returns:
             审查结果字典
         """
-        task_deadline = deadline or AITaskDeadline.from_timeout(
-            get_settings().review_timeout_seconds
-        )
         try:
             self._refresh_ai_clients()
             self._refresh_runtime_config()
@@ -360,7 +351,6 @@ class AIReviewer:
             ]
 
             # 调用AI API
-            call_kwargs = task_deadline.prepare_call(messages)
             response = await self.api_client.call_with_retry(
                 model="",
                 messages=messages,
@@ -368,7 +358,6 @@ class AIReviewer:
                 cancel_event=cancel_event,
                 context=invocation_context,
                 observer=observer,
-                **call_kwargs,
             )
             tracker.accumulate(response)
 
@@ -382,7 +371,6 @@ class AIReviewer:
                 invocation_context=invocation_context,
                 observer=observer,
                 cancel_event=cancel_event,
-                deadline=task_deadline,
             )
             result["token_usage"] = tracker.to_dict()
             if publication_coordinator is not None and invocation_context is not None:
@@ -416,7 +404,6 @@ class AIReviewer:
         publication_coordinator: Any = None,
         invocation_context: Any = None,
         observer: Any = None,
-        deadline: AITaskDeadline | None = None,
     ) -> dict[str, Any]:
         """执行多轮工具调用循环
 
@@ -435,12 +422,8 @@ class AIReviewer:
         Returns:
             审查结果字典
         """
-        task_deadline = deadline or AITaskDeadline.from_timeout(
-            get_settings().review_timeout_seconds
-        )
         active_tool_handler = tool_handler or self.tool_handler
         # 工具循环不再设置轮次上限：依赖模型自然停止（无工具调用即交付），
-        # 整体时长由共享 soft deadline 控制；到期只切换下一次调用为最终回答。
         # 优先用新版 unified config 解析的上下文窗口（来自角色绑定模型的内置元数据，
         # 如 deepseek-v4-flash 内置 1M tokens），避免 model_context 在未提供模型名时
         # 回退 128K 兜底（曾导致日志误报 102K 上限、过早触发压缩）。
@@ -486,7 +469,6 @@ class AIReviewer:
                 invocation_context=invocation_context,
                 observer=observer,
                 cancel_event=cancel_event,
-                deadline=task_deadline,
             )
             check_cancelled()
             result["token_usage"] = tracker.to_dict()
@@ -508,7 +490,6 @@ class AIReviewer:
             )
             check_cancelled()
 
-            prompt_was_sent = task_deadline.timeout_prompt_sent
             call_kwargs = {
                 "model": "",
                 "messages": messages,
@@ -519,9 +500,6 @@ class AIReviewer:
                 "context": invocation_context,
                 "observer": observer,
             }
-            call_kwargs.update(task_deadline.prepare_call(messages))
-            if not prompt_was_sent and task_deadline.timeout_prompt_sent:
-                await emit("message", messages[-1])
             response = await self.api_client.call_with_retry(**call_kwargs)
             check_cancelled()
 
@@ -552,8 +530,6 @@ class AIReviewer:
             if not calls:
                 return RuntimeReply(message, stop_reason=stop_reason)
             if stop_reason in TRUNCATED_STOP_REASONS:
-                if task_deadline.tools_disabled:
-                    return RuntimeReply(message, stop_reason=stop_reason)
                 # A partial request must never become an Activity tool row.
                 await persist_message(message)
                 reminder = {
@@ -578,21 +554,6 @@ class AIReviewer:
             if supports_reasoning and reasoning:
                 message["reasoning_content"] = reasoning
 
-            if task_deadline.tools_disabled or task_deadline.is_expired():
-                await persist_message(message)
-                await append_skipped_tool_results(messages, calls, event_callback=emit)
-                # The native continuation starts the next turn. The deadline
-                # service injects its final-only prompt into the actual history.
-                continuation = (
-                    {"role": "user", "content": "Return only the review result."}
-                    if not task_deadline.tools_disabled
-                    else None
-                )
-                return RuntimeReply(
-                    {"role": "assistant", "content": content},
-                    stop_reason=stop_reason,
-                    continue_with=continuation,
-                )
             return RuntimeReply(message, stop_reason=stop_reason)
 
         async def invoke_tool(call):
@@ -600,22 +561,8 @@ class AIReviewer:
             tool_call = tool_call_from_dict(call)
             ident = tool_call.id
 
-            def deadline_result() -> RuntimeToolReply:
-                return RuntimeToolReply(
-                    {
-                        "role": "tool",
-                        "tool_call_id": ident,
-                        "content": json.dumps({"error": TIMEOUT_TOOL_ERROR}),
-                    },
-                    is_error=True,
-                )
-
-            if task_deadline.is_expired():
-                return deadline_result()
             await emit("tool_running", ident)
             check_cancelled()
-            if task_deadline.is_expired():
-                return deadline_result()
             try:
                 result = await active_tool_handler.handle_tool_call(tool_call, repo, pr)
                 check_cancelled()
@@ -760,7 +707,6 @@ class AIReviewer:
         publication_coordinator: Any = None,
         invocation_context: Any = None,
         observer: Any = None,
-        deadline: AITaskDeadline | None = None,
     ) -> dict[str, Any]:
         """使用函数工具审查 PR（唯一审查入口）
 
@@ -777,9 +723,6 @@ class AIReviewer:
         Returns:
             审查结果字典
         """
-        task_deadline = deadline or AITaskDeadline.from_timeout(
-            get_settings().review_timeout_seconds
-        )
         self._refresh_ai_clients()
         self._refresh_runtime_config()
         try:
@@ -875,15 +818,12 @@ class AIReviewer:
                     publication_coordinator=publication_coordinator,
                     invocation_context=invocation_context,
                     observer=observer,
-                    deadline=task_deadline,
                 )
                 analysis = context.get("analysis")
                 files = context.get("files") or []
                 expected = getattr(analysis, "total_files", 0)
-                complete = (
-                    bool(expected)
-                    and expected == len(files) == len(diff_tool.delivered_patch_paths)
-                    and not task_deadline.is_expired()
+                complete = bool(expected) and expected == len(files) == len(
+                    diff_tool.delivered_patch_paths
                 )
                 if complete:
                     from backend.services.issues.unified_diff import parse_file_patch
@@ -972,7 +912,6 @@ class AIReviewer:
         observer: Any = None,
         propagate_errors: bool = False,
         event_callback: Any = None,
-        deadline: AITaskDeadline | None = None,
     ) -> list[dict[str, Any]]:
         """推荐PR标签
 
@@ -985,7 +924,6 @@ class AIReviewer:
             observer: 可观测模型发送器
             propagate_errors: 是否向上抛出 provider 失败
             event_callback: 标签推荐请求/响应可观测事件回调
-            deadline: 主审查任务的共享软 deadline；到期后跳过该辅助输出契约
 
         Returns:
             推荐标签列表，格式：[{"name": str, "confidence": float, "reason": str}]
@@ -1001,5 +939,4 @@ class AIReviewer:
             observer=observer,
             propagate_errors=propagate_errors,
             event_callback=event_callback,
-            deadline=deadline,
         )

@@ -26,8 +26,12 @@ from backend.core.log_context import (
 from backend.core.time_service import now_utc
 from backend.models.scan_models import RepoScan, ScanFinding, ScanStatus
 from backend.services.ai_reviewer.token_tracker import TokenTracker
-from backend.services.ai_task_deadline import AITaskDeadline
-from backend.services.billing_context import billable_record
+from backend.services.billing_context import billable_record, get_billing_context
+from backend.services.service_execution_capacity import (
+    ServiceExecutionCapacityError,
+    current_service_execution_failure,
+    service_execution_scope,
+)
 
 _report_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
@@ -166,11 +170,7 @@ class ScanWorker:
         # Only trusted checkpoint recovery passes resume; explicit user retries
         # receive a fresh operation at admission. The billing decorator restores
         # and validates the original operation before entering any provider call.
-        # A soft deadline forces only the next AI call into final-only mode.
-        task_deadline = AITaskDeadline.from_timeout(
-            get_settings().review_timeout_seconds
-        )
-        await self._process_scan_inner(scan_id, deadline=task_deadline)
+        await self._process_scan_inner(scan_id)
 
     async def _claim_scan(self, scan_id: int) -> tuple[str, str | None] | None:
         """Start one scan record atomically while preserving its ORM outbox."""
@@ -215,8 +215,6 @@ class ScanWorker:
     async def _process_scan_inner(
         self,
         scan_id: int,
-        *,
-        deadline: AITaskDeadline | None = None,
     ):
         """扫描内部逻辑"""
         update_log_context(task_id=scan_id)
@@ -226,13 +224,25 @@ class ScanWorker:
         if claimed is None:
             logger.info("扫描 {} 不存在或已由其他执行处理", scan_id)
             return
-        repo_name, triggered_by = claimed
+        try:
+            async with service_execution_scope("repo_scan", admit_billing=False):
+                await self._run_claimed_scan(scan_id, *claimed)
+        except ServiceExecutionCapacityError:
+            context = get_billing_context()
+            if context is not None:
+                await self._update_scan(
+                    scan_id,
+                    active_operation_id=context.operation_id,
+                    status=ScanStatus.FAILED.value,
+                    error_message="Scan execution ownership was lost",
+                )
+            raise
 
+    async def _run_claimed_scan(
+        self, scan_id: int, repo_name: str, triggered_by: str | None
+    ) -> None:
         # 轮次与 token 均不设上限，由模型自然停止（与 Issue 分析一致）
         tracker = TokenTracker()
-        task_deadline = deadline or AITaskDeadline.from_timeout(
-            get_settings().review_timeout_seconds
-        )
         repo_path = None
         execution = None
         execution_status: str | None = None
@@ -345,7 +355,6 @@ class ScanWorker:
                 file_list=file_list,
                 execution=execution,
                 output_language=output_language or "zh-CN",
-                deadline=task_deadline,
             )
             all_findings = scan_result.get("findings", [])
             ai_health_score = scan_result.get("overall_score")
@@ -453,8 +462,13 @@ class ScanWorker:
                 await _finish_execution("completed")
 
         except asyncio.CancelledError:
-            logger.warning("扫描 {} 被取消，执行 observability 取消收尾", scan_id)
-            await _finish_execution("cancelled")
+            if current_service_execution_failure() is not None:
+                await _finish_execution(
+                    "failed", error_message="Scan execution ownership was lost"
+                )
+            else:
+                logger.warning("扫描 {} 被取消，执行 observability 取消收尾", scan_id)
+                await _finish_execution("cancelled")
             raise
         except Exception as e:
             logger.opt(exception=True).error(f"扫描 {scan_id} 执行失败: {e}")
@@ -583,7 +597,6 @@ class ScanWorker:
         file_list: list[dict],
         execution: Any = None,
         output_language: str = "zh-CN",
-        deadline: AITaskDeadline | None = None,
     ) -> tuple[dict, int]:
         """使用 AIReviewer 工具链进行全仓扫描
 
@@ -606,7 +619,6 @@ class ScanWorker:
             get_platform_runtime,
         )
         from backend.services.protocol_repair import (
-            append_skipped_tool_results,
             run_protocol_repair_loop,
         )
         from backend.services.scan_prompt_builder import (
@@ -623,10 +635,6 @@ class ScanWorker:
             safe_scan_protocol_failure,
         )
         from backend.utils.message_utils import tool_call_from_dict, tool_call_to_dict
-
-        task_deadline = deadline or AITaskDeadline.from_timeout(
-            get_settings().review_timeout_seconds
-        )
 
         # 1. 构建扫描上下文（与 AIReviewer 的 PR context 结构对齐）
         scan_context = build_scan_context(
@@ -767,23 +775,6 @@ class ScanWorker:
         invocation_context = execution.invocation_context if execution else None
         observer = execution.observer if execution else None
 
-        async def _append_assistant_tool_turn(response, tool_calls) -> None:
-            assistant_message = response.choices[0].message
-            assistant_msg_dict = {
-                "role": "assistant",
-                "content": getattr(assistant_message, "content", None),
-                "tool_calls": tool_calls,
-            }
-            if (
-                hasattr(assistant_message, "reasoning_content")
-                and assistant_message.reasoning_content
-            ):
-                assistant_msg_dict["reasoning_content"] = (
-                    assistant_message.reasoning_content
-                )
-            messages.append(assistant_msg_dict)
-            await _event_callback("message", assistant_msg_dict)
-
         try:
             max_attempts = int(
                 await get_dynamic_config("protocol_repair_max_attempts") or 3
@@ -793,80 +784,56 @@ class ScanWorker:
 
         # 不设轮次与 token 上限，依赖模型自然停止（无工具调用即交付最终结果）
         iteration = 0
-        native_runtime = get_platform_runtime()
-        if native_runtime.available():
 
-            def tool_message(ident, content):
-                return {"role": "tool", "tool_call_id": ident, "content": content}
-
-            async def model_turn(_messages, tools):
-                nonlocal iteration
-                iteration += 1
-                await self._update_scan(scan_id, progress=min(25 + iteration * 3, 90))
-                had_timeout_prompt = task_deadline.timeout_prompt_sent
-                call_kwargs = {
-                    "model": "",
-                    "messages": messages,
-                    "tools": tools,
-                    "tool_choice": "auto",
-                    "role": "main",
-                    "context": invocation_context,
-                    "observer": observer,
-                }
-                call_kwargs.update(task_deadline.prepare_call(messages))
-                if not had_timeout_prompt and task_deadline.timeout_prompt_sent:
-                    await _event_callback("message", messages[-1])
-                response = await reviewer.api_client.call_with_retry(**call_kwargs)
-                tracker.accumulate(response)
-                tracker.log_context_usage(response, role_context_tokens, iteration)
-                answer = response.choices[0].message
-                message = {"role": "assistant", "content": answer.content or ""}
-                reasoning = getattr(answer, "reasoning_content", None)
-                if reasoning:
-                    message["reasoning_content"] = reasoning
-                calls = getattr(answer, "tool_calls", None) or []
-                raw_stop = getattr(response, "stop_reason", None)
-                stop_reason = getattr(raw_stop, "value", raw_stop)
-                reminder = None
-                if calls and stop_reason not in TRUNCATED_STOP_REASONS:
-                    message["tool_calls"] = [tool_call_to_dict(call) for call in calls]
-                    if task_deadline.tools_disabled:
-                        messages.append(message)
-                        await _event_callback("message", message)
-                        await append_skipped_tool_results(
-                            messages,
-                            calls,
-                            event_callback=_event_callback,
-                        )
-                        message = {"role": "assistant", "content": answer.content or ""}
-                elif (
-                    stop_reason in TRUNCATED_STOP_REASONS
-                    and not task_deadline.tools_disabled
-                ):
-                    reminder = {
-                        "role": "user",
-                        "content": "Continue from the prior evidence. Reissue complete tool calls or return the scan result.",
-                    }
-                    messages.extend((message, reminder))
-                    await _event_callback("message", reminder)
-                return RuntimeReply(
-                    message, stop_reason=stop_reason, continue_with=reminder
+        async def model_turn(_history, tools):
+            nonlocal iteration
+            iteration += 1
+            await self._update_scan(scan_id, progress=min(25 + iteration * 3, 90))
+            try:
+                response = await reviewer.api_client.call_with_retry(
+                    model="",
+                    messages=messages,
+                    tools=tools,
+                    tool_choice="auto",
+                    role="main",
+                    context=invocation_context,
+                    observer=observer,
                 )
+            except Exception:
+                logger.exception("全仓扫描 AI 调用失败")
+                raise
+            tracker.accumulate(response)
+            tracker.log_context_usage(response, role_context_tokens, iteration)
+            answer = response.choices[0].message
+            message = {"role": "assistant", "content": answer.content or ""}
+            reasoning = getattr(answer, "reasoning_content", None)
+            if reasoning:
+                message["reasoning_content"] = reasoning
+            calls = getattr(answer, "tool_calls", None) or []
+            raw_stop = getattr(response, "stop_reason", None)
+            stop_reason = getattr(raw_stop, "value", raw_stop)
+            reminder = None
+            if calls and stop_reason in TRUNCATED_STOP_REASONS:
+                reminder = {
+                    "role": "user",
+                    "content": "Continue from the prior evidence. Reissue complete tool calls or return the scan result.",
+                }
+                messages.extend((message, reminder))
+                await _event_callback("message", message)
+                await _event_callback("message", reminder)
+            elif calls:
+                message["tool_calls"] = [tool_call_to_dict(call) for call in calls]
+            return RuntimeReply(
+                message, stop_reason=stop_reason, continue_with=reminder
+            )
 
-            async def invoke_tool(call):
-                ident = call["id"]
-                if task_deadline.is_expired():
-                    return RuntimeToolReply(
-                        tool_message(
-                            ident,
-                            _json.dumps(
-                                {
-                                    "error": "Task deadline reached; this tool call was not executed."
-                                }
-                            ),
-                        ),
-                        is_error=True,
-                    )
+        admitted_tool_names = {tool["function"]["name"] for tool in enabled_tools}
+
+        async def invoke_tool(call):
+            name = call["function"]["name"]
+            if name not in admitted_tool_names:
+                result = {"error": "scan_tool_unavailable"}
+            else:
                 try:
                     result = await reviewer.tool_handler.handle_tool_call(
                         tool_call_from_dict(call),
@@ -876,25 +843,32 @@ class ScanWorker:
                 except Exception:
                     logger.exception("处理固定提交扫描工具失败")
                     result = {"error": "scan_tool_failed"}
-                return RuntimeToolReply(
-                    tool_message(ident, _json.dumps(result, ensure_ascii=False)),
-                    is_error=isinstance(result, dict) and "error" in result,
-                )
+            return RuntimeToolReply(
+                {
+                    "role": "tool",
+                    "tool_call_id": call["id"],
+                    "content": _json.dumps(result, ensure_ascii=False),
+                },
+                is_error=isinstance(result, dict) and "error" in result,
+            )
 
-            async def persist_native_event(event):
-                if event["type"] not in {"assistant", "tool_result"}:
-                    return
-                message = event["message"]
-                if event["type"] == "tool_result":
-                    message = {
-                        **message,
+        async def persist_message(message):
+            messages.append(message)
+            await _event_callback("message", message)
+
+        async def persist_native_event(event):
+            if event["type"] == "tool_result":
+                await persist_message(
+                    {
+                        **event["message"],
                         "name": event["call"]["function"]["name"],
                     }
-                    messages.append(message)
-                elif message.get("tool_calls"):
-                    messages.append(message)
-                await _event_callback("message", message)
+                )
+            elif event["type"] == "assistant" and event["message"].get("tool_calls"):
+                await persist_message(event["message"])
 
+        native_runtime = get_platform_runtime()
+        if native_runtime.available():
             outcome = await native_runtime.run(
                 messages=messages,
                 tools=enabled_tools,
@@ -902,202 +876,50 @@ class ScanWorker:
                 invoke_tool=invoke_tool,
                 on_event=persist_native_event,
             )
-            final_text = next(
-                message.get("content") or ""
+            final_message = next(
+                message
                 for message in reversed(outcome.messages)
                 if message["role"] == "assistant"
             )
-            result = await run_protocol_repair_loop(
-                parse_fn=TaggedScanParser().parse,
-                error_type=ScanProtocolError,
-                base_messages=messages,
-                final_text=final_text,
-                repair_instruction=SCAN_REPAIR_INSTRUCTION,
-                api_client=reviewer.api_client,
-                tracker=tracker,
-                max_attempts=max_attempts,
-                fallback_result_fn=safe_scan_protocol_failure,
-                log_label="扫描",
-                sse_channel="scan:protocol_repair",
-                invocation_context=invocation_context,
-                observer=observer,
-                event_callback=_event_callback,
-                deadline=task_deadline,
-            )
-            return result, iteration
-
-        while True:
-            iteration += 1
-            logger.info(f"全仓扫描 第 {iteration} 轮 AI 调用 (模型: main role)...")
-            await self._update_scan(
-                scan_id,
-                progress=min(25 + iteration * 3, 90),
-            )
-
-            try:
-                prompt_was_sent = task_deadline.timeout_prompt_sent
-                call_kwargs = {
-                    "model": "",
-                    "messages": messages,
-                    "tools": enabled_tools,
-                    "tool_choice": "auto",
-                    "role": "main",
-                    "context": invocation_context,
-                    "observer": observer,
-                }
-                call_kwargs.update(task_deadline.prepare_call(messages))
-                if not prompt_was_sent and task_deadline.timeout_prompt_sent:
-                    await _event_callback("message", messages[-1])
-
-                response = await reviewer.api_client.call_with_retry(**call_kwargs)
-
-                tracker.accumulate(response)
-                tracker.log_context_usage(
-                    response,
-                    role_context_tokens,
-                    iteration,
-                )
-
-                # 检查工具调用
-                tool_calls = getattr(response.choices[0].message, "tool_calls", None)
-                if not tool_calls:
-                    # AI 完成分析：信封协议解析（失败进入累积式修复循环）
-                    review_text = response.choices[0].message.content
-                    logger.info(f"全仓扫描对话完成（{iteration} 轮），进入协议解析...")
-
-                    await _event_callback(
-                        "message",
-                        {"role": "assistant", "content": review_text},
-                    )
-
-                    result = await run_protocol_repair_loop(
-                        parse_fn=TaggedScanParser().parse,
-                        error_type=ScanProtocolError,
-                        base_messages=messages,
-                        final_text=review_text,
-                        repair_instruction=SCAN_REPAIR_INSTRUCTION,
-                        api_client=reviewer.api_client,
-                        tracker=tracker,
-                        max_attempts=max_attempts,
-                        fallback_result_fn=safe_scan_protocol_failure,
-                        log_label="扫描",
-                        sse_channel="scan:protocol_repair",
-                        invocation_context=invocation_context,
-                        observer=observer,
-                        event_callback=_event_callback,
-                        deadline=task_deadline,
-                    )
-                    logger.info(
-                        f"全仓扫描完成（{iteration} 轮对话）: "
-                        f"{len(result.get('findings', []))} 个问题, "
-                        f"评分={result.get('overall_score', '-')}, "
-                        f"parse_source={result.get('parse_source')}"
-                    )
-                    return result, iteration
-
-                # If the provider returned tool calls after the soft deadline,
-                # never execute them.  Parse/repair the text as the final answer
-                # under the same shared protocol helper instead.
-                if task_deadline.tools_disabled:
-                    await _append_assistant_tool_turn(response, tool_calls)
-                    await append_skipped_tool_results(
-                        messages,
-                        tool_calls,
-                        event_callback=_event_callback,
-                    )
-                    review_text = response.choices[0].message.content or ""
-                    result = await run_protocol_repair_loop(
-                        parse_fn=TaggedScanParser().parse,
-                        error_type=ScanProtocolError,
-                        base_messages=messages,
-                        final_text=review_text,
-                        repair_instruction=SCAN_REPAIR_INSTRUCTION,
-                        api_client=reviewer.api_client,
-                        tracker=tracker,
-                        max_attempts=max_attempts,
-                        fallback_result_fn=safe_scan_protocol_failure,
-                        log_label="扫描",
-                        sse_channel="scan:protocol_repair",
-                        invocation_context=invocation_context,
-                        observer=observer,
-                        event_callback=_event_callback,
-                        deadline=task_deadline,
-                    )
-                    return result, iteration
-
-                # A call that started before expiry may return tool calls after
-                # the deadline.  Preserve that turn and ask for a final-only
-                # response on the next iteration; no tool is executed here.
-                if task_deadline.is_expired():
-                    await _append_assistant_tool_turn(response, tool_calls)
-                    await append_skipped_tool_results(
-                        messages,
-                        tool_calls,
-                        event_callback=_event_callback,
-                    )
-                    continue
-
-                # 处理工具调用
-                await _append_assistant_tool_turn(response, tool_calls)
-
-                for tool_index, tool_call in enumerate(tool_calls):
-                    if task_deadline.is_expired():
-                        await append_skipped_tool_results(
-                            messages,
-                            tool_calls[tool_index:],
-                            event_callback=_event_callback,
-                        )
-                        break
-                    tool_name = tool_call.function.name
-                    try:
-                        result = await reviewer.tool_handler.handle_tool_call(
-                            tool_call,
-                            _scan_repo,
-                            None,  # pr（scan 无 PR）
-                        )
-                        tool_payload = _json.dumps(result, ensure_ascii=False)
-                        messages.append(
+        else:
+            # Source installations without the Pi bundle use the same
+            # model, pinned tools and Activity callbacks.
+            while True:
+                reply = await model_turn(messages, enabled_tools)
+                calls = reply.message.get("tool_calls", [])
+                if calls:
+                    await persist_message(reply.message)
+                    for call in calls:
+                        tool_reply = await invoke_tool(call)
+                        await persist_message(
                             {
-                                "role": "tool",
-                                "tool_call_id": tool_call.id,
-                                "content": tool_payload,
+                                **tool_reply.message,
+                                "name": call["function"]["name"],
                             }
                         )
-                        logger.info(
-                            f"执行工具 {tool_call.function.name}: {tool_call.function.arguments[:100]}"
-                        )
-                        await _event_callback(
-                            "message",
-                            {
-                                "role": "tool",
-                                "tool_call_id": tool_call.id,
-                                "name": tool_name,
-                                "content": tool_payload,
-                            },
-                        )
-                    except Exception as e:
-                        logger.error(f"执行工具失败: {e}")
-                        error_payload = _json.dumps({"error": str(e)})
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tool_call.id,
-                                "content": error_payload,
-                            }
-                        )
-                        await _event_callback(
-                            "message",
-                            {
-                                "role": "tool",
-                                "tool_call_id": tool_call.id,
-                                "name": tool_name,
-                                "content": error_payload,
-                            },
-                        )
+                elif reply.continue_with is None:
+                    final_message = reply.message
+                    break
 
-            except Exception as e:
-                logger.error(f"全仓扫描 AI 调用失败: {e}")
-                raise
+        final_text = final_message.get("content") or ""
+        await _event_callback("message", {"role": "assistant", "content": final_text})
+        result = await run_protocol_repair_loop(
+            parse_fn=TaggedScanParser().parse,
+            error_type=ScanProtocolError,
+            base_messages=messages,
+            final_text=final_text,
+            repair_instruction=SCAN_REPAIR_INSTRUCTION,
+            api_client=reviewer.api_client,
+            tracker=tracker,
+            max_attempts=max_attempts,
+            fallback_result_fn=safe_scan_protocol_failure,
+            log_label="扫描",
+            sse_channel="scan:protocol_repair",
+            invocation_context=invocation_context,
+            observer=observer,
+            event_callback=_event_callback,
+        )
+        return result, iteration
 
     def _aggregate_findings(
         self, all_findings: list[dict], ai_health_score: int | None = None
@@ -1198,14 +1020,31 @@ class ScanWorker:
 
         return report_info
 
-    async def _update_scan(self, scan_id: int, **kwargs):
+    async def _update_scan(
+        self, scan_id: int, *, active_operation_id: str | None = None, **kwargs
+    ):
         """更新扫描记录"""
         from backend.models.database import async_session
 
         async def _update():
             async with async_session() as session:
-                scan = await session.get(RepoScan, scan_id)
+                lock = (
+                    {"with_for_update": True, "populate_existing": True}
+                    if active_operation_id is not None
+                    else {}
+                )
+                scan = await session.get(RepoScan, scan_id, **lock)
                 if scan:
+                    if active_operation_id is not None and (
+                        scan.billing_operation_id != active_operation_id
+                        or scan.status
+                        not in (
+                            ScanStatus.INDEXING.value,
+                            ScanStatus.ANALYZING.value,
+                            ScanStatus.REPORTING.value,
+                        )
+                    ):
+                        return
                     for key, value in kwargs.items():
                         if hasattr(scan, key):
                             setattr(scan, key, value)

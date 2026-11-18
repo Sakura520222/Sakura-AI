@@ -15,12 +15,16 @@ from backend.core.ai_protocol.endpoint_security import validate_provider_base_ur
 from backend.core.ai_protocol.errors import AIError
 from backend.core.ai_protocol.models import (
     ProtocolFamily,
+    ResolvedModel,
     UnifiedMessage,
     UnifiedRequest,
     UnifiedTool,
 )
 from backend.core.ai_protocol.registry import get_adapter, resolve_account_endpoint
+from backend.core.ai_protocol.resolver import _build_metadata
+from backend.core.ai_protocol.stream_response import complete_provider_response
 from backend.core.ai_providers import get_builtin_provider, provider_declaration_to_dict
+from backend.core.config import get_settings
 from backend.core.log_sanitizer import sensitive_log_scope
 
 _KEY_OPTIONAL_PROVIDERS = frozenset(
@@ -39,7 +43,7 @@ async def probe_account(
     api_base: str,
     api_key: str,
     model: str = "",
-    timeout: float = 20.0,
+    timeout: float | None = None,
     verify_model: bool = False,
     verify_tools: bool = True,
 ) -> dict[str, Any]:
@@ -90,11 +94,12 @@ async def probe_account(
             "message": "请填写 API Base URL",
         }
     adapter = get_adapter(family)
+    read_timeout = timeout if timeout is not None else (get_settings().ai_api_timeout_seconds if verify_model else 20.0)
 
     try:
         with sensitive_log_scope(api_key):
             async with httpx.AsyncClient(
-                timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)),
+                timeout=httpx.Timeout(read_timeout, connect=min(read_timeout, 10.0)),
                 follow_redirects=False,
             ) as client:
                 if verify_model:
@@ -104,10 +109,14 @@ async def probe_account(
                             "code": "missing_model",
                             "message": "请填写模型 ID",
                         }
-                    response = await adapter.chat(
+                    candidate = ResolvedModel(
+                        provider=decl, model=_build_metadata(decl.id, model), credential=api_key,
+                        endpoint=endpoint, protocol=family,
+                    )
+                    response = await complete_provider_response(
+                        adapter,
                         client,
-                        endpoint,
-                        api_key,
+                        candidate,
                         UnifiedRequest(
                             model=model,
                             messages=[
@@ -130,7 +139,7 @@ async def probe_account(
                             ] if verify_tools else None,
                             tool_choice="sakura_verify" if verify_tools else None,
                         ),
-                        timeout=timeout,
+                        timeout=read_timeout,
                     )
                     if verify_tools and not any(
                         call.name == "sakura_verify" for call in response.tool_calls

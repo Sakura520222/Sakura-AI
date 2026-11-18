@@ -218,8 +218,8 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       group: "review_basic",
       title: ["执行与状态检查", "Execution & Check Runs"],
       summary: [
-        "设置任务超时、执行租约及 GitHub Check Runs。",
-        "Configure task timeouts, execution leases and GitHub Check Runs.",
+        "设置执行租约及 GitHub Check Runs。",
+        "Configure execution leases and GitHub Check Runs.",
       ],
     },
     {

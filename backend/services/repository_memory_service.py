@@ -22,7 +22,12 @@ from backend.models.database import (
     RepositoryMemoryRevision,
 )
 from backend.services.billing_context import billable_platform
+from backend.services.execution_lease import ExecutionLeaseLost, run_with_lease
 from backend.services.platform_runtime import get_platform_runtime
+from backend.services.service_execution_capacity import (
+    ServiceExecutionLeaseLost,
+    service_execution_scope,
+)
 
 MemoryContent = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000)
@@ -237,19 +242,20 @@ async def _propose(evidence: str) -> Candidate | None:
         raise RuntimeError("Memory extraction does not allow tool effects")
 
     runtime = get_platform_runtime()
-    if runtime.available():
-        result = await runtime.run(
-            messages=messages,
-            tools=[],
-            invoke_model=model,
-            invoke_tool=tool,
-            max_turns=1,
-        )
-        if result.finish_reason != "stop":
-            raise RuntimeError("Memory extraction did not complete")
-        content = result.messages[-1]["content"]
-    else:
-        content = (await model(messages, []))["content"]
+    async with service_execution_scope("memory_reflection", admit_billing=False):
+        if runtime.available():
+            result = await runtime.run(
+                messages=messages,
+                tools=[],
+                invoke_model=model,
+                invoke_tool=tool,
+                max_turns=1,
+            )
+            if result.finish_reason != "stop":
+                raise RuntimeError("Memory extraction did not complete")
+            content = result.messages[-1]["content"]
+        else:
+            content = (await model(messages, []))["content"]
     content = content.strip().removeprefix("```json").removesuffix("```").strip()
     if content == "null":
         return None
@@ -300,12 +306,32 @@ async def process_memory_extraction(job_id: int) -> None:
         }
         await db.commit()
 
+    async def renew() -> bool:
+        async with database.async_session() as db:
+            now = now_utc()
+            renewed = await db.execute(
+                update(RepositoryMemoryExtraction)
+                .where(
+                    RepositoryMemoryExtraction.id == job_id,
+                    RepositoryMemoryExtraction.claim_token == token,
+                    RepositoryMemoryExtraction.status == "running",
+                    RepositoryMemoryExtraction.ready_at > now,
+                )
+                .values(ready_at=now + timedelta(seconds=_CLAIM_SECONDS))
+            )
+            await db.commit()
+            return renewed.rowcount == 1
+
     candidate = None
     error_code = None
     try:
-        async with asyncio.timeout(_CLAIM_SECONDS - 15):
-            candidate = await _propose(evidence)
+        candidate = await run_with_lease(
+            lambda: _propose(evidence), renew, lease_seconds=_CLAIM_SECONDS
+        )
         status = "ready" if candidate is not None else "declined"
+    except ExecutionLeaseLost, ServiceExecutionLeaseLost:
+        logger.warning("Repository memory extraction lost ownership: {}", job_id)
+        return
     except ValidationError:
         logger.debug(
             "Ignored malformed repository memory candidate for source {}",

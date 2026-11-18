@@ -230,7 +230,7 @@ def test_scan_role_failure_is_not_converted_to_empty_findings():
     """main 角色调用失败必须交给扫描外层标记失败，不能伪装为空扫描。"""
     source = inspect.getsource(scan_worker.ScanWorker._full_scan_with_tools)
 
-    assert 'logger.error(f"全仓扫描 AI 调用失败: {e}")\n                raise' in source
+    assert 'logger.exception("全仓扫描 AI 调用失败")\n                raise' in source
 
 
 def test_agent_team_candidate_filter_does_not_depend_on_openai_sdk_errors():

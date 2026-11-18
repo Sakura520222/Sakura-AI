@@ -33,7 +33,6 @@ from backend.services.issues.issue_source_freshness import (
     revalidate_sources,
 )
 from backend.services.issues.relation_runtime import (
-    RelationDeadlineExceeded,
     check_relation_boundary,
 )
 
@@ -198,7 +197,6 @@ class IssueRelationAnalyzer:
         *,
         comments=None,
         cancel_event=None,
-        deadline=None,
         context=None,
         observer=None,
         output_language="zh-CN",
@@ -206,7 +204,7 @@ class IssueRelationAnalyzer:
         tracker = TokenTracker()
         phase = "open"
         try:
-            check_relation_boundary(cancel_event, deadline)
+            check_relation_boundary(cancel_event)
             number = issue_info.get("issue_number", issue_info.get("number"))
             body = issue_info.get("body")
             # GitHub uses null for title-only Issues; absent facts remain invalid.
@@ -226,7 +224,7 @@ class IssueRelationAnalyzer:
             )
             if type(include_comments) is not bool:
                 raise ValueError("invalid discussion policy")
-            check_relation_boundary(cancel_event, deadline)
+            check_relation_boundary(cancel_event)
             config = {
                 key: await get_dynamic_config(key, fresh=True)
                 for key in (
@@ -236,7 +234,7 @@ class IssueRelationAnalyzer:
                     "issue_duplicate_confidence_threshold",
                 )
             }
-            check_relation_boundary(cancel_event, deadline)
+            check_relation_boundary(cancel_event)
             for key in (
                 "issue_relation_similarity_threshold",
                 "issue_relation_confidence_threshold",
@@ -271,7 +269,6 @@ class IssueRelationAnalyzer:
                 "max_comments": max_comments,
                 "max_chars": max_chars,
                 "cancel_event": cancel_event,
-                "deadline": deadline,
             }
             facts, current_snapshot = await read_snapshot(
                 reader, repo_owner, repo_name, number, **controls
@@ -280,7 +277,7 @@ class IssueRelationAnalyzer:
             snapshots = {number: current_snapshot}
             accepted = []
             for phase in ("open", "closed"):
-                check_relation_boundary(cancel_event, deadline)
+                check_relation_boundary(cancel_event)
                 candidates = await retriever.retrieve(
                     repo_owner,
                     repo_name,
@@ -290,10 +287,9 @@ class IssueRelationAnalyzer:
                     top_k=limit,
                     similarity_threshold=config["issue_relation_similarity_threshold"],
                     cancel_event=cancel_event,
-                    deadline=deadline,
                     include_comments=include_comments,
                 )
-                check_relation_boundary(cancel_event, deadline)
+                check_relation_boundary(cancel_event)
                 sanitized, seen = [], set()
                 for candidate in candidates:
                     n = candidate.get("number")
@@ -341,7 +337,7 @@ class IssueRelationAnalyzer:
                 if not sanitized:
                     continue
                 budget = await resolve_issue_input_budget(
-                    client, cancel_event=cancel_event, deadline=deadline
+                    client, cancel_event=cancel_event
                 )
                 messages = budget.messages(
                     system_prompt=ISSUE_RELATION_PROMPT,
@@ -350,7 +346,7 @@ class IssueRelationAnalyzer:
                     current=deepcopy(current),
                     candidates=deepcopy(sanitized),
                 )
-                check_relation_boundary(cancel_event, deadline)
+                check_relation_boundary(cancel_event)
                 response = await client.call_with_retry(
                     model="",
                     role="summary",
@@ -360,7 +356,7 @@ class IssueRelationAnalyzer:
                     messages=messages,
                 )
                 tracker.accumulate(response)
-                check_relation_boundary(cancel_event, deadline)
+                check_relation_boundary(cancel_event)
                 verified = parse_issue_relations(
                     response.choices[0].message.content,
                     current,
@@ -409,15 +405,13 @@ class IssueRelationAnalyzer:
             raise
         except Exception as exc:
             _check_cancelled(cancel_event)
-            if isinstance(exc, RelationDeadlineExceeded):
-                failure = "deadline"
-            elif isinstance(exc, IssueBudgetError):
+            if isinstance(exc, IssueBudgetError):
                 failure = exc.failure
             else:
                 failure = type(exc).__name__
             logger.warning("Issue relation analysis failed in {}: {}", phase, failure)
             return IssueRelationResult(
-                status="skipped" if failure == "deadline" else "failed",
+                status="failed",
                 failure=failure,
                 phase=phase,
                 prompt_tokens=tracker.prompt_tokens,

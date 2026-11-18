@@ -854,16 +854,16 @@ def test_openai_compatible_stream_error_retains_reported_usage_safely():
 
 
 def test_gemini_thought_and_signature_are_not_confused_with_ordinary_text():
-    thought = GeminiNativeAdapter._parse_stream_chunk(
+    thought, = GeminiNativeAdapter._parse_stream_chunk(
         {"candidates": [{"content": {"parts": [{"thought": True, "text": "plan"}]}}]}
     )
-    signature = GeminiNativeAdapter._parse_stream_chunk(
+    signature, = GeminiNativeAdapter._parse_stream_chunk(
         {"candidates": [{"content": {"parts": [{"thoughtSignature": "SECRET"}]}}]}
     )
-    ordinary = GeminiNativeAdapter._parse_stream_chunk(
+    ordinary, = GeminiNativeAdapter._parse_stream_chunk(
         {"candidates": [{"content": {"parts": [{"text": "answer"}]}}]}
     )
-    usage = GeminiNativeAdapter._parse_stream_chunk(
+    usage, = GeminiNativeAdapter._parse_stream_chunk(
         {
             "usageMetadata": {
                 "promptTokenCount": 8,
@@ -885,7 +885,7 @@ def test_gemini_thought_and_signature_are_not_confused_with_ordinary_text():
     )
     assert "SECRET" not in repr(signature.provider_event_metadata)
     assert ordinary.type == "text_delta" and ordinary.text == "answer"
-    assert usage.type == "done"
+    assert usage.type == "usage"
     assert usage.usage is not None and usage.usage.cache_read_tokens == 2
     assert usage.usage.reasoning_tokens == 1
 

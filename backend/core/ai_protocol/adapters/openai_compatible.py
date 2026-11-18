@@ -38,6 +38,7 @@ from backend.core.ai_protocol.models import (
     safe_provider_event_metadata,
     usage_from_mapping,
 )
+from backend.core.ai_protocol.stream_response import response_events
 from backend.core.log_context import provider_log_fields, traced_operation
 
 # OpenAI 停止原因 → 归一化 / OpenAI stop reasons → normalized
@@ -60,10 +61,9 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
     def build_headers(
         self, credential: str, endpoint: ResolvedEndpoint
     ) -> dict[str, str]:
-        headers = {
-            "Authorization": f"Bearer {credential}",
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
+        if credential:
+            headers["Authorization"] = f"Bearer {credential}"
         headers.update(endpoint.extra_headers)
         return headers
 
@@ -451,7 +451,7 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
         body = self.serialize_request(request)
         headers = self.build_headers(credential, endpoint)
         try:
-            resp = await client.post(url, json=body, headers=headers, timeout=timeout)
+            resp = await client.post(url, json=body, headers=headers, timeout=self.transport_timeout(timeout))
         except httpx.HTTPError as exc:
             raise self.raise_error(
                 AIErrorCategory.NETWORK,
@@ -498,8 +498,14 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
         headers["Accept"] = "text/event-stream"
         try:
             async with client.stream(
-                "POST", url, json=body, headers=headers, timeout=timeout
+                "POST", url, json=body, headers=headers, timeout=self.transport_timeout(timeout)
             ) as resp:
+                if self.accepts_json_stream_fallback(resp, request):
+                    await resp.aread()
+                    payload = self.parse_json_response(resp, endpoint, model=request.model)
+                    for event in response_events(self.parse_response(payload, raw=resp)):
+                        yield event
+                    return
                 if (
                     not 200 <= resp.status_code < 300
                     or "text/event-stream"
@@ -514,9 +520,14 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
                     model=request.model,
                     operation="OpenAI 兼容 stream 请求",
                 )
+                ended = False
                 async for line in resp.aiter_lines():
                     for event in self._parse_sse_line(line):
+                        ended = ended or event.type == "done"
                         yield event
+                    if line.startswith("data:") and line[5:].strip() == "[DONE]":
+                        break
+                self.require_stream_completion(ended, endpoint, request)
         except httpx.HTTPError as exc:
             raise self.raise_error(
                 AIErrorCategory.NETWORK,
@@ -524,6 +535,7 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
                 provider=endpoint.base_url,
                 model=request.model,
                 cause=exc,
+                usage_complete=False,
             )
 
     @staticmethod
@@ -614,6 +626,7 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
                 ):
                     continue
                 function = call["function"]
+                index = call.get("index")
                 yield UnifiedStreamEvent(
                     type="tool_call_delta",
                     stop_reason=finish_reason,
@@ -625,6 +638,7 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
                     provider_event_metadata=safe_provider_event_metadata(
                         {"event": "chat.completion.chunk", "index": call.get("index")}
                     ),
+                    tool_index=index if type(index) is int and index >= 0 else None,
                 )
         if finish_reason is not None:
             yield UnifiedStreamEvent(type="done", stop_reason=finish_reason)

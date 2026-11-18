@@ -2,47 +2,47 @@ import { expect, test } from '@playwright/test';
 
 test('settings persist through the real API, guard dirty navigation, and reset', async ({ page }) => {
   await page.goto('/app/settings/review');
-  const row = page.locator('[id="setting-global/review_timeout_seconds"]');
+  const row = page.locator('[id="setting-global/service_execution_lease_seconds"]');
   const input = row.getByRole('spinbutton');
   await expect(input).toBeVisible();
-  await input.fill('7');
+  await input.fill('70');
   await page.getByRole('link', { name: '概览', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
-  await expect(input).toHaveValue('7');
+  await expect(input).toHaveValue('70');
   const saved = page.waitForResponse(response => response.url().endsWith('/api/v1/config-center') && response.request().method() === 'PATCH');
   await row.getByRole('button', { name: '保存', exact: true }).click();
   expect((await saved).ok()).toBeTruthy();
   await page.reload();
-  await expect(input).toHaveValue('7');
+  await expect(input).toHaveValue('70');
   await row.getByText('详情', { exact: true }).click();
   await row.getByRole('button', { name: /恢复默认|重置/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button').last().click();
-  await expect(input).toHaveValue('600');
+  await expect(input).toHaveValue('300');
 });
 
 test('conflict keeps the local draft and offers an explicit reload', async ({ page }) => {
   await page.goto('/app/settings/review');
-  const row = page.locator('[id="setting-global/review_timeout_seconds"]');
-  await row.getByRole('spinbutton').fill('8');
+  const row = page.locator('[id="setting-global/service_execution_lease_seconds"]');
+  await row.getByRole('spinbutton').fill('80');
   await page.route('**/api/v1/config-center', async route => {
-    if (route.request().method() === 'PATCH') await route.fulfill({ status: 409, json: { error: { code: 'conflict', field: 'global/review_timeout_seconds', detail: null } } });
+    if (route.request().method() === 'PATCH') await route.fulfill({ status: 409, json: { error: { code: 'conflict', field: 'global/service_execution_lease_seconds', detail: null } } });
     else await route.continue();
   });
   await row.getByRole('button', { name: '保存', exact: true }).click();
   await expect(row.getByRole('alert')).toBeVisible();
-  await expect(row.getByRole('spinbutton')).toHaveValue('8');
+  await expect(row.getByRole('spinbutton')).toHaveValue('80');
   await expect(row.getByRole('button', { name: '采用服务端值' })).toBeVisible();
 });
 
 test('cross-category search and deep links locate a setting', async ({ page }) => {
   await page.goto('/app/settings/personal');
-  await page.getByRole('textbox', { name: '搜索所有设置' }).fill('review_timeout_seconds');
+  await page.getByRole('textbox', { name: '搜索所有设置' }).fill('service_execution_lease_seconds');
   await page.locator('.settings-search-result').first().click();
-  await expect(page).toHaveURL(/settings\/review#global%2Freview_timeout_seconds/);
-  await expect(page.locator('[id="setting-global/review_timeout_seconds"]')).toBeVisible();
+  await expect(page).toHaveURL(/settings\/review#global%2Fservice_execution_lease_seconds/);
+  await expect(page.locator('[id="setting-global/service_execution_lease_seconds"]')).toBeVisible();
 });
 
 test('ordinary users cannot see administrator navigation or settings', async ({ context, page, baseURL }) => {
@@ -59,7 +59,7 @@ test('dark mode, command search, and narrow navigation remain usable', async ({ 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/app/settings/review');
   await expect(page.getByRole('heading', { name: '设置', exact: true })).toBeVisible();
-  await expect(page.locator('[id="setting-global/review_timeout_seconds"]').getByRole('spinbutton')).toBeVisible();
+  await expect(page.locator('[id="setting-global/service_execution_lease_seconds"]').getByRole('spinbutton')).toBeVisible();
   await page.screenshot({ path: 'artifacts/settings-desktop.png' });
   await page.locator('.user-trigger').click();
   await page.getByRole('menuitem', { name: '深色', exact: true }).click();

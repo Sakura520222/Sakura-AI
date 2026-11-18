@@ -310,23 +310,23 @@ async def test_complete_under_budget_empty_verification_clears_old_links(sync_ha
 
 
 @pytest.mark.asyncio
-async def test_soft_deadline_between_file_reads_stops_pagination(sync_harness):
+async def test_cancellation_between_file_reads_stops_pagination(sync_harness):
+    from backend.core.ai_protocol.errors import ReviewCancelledError
+
     service, session, call, _ = sync_harness
-    expired = False
+    event = asyncio.Event()
 
     def files():
-        nonlocal expired
         yield changed_file()
-        expired = True
+        event.set()
         yield changed_file()
-        raise AssertionError("continued after soft deadline")
+        raise AssertionError("continued after cancellation")
 
     pr = Pull(files, count=3)
-    deadline = SimpleNamespace(is_expired=lambda: expired)
-    result = await service.synchronize(
-        repo_with_candidate(pr), "o", "r", 618, deadline=deadline
-    )
-    assert not result.succeeded and result.failure == "deadline"
+    with pytest.raises(ReviewCancelledError):
+        await service.synchronize(
+            repo_with_candidate(pr), "o", "r", 618, cancel_event=event
+        )
     call.assert_not_awaited()
     assert_old_state(pr, session)
 

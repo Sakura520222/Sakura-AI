@@ -367,7 +367,9 @@ async def test_start_execution_cleans_up_when_heartbeat_start_fails(
     def fail_heartbeat(_bundle):
         raise RuntimeError("heartbeat startup failed")
 
-    monkeypatch.setattr(ObservedExecutionBundle, "start_lease_heartbeat", fail_heartbeat)
+    monkeypatch.setattr(
+        ObservedExecutionBundle, "start_lease_heartbeat", fail_heartbeat
+    )
 
     with pytest.raises(RuntimeError, match="heartbeat startup failed"):
         await service.start_execution(
@@ -657,3 +659,46 @@ async def test_scan_uses_ephemeral_unthreaded_work_unit(db):
     assert session.session_kind == "ephemeral"
     assert work_unit.thread_id is None
     assert len(triggers) == 1
+
+
+@pytest.mark.asyncio
+async def test_pr_incremental_liveness_tracks_the_resource_scoped_lease(
+    db, resource, snapshot, monkeypatch
+):
+    from backend.services import pr_review_incremental_queue as queue_module
+
+    async def scalar(statement):
+        return db.session.scalar(statement)
+
+    monkeypatch.setattr(db, "scalar", scalar, raising=False)
+    monkeypatch.setattr(queue_module.db_module, "async_session", lambda: db)
+    activity = ActivityIntegrationService(db=db)
+    admitted = await activity.admit_synchronize(resource, delivery_id="lease-check")
+    execution = await activity.start_execution(
+        session_id=admitted.session_id,
+        trigger_ids=[admitted.trigger_id],
+        role_snapshot=snapshot,
+        role="reviewer",
+        task_type="pr",
+    )
+    await execution._stop_lease_heartbeat()
+    lease = db.session.scalar(select(ActivityThreadLease))
+    assert lease is not None
+    original_expiry = lease.expires_at
+    probe = queue_module.PRReviewIncrementalQueueService._has_live_review_lease
+    try:
+        assert await probe(resource)
+        assert not await probe({**resource, "pr_number": 8})
+        assert not await probe({**resource, "repository_external_id": "other-repo"})
+        lease.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await db.commit()
+        assert not await probe(resource)
+        lease.expires_at = datetime.now(UTC) + timedelta(seconds=10)
+        await db.commit()
+        assert await probe(resource)
+    finally:
+        lease.expires_at = max(
+            original_expiry, datetime.now(UTC) + timedelta(seconds=1)
+        )
+        await db.commit()
+        await execution.finish("cancelled")

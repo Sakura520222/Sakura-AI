@@ -205,7 +205,7 @@ async def test_superseded_queued_head_does_not_drop_the_first_push(
 
     class Worker:
         @billable_payload("pr_review")
-        async def process_review_task(self, value, *, deadline):
+        async def process_review_task(self, value):
             await admit_billing_operation()
             analyses.append(await analyzer.analyze_pr(value))
             await finish_billing_operation("completed")
@@ -221,16 +221,14 @@ async def test_superseded_queued_head_does_not_drop_the_first_push(
     older = submitted.pop(0)
     assert context_for_payload(older, "pr_review") == first
     with pytest.raises(RuntimeError, match="head changed"):
-        await review_worker._run_review_task_with_timeout(
-            Worker(), older, "owner1/repo#7"
-        )
+        await review_worker._run_review_task(Worker(), older, "owner1/repo#7")
 
     # The distinct later operation keeps H2 -> H3 and its own payer, but must
     # review the complete net PR because H2 never acquired completed coverage.
     newer = submitted.pop(0)
     assert context_for_payload(newer, "pr_review") == second
     assert (newer["before"], newer["after"]) == ("H2", "H3")
-    await review_worker._run_review_task_with_timeout(Worker(), newer, "owner1/repo#7")
+    await review_worker._run_review_task(Worker(), newer, "owner1/repo#7")
     assert not analyses[0].is_incremental
     assert {file.path for file in analyses[0].code_files} == {
         "backend/first_push.py",
@@ -300,7 +298,7 @@ async def test_sequential_runner_finishes_all_queued_payers(sql_runtime, monkeyp
 
     class Worker:
         @billable_payload("pr_review")
-        async def process_review_task(self, value, *, deadline):
+        async def process_review_task(self, value):
             await admit_billing_operation()
             for kind in ("chat", "context_compression"):
                 async with ProviderUsageMeter(
@@ -322,13 +320,9 @@ async def test_sequential_runner_finishes_all_queued_payers(sql_runtime, monkeyp
     await review_worker._drain_pending_incremental(
         payload(BillingContext(1, "active-A", "pr_review", {}))
     )
-    await review_worker._run_review_task_with_timeout(
-        Worker(), submitted.pop(0), "owner1/repo#7"
-    )
+    await review_worker._run_review_task(Worker(), submitted.pop(0), "owner1/repo#7")
     assert len(submitted) == 1
-    await review_worker._run_review_task_with_timeout(
-        Worker(), submitted.pop(0), "owner1/repo#7"
-    )
+    await review_worker._run_review_task(Worker(), submitted.pop(0), "owner1/repo#7")
     assert submitted == []
     with Session(engine) as db:
         rows = db.scalars(select(AIUsageRecord)).all()
@@ -366,7 +360,7 @@ async def test_same_head_distinct_delivery_keeps_distinct_admitted_operation(
         for operation_id in ("first", "second"):
             await BillingService(db).register_operation(1, operation_id, "pr_review")
         await db.commit()
-    service = PRReviewIncrementalQueueService()
+    service = PRReviewIncrementalQueueService(task_active_checker=lambda _: True)
     one = await service.enqueue_from_webhook(
         payload(BillingContext(1, "first", "pr_review", {})), "delivery-one"
     )
@@ -519,7 +513,7 @@ async def test_old_dispatch_token_cannot_finalize_recovered_operation(
 
     class Worker:
         @billable_payload("pr_review")
-        async def process_review_task(self, value, *, deadline):
+        async def process_review_task(self, value):
             await admit_billing_operation()
             async with ProviderUsageMeter(
                 provider_id="provider",
@@ -536,16 +530,14 @@ async def test_old_dispatch_token_cannot_finalize_recovered_operation(
         review_worker, "register_background_task", lambda task, kind: task
     )
     assert (
-        await review_worker._run_review_task_with_timeout(
-            Worker(), old, "owner1/repo#7"
-        )
+        await review_worker._run_review_task(Worker(), old, "owner1/repo#7")
         == "deduplicated_incremental"
     )
     with Session(engine) as db:
         assert db.get(BillingOperation, context.operation_id).outcome is None
         assert db.get(BillingWallet, 2).reserved_units == 1_000_000
         assert list(db.scalars(select(AIUsageRecord))) == []
-    await review_worker._run_review_task_with_timeout(Worker(), fresh, "owner1/repo#7")
+    await review_worker._run_review_task(Worker(), fresh, "owner1/repo#7")
     with Session(engine) as db:
         assert db.get(BillingOperation, context.operation_id).outcome == "completed"
         assert db.get(BillingWallet, 2).reserved_units == 0
@@ -571,7 +563,7 @@ async def test_known_increment_child_registration_rejection_releases_admission(
 
     class Worker:
         @billable_payload("pr_review")
-        async def process_review_task(self, value, *, deadline):
+        async def process_review_task(self, value):
             nonlocal entered
             entered = True
             raise AssertionError("Child must be cancelled before first scheduling")
@@ -581,9 +573,7 @@ async def test_known_increment_child_registration_rejection_releases_admission(
 
     monkeypatch.setattr(review_worker, "register_background_task", reject)
     with pytest.raises(DatabaseResetRuntimeAdmissionClosed):
-        await review_worker._run_review_task_with_timeout(
-            Worker(), value, "owner1/repo#7"
-        )
+        await review_worker._run_review_task(Worker(), value, "owner1/repo#7")
     assert not entered
     with Session(engine) as db:
         assert db.get(BillingOperation, context.operation_id).outcome == "failed"
@@ -619,7 +609,7 @@ async def test_failed_increment_preserves_actual_cost_and_drains_next(
 
     class Worker:
         @billable_payload("pr_review")
-        async def process_review_task(self, value, *, deadline):
+        async def process_review_task(self, value):
             await admit_billing_operation()
             async with ProviderUsageMeter(
                 provider_id="provider",
@@ -635,9 +625,7 @@ async def test_failed_increment_preserves_actual_cost_and_drains_next(
             raise RuntimeError("publication failed after actual usage")
 
     with pytest.raises(asyncio.CancelledError if cancelled else RuntimeError):
-        await review_worker._run_review_task_with_timeout(
-            Worker(), captured.pop(0), "owner1/repo#7"
-        )
+        await review_worker._run_review_task(Worker(), captured.pop(0), "owner1/repo#7")
     assert len(captured) == 1
     assert context_for_payload(captured[0], "pr_review") == next_context
     with Session(engine) as db:

@@ -1847,6 +1847,7 @@ async def test_embedding_service_without_context_uses_fake_sdk_production_path(
         embedding_api_key="key",
         embedding_model="embedding-model",
         embedding_batch_size=10,
+        ai_api_timeout_seconds=120,
     )
 
     class _EmbeddingAPI:

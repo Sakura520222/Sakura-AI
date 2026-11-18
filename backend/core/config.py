@@ -126,13 +126,6 @@ class Settings(BaseSettings):
         le=3600,
         description="任务执行租约时长（秒）；用于运行状态检测和异常退出恢复",
     )
-    review_timeout_seconds: int = Field(
-        600,
-        description=(
-            "PR 审查、Issue 分析与仓库扫描共用的软超时时间（秒）；"
-            "超时后在下一次 AI 调用时提示"
-        ),
-    )
     enable_check_runs: bool = Field(
         True,
         description="是否启用 GitHub Check Runs 审查进度可视化",
@@ -153,7 +146,7 @@ class Settings(BaseSettings):
     # AI API 调用配置
     ai_api_timeout_seconds: float = Field(
         120.0,
-        description="AI API 单次请求超时时间（秒）",
+        description="等待模型响应首包或后续数据的最长空闲时间（秒）",
     )
     ai_api_max_retries: int = Field(
         5,
@@ -162,10 +155,6 @@ class Settings(BaseSettings):
     ai_api_initial_retry_delay_seconds: float = Field(
         1.0,
         description="AI API 初始重试延迟（秒）",
-    )
-    ai_api_total_timeout_seconds: float = Field(
-        900.0,
-        description="AI API 重试总超时时间（秒）",
     )
     # 跨协议故障转移开关 / Cross-protocol fallback toggles
     ai_fallback_enabled: bool = Field(
@@ -1209,6 +1198,8 @@ RETIRED_CORE_TASK_CONFIG_KEYS = frozenset(
         "agent_team_max_concurrent",
         "scan_max_concurrent",
         "service_execution_poll_seconds",
+        "review_timeout_seconds",
+        "ai_api_total_timeout_seconds",
     }
 )
 
@@ -1223,10 +1214,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                 "icon": "activity",
                 "descriptions": {
                     "service_execution_lease_seconds": "任务执行租约的有效期（30–3600 秒）。任务运行期间定期续约，租约到期后可以恢复中断的执行。",
-                    "review_timeout_seconds": (
-                        "PR 审查、Issue 分析与仓库扫描共用的软超时时间（秒）；"
-                        "超时后在下一次 AI 调用时提示"
-                    ),
                     "enable_check_runs": "启用 GitHub Check Runs 审查进度可视化",
                     "enable_analysis_check": "启用副 Analysis Check（AI 运行时指标），仅工具模式下出现",
                     "enable_findings_check": "启用副 Findings Check（发现一些问题），仅有可发布 findings 时出现",
@@ -1235,7 +1222,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                 },
                 "keys": [
                     "service_execution_lease_seconds",
-                    "review_timeout_seconds",
                     "enable_check_runs",
                     "enable_analysis_check",
                     "enable_findings_check",
@@ -1750,7 +1736,6 @@ DYNAMIC_CONFIG_SELECT_OPTIONS: dict[str, list[dict]] = {
 DYNAMIC_CONFIG_RANGES: dict[str, tuple[float, float | None]] = {
     # 审查任务基础配置
     "service_execution_lease_seconds": (30, 3600),
-    "review_timeout_seconds": (1, None),
     "analysis_min_interval_sec": (1, None),
     "protocol_repair_max_attempts": (1, 10),
     # Web 搜索基础配置
@@ -1814,7 +1799,6 @@ DYNAMIC_CONFIG_RANGES: dict[str, tuple[float, float | None]] = {
 DYNAMIC_CONFIG_LABELS: dict[str, str] = {
     # 审查任务基础配置
     "service_execution_lease_seconds": "任务执行租约时长（秒）",
-    "review_timeout_seconds": "PR/Issue/仓库扫描软超时（秒）",
     "enable_check_runs": "启用 Check Runs 进度可视化",
     "enable_analysis_check": "启用副 Analysis Check",
     "enable_findings_check": "启用副 Findings Check",
@@ -2477,7 +2461,6 @@ CORE_CONFIG_KEYS = frozenset(
 BASIC_CONFIG_KEYS = frozenset(
     {
         "service_execution_lease_seconds",
-        "review_timeout_seconds",
         "enable_check_runs",
         "enable_analysis_check",
         "enable_findings_check",
@@ -2511,7 +2494,6 @@ AI_STRATEGY_CONFIG_KEYS: tuple[str, ...] = (
     "ai_api_timeout_seconds",
     "ai_api_max_retries",
     "ai_api_initial_retry_delay_seconds",
-    "ai_api_total_timeout_seconds",
     "ai_fallback_enabled",
     "ai_fallback_max_candidates",
     "ai_fallback_sticky_candidate",

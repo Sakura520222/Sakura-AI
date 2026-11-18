@@ -381,7 +381,7 @@ async def test_main_analysis_continues_and_retains_stale_source_usage(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["task", "domain", "signal", "deadline"])
+@pytest.mark.parametrize("kind", ["task", "domain", "signal"])
 async def test_post_inference_controls_preserve_semantics(fresh_relation, kind):
     import asyncio
 
@@ -390,8 +390,7 @@ async def test_post_inference_controls_preserve_semantics(fresh_relation, kind):
     analyzer, current, source, _ = fresh_relation
     original_read = source.read
     event = asyncio.Event()
-    state = {"expired": False, "inferred": False}
-    deadline = SimpleNamespace(is_expired=lambda: state["expired"])
+    state = {"inferred": False}
 
     async def infer(**kwargs):
         state["inferred"] = True
@@ -406,25 +405,14 @@ async def test_post_inference_controls_preserve_semantics(fresh_relation, kind):
             if kind == "signal":
                 event.set()
                 raise RuntimeError("private source")
-            state["expired"] = True
-            raise RuntimeError("private source")
         return await original_read(*args, **kwargs)
 
     source.read = read
     analyzer.client.call_with_retry.side_effect = infer
-    if kind == "deadline":
-        result = await analyzer.analyze(
-            "owner", "repo", current, cancel_event=event, deadline=deadline
-        )
-        assert result.status == "skipped" and result.failure == "deadline"
-        assert (result.prompt_tokens, result.completion_tokens) == (3, 5)
-    else:
-        with pytest.raises(
-            asyncio.CancelledError if kind == "task" else ReviewCancelledError
-        ):
-            await analyzer.analyze(
-                "owner", "repo", current, cancel_event=event, deadline=deadline
-            )
+    with pytest.raises(
+        asyncio.CancelledError if kind == "task" else ReviewCancelledError
+    ):
+        await analyzer.analyze("owner", "repo", current, cancel_event=event)
 
 
 @pytest.mark.asyncio

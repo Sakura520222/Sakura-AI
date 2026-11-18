@@ -175,7 +175,7 @@ async def test_call_with_retry_uses_primary_model_in_unified_request(monkeypatch
             enabled=False,
             max_candidates=1,
             max_retries=1,
-            total_timeout=5.0,
+            inactivity_timeout=5.0,
         ),
     )
     api_client._unified_client = unified_client
@@ -254,7 +254,7 @@ def test_cached_client_refreshes_fallback_policy_before_next_call(monkeypatch):
         ai_fallback_max_candidates=0,
         ai_fallback_sticky_candidate=False,
         ai_api_max_retries=0,
-        ai_api_total_timeout_seconds=10,
+        ai_api_timeout_seconds=10,
         ai_api_initial_retry_delay_seconds=0,
     )
     monkeypatch.setattr("backend.core.config.get_settings", lambda: settings)
@@ -288,7 +288,7 @@ async def test_new_policy_does_not_change_an_inflight_fallback_retry_budget(
         ai_fallback_max_candidates=0,
         ai_fallback_sticky_candidate=False,
         ai_api_max_retries=0,
-        ai_api_total_timeout_seconds=10,
+        ai_api_timeout_seconds=10,
         ai_api_initial_retry_delay_seconds=0,
     )
     monkeypatch.setattr("backend.core.config.get_settings", lambda: settings)
@@ -376,7 +376,7 @@ async def test_late_success_cannot_restore_sticky_order_from_before_a_reorder(
         ai_fallback_max_candidates=0,
         ai_fallback_sticky_candidate=True,
         ai_api_max_retries=0,
-        ai_api_total_timeout_seconds=10,
+        ai_api_timeout_seconds=10,
         ai_api_initial_retry_delay_seconds=0,
     )
     monkeypatch.setattr("backend.core.config.get_settings", lambda: settings)

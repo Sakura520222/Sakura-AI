@@ -191,20 +191,15 @@ async def test_valid_empty_pr_candidates_require_no_provider(config_db):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("control", ["cancel", "deadline", "both"])
 @pytest.mark.parametrize("raises", [False, True])
 @pytest.mark.parametrize("candidates", [[], [CANDIDATE]])
 async def test_pr_control_signal_wins_coincident_config_failure(
-    config_db, monkeypatch, control, raises, candidates
+    config_db, monkeypatch, raises, candidates
 ):
     event = asyncio.Event()
-    state = {"expired": False}
-    deadline = SimpleNamespace(is_expired=lambda: state["expired"])
 
     async def read(*args, **kwargs):
-        if control in {"cancel", "both"}:
-            event.set()
-        state["expired"] = control in {"deadline", "both"}
+        event.set()
         if raises:
             raise RuntimeError("private config failure")
         return float("nan")
@@ -217,15 +212,10 @@ async def test_pr_control_signal_wins_coincident_config_failure(
         candidates=candidates,
         files=FILES,
         cancel_event=event,
-        deadline=deadline,
         raise_configuration_error=True,
     )
-    if control == "deadline":
-        result = await call
-        assert not result.succeeded and result.failure == "deadline"
-    else:
-        with pytest.raises(ReviewCancelledError):
-            await call
+    with pytest.raises(ReviewCancelledError):
+        await call
     client.call_with_retry.assert_not_awaited()
 
 

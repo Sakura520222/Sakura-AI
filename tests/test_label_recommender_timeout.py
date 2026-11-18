@@ -1,18 +1,21 @@
-"""标签辅助 AI 调用的软 deadline 行为测试。"""
+"""标签辅助 AI 调用向模型层委托响应超时。"""
+
+from types import SimpleNamespace
 
 import pytest
 
 from backend.services.ai_reviewer.label_recommender import LabelRecommender
-from backend.services.ai_task_deadline import AITaskDeadline
 
 
 class _Client:
     def __init__(self):
-        self.calls = 0
+        self.calls = []
 
-    async def call_with_retry(self, **_kwargs):
-        self.calls += 1
-        raise AssertionError("expired auxiliary label call must be skipped")
+    async def call_with_retry(self, **kwargs):
+        self.calls.append(kwargs)
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="[]"))], usage=None
+        )
 
 
 class _PromptBuilder:
@@ -26,7 +29,7 @@ class _Parser:
 
 
 @pytest.mark.asyncio
-async def test_expired_deadline_skips_label_auxiliary_provider_call():
+async def test_auxiliary_labels_use_provider_timeout_policy():
     client = _Client()
     recommender = LabelRecommender(
         api_client=client,
@@ -38,8 +41,9 @@ async def test_expired_deadline_skips_label_auxiliary_provider_call():
         {},
         {"bug": {}},
         {},
-        deadline=AITaskDeadline.from_timeout(0),
     )
 
     assert result == []
-    assert client.calls == 0
+    assert len(client.calls) == 1
+    assert client.calls[0]["role"] == "summary"
+    assert "timeout" not in client.calls[0]

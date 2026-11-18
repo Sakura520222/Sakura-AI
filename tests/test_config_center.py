@@ -348,7 +348,7 @@ async def test_nullable_scalar_reset_restores_none_or_environment(
     monkeypatch.delenv(key.upper(), raising=False)
     service = ConfigCenterService()
     async with config_db() as db:
-        await service.save_app_updates(db, {"review_timeout_seconds": 456})
+        await service.save_app_updates(db, {"service_execution_lease_seconds": 456})
         for inherited in (None, environment):
             if inherited is not None:
                 monkeypatch.setenv(key.upper(), inherited)
@@ -370,7 +370,7 @@ async def test_nullable_scalar_reset_restores_none_or_environment(
             assert getattr(get_settings(), key) == (
                 running if reset["requiresRestart"] else inherited
             )
-            assert get_settings().review_timeout_seconds == 456
+            assert get_settings().service_execution_lease_seconds == 456
             assert (
                 await db.execute(select(AppConfig).where(AppConfig.key_name == key))
             ).scalar_one_or_none() is None
@@ -440,18 +440,18 @@ async def test_legacy_general_projects_inheritance_without_materializing_rows(
     from backend.core.config import get_all_dynamic_config_keys
     from backend.models.database import _build_default_configs
 
-    monkeypatch.setenv("REVIEW_TIMEOUT_SECONDS", "321")
+    monkeypatch.setenv("SERVICE_EXECUTION_LEASE_SECONDS", "321")
     monkeypatch.setenv("OUTPUT_LANGUAGE", "en")
     monkeypatch.setenv("EMBEDDING_API_KEY", "opaque-environment-credential")
     monkeypatch.setenv("WEB_SEARCH_API_KEY", "opaque-active-credential")
-    get_settings().review_timeout_seconds = 999
+    get_settings().service_execution_lease_seconds = 999
     async with config_db() as db:
         db.add_all(_build_default_configs())
         await db.commit()
     response = await config_http.get("/api/v1/config/general")
     configs = response.json()["data"]["configs"]
     assert set(get_all_dynamic_config_keys()) <= configs.keys()
-    assert configs["review_timeout_seconds"] == "321"
+    assert configs["service_execution_lease_seconds"] == "321"
     assert configs["enable_check_runs"] == "true"
     assert configs["output_language"] == "en"
     assert "embedding_api_key" not in configs
@@ -462,9 +462,11 @@ async def test_legacy_general_projects_inheritance_without_materializing_rows(
         assert len((await db.execute(select(AppConfig))).scalars().all()) == 1
         db.add_all(
             [
-                AppConfig(key_name="review_timeout_seconds", key_value="123"),
+                AppConfig(key_name="service_execution_lease_seconds", key_value="123"),
                 AppConfig(key_name="enable_check_runs", key_value="false"),
                 AppConfig(key_name="enable_auto_review", key_value="false"),
+                AppConfig(key_name="review_timeout_seconds", key_value="120"),
+                AppConfig(key_name="ai_api_total_timeout_seconds", key_value="120"),
                 AppConfig(key_name="output_language", key_value=""),
                 AppConfig(
                     key_name="embedding_api_key", key_value="opaque-database-credential"
@@ -475,9 +477,11 @@ async def test_legacy_general_projects_inheritance_without_materializing_rows(
         await db.commit()
     response = await config_http.get("/api/v1/config/general")
     configs = response.json()["data"]["configs"]
-    assert configs["review_timeout_seconds"] == "123"
+    assert configs["service_execution_lease_seconds"] == "123"
     assert configs["enable_check_runs"] == "false"
     assert "enable_auto_review" not in configs
+    assert "review_timeout_seconds" not in configs
+    assert "ai_api_total_timeout_seconds" not in configs
     assert configs["output_language"] == ""
     assert configs["historical_extension"] == "retained"
     assert "embedding_api_key" not in configs
@@ -613,25 +617,25 @@ async def test_remote_section_writes_and_resets_are_pending_until_reconciled(
 
 @pytest.mark.asyncio
 async def test_save_reset_inheritance_and_unsubmitted_booleans(config_db, monkeypatch):
-    monkeypatch.setenv("REVIEW_TIMEOUT_SECONDS", "321")
+    monkeypatch.setenv("SERVICE_EXECUTION_LEASE_SECONDS", "321")
     service = ConfigCenterService()
     async with config_db() as db:
-        initial = await field(service, db, "global/review_timeout_seconds")
+        initial = await field(service, db, "global/service_execution_lease_seconds")
         assert (
             initial["default"]
-            == Settings.model_fields["review_timeout_seconds"].default
+            == Settings.model_fields["service_execution_lease_seconds"].default
         )
         assert initial["value"] == 321 and initial["source"] == "environment"
         saved = await service.mutate(
             db, ADMIN, initial["id"], value=123, version=initial["version"]
         )
-        assert saved["value"] == 123 and get_settings().review_timeout_seconds == 123
+        assert saved["value"] == 123 and get_settings().service_execution_lease_seconds == 123
         assert get_settings().enable_check_runs is True
         reset = await service.mutate(
             db, ADMIN, initial["id"], version=saved["version"], reset=True
         )
         assert reset["value"] == 321 and reset["source"] == "environment"
-        assert get_settings().review_timeout_seconds == 321
+        assert get_settings().service_execution_lease_seconds == 321
         assert not (await db.execute(select(AppConfig))).scalars().all()
         assert (await db.execute(select(ConfigRevision))).scalars().all()
 
@@ -686,7 +690,7 @@ async def test_two_sessions_and_aba_reset_keep_durable_versions(config_db):
         ("global/analysis_min_interval_sec", True),
         ("global/analysis_min_interval_sec", 0),
         ("global/web_search_provider", "invalid"),
-        ("global/review_timeout_seconds", float("inf")),
+        ("global/service_execution_lease_seconds", float("inf")),
         ("section/strategy.file_filters/skip_extensions", [1]),
         ("section/strategy.context_enhancement/enable_ai_tools", 1),
     ],
@@ -767,23 +771,23 @@ async def test_runtime_reconciliation_reloads_deletion_and_restart(config_db):
     sync = ConfigRuntimeSync()
     async with config_db() as db:
         await service.save_app_updates(
-            db, {"review_timeout_seconds": 246, "app_timezone": "UTC"}
+            db, {"service_execution_lease_seconds": 246, "app_timezone": "UTC"}
         )
         frozen = get_settings().app_timezone
-        get_settings().review_timeout_seconds = 999
+        get_settings().service_execution_lease_seconds = 999
         await sync.refresh(db)
         assert (
-            get_settings().review_timeout_seconds == 246
+            get_settings().service_execution_lease_seconds == 246
             and get_settings().app_timezone == frozen
         )
-        value = await field(service, db, "global/review_timeout_seconds")
+        value = await field(service, db, "global/service_execution_lease_seconds")
         await service.mutate(
             db, ADMIN, value["id"], version=value["version"], reset=True
         )
-        get_settings().review_timeout_seconds = 999
+        get_settings().service_execution_lease_seconds = 999
         await sync.refresh(db)
         assert (
-            get_settings().review_timeout_seconds == Settings().review_timeout_seconds
+            get_settings().service_execution_lease_seconds == Settings().service_execution_lease_seconds
         )
 
 
@@ -834,15 +838,15 @@ async def test_http_csrf_validation_conflict_and_secret_errors(config_db):
 
 def test_catalog_defaults_do_not_follow_mutable_settings():
     settings = get_settings()
-    original = settings.review_timeout_seconds
+    original = settings.service_execution_lease_seconds
     try:
-        settings.review_timeout_seconds = 9999
+        settings.service_execution_lease_seconds = 9999
         assert (
-            field_catalog()["global/review_timeout_seconds"].default
-            == Settings.model_fields["review_timeout_seconds"].default
+            field_catalog()["global/service_execution_lease_seconds"].default
+            == Settings.model_fields["service_execution_lease_seconds"].default
         )
     finally:
-        settings.review_timeout_seconds = original
+        settings.service_execution_lease_seconds = original
 
 
 @pytest.mark.asyncio
@@ -962,7 +966,7 @@ async def test_committed_runtime_failure_is_reported_pending_and_can_reconcile(
 
     service = ConfigCenterService()
     async with config_db() as db:
-        current = await field(service, db, "global/review_timeout_seconds")
+        current = await field(service, db, "global/service_execution_lease_seconds")
 
         async def fail(_values):
             raise RuntimeError("runtime unavailable")
@@ -974,7 +978,7 @@ async def test_committed_runtime_failure_is_reported_pending_and_can_reconcile(
             )
         assert saved["persisted"] and saved["effect"] == "pending"
         await ConfigRuntimeSync().refresh(db)
-        assert get_settings().review_timeout_seconds == 155
+        assert get_settings().service_execution_lease_seconds == 155
 
 
 @pytest.mark.asyncio

@@ -38,6 +38,12 @@ class ProtocolAdapter(ABC):
     """协议适配器抽象基类 / Abstract protocol adapter."""
 
     family: ProtocolFamily
+    supports_buffered_streaming = True
+
+    @staticmethod
+    def transport_timeout(read_timeout: float | None) -> httpx.Timeout:
+        """HTTPX applies read timeout to each transport read, including SSE pings."""
+        return httpx.Timeout(read=read_timeout, connect=10.0, write=10.0, pool=10.0)
 
     @abstractmethod
     def build_headers(
@@ -113,6 +119,21 @@ class ProtocolAdapter(ABC):
     def reported_error_usage(self, body: Any) -> UnifiedUsage | None:
         """Protocol adapters may preserve counters actually present in errors."""
         return None
+
+    @staticmethod
+    def accepts_json_stream_fallback(response: httpx.Response, request: UnifiedRequest) -> bool:
+        """Some gateways honor a streaming request with a single JSON response."""
+        media_type = response.headers.get("content-type", "").lower().partition(";")[0].strip()
+        return request.accept_buffered_response and response.is_success and (
+            media_type == "application/json" or media_type.endswith("+json")
+        )
+
+    def require_stream_completion(self, ended: bool, endpoint: ResolvedEndpoint, request: UnifiedRequest) -> None:
+        if not ended:
+            raise self.raise_error(
+                AIErrorCategory.NETWORK, "Provider stream closed before completion",
+                provider=endpoint.base_url, model=request.model, usage_complete=False,
+            )
 
     def ensure_success_status(
         self,

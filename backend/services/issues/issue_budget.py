@@ -79,14 +79,14 @@ class IssueInputBudget:
         return messages
 
 
-async def resolve_issue_input_budget(client, *, cancel_event=None, deadline=None):
-    check_relation_boundary(cancel_event, deadline)
+async def resolve_issue_input_budget(client, *, cancel_event=None):
+    check_relation_boundary(cancel_event)
     max_input = await get_dynamic_config("issue_relation_max_input_tokens", fresh=True)
     if type(max_input) is not int or max_input <= 0:
         raise IssueBudgetError("budget_unavailable")
-    check_relation_boundary(cancel_event, deadline)
+    check_relation_boundary(cancel_event)
     candidates = await client.resolve_role_candidates("summary")
-    check_relation_boundary(cancel_event, deadline)
+    check_relation_boundary(cancel_event)
     if not candidates:
         raise IssueBudgetError("budget_unavailable")
     for candidate in candidates:

@@ -1,18 +1,17 @@
 """An independent, evidence-bound check before a GitHub approval."""
 
-import asyncio
 import json
 from typing import Literal
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.core.log_sanitizer import sanitize_text
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.platform_runtime import get_platform_runtime
 
 _EVIDENCE_LIMIT = 72_000
-_TIME_LIMIT = 45.0
 
 
 class ApprovalCheck(BaseModel):
@@ -23,11 +22,11 @@ class ApprovalCheck(BaseModel):
 
 
 async def corroborate_approval(
-    files: list[dict], head_sha: str, *, remaining: float
+    files: list[dict], head_sha: str, *, cancel_event=None
 ) -> str:
     """Approve only when a fresh model pass examines the complete evidence set."""
     runtime = get_platform_runtime()
-    if remaining <= 1 or not files or not runtime.available():
+    if not files or not runtime.available():
         return "insufficient"
     evidence = []
     paths = set()
@@ -68,7 +67,7 @@ async def corroborate_approval(
             history,
             role="summary",
             output_token_cap=4096,
-            timeout=min(_TIME_LIMIT, remaining),
+            cancel_event=cancel_event,
         )
         return {"role": "assistant", "content": response.content}
 
@@ -76,14 +75,14 @@ async def corroborate_approval(
         raise ValueError("Approval evidence does not use external tools")
 
     try:
-        async with asyncio.timeout(min(_TIME_LIMIT, remaining)):
-            result = await runtime.run(
-                messages=messages,
-                tools=[],
-                invoke_model=model,
-                invoke_tool=no_tools,
-                max_turns=1,
-            )
+        result = await runtime.run(
+            messages=messages,
+            tools=[],
+            invoke_model=model,
+            invoke_tool=no_tools,
+            max_turns=1,
+            cancel_event=cancel_event,
+        )
         if result.finish_reason != "stop" or len(result.messages) != 1:
             return "insufficient"
         text = result.messages[0].get("content") or ""
@@ -95,6 +94,8 @@ async def corroborate_approval(
         ):
             return "insufficient"
         return check.verdict
+    except ReviewCancelledError:
+        raise
     except Exception as exc:
         logger.warning("Approval corroboration unavailable: {}", type(exc).__name__)
         return "insufficient"

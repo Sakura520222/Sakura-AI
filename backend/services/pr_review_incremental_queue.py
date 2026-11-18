@@ -11,12 +11,20 @@ from uuid import uuid4
 from loguru import logger
 from sqlalchemy import desc, select, update
 
-from backend.core.config import get_dynamic_config, get_settings
+from backend.core.config import get_dynamic_config
 from backend.core.time_service import now_utc
 from backend.models import database as db_module
+from backend.models.activity_observability_models import (
+    ActivityInvocationWorkUnit,
+    ActivityObservabilitySession,
+    ActivityResourceIdentity,
+    ActivityThread,
+    ActivityThreadLease,
+)
 from backend.models.database import PRReview, PRReviewIncrementalQueue, PRStatus
 from backend.services.activity_observability.integration_service import (
     ActivityIntegrationService,
+    AdmissionError,
 )
 from backend.services.billing_context import context_for_payload
 from backend.services.pr_diff_scope import load_pr_diff_scope
@@ -44,8 +52,7 @@ class PRReviewIncrementalQueueService:
 
         The webhook path normally uses the live ``ReviewWorker`` registry via a
         lazy lookup.  Tests and embedders may inject a read-only checker.  A
-        missing registry is deliberately treated as unknown/inactive so a
-        restarted process still gets the persisted age-based zombie fallback.
+        missing registry defers to the persisted Activity lease.
         """
         self._task_active_checker = task_active_checker
 
@@ -71,7 +78,7 @@ class PRReviewIncrementalQueueService:
             try:
                 return bool(self._task_active_checker(task_key))
             except Exception as exc:
-                logger.debug("PR 增量活动任务检查失败，回退年龄判断: {}", exc)
+                logger.debug("PR 增量活动任务检查失败，检查持久租约: {}", exc)
                 return False
 
         try:
@@ -82,22 +89,50 @@ class PRReviewIncrementalQueueService:
             worker = getattr(review_worker, "_worker_instance", None)
             return bool(worker and worker.is_task_active(task_key))
         except Exception as exc:
-            logger.debug("PR 增量活动任务注册不可用，回退年龄判断: {}", exc)
+            logger.debug("PR 增量活动任务注册不可用，检查持久租约: {}", exc)
             return False
 
     @staticmethod
-    def _is_stale_review(review: PRReview) -> bool:
-        """判断 active review 是否已超时成为僵尸（worker 很可能已死）。
-
-        超过整体审查超时 review_timeout_seconds 仍处于 PENDING/REVIEWING 的 review，
-        其 worker 极可能已异常退出或被取消但状态未收尾。此时不应再把新增量挂到它
-        身上，否则增量会永远 pending（死锁）。
-        """
-        if not review.created_at:
+    async def _has_live_review_lease(pr_info: dict[str, Any]) -> bool:
+        """Only a renewed, resource-scoped Activity lease proves remote liveness."""
+        try:
+            identity = ActivityIntegrationService().normalize_resource(
+                pr_info, resource_type="pr"
+            )
+        except AdmissionError:
             return False
-        timeout_seconds = get_settings().review_timeout_seconds
-        age = (now_utc() - review.created_at).total_seconds()
-        return age > timeout_seconds
+
+        statement = (
+            select(ActivityThreadLease.id)
+            .join(ActivityThread, ActivityThread.id == ActivityThreadLease.thread_id)
+            .join(
+                ActivityObservabilitySession,
+                ActivityObservabilitySession.id == ActivityThread.session_id,
+            )
+            .join(
+                ActivityResourceIdentity,
+                ActivityResourceIdentity.id
+                == ActivityObservabilitySession.resource_identity_id,
+            )
+            .join(
+                ActivityInvocationWorkUnit,
+                ActivityInvocationWorkUnit.id == ActivityThreadLease.owner_work_unit_id,
+            )
+            .where(
+                ActivityResourceIdentity.source_system_instance
+                == identity.source_system_instance,
+                ActivityResourceIdentity.repository_external_id
+                == identity.repository_external_id,
+                ActivityResourceIdentity.resource_type == "pr",
+                ActivityResourceIdentity.resource_number == str(identity.number),
+                ActivityInvocationWorkUnit.is_primary.is_(True),
+                ActivityInvocationWorkUnit.status.in_(("queued", "running")),
+                ActivityThreadLease.expires_at > now_utc(),
+            )
+            .limit(1)
+        )
+        async with db_module.async_session() as db:
+            return (await db.scalar(statement)) is not None
 
     async def find_active_review(self, pr_info: dict[str, Any]) -> PRReview | None:
         """Find the latest pending/reviewing DB review for this PR."""
@@ -132,27 +167,18 @@ class PRReviewIncrementalQueueService:
         if active_review is None:
             return None
 
-        # 僵尸 review 检测：超时仍 PENDING/REVIEWING 视为 worker 已死，
-        # 不挂载新增量，否则增量会永远 pending（死锁）。
-        # 返回 None 让 webhook 改走 submit_review_task，新审查会消费 pending 增量。
+        # A crashed review row can remain PENDING/REVIEWING after its
+        # owner disappeared. Use worker liveness, never the row's age.
         task_key = self._task_key(pr_info)
-        is_stale = self._is_stale_review(active_review)
-        if is_stale and not self._is_task_active(task_key):
-            logger.warning(
-                "PR 增量检测到僵尸 review (id={}, status={}, created_at={})，"
-                "视为无 active review: {}#{}",
-                active_review.id,
-                active_review.status,
-                active_review.created_at,
-                self._repo_full_name(pr_info),
-                pr_info.get("pr_number"),
-            )
-            return None
-        if is_stale:
+        if not self._is_task_active(task_key) and not await self._has_live_review_lease(
+            pr_info
+        ):
             logger.info(
-                "PR 增量发现 review 已超过年龄阈值，但进程内任务仍活动，继续挂载: {}",
+                "PR 增量审查没有活动所有者 (review_id={}): {}",
+                active_review.id,
                 task_key,
             )
+            return None
 
         head_sha = self._head_sha(pr_info)
         if not head_sha:

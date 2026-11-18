@@ -31,6 +31,7 @@ from backend.core.ai_protocol.models import (
     safe_provider_event_metadata,
     usage_from_mapping,
 )
+from backend.core.ai_protocol.stream_response import response_events
 from backend.core.log_context import provider_log_fields, traced_operation
 
 _RESPONSES_STATUS_MAP: dict[str, StopReason] = {
@@ -260,7 +261,7 @@ class OpenAIResponsesAdapter(OpenAICompatibleAdapter):
         body = self.serialize_request(request)
         headers = self.build_headers(credential, endpoint)
         try:
-            resp = await client.post(url, json=body, headers=headers, timeout=timeout)
+            resp = await client.post(url, json=body, headers=headers, timeout=self.transport_timeout(timeout))
         except httpx.HTTPError as exc:
             raise self.raise_error(
                 AIErrorCategory.NETWORK,
@@ -312,8 +313,14 @@ class OpenAIResponsesAdapter(OpenAICompatibleAdapter):
         headers["Accept"] = "text/event-stream"
         try:
             async with client.stream(
-                "POST", url, json=body, headers=headers, timeout=timeout
+                "POST", url, json=body, headers=headers, timeout=self.transport_timeout(timeout)
             ) as resp:
+                if self.accepts_json_stream_fallback(resp, request):
+                    await resp.aread()
+                    payload = self.parse_json_response(resp, endpoint, model=request.model)
+                    for event in response_events(self.parse_response(payload, raw=resp)):
+                        yield event
+                    return
                 if (
                     not 200 <= resp.status_code < 300
                     or "text/event-stream"
@@ -326,6 +333,7 @@ class OpenAIResponsesAdapter(OpenAICompatibleAdapter):
                     model=request.model,
                     operation="OpenAI Responses stream 请求",
                 )
+                ended = False
                 async for line in resp.aiter_lines():
                     event = self._parse_responses_sse_line(line)
                     if event is not None:
@@ -336,8 +344,13 @@ class OpenAIResponsesAdapter(OpenAICompatibleAdapter):
                                 provider=endpoint.base_url,
                                 model=request.model,
                                 usage=event.usage,
+                                usage_complete=False,
                             )
+                        ended = ended or event.type == "done"
                         yield event
+                        if ended:
+                            break
+                self.require_stream_completion(ended, endpoint, request)
         except httpx.HTTPError as exc:
             raise self.raise_error(
                 AIErrorCategory.NETWORK,
@@ -345,6 +358,7 @@ class OpenAIResponsesAdapter(OpenAICompatibleAdapter):
                 provider=endpoint.base_url,
                 model=request.model,
                 cause=exc,
+                usage_complete=False,
             )
 
     @staticmethod
@@ -358,7 +372,11 @@ class OpenAIResponsesAdapter(OpenAICompatibleAdapter):
             chunk = json.loads(data)
         except json.JSONDecodeError:
             return None
+        if not isinstance(chunk, dict):
+            return None
         event_type = str(chunk.get("type") or "")
+        index = chunk.get("output_index")
+        tool_index = index if type(index) is int and index >= 0 else None
         metadata = safe_provider_event_metadata({"event": event_type})
         if event_type in ("response.output_text.delta", "response.text.delta"):
             return UnifiedStreamEvent(
@@ -434,28 +452,36 @@ class OpenAIResponsesAdapter(OpenAICompatibleAdapter):
                 error="OpenAI Responses 流报告请求失败",
                 provider_event_metadata=metadata,
             )
-        if event_type == "response.output_item.added":
+        if event_type in {"response.output_item.added", "response.output_item.done"}:
             item = chunk.get("item")
             if isinstance(item, dict) and item.get("type") == "function_call":
                 return UnifiedStreamEvent(
-                    type="tool_call_start",
+                    type="tool_call_start" if event_type.endswith(".added") else "tool_call_delta",
                     tool_call=UnifiedToolCall(
-                        id=str(item.get("call_id") or item.get("id") or ""),
+                        id=str(item.get("call_id") or ""),
                         name=str(item.get("name") or ""),
                         arguments=str(item.get("arguments") or ""),
                     ),
                     provider_event_metadata=metadata,
+                    tool_index=tool_index,
+                    tool_reference=str(item.get("id") or "") or None,
+                    tool_arguments_complete=event_type.endswith(".done"),
                 )
-        if event_type == "response.function_call_arguments.delta":
+        if event_type in {"response.function_call_arguments.delta", "response.function_call_arguments.done"}:
+            complete = event_type.endswith(".done")
+            arguments = str(chunk.get("arguments" if complete else "delta") or "")
             return UnifiedStreamEvent(
                 type="tool_call_delta",
-                text=str(chunk.get("delta") or ""),
+                text=arguments,
                 tool_call=UnifiedToolCall(
-                    id=str(chunk.get("call_id") or chunk.get("item_id") or ""),
+                    id=str(chunk.get("call_id") or ""),
                     name=str(chunk.get("name") or ""),
-                    arguments=str(chunk.get("delta") or ""),
+                    arguments=arguments,
                 ),
                 provider_event_metadata=metadata,
+                tool_index=tool_index,
+                tool_reference=str(chunk.get("item_id") or "") or None,
+                tool_arguments_complete=complete,
             )
         return None
 

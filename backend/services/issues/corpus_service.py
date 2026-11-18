@@ -11,7 +11,6 @@ from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.core.config import get_dynamic_config
 from backend.core.time_service import now_utc
 from backend.services.issues.relation_runtime import (
-    RelationDeadlineExceeded,
     check_relation_boundary,
 )
 
@@ -44,9 +43,9 @@ async def _await_owned(operation):
         raise
 
 
-async def _controlled(operation_factory, cancel_event=None, deadline=None):
+async def _controlled(operation_factory, cancel_event=None):
     """Check both sides and drain cancellation before releasing ownership."""
-    check_relation_boundary(cancel_event, deadline)
+    check_relation_boundary(cancel_event)
     try:
         result = await _await_owned(operation_factory())
     except ReviewCancelledError:
@@ -54,13 +53,13 @@ async def _controlled(operation_factory, cancel_event=None, deadline=None):
     except Exception as error:
         # The operation can fail concurrently with a control signal. Preserve
         # genuine Task cancellation (BaseException), and retain the operational
-        # cause when domain cancellation or soft expiry takes precedence.
+        # cause when domain cancellation takes precedence.
         try:
-            check_relation_boundary(cancel_event, deadline)
-        except (ReviewCancelledError, RelationDeadlineExceeded) as interrupted:
+            check_relation_boundary(cancel_event)
+        except ReviewCancelledError as interrupted:
             raise interrupted from error
         raise
-    check_relation_boundary(cancel_event, deadline)
+    check_relation_boundary(cancel_event)
     return result
 
 
@@ -119,22 +118,18 @@ class IssueCorpusService:
     def __init__(self, issue_embedding_service):
         self.service = issue_embedding_service
 
-    async def collection(
-        self, owner: str, name: str, *, cancel_event=None, deadline=None
-    ):
+    async def collection(self, owner: str, name: str, *, cancel_event=None):
         # Store construction can initialize persistent Chroma and must also run
         # outside the event loop. get_or_create returns fresh server metadata.
         store = await _controlled(
             lambda: asyncio.to_thread(lambda: self.service.vector_store),
             cancel_event,
-            deadline,
         )
         return await _controlled(
             lambda: store.get_or_create_collection(
                 self.service._collection_key(owner, name)
             ),
             cancel_event,
-            deadline,
         )
 
     def get_repo(self, owner: str, name: str):
@@ -159,13 +154,12 @@ class IssueCorpusService:
         *,
         force: bool = False,
         cancel_event=None,
-        deadline=None,
     ) -> dict:
-        check_relation_boundary(cancel_event, deadline)
+        check_relation_boundary(cancel_event)
         async with self.ownership(owner, name):
-            check_relation_boundary(cancel_event, deadline)
+            check_relation_boundary(cancel_event)
             return await self._reconcile(
-                owner, name, force=force, cancel_event=cancel_event, deadline=deadline
+                owner, name, force=force, cancel_event=cancel_event
             )
 
     async def update_issue(
@@ -184,7 +178,7 @@ class IssueCorpusService:
             )
 
     async def remove_issue(
-        self, owner: str, name: str, number: int, *, cancel_event=None, deadline=None
+        self, owner: str, name: str, number: int, *, cancel_event=None
     ) -> bool:
         from github import UnknownObjectException
 
@@ -192,18 +186,14 @@ class IssueCorpusService:
             repo = await _controlled(
                 lambda: asyncio.to_thread(self.get_repo, owner, name),
                 cancel_event,
-                deadline,
             )
-            collection = await self.collection(
-                owner, name, cancel_event=cancel_event, deadline=deadline
-            )
+            collection = await self.collection(owner, name, cancel_event=cancel_event)
             try:
                 facts = await _controlled(
                     lambda: asyncio.to_thread(
                         lambda: snapshot_issue(repo.get_issue(number))
                     ),
                     cancel_event,
-                    deadline,
                 )
             except UnknownObjectException as error:
                 if error.status != 404:
@@ -213,7 +203,6 @@ class IssueCorpusService:
                         collection.delete, ids=[f"issue_{number}"]
                     ),
                     cancel_event,
-                    deadline,
                 )
                 return True
             if not facts or facts["number"] != number:
@@ -224,7 +213,6 @@ class IssueCorpusService:
                 [facts],
                 single=True,
                 cancel_event=cancel_event,
-                deadline=deadline,
             )
             return False
 
@@ -236,13 +224,11 @@ class IssueCorpusService:
         enrichment: dict | None = None,
         single: bool = False,
         cancel_event=None,
-        deadline=None,
     ) -> tuple[int, int]:
         ids = [f"issue_{facts['number']}" for facts in facts_batch]
         old = await _controlled(
             lambda: asyncio.to_thread(collection.get, ids=ids, include=["metadatas"]),
             cancel_event,
-            deadline,
         )
         existing = dict(zip(old["ids"], old["metadatas"], strict=True))
         texts = [f"{facts['title']}\n{facts['body']}" for facts in facts_batch]
@@ -251,14 +237,12 @@ class IssueCorpusService:
                 await _controlled(
                     lambda: self.service.embedding_service.embed_query(texts[0]),
                     cancel_event,
-                    deadline,
                 )
             ]
             if single
             else await _controlled(
                 lambda: self.service.embedding_service.embed_texts(texts),
                 cancel_event,
-                deadline,
             )
         )
         if len(embeddings) != len(texts) or any(
@@ -303,18 +287,15 @@ class IssueCorpusService:
                 metadatas=metadatas,
             ),
             cancel_event,
-            deadline,
         )
         return sum(doc_id not in existing for doc_id in ids), sum(
             doc_id in existing for doc_id in ids
         )
 
     async def _reconcile(
-        self, owner: str, name: str, *, force: bool, cancel_event=None, deadline=None
+        self, owner: str, name: str, *, force: bool, cancel_event=None
     ) -> dict:
-        collection = await self.collection(
-            owner, name, cancel_event=cancel_event, deadline=deadline
-        )
+        collection = await self.collection(owner, name, cancel_event=cancel_event)
         metadata = dict(collection.metadata or {})
         cursor = None
         if metadata.get(_CURSOR):
@@ -338,14 +319,13 @@ class IssueCorpusService:
         ):
             raise ValueError("Invalid Issue corpus freshness")
         count = await _controlled(
-            lambda: asyncio.to_thread(collection.count), cancel_event, deadline
+            lambda: asyncio.to_thread(collection.count), cancel_event
         )
         if not force and cursor and 0 <= (started - cursor).total_seconds() < freshness:
             return {"status": "cached" if count else "no_issues", "count": count}
         repo = await _controlled(
             lambda: asyncio.to_thread(self.get_repo, owner, name),
             cancel_event,
-            deadline,
         )
         kwargs = {"state": "all", "sort": "updated", "direction": "asc"}
         if cursor and not force:
@@ -355,7 +335,6 @@ class IssueCorpusService:
         iterator = await _controlled(
             lambda: asyncio.to_thread(lambda: iter(repo.get_issues(**kwargs))),
             cancel_event,
-            deadline,
         )
         added = updated = 0
         exhausted = False
@@ -368,7 +347,6 @@ class IssueCorpusService:
                 raw_issue = await _controlled(
                     lambda: asyncio.to_thread(next, iterator, None),
                     cancel_event,
-                    deadline,
                 )
                 if raw_issue is None:
                     exhausted = True
@@ -378,19 +356,18 @@ class IssueCorpusService:
                         snapshot_issue, raw_issue
                     ),
                     cancel_event,
-                    deadline,
                 )
                 if facts:
                     facts_batch.append(facts)
             if not facts_batch:
                 continue
             batch_added, batch_updated = await self._write_facts(
-                collection, facts_batch, cancel_event=cancel_event, deadline=deadline
+                collection, facts_batch, cancel_event=cancel_event
             )
             added += batch_added
             updated += batch_updated
         total = await _controlled(
-            lambda: asyncio.to_thread(collection.count), cancel_event, deadline
+            lambda: asyncio.to_thread(collection.count), cancel_event
         )
         # Fetch and all embedding/writes completed. Commit is the final await so
         # cancellation cannot arrive during a later read after advancing it.
@@ -401,9 +378,8 @@ class IssueCorpusService:
                     metadata={**metadata, _CURSOR: started.isoformat()},
                 ),
                 cancel_event,
-                deadline,
             )
-        except asyncio.CancelledError, ReviewCancelledError, RelationDeadlineExceeded:
+        except asyncio.CancelledError, ReviewCancelledError:
             # The commit thread was drained under ownership. Restore the prior
             # cursor before a retry may acquire the repository and read it.
             await _mutate(collection.modify, metadata=metadata)

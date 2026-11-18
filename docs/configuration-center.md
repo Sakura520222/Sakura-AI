@@ -239,7 +239,7 @@ settings. Account and model storage formats remain compatible.
 
 **review_basic** — `app`
 
-`review_timeout_seconds`, `service_execution_lease_seconds`, `enable_check_runs`, `enable_analysis_check`, `enable_findings_check`, `analysis_min_interval_sec`, `protocol_repair_max_attempts`。
+`service_execution_lease_seconds`, `enable_check_runs`, `enable_analysis_check`, `enable_findings_check`, `analysis_min_interval_sec`, `protocol_repair_max_attempts`。
 
 **code_index** — `app`
 
@@ -327,7 +327,9 @@ the selected model. Replace any rejected legacy endpoint in the catalog.
 
 **ai_strategy** — `app`
 
-`ai_api_timeout_seconds`, `ai_api_max_retries`, `ai_api_initial_retry_delay_seconds`, `ai_api_total_timeout_seconds`, `ai_fallback_enabled`, `ai_fallback_max_candidates`, `ai_fallback_sticky_candidate`, `enable_context_compression`, `context_compression_threshold`, `activity_reasoning_capture_enabled`, `activity_request_response_capture_enabled`, `activity_reasoning_provider_allowlist`, `activity_reasoning_protocol_allowlist`, `activity_artifact_retention_days`, `activity_artifact_encryption_key_id`, `activity_artifact_super_admin_read_enabled`。
+`ai_api_timeout_seconds`, `ai_api_max_retries`, `ai_api_initial_retry_delay_seconds`, `ai_fallback_enabled`, `ai_fallback_max_candidates`, `ai_fallback_sticky_candidate`, `enable_context_compression`, `context_compression_threshold`, `activity_reasoning_capture_enabled`, `activity_request_response_capture_enabled`, `activity_reasoning_provider_allowlist`, `activity_reasoning_protocol_allowlist`, `activity_artifact_retention_days`, `activity_artifact_encryption_key_id`, `activity_artifact_super_admin_read_enabled`。
+
+`ai_api_timeout_seconds` governs upstream response inactivity, including waiting for the first data. Each successful transport read starts a new idle interval. Existing values continue to apply after upgrade. Retired whole-task and retry-duration overrides are skipped during import.
 
 **bindings** — `binding`
 

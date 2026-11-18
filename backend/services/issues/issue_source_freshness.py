@@ -15,7 +15,6 @@ from backend.services.issues.pr_candidate_freshness import (
     capture_candidate_versions,
 )
 from backend.services.issues.relation_runtime import (
-    RelationDeadlineExceeded,
     check_relation_boundary,
 )
 from backend.services.pr_body import strip_sakura_generated_sections
@@ -50,20 +49,17 @@ class IssueSourceReader:
         max_comments,
         max_chars,
         cancel_event=None,
-        deadline=None,
     ):
         if self.repo is None:
             self.repo = await _controlled(
                 lambda: asyncio.to_thread(self._repo, owner, name),
                 cancel_event,
-                deadline,
             )
         facts = await _controlled(
             lambda: asyncio.to_thread(
                 lambda: snapshot_issue(self.repo.get_issue(number))
             ),
             cancel_event,
-            deadline,
         )
         if not facts or facts["number"] != number:
             raise ValueError("Invalid Issue source identity")
@@ -72,7 +68,7 @@ class IssueSourceReader:
                 facts["comments"],
                 facts["comments_context"],
             ) = await _read_candidate_comments(
-                self.repo, facts, max_comments, max_chars, cancel_event, deadline
+                self.repo, facts, max_comments, max_chars, cancel_event
             )
         return facts
 
@@ -167,7 +163,7 @@ class IssueSourceSnapshot:
 
 
 async def read_snapshot(reader, owner, name, number, **controls):
-    check_relation_boundary(controls.get("cancel_event"), controls.get("deadline"))
+    check_relation_boundary(controls.get("cancel_event"))
     try:
         facts = await reader.read(owner, name, number, **controls)
         snapshot = IssueSourceSnapshot.capture(
@@ -179,12 +175,12 @@ async def read_snapshot(reader, owner, name, number, **controls):
         )
         if snapshot.version.number != number:
             raise ValueError("Wrong Issue source identity")
-    except ReviewCancelledError, RelationDeadlineExceeded:
+    except ReviewCancelledError:
         raise
     except Exception as exc:
-        check_relation_boundary(controls.get("cancel_event"), controls.get("deadline"))
+        check_relation_boundary(controls.get("cancel_event"))
         raise IssueBudgetError("source_unavailable") from exc
-    check_relation_boundary(controls.get("cancel_event"), controls.get("deadline"))
+    check_relation_boundary(controls.get("cancel_event"))
     return facts, snapshot
 
 

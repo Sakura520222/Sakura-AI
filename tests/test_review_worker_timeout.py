@@ -27,7 +27,7 @@ from backend.workers.review_worker import (
     ReviewDecision,
     ReviewWorker,
     _reflection_is_admissible,
-    _run_review_task_with_timeout,
+    _run_review_task,
     submit_review_task,
 )
 from tests import test_pr_candidate_freshness, test_pr_issue_budget
@@ -108,16 +108,9 @@ def test_is_task_active_is_read_only_registration_probe():
     assert list(worker._cancel_events) == ["owner/repo#1"]
 
 
-@pytest.mark.parametrize(("expired", "expected"), [(False, True), (True, False)])
-def test_review_reflection_admission_respects_shared_deadline(expired, expected):
-    deadline = SimpleNamespace(is_expired=lambda: expired)
-
-    assert (
-        _reflection_is_admissible(
-            {"enabled": True, "reflection": {"enabled": True}}, deadline
-        )
-        is expected
-    )
+@pytest.mark.parametrize("enabled", [True, False])
+def test_review_reflection_admission_respects_memory_setting(enabled):
+    assert _reflection_is_admissible({"reflection": {"enabled": enabled}}) is enabled
 
 
 @pytest.fixture
@@ -235,10 +228,8 @@ async def test_create_review_record_persists_global_id_and_repository_number(
 
 
 @pytest.mark.asyncio
-async def test_soft_timeout_does_not_cancel_started_execution(monkeypatch):
-    """配置 deadline 到达后，已启动的任务继续软收尾而不是被取消。"""
-    settings = get_settings()
-    old_timeout = settings.review_timeout_seconds
+async def test_review_waits_for_started_execution_without_task_timer(monkeypatch):
+    """A started review completes through the same execution bundle."""
     execution = _RecordingExecutionBundle()
     integration = _RecordingActivityIntegration(execution)
 
@@ -263,7 +254,6 @@ async def test_soft_timeout_does_not_cancel_started_execution(monkeypatch):
         "get_user_dynamic_config",
         AsyncMock(return_value=None),
     )
-    settings.review_timeout_seconds = 0.01
 
     pr_info = {
         "repo_full_name": "owner/repo",
@@ -272,10 +262,7 @@ async def test_soft_timeout_does_not_cancel_started_execution(monkeypatch):
         "pr_number": 1,
         "action": "opened",
     }
-    try:
-        result = await _run_review_task_with_timeout(worker, pr_info, "owner/repo#1")
-    finally:
-        settings.review_timeout_seconds = old_timeout
+    result = await _run_review_task(worker, pr_info, "owner/repo#1")
 
     assert result
     assert execution.finish_calls == [("completed", None)]
@@ -656,32 +643,13 @@ async def test_cancelled_error_finalize_failure_keeps_cancelled_target(monkeypat
     assert execution.finish_calls == [("cancelled", None)]
 
 
-class _TimeoutWorker:
-    def __init__(self):
-        self.cancelled_key = None
-        self.saved_errors = []
-        self.deadline = None
-
-    async def process_review_task(self, pr_info, *, deadline):
-        self.deadline = deadline
-        await asyncio.sleep(0.02)
-        return "done"
-
-    def cancel_task(self, task_key):
-        self.cancelled_key = task_key
-        return True
-
-    async def _save_error_record(self, pr_info, error, task_id):
-        self.saved_errors.append((pr_info, error, task_id))
-
-
 class _ReportingWorker:
     def __init__(self):
         self.cancelled_key = None
         self.saved_errors = []
         self.reporting_started = False
 
-    async def process_review_task(self, _pr_info, *, deadline):
+    async def process_review_task(self, _pr_info):
         self.reporting_started = True
         await asyncio.sleep(0.05)
         return "reported"
@@ -698,22 +666,15 @@ class _ReportingWorker:
 
 
 @pytest.mark.asyncio
-async def test_review_timeout_stops_after_entering_reporting():
-    """AI 结果落库后进入 reporting，原总预算不得取消发布收尾。"""
-    settings = get_settings()
-    old_value = settings.review_timeout_seconds
-    try:
-        settings.review_timeout_seconds = 0.01
-        worker = _ReportingWorker()
-        pr_info = {"repo_full_name": "owner/repo", "pr_number": 1}
+async def test_review_waits_for_reporting():
+    worker = _ReportingWorker()
+    pr_info = {"repo_full_name": "owner/repo", "pr_number": 1}
 
-        result = await _run_review_task_with_timeout(worker, pr_info, "owner/repo#1")
+    result = await _run_review_task(worker, pr_info, "owner/repo#1")
 
-        assert result == "reported"
-        assert worker.cancelled_key is None
-        assert worker.saved_errors == []
-    finally:
-        settings.review_timeout_seconds = old_value
+    assert result == "reported"
+    assert worker.cancelled_key is None
+    assert worker.saved_errors == []
 
 
 def _review_worker_for_normalization():
@@ -843,27 +804,6 @@ def test_normalize_review_result_validates_inline_comments_in_one_batch(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_review_task_timeout_uses_dynamic_setting():
-    settings = get_settings()
-    old_value = settings.review_timeout_seconds
-    try:
-        settings.review_timeout_seconds = 0.01
-        pr_info = {"repo_full_name": "owner/repo", "pr_number": 1}
-        task_key = ReviewWorker._make_task_key(pr_info)
-        worker = _TimeoutWorker()
-
-        result = await _run_review_task_with_timeout(worker, pr_info, task_key)
-
-        assert result == "done"
-        assert worker.cancelled_key is None
-        assert worker.saved_errors == []
-        assert worker.deadline is not None
-        assert worker.deadline.is_expired()
-    finally:
-        settings.review_timeout_seconds = old_value
-
-
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("stub_review_worker_dependencies")
 async def test_submit_review_task_registers_cancel_event(monkeypatch):
     created = []
@@ -881,7 +821,7 @@ async def test_submit_review_task_registers_cancel_event(monkeypatch):
         coro.close()
         return FakeTask()
 
-    monkeypatch.setattr(review_worker, "_run_review_task_with_timeout", fake_runner)
+    monkeypatch.setattr(review_worker, "_run_review_task", fake_runner)
     monkeypatch.setattr(asyncio, "create_task", fake_create_task)
 
     pr_info = {
@@ -1825,20 +1765,6 @@ async def test_actual_worker_fresh_optional_config_failure_reaches_main_review(
 
 
 @pytest.mark.asyncio
-async def test_actual_worker_expired_deadline_skips_optional_policy_read(
-    monkeypatch, pr_relation_runtime_worker
-):
-    from backend.services.ai_task_deadline import AITaskDeadline
-
-    worker, info, _, _ = pr_relation_runtime_worker
-    policy = AsyncMock(side_effect=RuntimeError("must not read optional policy"))
-    monkeypatch.setattr(review_worker, "get_dynamic_config", policy)
-    await worker.process_review_task(info, deadline=AITaskDeadline.from_timeout(0))
-    policy.assert_not_awaited()
-    worker.ai_reviewer.review_pr.assert_awaited_once()
-
-
-@pytest.mark.asyncio
 async def test_actual_worker_relation_event_cancellation_persists_cancelled(
     monkeypatch, pr_relation_runtime_worker
 ):
@@ -2007,9 +1933,7 @@ async def test_actual_worker_optional_policy_preserves_cancellation(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "failure", ["stale_candidate", "candidate_facts_unavailable", "deadline"]
-)
+@pytest.mark.parametrize("failure", ["stale_candidate", "candidate_facts_unavailable"])
 async def test_actual_worker_preserves_old_candidate_links_and_continues_main_review(
     monkeypatch,
     pr_relation_runtime_worker,
@@ -2017,7 +1941,6 @@ async def test_actual_worker_preserves_old_candidate_links_and_continues_main_re
     failure,
 ):
     from backend.services.issues import pr_link_sync
-    from backend.services.issues.relation_runtime import RelationDeadlineExceeded
     from tests.test_pr_candidate_freshness import assert_preserved
 
     worker, info, context, _ = pr_relation_runtime_worker
@@ -2027,8 +1950,6 @@ async def test_actual_worker_preserves_old_candidate_links_and_continues_main_re
         )
     elif failure == "candidate_facts_unavailable":
         freshness.actions.flush = lambda: freshness.sources[612].pop("updated_at")
-    else:
-        freshness.retriever.retrieve.side_effect = RelationDeadlineExceeded()
     worker.github_app = SimpleNamespace(
         get_repo_client=lambda *_: SimpleNamespace(get_repo=lambda _: freshness.repo)
     )

@@ -11,6 +11,7 @@ from datetime import timedelta
 from io import BytesIO
 from uuid import UUID, uuid4
 
+import httpx
 from loguru import logger
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import or_, select, update
@@ -27,14 +28,19 @@ from backend.services import chat_tools
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import BillingContext, bind_billing_context
+from backend.services.execution_lease import ExecutionLeaseLost, run_with_lease
 from backend.services.platform_runtime import (
     RuntimeReply,
     RuntimeToolReply,
     get_platform_runtime,
 )
 from backend.services.repository_memory_service import project_memory_context
+from backend.services.service_execution_capacity import (
+    ServiceExecutionLeaseLost,
+    service_execution_scope,
+)
 
-_TURN_SECONDS = 240
+_TURN_LEASE_SECONDS = 270
 _IMAGE_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 _MAX_IMAGE_BYTES = 768 * 1024
 _MAX_ANSWER = 64_000
@@ -45,6 +51,17 @@ class ChatError(RuntimeError):
         super().__init__(code)
         self.status = status
         self.code = code
+
+
+def _response_was_idle(error: BaseException) -> bool:
+    causes = set()
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in causes:
+        if isinstance(cause, httpx.ReadTimeout):
+            return True
+        causes.add(id(cause))
+        cause = cause.__cause__
+    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,7 +261,7 @@ async def admit_turn(
         )
         .values(
             active_turn_id=turn_id,
-            active_until=now + timedelta(seconds=_TURN_SECONDS + 30),
+            active_until=now + timedelta(seconds=_TURN_LEASE_SECONDS),
             updated_at=now,
         )
     )
@@ -333,9 +350,25 @@ async def _record_tool(admission: TurnAdmission, events: list[dict]) -> None:
         await db.commit()
 
 
+async def _renew_turn(admission: TurnAdmission) -> bool:
+    async with database.async_session() as db:
+        now = now_utc()
+        updated = await db.execute(
+            update(ChatConversation)
+            .where(
+                ChatConversation.id == admission.conversation_id,
+                ChatConversation.active_turn_id == admission.id,
+                ChatConversation.active_until > now,
+            )
+            .values(active_until=now + timedelta(seconds=_TURN_LEASE_SECONDS))
+        )
+        await db.commit()
+        return updated.rowcount == 1
+
+
 async def _finish_turn(
     admission: TurnAdmission, status: str, answer: str, error: str | None
-) -> None:
+) -> bool:
     now = now_utc()
     async with database.async_session() as db:
         released = await db.execute(
@@ -343,6 +376,7 @@ async def _finish_turn(
             .where(
                 ChatConversation.id == admission.conversation_id,
                 ChatConversation.active_turn_id == admission.id,
+                ChatConversation.active_until > now if status == "completed" else True,
             )
             .values(active_turn_id=None, active_until=None, updated_at=now)
         )
@@ -358,6 +392,7 @@ async def _finish_turn(
                 )
             )
         await db.commit()
+        return released.rowcount == 1
 
 
 async def _proposal(
@@ -439,7 +474,7 @@ async def _run_chat(
             parts = []
             stop_reason = "stop"
             stream = await client.stream_with_retry(
-                messages, role=ROLE_MAIN, output_token_cap=4096, timeout=90
+                messages, role=ROLE_MAIN, output_token_cap=4096
             )
             async with aclosing(stream):
                 async for event in stream:
@@ -457,7 +492,7 @@ async def _run_chat(
         # Full tool responses retain each provider's exact call ids and args.
         # The native runtime, rather than this callback, schedules subsequent turns.
         response = await client.call_with_retry(
-            messages, tools=tools, role=ROLE_MAIN, output_token_cap=4096, timeout=90
+            messages, tools=tools, role=ROLE_MAIN, output_token_cap=4096
         )
         if response.content and not response.tool_calls:
             await emit({"type": "text", "text": response.content})
@@ -576,8 +611,12 @@ async def _execute_turn(
     )
     with bind_billing_context(billing):
         try:
-            async with asyncio.timeout(_TURN_SECONDS):
-                answer, finish = await _run_chat(admission, emit)
+            async with service_execution_scope("chat", admit_billing=False):
+                answer, finish = await run_with_lease(
+                    lambda: _run_chat(admission, emit),
+                    lambda: _renew_turn(admission),
+                    lease_seconds=_TURN_LEASE_SECONDS,
+                )
             if finish in {"turn_limit", "length"}:
                 error = "chat_incomplete"
             elif not answer:
@@ -589,18 +628,27 @@ async def _execute_turn(
             raise
         except chat_tools.RepositoryAccessError as exc:
             error = exc.args[0]
-        except TimeoutError:
-            error = "chat_timeout"
-        except Exception:
+        except ExecutionLeaseLost, ServiceExecutionLeaseLost:
+            logger.warning("Chat turn lost execution ownership: {}", admission.id)
+            error = "chat_interrupted"
+        except Exception as exc:
             logger.exception("Chat turn failed: {}", admission.id)
-            error = "chat_generation_failed"
+            error = (
+                "chat_response_idle_timeout"
+                if _response_was_idle(exc)
+                else "chat_generation_failed"
+            )
         finally:
             try:
                 await finish_billing_operation(status)
             except Exception:
                 logger.exception("Chat billing settlement failed: {}", admission.id)
                 status, error = "failed", "chat_billing_failed"
-            await _finish_turn(admission, status, sanitize_text(answer), error)
+            persisted = await _finish_turn(
+                admission, status, sanitize_text(answer), error
+            )
+            if not persisted:
+                status, error = "failed", "chat_interrupted"
     await emit(
         {"type": "done", "turn_id": admission.id, "status": status, "error": error}
     )

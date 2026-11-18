@@ -22,7 +22,9 @@ from backend.models.database import AppConfig
 from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.services.billing_context import get_billing_context
 
-EXECUTION_FEATURES = frozenset({"pr_review", "issue_analysis", "agent"})
+EXECUTION_FEATURES = frozenset(
+    {"pr_review", "issue_analysis", "agent", "repo_scan", "chat", "memory_reflection"}
+)
 TRANSACTION_RETRY_SECONDS = 0.25
 
 
@@ -282,7 +284,7 @@ class ServiceExecutionCapacity:
         await self._transaction(ownership.feature, removal)
 
     @asynccontextmanager
-    async def own(self, feature: str, cancel_event=None):
+    async def own(self, feature: str, cancel_event=None, *, admit_billing: bool = True):
         owner = asyncio.current_task()
         if owner is None:
             raise ServiceExecutionCapacityError("Execution lease needs an asyncio task")
@@ -309,9 +311,10 @@ class ServiceExecutionCapacity:
             return
 
         # Per-user admission is independent of worker liveness.
-        from backend.services.ai_usage_service import admit_billing_operation
+        if admit_billing:
+            from backend.services.ai_usage_service import admit_billing_operation
 
-        await admit_billing_operation(session_factory=self.session_factory)
+            await admit_billing_operation(session_factory=self.session_factory)
         ownership = None
         heartbeat_stop = asyncio.Event()
         heartbeat = None
@@ -414,8 +417,10 @@ class ServiceExecutionCapacity:
 
 
 @asynccontextmanager
-async def service_execution_scope(feature: str, cancel_event=None):
+async def service_execution_scope(
+    feature: str, cancel_event=None, *, admit_billing: bool = True
+):
     async with ServiceExecutionCapacity().own(
-        feature, cancel_event=cancel_event
+        feature, cancel_event=cancel_event, admit_billing=admit_billing
     ) as ownership:
         yield ownership

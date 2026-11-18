@@ -41,8 +41,7 @@ UserConfig > app_config > Settings 默认值
 | `enable_context_compression` | 是否启用对话历史自动压缩 |
 | `context_compression_threshold` | 压缩触发阈值：当前历史 tokens 超过安全上下文的该比例时触发 |
 | summary 角色绑定（WebUI「AI 配置」） | 辅助模型配置，用于摘要、压缩、标签推荐等轻量任务；历史 `summary_model` / `summary_api_base` / `summary_api_key` 键已废弃，不再被读取 |
-| `ai_api_timeout_seconds` | AI API 单次 HTTP 请求超时 |
-| `ai_api_total_timeout_seconds` | 一次 AI 调用在重试循环中的总耗时上限 |
+| `ai_api_timeout_seconds` | 模型响应读入的空闲超时，等待首包和后续数据时生效 |
 
 ## 模型上下文窗口来源
 
@@ -158,7 +157,7 @@ AI 可按需调用：
 
 1. 确认 `enable_context_compression` 已启用。
 2. 适当降低 `context_compression_threshold`，让系统更早压缩。
-3. 检查 AI API 请求是否触发 `ai_api_timeout_seconds` 或 `ai_api_total_timeout_seconds`。
+3. 检查 AI API 请求是否触发 `ai_api_timeout_seconds` 的上游空闲超时。
 4. 对极大 PR，可考虑拆分 PR 或使用上下文窗口更大的模型。
 
 ### 频繁压缩导致成本升高
@@ -184,7 +183,7 @@ AI 可按需调用：
 - ✅ 将文档更新为 WebUI 动态配置优先。
 - ✅ 补充 AI Provider 注册表和模型上下文窗口自动发现说明。
 - ✅ 补充大型 PR compact diff 模式说明。
-- ✅ 补充 AI API 单次请求超时和重试总超时配置说明。
+- ✅ 统一模型流响应空闲超时配置。
 
 ### v1.1.0 (2026-03-10)
 

@@ -514,6 +514,7 @@ class UnifiedRequest:
     effort: str | None = None
     stream: bool = False
     include_stream_usage: bool = True
+    accept_buffered_response: bool = False
 
 
 @dataclass
@@ -543,6 +544,7 @@ class UnifiedResponseMeta:
     # local history after a successful candidate response.  Never serialize it:
     # the field contains complete prompts and is intentionally excluded from logs.
     effective_messages: list[UnifiedMessage] | None = None
+    streamed: bool = False
 
 
 class _AttributeProxy:
@@ -658,6 +660,9 @@ class UnifiedStreamEvent:
     error: str | None = None
     reasoning_availability: str | None = None
     provider_event_metadata: dict[str, Any] | None = None
+    tool_index: int | None = None
+    tool_reference: str | None = None
+    tool_arguments_complete: bool = False
 
 
 _SAFE_PROVIDER_METADATA_KEYS = frozenset(

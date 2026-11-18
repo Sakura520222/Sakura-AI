@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Self
 from uuid import uuid4
@@ -24,6 +25,7 @@ import httpx
 from loguru import logger
 
 from backend.core.ai_protocol import registry as _protocol_registry
+from backend.core.ai_protocol.adapters.base import ProtocolAdapter
 from backend.core.ai_protocol.errors import (
     AIError,
     AllCandidatesFailedError,
@@ -44,12 +46,19 @@ from backend.core.ai_protocol.request_policy import (
     filter_reasoning_params,
     resolve_effective_request_policy,
 )
+from backend.core.ai_protocol.stream_response import (
+    as_buffered_stream_request,
+    can_stream_response,
+    collect_stream_response,
+    complete_provider_response,
+    response_events,
+)
 from backend.core.log_context import (
     model_log_fields,
     traced_operation,
     update_log_context,
 )
-from backend.core.log_sanitizer import sanitize_exception_text
+from backend.core.log_sanitizer import sanitize_exception_text, sensitive_log_scope
 from backend.services.activity_observability.contracts import (
     EffectiveReasoningSnapshot,
 )
@@ -82,7 +91,7 @@ class FallbackConfig:
     max_candidates: int = 0
     # Number of retries after the initial request (0 still sends one request).
     max_retries: int = 3
-    total_timeout: float = 600.0
+    inactivity_timeout: float = 120.0
     initial_retry_delay: float = 1.0
     # 是否记忆并优先使用上次成功的候选（按 role）/ prefer last-winning candidate per role
     sticky_candidate: bool = False
@@ -541,7 +550,9 @@ class UnifiedAIClient:
     def http_client(self) -> httpx.AsyncClient:
         if self._http_client is None:
             self._http_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(600.0, connect=10.0),
+                timeout=ProtocolAdapter.transport_timeout(
+                    self.fallback_config.inactivity_timeout
+                ),
                 follow_redirects=False,
             )
         return self._http_client
@@ -830,7 +841,7 @@ class UnifiedAIClient:
                 )
                 await self._record_successful_usage(
                     logical_call_id=logical_call_id,
-                    call_kind="chat",
+                    call_kind="chat_stream" if response.meta.streamed else "chat",
                     role=role,
                     candidate=candidate,
                     usage=response.usage,
@@ -876,6 +887,17 @@ class UnifiedAIClient:
                     exc.category.value,
                     sanitize_exception_text(exc, secrets=(candidate.credential,)),
                 )
+
+                if getattr(exc, "output_started", False):
+                    self._log_logical_call_summary(
+                        logical_call_id=logical_call_id,
+                        role=role,
+                        started=logical_call_started,
+                        winner=None,
+                        success=False,
+                        usage=exc.usage,
+                    )
+                    raise
 
                 # 认证、权限和模型不存在：当前候选不重试，直接故障转移。
                 if exc.is_fallback_only:
@@ -926,7 +948,9 @@ class UnifiedAIClient:
                         )
                         await self._record_successful_usage(
                             logical_call_id=logical_call_id,
-                            call_kind="chat",
+                            call_kind="chat_stream"
+                            if recovered.meta.streamed
+                            else "chat",
                             role=role,
                             candidate=candidate,
                             usage=recovered.usage,
@@ -969,7 +993,7 @@ class UnifiedAIClient:
         raise AllCandidatesFailedError(
             f"角色 {role} 所有候选模型均失败",
             attempts=[a.__dict__ for a in attempt_chain],
-        )
+        ) from last_error
 
     @traced_operation(model_log_fields)
     async def stream_with_retry(
@@ -1020,27 +1044,10 @@ class UnifiedAIClient:
         update_log_context(logical_call_id=logical_call_id)
         selected = self._select_candidates(candidates, role, config)
         logical_call_started = time.monotonic()
-        # ``total_timeout`` is a logical-call budget.  Non-positive values have
-        # historically meant that the streaming path has no total deadline;
-        # keep that behavior while enforcing positive configured budgets.
-        configured_total_timeout = config.total_timeout
-        stream_deadline = (
-            logical_call_started + configured_total_timeout
-            if configured_total_timeout is not None and configured_total_timeout > 0
-            else None
-        )
+        read_timeout = self._read_timeout(timeout, config)
         last_error: AIError | None = None
         previous_attempt_id: int | None = None
-        budget_exhausted = False
-        initial_attempt_admitted = False
         for candidate_index, candidate in enumerate(selected):
-            remaining = self._remaining_budget(stream_deadline)
-            if candidate_index > 0 and remaining is not None and remaining <= 0:
-                last_error = self._stream_timeout_error(
-                    candidate, configured_total_timeout
-                )
-                budget_exhausted = True
-                break
             fallback_from_id = previous_attempt_id
             request_messages = (
                 unified_messages
@@ -1139,6 +1146,50 @@ class UnifiedAIClient:
                 requested_thinking=thinking,
                 requested_effort=effort,
             )
+            if not candidate.model.capabilities.streaming:
+                call_state = _CallState(
+                    observer=active_observer,
+                    logical_call_factory=active_logical_call_factory,
+                    fallback_config=config,
+                    last_attempt_id=previous_attempt_id,
+                )
+                try:
+                    response = await self._retry_candidate(
+                        candidate,
+                        request,
+                        timeout=timeout,
+                        role=role,
+                        idx=candidate_index,
+                        cancel_event=cancel_event,
+                        logical_call_id=logical_call_id,
+                        fallback_from=fallback_from_id if candidate_index else None,
+                        requested_candidate=requested_candidate,
+                        reasoning_snapshot=reasoning_snapshot,
+                        call_state=call_state,
+                    )
+                except AIError as exc:
+                    last_error = exc
+                    previous_attempt_id = call_state.last_attempt_id
+                    continue
+                self._remember_successful_candidate(role, candidate, candidates, config)
+                await self._record_successful_usage(
+                    logical_call_id=logical_call_id,
+                    call_kind="chat",
+                    role=role,
+                    candidate=candidate,
+                    usage=response.usage,
+                )
+                self._log_logical_call_summary(
+                    logical_call_id=logical_call_id,
+                    role=role,
+                    started=logical_call_started,
+                    winner=candidate,
+                    usage=response.usage,
+                    success=True,
+                )
+                for event in response_events(response):
+                    yield event
+                return
             # max_retries counts failures after the initial request.
             for retry_index in range(config.max_retries + 1):
                 if cancel_event is not None and cancel_event.is_set():
@@ -1151,35 +1202,10 @@ class UnifiedAIClient:
                         outcome="cancelled",
                     )
                     raise ReviewCancelledError()
-                remaining = self._remaining_budget(stream_deadline)
-                if not initial_attempt_admitted:
-                    # An async-generator caller can be descheduled between
-                    # creating the logical stream and its first ``__anext__``.
-                    # Admit that initial request, then start its positive
-                    # budget at the actual admission boundary rather than
-                    # dropping it with zero observed attempts.
-                    initial_attempt_admitted = True
-                    if (
-                        remaining is not None
-                        and remaining <= 0
-                        and configured_total_timeout is not None
-                        and configured_total_timeout > 0
-                    ):
-                        stream_deadline = time.monotonic() + configured_total_timeout
-                        remaining = self._remaining_budget(stream_deadline)
-                if remaining is not None and remaining <= 0:
-                    last_error = self._stream_timeout_error(
-                        candidate, configured_total_timeout
-                    )
-                    budget_exhausted = True
-                    break
                 emitted = False
-                stream_done = False
                 final_usage = None
                 sender = active_observer
                 events = None
-                attempt_timeout = self._stream_attempt_timeout(timeout, remaining)
-                iteration_timeout = self._stream_iteration_timeout(timeout, remaining)
                 try:
                     adapter = _get_adapter(candidate.effective_protocol)
                     if sender is None:
@@ -1188,7 +1214,7 @@ class UnifiedAIClient:
                             candidate.endpoint,
                             candidate.credential,
                             request,
-                            timeout=attempt_timeout,
+                            timeout=read_timeout,
                         )
                     else:
                         events = sender.send_stream(
@@ -1196,7 +1222,7 @@ class UnifiedAIClient:
                             self.http_client,
                             candidate,
                             request,
-                            timeout=attempt_timeout,
+                            timeout=read_timeout,
                             logical_call_id=logical_call_id,
                             purpose=role,
                             attempt_kind=(
@@ -1221,28 +1247,22 @@ class UnifiedAIClient:
                     )
                     self._mark_logical_attempt(logical_call_id)
                     try:
-                        async with asyncio.timeout(iteration_timeout):
-                            async for event in events:
-                                emitted = True
-                                if getattr(event, "type", None) == "done":
-                                    stream_done = True
-                                usage = getattr(event, "usage", None)
-                                if usage is not None:
-                                    final_usage = (
-                                        usage
-                                        if final_usage is None
-                                        else final_usage.merge_snapshot(usage)
-                                    )
-                                yield event
-                            remaining_after_stream = self._remaining_budget(
-                                stream_deadline
-                            )
-                            if (
-                                not stream_done
-                                and remaining_after_stream is not None
-                                and remaining_after_stream <= 0
-                            ):
-                                raise TimeoutError
+                        while True:
+                            try:
+                                event = await self._await_with_cancel(
+                                    anext(events), cancel_event
+                                )
+                            except StopAsyncIteration:
+                                break
+                            emitted = True
+                            usage = getattr(event, "usage", None)
+                            if usage is not None:
+                                final_usage = (
+                                    usage
+                                    if final_usage is None
+                                    else final_usage.merge_snapshot(usage)
+                                )
+                            yield event
                     finally:
                         await self._close_stream_iterator(events)
                     if sender is not None:
@@ -1276,58 +1296,16 @@ class UnifiedAIClient:
                         outcome="cancelled",
                     )
                     raise
-                except TimeoutError as exc:
-                    timeout_error = self._stream_timeout_error(
-                        candidate,
-                        configured_total_timeout
-                        if stream_deadline is not None
-                        else attempt_timeout,
-                        cause=exc,
-                    )
-                    last_error = timeout_error
-                    if sender is not None:
-                        previous_attempt_id = sender.last_attempt_id
-                    remaining = self._remaining_budget(stream_deadline)
-                    budget_exhausted = remaining is not None and remaining <= 0
-                    if emitted or budget_exhausted:
-                        self._log_logical_call_summary(
-                            logical_call_id=logical_call_id,
-                            role=role,
-                            started=logical_call_started,
-                            winner=None,
-                            success=False,
+                except (AIError, TimeoutError) as failure:
+                    exc = (
+                        failure
+                        if isinstance(failure, AIError)
+                        else AIError(
+                            AIErrorCategory.NETWORK,
+                            "Provider response stalled",
+                            cause=failure,
                         )
-                        if emitted:
-                            raise timeout_error
-                        break
-                    if retry_index < config.max_retries:
-                        try:
-                            delay = self._calculate_delay(retry_index, config)
-                            remaining = self._remaining_budget(stream_deadline)
-                            if remaining is not None and remaining <= 0:
-                                budget_exhausted = True
-                                break
-                            await self._abortable_sleep(
-                                delay if remaining is None else min(delay, remaining),
-                                cancel_event,
-                            )
-                            remaining = self._remaining_budget(stream_deadline)
-                            if remaining is not None and remaining <= 0:
-                                budget_exhausted = True
-                                break
-                        except asyncio.CancelledError, ReviewCancelledError:
-                            self._log_logical_call_summary(
-                                logical_call_id=logical_call_id,
-                                role=role,
-                                started=logical_call_started,
-                                winner=None,
-                                success=False,
-                                outcome="cancelled",
-                            )
-                            raise
-                        continue
-                    break
-                except AIError as exc:
+                    )
                     last_error = exc
                     if sender is not None:
                         previous_attempt_id = sender.last_attempt_id
@@ -1341,7 +1319,7 @@ class UnifiedAIClient:
                             winner=None,
                             success=False,
                         )
-                        raise
+                        raise exc
                     if exc.is_fallback_only:
                         # 当前候选的认证/权限/模型错误不重试，直接尝试下一候选。
                         break
@@ -1350,19 +1328,9 @@ class UnifiedAIClient:
                         break
                     if retry_index < config.max_retries:
                         try:
-                            delay = self._calculate_delay(retry_index, config)
-                            remaining = self._remaining_budget(stream_deadline)
-                            if remaining is not None and remaining <= 0:
-                                budget_exhausted = True
-                                break
                             await self._abortable_sleep(
-                                delay if remaining is None else min(delay, remaining),
-                                cancel_event,
+                                self._calculate_delay(retry_index, config), cancel_event
                             )
-                            remaining = self._remaining_budget(stream_deadline)
-                            if remaining is not None and remaining <= 0:
-                                budget_exhausted = True
-                                break
                         except asyncio.CancelledError, ReviewCancelledError:
                             self._log_logical_call_summary(
                                 logical_call_id=logical_call_id,
@@ -1375,8 +1343,6 @@ class UnifiedAIClient:
                             raise
                         continue
                     break
-            if budget_exhausted:
-                break
         if last_error is not None:
             self._log_logical_call_summary(
                 logical_call_id=logical_call_id,
@@ -1424,172 +1390,159 @@ class UnifiedAIClient:
     ) -> UnifiedResponse:
         adapter = _get_adapter(candidate.effective_protocol)
         cfg = call_state.fallback_config
-        total_timeout = timeout or cfg.total_timeout
-        start = time.monotonic()
-
+        read_timeout = self._read_timeout(timeout, cfg)
+        sender = call_state.observer
+        uses_stream = can_stream_response(adapter, candidate) and (
+            sender is None or hasattr(sender, "send_stream")
+        )
+        request = (
+            as_buffered_stream_request(request, candidate)
+            if uses_stream
+            else replace(request, stream=False)
+        )
         last_exc: AIError | None = None
-        # max_retries counts failures after the initial request.
         for attempt in range(cfg.max_retries + 1):
-            # 取消信号：退避中途被取消时立即抛出 / honor cancel between retries
             if cancel_event is not None and cancel_event.is_set():
                 raise ReviewCancelledError()
-            elapsed = time.monotonic() - start
-            if elapsed > total_timeout:
-                raise AIError(
-                    AIErrorCategory.UNKNOWN,
-                    f"AI 调用总超时（{total_timeout}s）",
-                    provider=candidate.provider.id,
-                    model=candidate.model.model_id,
-                )
             try:
                 async with ProviderUsageMeter.for_candidate(
                     candidate,
-                    call_kind="chat",
+                    call_kind="chat_stream" if uses_stream else "chat",
                     role=role,
                     logical_call_id=logical_call_id,
                 ) as usage_meter:
                     self._mark_logical_attempt(logical_call_id)
-                    if call_state.observer is not None:
-                        attempt_kind = (
-                            "retry"
-                            if attempt
-                            else (
-                                initial_attempt_kind
-                                or (
-                                    "fallback"
-                                    if fallback_from is not None
-                                    else "primary"
+                    with sensitive_log_scope(candidate.credential):
+                        if sender is None:
+                            response = await self._await_with_cancel(
+                                complete_provider_response(
+                                    adapter,
+                                    self.http_client,
+                                    candidate,
+                                    request,
+                                    timeout=read_timeout,
+                                ),
+                                cancel_event,
+                            )
+                        else:
+                            attempt_kind = (
+                                "retry"
+                                if attempt
+                                else (
+                                    initial_attempt_kind
+                                    or (
+                                        "fallback"
+                                        if fallback_from is not None
+                                        else "primary"
+                                    )
                                 )
                             )
-                        )
-                        (
-                            response,
-                            call_state.last_attempt_id,
-                        ) = await call_state.observer.send_chat(
-                            adapter,
-                            self.http_client,
-                            candidate,
-                            request,
-                            timeout=timeout,
-                            logical_call_id=logical_call_id
-                            or str(call_state.logical_call_factory()),
-                            attempt_kind=attempt_kind,
-                            purpose=role,
-                            retry_of=(
-                                call_state.last_attempt_id
+                            options = {
+                                "timeout": read_timeout,
+                                "logical_call_id": logical_call_id
+                                or str(call_state.logical_call_factory()),
+                                "attempt_kind": attempt_kind,
+                                "purpose": role,
+                                "retry_of": call_state.last_attempt_id
                                 if attempt
-                                else initial_retry_of
-                            ),
-                            fallback_from=fallback_from,
-                            requested=requested_candidate or candidate,
-                            reasoning_snapshot=reasoning_snapshot,
-                        )
-                    else:
-                        response = await adapter.chat(
-                            self.http_client,
-                            candidate.endpoint,
-                            candidate.credential,
-                            request,
-                            timeout=timeout,
-                        )
+                                else initial_retry_of,
+                                "fallback_from": fallback_from,
+                                "requested": requested_candidate or candidate,
+                                "reasoning_snapshot": reasoning_snapshot,
+                            }
+                            if uses_stream:
+                                try:
+                                    events = sender.send_stream(
+                                        adapter,
+                                        self.http_client,
+                                        candidate,
+                                        request,
+                                        **options,
+                                    )
+                                    response = await self._await_with_cancel(
+                                        collect_stream_response(events), cancel_event
+                                    )
+                                finally:
+                                    call_state.last_attempt_id = sender.last_attempt_id
+                            else:
+                                (
+                                    response,
+                                    call_state.last_attempt_id,
+                                ) = await self._await_with_cancel(
+                                    sender.send_chat(
+                                        adapter,
+                                        self.http_client,
+                                        candidate,
+                                        request,
+                                        **options,
+                                    ),
+                                    cancel_event,
+                                )
                     usage_meter.usage = response.usage
                 return response
             except AIError as exc:
                 last_exc = exc
-                # A context overflow is deterministic for this exact request;
-                # retrying the unchanged oversized payload only wastes time
-                # and can succeed spuriously when the provider's response is
-                # nondeterministic.  Let ``call_with_retry`` route it through
-                # the bounded compression-recovery path instead.
-                if exc.category == AIErrorCategory.CONTEXT_OVERFLOW:
+                if (
+                    getattr(exc, "output_started", False)
+                    or exc.category == AIErrorCategory.CONTEXT_OVERFLOW
+                    or exc.is_fallback_only
+                    or not exc.is_retryable
+                    or attempt >= cfg.max_retries
+                ):
                     raise
-                # 认证、权限和模型不存在不是当前候选的瞬时故障，直接交给
-                # 上层切换下一个候选 / fail over immediately for this candidate.
-                if exc.is_fallback_only:
-                    raise
-                if not exc.is_retryable:
-                    raise
-                if attempt < cfg.max_retries:
-                    delay = self._calculate_delay(attempt, cfg)
-                    logger.warning(
-                        "AI 调用失败 [{}]: {}，{:.1f}s 后重试 ({}/{}) role={} model={}",
-                        exc.category.value,
-                        sanitize_exception_text(exc, secrets=(candidate.credential,))[
-                            :160
-                        ],
-                        delay,
-                        attempt + 1,
-                        cfg.max_retries + 1,
-                        role,
-                        candidate.model.model_id,
-                    )
-                    await self._abortable_sleep(delay, cancel_event)
-                else:
-                    raise
+                delay = self._calculate_delay(attempt, cfg)
+                logger.warning(
+                    "AI 调用失败 [{}]: {}，{:.1f}s 后重试 ({}/{}) role={} model={}",
+                    exc.category.value,
+                    sanitize_exception_text(exc, secrets=(candidate.credential,))[:160],
+                    delay,
+                    attempt + 1,
+                    cfg.max_retries + 1,
+                    role,
+                    candidate.model.model_id,
+                )
+                await self._abortable_sleep(delay, cancel_event)
         # 不可达 / unreachable
         raise last_exc  # type: ignore[misc]
 
     @staticmethod
-    def _remaining_budget(deadline: float | None) -> float | None:
-        """Return remaining logical stream budget, or ``None`` when unlimited."""
-        if deadline is None:
-            return None
-        return deadline - time.monotonic()
-
-    @staticmethod
-    def _stream_attempt_timeout(
-        request_timeout: float | None,
-        remaining: float | None,
-    ) -> float | None:
-        """Combine caller and logical deadlines without changing non-positive input.
-
-        A positive caller timeout is capped by the remaining logical budget.
-        ``None`` uses the logical budget, while a non-positive caller value is
-        passed through unchanged for compatibility with existing adapters.
-        """
-        if request_timeout is not None and request_timeout <= 0:
-            return request_timeout
-        if remaining is None:
-            return request_timeout
-        if request_timeout is None:
-            return remaining
-        return min(request_timeout, remaining)
-
-    @staticmethod
-    def _stream_iteration_timeout(
-        request_timeout: float | None,
-        remaining: float | None,
-    ) -> float | None:
-        """Return the local iterator guard without treating non-positive input as a deadline."""
-        if remaining is None:
-            return (
-                request_timeout
-                if request_timeout is not None and request_timeout > 0
-                else None
-            )
-        if request_timeout is None or request_timeout <= 0:
-            return remaining
-        return min(request_timeout, remaining)
-
-    @staticmethod
-    def _stream_timeout_error(
-        candidate: ResolvedModel,
-        timeout: float | None,
-        *,
-        cause: BaseException | None = None,
-    ) -> AIError:
-        label = (
-            f"AI 流式调用总超时（{timeout}s）"
-            if timeout is not None and timeout > 0
-            else "AI 流式请求超时"
+    def _read_timeout(timeout: float | None, config: FallbackConfig) -> float | None:
+        """Select response read inactivity, with no elapsed-time budget."""
+        return (
+            config.inactivity_timeout
+            if timeout is None
+            else (timeout if timeout > 0 else None)
         )
-        return AIError(
-            AIErrorCategory.UNKNOWN,
-            label,
-            provider=candidate.provider.id,
-            model=candidate.model.model_id,
-            cause=cause,
-        )
+
+    @staticmethod
+    async def _await_with_cancel(awaitable, cancel_event: asyncio.Event | None):
+        """Race explicit cancellation in the owning task, retaining stream scope."""
+        if cancel_event is None:
+            return await awaitable
+        owner = asyncio.current_task()
+        signal = object()
+
+        async def watch_cancellation():
+            await cancel_event.wait()
+            owner.cancel(signal)
+
+        watcher = asyncio.create_task(watch_cancellation())
+        try:
+            return await awaitable
+        except asyncio.CancelledError as exc:
+            if exc.args != (signal,):
+                raise
+            owner.uncancel()
+            if owner.cancelling():
+                raise
+            error = ReviewCancelledError()
+            error.usage = getattr(exc, "usage", None)
+            error.usage_complete = False
+            raise error from exc
+        finally:
+            watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await watcher
 
     @staticmethod
     async def _close_stream_iterator(events: Any) -> None:
@@ -1752,7 +1705,9 @@ class UnifiedAIClient:
             )
             return response
         except AIError as exc:
-            if exc.category == AIErrorCategory.CONTEXT_OVERFLOW:
+            if exc.category == AIErrorCategory.CONTEXT_OVERFLOW and not getattr(
+                exc, "output_started", False
+            ):
                 logger.info(
                     "压缩后仍超限，回退到容量足够的候选 / still overflowing after compress"
                 )

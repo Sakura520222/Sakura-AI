@@ -102,12 +102,18 @@ also reused by the Issue analysis protocol (`<SAKURA_ISSUE_ANALYSIS>`) and the
 repository scan protocol. Review, analysis, and scan therefore share the same
 configurable repair-attempt budget and safe degradation semantics.
 
-The WebUI setting `review_timeout_seconds` is the single task deadline for PR
-review, Issue analysis, and repository scanning. It is a soft deadline: an
-in-flight provider call is allowed to return, and the next AI call receives one
-user message requiring a final response from the information already collected,
-with tools disabled. It does not restore a tool-round limit or hard-cancel the
-task.
+PR reviews, Issue analyses, and repository scans can keep working while the
+provider response progresses. The model layer applies its stream read inactivity
+timeout when provider response data stops arriving. Subsequent tool turns and
+structured repair calls use the same provider timeout policy. Explicit
+cancellation still stops work, and Git operations and other individual tools
+keep their own safety limits.
+
+PR incremental deliveries follow a review with a live owner. A local task
+registration or a renewed Activity thread lease for the same repository and PR
+keeps the review eligible to consume new commits. After its owner disappears,
+normal dispatch can start a replacement review. The age of a review row does
+not affect this decision.
 
 ---
 

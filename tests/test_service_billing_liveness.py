@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from backend.core.time_service import now_utc
 from backend.models import database
 from backend.models.billing_models import BillingOperation
+from backend.models.scan_models import RepoScan, ScanStatus
 from backend.models.telegram_models import TelegramUser
 from backend.services.ai_usage_service import (
     admit_billing_operation,
@@ -133,6 +134,84 @@ async def test_service_exit_renews_billing_until_outer_finalization(billing_capa
         await finish_billing_operation("completed")
     with Session(engine) as db:
         assert db.get(BillingOperation, context.operation_id).outcome == "completed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("feature", ["chat", "memory_reflection", "repo_scan"])
+async def test_lazy_admission_is_protected_from_recovery_for_long_calls(
+    billing_capacity, feature
+):
+    limiter, engine = billing_capacity
+    context = BillingContext(
+        1 if feature != "memory_reflection" else None,
+        str(uuid4()),
+        feature,
+        {},
+        "independent_repository_memory_maintenance"
+        if feature == "memory_reflection"
+        else None,
+    )
+    with bind_billing_context(context):
+        async with limiter.own(feature, admit_billing=False):
+            with Session(engine) as db:
+                assert db.get(BillingOperation, context.operation_id) is None
+            await admit_billing_operation()
+            with Session(engine) as db:
+                row = db.get(BillingOperation, context.operation_id)
+                row.expires_at = now_utc() - timedelta(seconds=1)
+                db.commit()
+            async with limiter.session_factory() as db:
+                assert await BillingService(db).recover_operations(dry_run=False) == []
+                await db.commit()
+        await finish_billing_operation("completed")
+    with Session(engine) as db:
+        assert db.get(BillingOperation, context.operation_id).outcome == "completed"
+
+
+@pytest.mark.asyncio
+async def test_scan_holds_ownership_from_claim_through_publication(
+    billing_capacity, monkeypatch
+):
+    from backend.workers import scan_worker
+
+    limiter, engine = billing_capacity
+    context = BillingContext(
+        None,
+        "long-scan",
+        "repo_scan",
+        {"repo_full_name": "owner/project", "scan_id": 1},
+        "scheduled_or_unbound_repo_scan",
+    )
+    with Session(engine) as db:
+        db.add(
+            RepoScan(
+                id=1,
+                repo_name="owner/project",
+                repo_owner="owner",
+                trigger_type="scheduled",
+                billing_operation_id=context.operation_id,
+            )
+        )
+        db.commit()
+
+    async def run_claimed(_worker, scan_id, _repo_name, _triggered_by):
+        async with limiter.session_factory() as db:
+            row = await db.get(RepoScan, scan_id)
+            assert row.status == ScanStatus.INDEXING.value
+            assert await has_live_service_execution_ownership(db, context.operation_id)
+            assert await db.get(BillingOperation, context.operation_id) is None
+        await admit_billing_operation()
+        await _worker._update_scan(scan_id, status=ScanStatus.COMPLETED.value)
+
+    monkeypatch.setattr(scan_worker, "service_execution_scope", limiter.own)
+    monkeypatch.setattr(scan_worker.ScanWorker, "_run_claimed_scan", run_claimed)
+    worker = scan_worker.ScanWorker.__new__(scan_worker.ScanWorker)
+    await worker.process_scan(1)
+    async with limiter.session_factory() as db:
+        assert not await has_live_service_execution_ownership(db, context.operation_id)
+        assert (
+            await db.get(BillingOperation, context.operation_id)
+        ).outcome == "completed"
 
 
 @pytest.mark.asyncio

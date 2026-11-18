@@ -36,6 +36,7 @@ from backend.models.database import (
 )
 from backend.models.notification_models import NotificationLockoutRound
 from backend.models.scan_models import RepoScan, ScanFinding
+from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.services import chat_service, mfa_lockout_service, webauthn_service
 from backend.services.agent_team.skill_service import AgentSkillService
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
@@ -135,6 +136,7 @@ async def browser_lifespan(application):
                         ChatConversation.__table__,
                         ChatTurn.__table__,
                         ChatAction.__table__,
+                        ServiceExecutionOwnership.__table__,
                         NotificationLockoutRound.__table__,
                     ],
                 )

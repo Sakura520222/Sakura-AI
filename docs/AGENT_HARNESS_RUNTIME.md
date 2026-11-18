@@ -84,21 +84,20 @@ Hook 的独立参数 `{workspace}` 由所选执行后端展开：本地是实际
     "checks": ["tests"],
     "allowed_paths": ["src/"],
     "test_argv": ["python", "-m", "pytest", "-q"],
-    "test_timeout_seconds": 300,
-    "model_timeout_seconds": 300
+    "test_timeout_seconds": 300
   }
 }
 ```
 
 可以使用 Check Run 名、Actions Job 或 Workflow 名、状态 Context，或 `suite:<app-slug>`。GitHub App 需要订阅对应事件，并能查询该检查及更新获准的 PR 分支。服务会复核失败记录、PR、head SHA、运行尝试与当前策略，执行测试后也会确认待提交文件内容保持一致。
 
-`model_timeout_seconds` 限制每次自动修复的模型执行阶段，`test_timeout_seconds` 限制发布前的沙箱验证。超时后任务保留执行证据和工作区，供人工检查。
+模型流有有效响应时，自动修复可持续运行。发布前的沙箱测试由 `test_timeout_seconds` 单独限时。测试超时后，任务保留执行证据和工作区供人工检查。
 
 ## English summary
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 
-The Agent settings field **CI repair policy** accepts the repository map above. It authorizes one automatic repair per matching same-repository pull request. The configured administrator must retain repository access. With the approved paths and sandbox test command satisfied, the worker updates the exact PR head without force. The task waits for a result from the same configured check producer on the repair commit. A failed or unconfirmed result returns the task to human review. Configure the GitHub App subscriptions for the check, suite, workflow, job or status event used by the policy.
+The Agent settings field **CI repair policy** accepts the repository map above. It authorizes one automatic repair per matching same-repository pull request. The configured administrator must retain repository access. The repair can continue while the model stream makes progress. `test_timeout_seconds` applies to the sandbox verification command. With the approved paths and verification satisfied, the worker updates the exact PR head without force. The task waits for a result from the same configured check producer on the repair commit. A failed or unconfirmed result returns the task to human review. Configure the GitHub App subscriptions for the check, suite, workflow, job or status event used by the policy.
 
 The unattended Agent has no new model-round, cumulative tool-call or task-step budgets. Only an accepted `finish_task` completes normally; required pre-finish hooks can return actionable failures. Repeated identical work prompts autonomous strategy review without terminating the task or changing models.
 

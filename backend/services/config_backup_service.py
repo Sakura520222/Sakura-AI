@@ -126,14 +126,12 @@ def _normalize_imported_smtp_security(value: str) -> str:
 
 
 _POSITIVE_INTEGER_KEYS = {
-    "review_timeout_seconds",
     "analysis_min_interval_sec",
 }
 _AI_STRATEGY_RANGES: dict[str, tuple[float, float]] = {
     "ai_api_timeout_seconds": (1.0, 3600.0),
     "ai_api_max_retries": (0, 20),
     "ai_api_initial_retry_delay_seconds": (0.0, 60.0),
-    "ai_api_total_timeout_seconds": (1.0, 7200.0),
     "ai_fallback_max_candidates": (0, 10),
     "context_compression_threshold": (0.1, 1.0),
     "activity_artifact_retention_days": (1, 3650),

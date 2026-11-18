@@ -6,7 +6,6 @@ import pytest
 
 from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.services.issues.candidate_retriever import IssueCandidateRetriever
-from backend.services.issues.relation_runtime import RelationDeadlineExceeded
 from tests import test_issue_candidate_foundation, test_pr_candidate_freshness
 
 foundation = test_issue_candidate_foundation.foundation
@@ -16,21 +15,18 @@ budgets = test_pr_candidate_freshness.budgets
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ["source_init", "source_next", "embedding", "store"])
-@pytest.mark.parametrize("signal", ["domain", "deadline", "none"])
+@pytest.mark.parametrize("signal", ["domain", "none"])
 async def test_real_retriever_failure_prioritizes_pending_control(
     foundation, stage, signal
 ):
     service, collection, repo, _ = foundation
     event = asyncio.Event()
-    deadline = test_issue_candidate_foundation.MutableDeadline()
     failure = RuntimeError("external operation failed")
     old_metadata = dict(collection.metadata)
 
     def fail(*args, **kwargs):
         if signal == "domain":
             event.set()
-        elif signal == "deadline":
-            deadline.expired = True
         raise failure
 
     if stage == "source_init":
@@ -48,7 +44,6 @@ async def test_real_retriever_failure_prioritizes_pending_control(
         collection.upsert = fail
     expected = {
         "domain": ReviewCancelledError,
-        "deadline": RelationDeadlineExceeded,
         "none": RuntimeError,
     }[signal]
     with pytest.raises(expected) as captured:
@@ -61,7 +56,6 @@ async def test_real_retriever_failure_prioritizes_pending_control(
             top_k=1,
             similarity_threshold=0.8,
             cancel_event=event,
-            deadline=deadline,
         )
     if signal == "none":
         assert captured.value is failure
@@ -72,19 +66,16 @@ async def test_real_retriever_failure_prioritizes_pending_control(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("signal", ["domain", "deadline", "none"])
+@pytest.mark.parametrize("signal", ["domain", "none"])
 async def test_real_pr_consumer_retains_retrieval_error_control(
     foundation, freshness, signal
 ):
     service, _, repo, _ = foundation
     event = asyncio.Event()
-    deadline = test_issue_candidate_foundation.MutableDeadline()
 
     def source(**kwargs):
         if signal == "domain":
             event.set()
-        elif signal == "deadline":
-            deadline.expired = True
         raise RuntimeError("source unavailable")
 
     repo.get_issues = source
@@ -92,16 +83,14 @@ async def test_real_pr_consumer_retains_retrieval_error_control(
     if signal == "domain":
         with pytest.raises(ReviewCancelledError):
             await freshness.service.synchronize(
-                freshness.repo, "o", "r", 618, cancel_event=event, deadline=deadline
+                freshness.repo, "o", "r", 618, cancel_event=event
             )
     else:
         result = await freshness.service.synchronize(
-            freshness.repo, "o", "r", 618, cancel_event=event, deadline=deadline
+            freshness.repo, "o", "r", 618, cancel_event=event
         )
         assert not result.succeeded
-        assert result.failure == (
-            "deadline" if signal == "deadline" else "RuntimeError"
-        )
+        assert result.failure == "RuntimeError"
     test_pr_candidate_freshness.assert_preserved(freshness)
 
 

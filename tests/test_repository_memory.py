@@ -11,10 +11,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from backend.core.time_service import now_utc
 from backend.models import database
 from backend.models.database import (
+    AppConfig,
     RepositoryMemory,
     RepositoryMemoryExtraction,
     RepositoryMemoryRevision,
 )
+from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.services import repository_memory_service as memory
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.repository_memory_service import (
@@ -35,6 +37,8 @@ async def memory_sessions(monkeypatch, tmp_path):
         await conn.run_sync(RepositoryMemory.__table__.create)
         await conn.run_sync(RepositoryMemoryRevision.__table__.create)
         await conn.run_sync(RepositoryMemoryExtraction.__table__.create)
+        await conn.run_sync(AppConfig.__table__.create)
+        await conn.run_sync(ServiceExecutionOwnership.__table__.create)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(database, "async_session", sessions)
     yield sessions

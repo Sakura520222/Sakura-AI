@@ -2,7 +2,7 @@
 
 S4 统一默认表后（docs/plans/2026-08-16-unified-config-store.md §6.1/§6.2），
 DB 种子行必须从 Settings 派生，防止再次出现两份手抄表在
-review_timeout_seconds (600/300)、web_search_enabled (true/false) 与
+web_search_enabled (true/false) 与
 web_search_* 限制键上的分叉。
 """
 
@@ -43,9 +43,7 @@ def test_seed_rows_cover_every_dynamic_group_key():
         f"动态组键缺少种子行: {sorted(dynamic_keys - set(seed_map))}"
     )
     for key in dynamic_keys:
-        expected = database_module._settings_default_to_str(
-            getattr(settings, key, "")
-        )
+        expected = database_module._settings_default_to_str(getattr(settings, key, ""))
         assert seed_map[key] == expected, (
             f"键 {key} 种子值 {seed_map[key]!r} 与 Settings 默认 {expected!r} 分叉"
         )
@@ -63,8 +61,6 @@ def test_full_seed_list_has_no_duplicate_keys():
 @pytest.mark.parametrize(
     ("key", "expected"),
     [
-        # review_timeout_seconds 曾在同步路径手抄为 "300"
-        ("review_timeout_seconds", "600"),
         # web_search_enabled 的动态默认值统一序列化为小写布尔文本。
         ("web_search_enabled", "true"),
         # 以下三键的 DB 硬编码行曾偏离 Settings 默认（3/500/15/15）
@@ -75,6 +71,12 @@ def test_full_seed_list_has_no_duplicate_keys():
 )
 def test_critical_seed_values(key: str, expected: str):
     assert _seed_map()[key] == expected
+
+
+def test_retired_timeout_settings_are_not_seeded():
+    assert {"review_timeout_seconds", "ai_api_total_timeout_seconds"}.isdisjoint(
+        _seed_map()
+    )
 
 
 def test_app_version_row_uses_module_constant():

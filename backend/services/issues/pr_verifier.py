@@ -49,10 +49,8 @@ class PRRelationVerifier:
     def __init__(self, client=None):
         self.client = client or AIApiClient()
 
-    async def resolve_budget(self, *, cancel_event=None, deadline=None):
-        return await resolve_pr_input_budget(
-            self.client, cancel_event=cancel_event, deadline=deadline
-        )
+    async def resolve_budget(self, *, cancel_event=None):
+        return await resolve_pr_input_budget(self.client, cancel_event=cancel_event)
 
     async def verify(
         self,
@@ -62,15 +60,12 @@ class PRRelationVerifier:
         candidates: list[dict],
         files: list[dict],
         cancel_event=None,
-        deadline=None,
         context=None,
         observer=None,
         raise_configuration_error=False,
     ) -> PRVerificationResult:
         if cancel_event is not None and cancel_event.is_set():
             raise ReviewCancelledError()
-        if deadline is not None and deadline.is_expired():
-            return PRVerificationResult(False, failure="deadline")
         try:
             facts = {}
             for candidate in candidates:
@@ -88,11 +83,11 @@ class PRRelationVerifier:
             related_threshold = await get_dynamic_config(
                 "pr_issue_related_confidence_threshold", fresh=True
             )
-            check_boundary(cancel_event, deadline)
+            check_boundary(cancel_event)
             closing_threshold = await get_dynamic_config(
                 "pr_issue_closing_confidence_threshold", fresh=True
             )
-            check_boundary(cancel_event, deadline)
+            check_boundary(cancel_event)
             for threshold in (related_threshold, closing_threshold):
                 if (
                     type(threshold) not in (float, int)
@@ -104,16 +99,14 @@ class PRRelationVerifier:
             # configuration just as a provider-backed replacement does.
             if not facts:
                 return PRVerificationResult(True)
-            budget = await self.resolve_budget(
-                cancel_event=cancel_event, deadline=deadline
-            )
+            budget = await self.resolve_budget(cancel_event=cancel_event)
             messages = budget.messages(
                 pr_title=pr_title,
                 pr_body=strip_sakura_generated_sections(pr_body),
                 files=files,
                 candidates=candidates,
             )
-            check_boundary(cancel_event, deadline)
+            check_boundary(cancel_event)
             response = await self.client.call_with_retry(
                 messages=messages,
                 model="",
@@ -214,8 +207,6 @@ class PRRelationVerifier:
         except Exception as exc:
             if cancel_event is not None and cancel_event.is_set():
                 raise ReviewCancelledError() from exc
-            if deadline is not None and deadline.is_expired():
-                return PRVerificationResult(False, failure="deadline")
             if raise_configuration_error and isinstance(exc, AllCandidatesFailedError):
                 raise
             if (

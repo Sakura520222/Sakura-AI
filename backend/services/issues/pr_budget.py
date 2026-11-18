@@ -39,11 +39,9 @@ class PRBudgetError(ValueError):
         self.missing_role = missing_role
 
 
-def check_boundary(cancel_event=None, deadline=None):
+def check_boundary(cancel_event=None):
     if cancel_event is not None and cancel_event.is_set():
         raise ReviewCancelledError()
-    if deadline is not None and deadline.is_expired():
-        raise PRBudgetError("deadline")
 
 
 async def read_source(function, *args):
@@ -149,8 +147,8 @@ class PRInputBudget:
         return messages
 
 
-async def resolve_pr_input_budget(client, *, cancel_event=None, deadline=None):
-    check_boundary(cancel_event, deadline)
+async def resolve_pr_input_budget(client, *, cancel_event=None):
+    check_boundary(cancel_event)
     max_files = await get_dynamic_config("pr_issue_max_files", fresh=True)
     max_input = await get_dynamic_config("pr_issue_max_input_tokens", fresh=True)
     if (
@@ -160,9 +158,9 @@ async def resolve_pr_input_budget(client, *, cancel_event=None, deadline=None):
         or max_input <= 0
     ):
         raise PRBudgetError("budget_unavailable")
-    check_boundary(cancel_event, deadline)
+    check_boundary(cancel_event)
     candidates = await client.resolve_role_candidates("summary")
-    check_boundary(cancel_event, deadline)
+    check_boundary(cancel_event)
     if not candidates:
         raise PRBudgetError("budget_unavailable", missing_role=True)
     for candidate in candidates:

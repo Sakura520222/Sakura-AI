@@ -504,34 +504,21 @@ class AgentTeamWorker:
                 resume_index=task.resume_count or 0,
                 execution_runner=execution_runner,
             )
-            deadline = asyncio.timeout(
-                ci_rule.model_timeout_seconds if ci_rule is not None else None
+            outcome = await loop_service.run(
+                task_title=task.title,
+                task_summary=task_context,
+                source_type=task.source_type,
+                source_issue_number=task.source_issue_number,
+                sakura_memory=sakura_info["text"],
+                skills_summary=skills_summary,
+                skills_context=skills_context,
+                reference_context=reference_context,
+                dependency_setup=getattr(git_service, "dependency_setup_report", None),
+                github_repo=sakura_info["github_repo"],
+                sakura_ref=sakura_info["sakura_ref"],
+                cancel_check=cancel_event.is_set,
+                cancel_event=cancel_event,
             )
-            try:
-                async with deadline:
-                    outcome = await loop_service.run(
-                        task_title=task.title,
-                        task_summary=task_context,
-                        source_type=task.source_type,
-                        source_issue_number=task.source_issue_number,
-                        sakura_memory=sakura_info["text"],
-                        skills_summary=skills_summary,
-                        skills_context=skills_context,
-                        reference_context=reference_context,
-                        dependency_setup=getattr(
-                            git_service, "dependency_setup_report", None
-                        ),
-                        github_repo=sakura_info["github_repo"],
-                        sakura_ref=sakura_info["sakura_ref"],
-                        cancel_check=cancel_event.is_set,
-                        cancel_event=cancel_event,
-                    )
-            except TimeoutError as exc:
-                if deadline.expired():
-                    raise RuntimeError(
-                        "CI repair model execution exceeded its policy deadline"
-                    ) from exc
-                raise
 
             # Provider receipts already settled parent/child usage atomically.
             # A resumed result is a report, never another accounting increment.

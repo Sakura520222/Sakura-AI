@@ -138,7 +138,7 @@ chore: initialize .sakura/ directory for Sakura AI
 chore(sakura): consolidate memory (reflection #5)
 ```
 
-合并 Agent 的工具循环不设轮次上限（依赖模型自然停止，整体时长由任务超时兜底）。若开启 `context_enhancement.sakura_memory.consolidation.partial_commit`，单个目标文件生成失败时仍可提交其他成功生成的文件。
+合并 Agent 的工具循环不设轮次上限（由模型自然停止）。若开启 `context_enhancement.sakura_memory.consolidation.partial_commit`，单个目标文件生成失败时仍可提交其他成功生成的文件。
 
 ### 4. 知识提取（周期性触发）
 
@@ -293,7 +293,7 @@ Sakura 为 AI 提供了三个专用工具来访问 `.sakura/` 下的文档和反
 | `knowledge_extraction.enabled` | bool | `true` | 启用自动结构化知识提取 |
 | `knowledge_extraction.min_reflections` | int | `15` | 知识提取间隔，每积累指定轮数反思后自动触发一次提取 |
 
-> 提取/合并 Agent 的工具循环不设轮次上限（模型自然停止，任务超时兜底）；历史平铺键（`sakura_memory_enabled`、`sakura_consolidation_interval`、`sakura_extraction_max_iterations` 等）已随双轨合并移除，旧配置可在统一页「上下文增强」卡片中按上表节路径调整。
+> 提取/合并 Agent 的工具循环不设轮次上限（由模型自然停止）；历史平铺键（`sakura_memory_enabled`、`sakura_consolidation_interval`、`sakura_extraction_max_iterations` 等）已随双轨合并移除，旧配置可在统一页「上下文增强」卡片中按上表节路径调整。
 
 > 反思、合并与知识提取的实际账号和模型由 `main` 或 `summary` 角色绑定决定（WebUI「AI 配置」），不支持在本功能中另配凭据或模型。历史 `sakura_reflection_model`、`sakura_issue_reflection_model`、`sakura_consolidation_model`、`sakura_use_summary_model`、`sakura_extraction_provider`、`sakura_extraction_api_base`、`sakura_extraction_api_key`、`sakura_extraction_model` 键已废弃，仅保留用于数据库迁移兼容，不再被业务读取。
 
