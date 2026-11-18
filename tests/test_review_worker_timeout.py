@@ -1160,7 +1160,10 @@ async def test_incremental_review_restores_messages_and_passes_pending_callback(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("stub_review_worker_dependencies")
-async def test_incremental_review_migrates_check_run_to_new_head(monkeypatch):
+@pytest.mark.parametrize("stale_base", [False, True])
+async def test_incremental_review_migrates_check_run_to_new_head(
+    monkeypatch, stale_base
+):
     """增量消费时 PR head 变化，check run 应迁移到新 head。
 
     回归 pr_log.log 场景：审查中收到新提交，PR head 推进到新 commit，但 check run
@@ -1284,7 +1287,8 @@ async def test_incremental_review_migrates_check_run_to_new_head(monkeypatch):
         return 99
 
     async def fake_make_decision(*a, **kw):
-        return ReviewDecision.APPROVE, "ok", None
+        refused = {"success": False, "evidence_changed": True} if stale_base else None
+        return ReviewDecision.APPROVE, "ok", refused
 
     async def fail_history(*a, **kw):
         raise AssertionError("history should not be used")
@@ -1341,6 +1345,8 @@ async def test_incremental_review_migrates_check_run_to_new_head(monkeypatch):
         monkeypatch.setattr(worker, "_save_review_results", fake_noop)
         monkeypatch.setattr(worker, "_make_and_submit_decision", fake_make_decision)
         monkeypatch.setattr(worker, "_notify_agent_team_review_completed", fake_noop)
+        monkeypatch.setattr(worker, "_save_error_record", fake_noop)
+        monkeypatch.setattr(worker, "_persist_error_reference", fake_noop)
 
         pr_info = {
             "repo_owner": "owner",
@@ -1356,7 +1362,13 @@ async def test_incremental_review_migrates_check_run_to_new_head(monkeypatch):
             "head_sha": OLD_SHA,
         }
 
-        await worker.process_review_task(pr_info)
+        if stale_base:
+            with pytest.raises(
+                review_worker.PRSnapshotUnavailable, match="changed before publishing"
+            ):
+                await worker.process_review_task(pr_info)
+        else:
+            await worker.process_review_task(pr_info)
 
         # 旧 head 收尾为 cancelled（增量取代）：cancel_active_runs_by_sha(owner, repo, sha)
         worker.check_run_service.cancel_active_runs_by_sha.assert_awaited()
@@ -1372,6 +1384,12 @@ async def test_incremental_review_migrates_check_run_to_new_head(monkeypatch):
         ]
         assert NEW_SHA in progress_heads
 
+        if stale_base:
+            worker.check_run_service.report_completed.assert_not_awaited()
+            failed = worker.check_run_service.finalize_review_run.await_args
+            assert failed.args[0].head_sha == NEW_SHA
+            assert failed.args[1] == "failure"
+            return
         # 最终 completed 体现在新 head：report_completed(run_key, ...)
         assert (
             worker.check_run_service.report_completed.call_args.args[0].head_sha

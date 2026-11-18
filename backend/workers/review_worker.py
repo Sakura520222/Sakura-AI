@@ -64,7 +64,11 @@ from backend.services.database_reset_runtime_service import (
 from backend.services.decision_engine import get_decision_engine
 from backend.services.label_service import label_service
 from backend.services.pr_analyzer import PRAnalysis, PRAnalyzer
-from backend.services.pr_repository_snapshot import PRHeadEvidence, open_pr_snapshot
+from backend.services.pr_repository_snapshot import (
+    PRHeadEvidence,
+    PRSnapshotUnavailable,
+    open_pr_snapshot,
+)
 from backend.services.service_execution_capacity import (
     current_service_execution_failure,
     service_execution_scope,
@@ -1638,6 +1642,10 @@ class ReviewWorker:
                     evidence_base_sha=analysis.pr_base_sha,
                     cancel_event=self._cancel_events.get(task_key),
                 )
+                if publish_result and publish_result.get("evidence_changed"):
+                    raise PRSnapshotUnavailable(
+                        "PR evidence changed before publishing review"
+                    )
 
                 # 11. 更新状态为完成
                 await self._update_review_status(
@@ -2417,7 +2425,7 @@ class ReviewWorker:
                         }
                     success = _submit_result["success"]
 
-                    if success:
+                    if success or _submit_result.get("evidence_changed"):
                         break  # 成功，退出重试循环
 
                     if attempt < max_retries:
@@ -2427,7 +2435,11 @@ class ReviewWorker:
                         await asyncio.sleep(1)
 
                 # 最终兜底：带行内评论的 Review 提交失败时，尝试仅提交 Review Body
-                if not success and inline_comments:
+                if (
+                    not success
+                    and inline_comments
+                    and not _submit_result.get("evidence_changed")
+                ):
                     logger.warning(
                         f"[{task_id}] 带行内评论的Review提交失败，尝试仅提交Review Body..."
                     )
@@ -2440,6 +2452,10 @@ class ReviewWorker:
                         if isinstance(body_result, dict)
                         else bool(body_result)
                     )
+                    if isinstance(body_result, dict) and body_result.get(
+                        "evidence_changed"
+                    ):
+                        _submit_result = body_result
                     if success:
                         # submit_review 仅提交 body，inline 评论未发布 → fallback 语义
                         _submit_result = {
@@ -2490,6 +2506,8 @@ class ReviewWorker:
                 "failed": _failed,
                 "success": bool(success),
             }
+            if _submit_result.get("evidence_changed"):
+                _publish_result["evidence_changed"] = True
             return decision, decision_reason, _publish_result
 
         except ReviewCancelledError:

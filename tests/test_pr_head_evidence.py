@@ -163,7 +163,11 @@ def test_review_publication_checks_the_exact_reviewed_head(
             body="reviewed", comments=[], event=event, commit=commit
         )
     else:
-        assert result is False
+        assert result == {
+            "success": False,
+            "status_code": 409,
+            "evidence_changed": True,
+        }
         create_review.assert_not_called()
         repo.get_commit.assert_not_called()
 
