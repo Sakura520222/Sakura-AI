@@ -200,6 +200,39 @@ def db():
 
 
 @pytest.mark.asyncio
+async def test_event_sequence_refreshes_a_cached_session_under_lock(db):
+    activity_session = _seed_session(db)
+    await db.commit()
+    assert activity_session.session_event_sequence == 0
+    with Session(db.session.get_bind(), expire_on_commit=False) as other_session:
+        other = AsyncSqliteAdapter(other_session)
+        first = await append_event_and_outbox(
+            other,
+            session_id=activity_session.id,
+            event_type="auxiliary_finished",
+            visibility="public",
+            payload={},
+            recipient_user_ids=[],
+        )
+        await other.commit()
+        assert first.event_sequence == 1
+
+    # The original transaction still has a cached Session ORM row.
+    assert activity_session.session_event_sequence == 0
+    activity_session.last_active_at = utc_now()
+    second = await append_event_and_outbox(
+        db,
+        session_id=activity_session.id,
+        event_type="tool_started",
+        visibility="public",
+        payload={},
+        recipient_user_ids=[],
+    )
+    await db.commit()
+    assert second.event_sequence == 2
+
+
+@pytest.mark.asyncio
 async def test_append_is_one_outer_transaction_and_rollback_removes_both_rows(db):
     activity_session = _seed_session(db)
     event_row = await append_event_and_outbox(

@@ -239,6 +239,9 @@ async def append_event_and_outbox(
             select(ActivityObservabilitySession)
             .where(ActivityObservabilitySession.id == session_id)
             .with_for_update()
+            # A lifecycle writer may have loaded the ORM row before acquiring
+            # the lock. Allocate the next sequence from the current DB row.
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if session is None:
