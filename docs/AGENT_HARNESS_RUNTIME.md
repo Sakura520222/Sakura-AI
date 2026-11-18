@@ -97,13 +97,13 @@ Hook 的独立参数 `{workspace}` 由所选执行后端展开：本地是实际
 
 Chat 与云端任务共享分支、Issue、PR、Check Run、Actions run/job 和 Commit Status 的查询定义。查询使用宿主任务当前授权的仓库。PR 相关结果携带具体 head SHA，指定 SHA、run 或尝试编号时会核对对应关系。云端任务工具还受当前 Agent 网络策略和运行权限约束。
 
-`github_ci_diagnostics` 返回同一 PR 和 head SHA 已记录的检查输出、标注和失败步骤，超出体积限制的诊断会计入省略数。`github_workflow_job` 提供对应 GitHub 作业的日志链接。完整日志由 GitHub 按访问权限展示。
+`github_ci_diagnostics` 返回同一 PR 和 head SHA 已记录的检查输出、标注和失败步骤，超出体积限制的诊断会计入省略数。`github_workflow_job` 提供对应 GitHub 作业的日志链接。`github_workflow_job_logs` 核对 head、run、attempt 和 job 后读取日志开头最多 64 KiB，返回最多 16 KiB 的脱敏文本并标出是否省略。返回前复核仓库权限和 PR head。安装令牌仅用于 GitHub API，独立下载连接只访问允许的 GitHub Actions 存储主机。审计保留查询范围、结果及预览长度。完整日志由 GitHub 按访问权限展示。
 
 ## English summary
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 
-Chat and Cloud Tasks share read-only GitHub tools scoped to the currently authorized repository. PR results identify the head SHA and validate any requested run or attempt against it. Stored CI diagnostics return bounded Check output, annotations and failed steps. An exact workflow job includes its GitHub log link.
+Chat and Cloud Tasks share read-only GitHub tools scoped to the currently authorized repository. PR results identify the head SHA and validate any requested run or attempt against it. Stored CI diagnostics return bounded Check output, annotations and failed steps. The dedicated job log tool reads up to 64 KiB from the start and returns a redacted preview of at most 16 KiB after rechecking access and PR head. Audit logs record the job identity and read outcome.
 
 The Agent settings field **CI repair policy** accepts the repository map above. It authorizes one automatic repair per matching same-repository pull request. The configured administrator must retain repository access. The repair can continue while the model stream makes progress. `test_timeout_seconds` applies to the sandbox verification command. With the approved paths and verification satisfied, the worker updates the exact PR head without force. The task waits for a result from the same configured check producer on the repair commit. A failed or unconfirmed result returns the task to human review. Configure the GitHub App subscriptions for the check, suite, workflow, job or status event used by the policy.
 

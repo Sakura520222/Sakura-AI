@@ -539,13 +539,18 @@ async def _run_chat(
             if not repo or len(call_id) > 128:
                 raise ValueError("chat_tool_scope_required")
             args = chat_tools.validate_arguments(name, call["function"]["arguments"])
-            current_repo = await chat_tools.open_repository(
-                admission.repository,
-                admission.username,
-                write=name in chat_tools.WRITE_TOOLS,
-            )
-            if current_repo.id != repo.id:
-                raise ValueError("chat_repository_changed")
+
+            async def authorize_repository():
+                current = await chat_tools.open_repository(
+                    admission.repository,
+                    admission.username,
+                    write=name in chat_tools.WRITE_TOOLS,
+                )
+                if current.id != repo.id:
+                    raise ValueError("chat_repository_changed")
+                return current
+
+            current_repo = await authorize_repository()
             if name in chat_tools.WRITE_TOOLS:
                 action_id = await _proposal(
                     admission, current_repo, call_id, name, args
@@ -568,7 +573,9 @@ async def _run_chat(
                         "pr_url": row.pr_url,
                     }
             else:
-                result = await chat_tools.read_github_tool(current_repo, name, args)
+                result = await chat_tools.read_github_tool(
+                    current_repo, name, args, reauthorize=authorize_repository
+                )
         except Exception:
             result = {"error": "tool_unavailable_or_denied"}
         item = {

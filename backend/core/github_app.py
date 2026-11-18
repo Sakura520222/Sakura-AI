@@ -411,6 +411,18 @@ class GitHubAppClient:
         logger.error("最后错误类型: {}", last_error_type)
         return None
 
+    def get_actions_read_token(self, repo_owner: str, repo_name: str) -> str | None:
+        """Mint an Actions-read installation token for a verified repository request."""
+        if self.integration is None:
+            self._init_integration()
+        integration = self.integration
+        if integration is None:
+            return None
+        installation = integration.get_repo_installation(repo_owner, repo_name)
+        return integration.get_access_token(
+            installation.id, permissions={"actions": "read"}
+        ).token
+
     def get_repo_labels(
         self, repo_owner: str, repo_name: str
     ) -> dict[str, dict[str, Any]]:

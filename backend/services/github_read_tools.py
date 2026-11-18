@@ -3,9 +3,11 @@
 import asyncio
 import json
 import re
+from collections.abc import Awaitable, Callable
 from itertools import islice
 from typing import Annotated
 
+from github.Repository import Repository
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from backend.core.log_sanitizer import sanitize_text
@@ -70,6 +72,10 @@ GITHUB_READ_TOOLS = {
     ),
     "github_workflow_job": (
         "Read an exact run_id and job_id on a PR head, its steps and GitHub log link",
+        WorkflowJobArgs,
+    ),
+    "github_workflow_job_logs": (
+        "Read a redacted, bounded log preview for an exact Actions job on a PR head",
         WorkflowJobArgs,
     ),
     "github_ci_diagnostics": (
@@ -187,6 +193,19 @@ def _run_at_head(repo, args, sha):
     return run
 
 
+def _job_at_head(repo, args, sha):
+    run = _run_at_head(repo, args, sha)
+    job = repo.get_workflow_job(args["job_id"])
+    if (
+        job.head_sha != sha
+        or job.id != args["job_id"]
+        or job.run_id != run.id
+        or job.run_attempt != run.run_attempt
+    ):
+        raise ValueError("github_job_scope_mismatch")
+    return run, job
+
+
 def _read_metadata(repo, name: str, args: dict) -> dict:
     if name == "github_repository":
         return {
@@ -248,15 +267,7 @@ def _read_metadata(repo, name: str, args: dict) -> dict:
             ),
         }
     if name == "github_workflow_job":
-        run = _run_at_head(repo, args, sha)
-        job = repo.get_workflow_job(args["job_id"])
-        if (
-            job.head_sha != sha
-            or job.id != args["job_id"]
-            or job.run_id != run.id
-            or job.run_attempt != run.run_attempt
-        ):
-            raise ValueError("github_job_scope_mismatch")
+        run, job = _job_at_head(repo, args, sha)
         return {
             **head,
             "run": _workflow(repo, run),
@@ -303,6 +314,16 @@ def _read_metadata(repo, name: str, args: dict) -> dict:
             ),
         }
     raise ValueError("github_unknown_read_tool")
+
+
+def _confirmed_job_log_scope(repo, args):
+    from backend.services.github_workflow_logs import GitHubJobLogScope
+
+    pr, sha = _current_head(repo, args)
+    run, job = _job_at_head(repo, args, sha)
+    return GitHubJobLogScope(
+        repo.full_name, pr.number, sha, run.id, run.run_attempt, job.id
+    )
 
 
 def _bounded_diagnostics(records: list[dict]) -> dict:
@@ -369,10 +390,41 @@ def _bounded_diagnostics(records: list[dict]) -> dict:
     }
 
 
-async def read_github_tool(repo, name: str, args: dict) -> dict:
+async def read_github_tool(
+    repo,
+    name: str,
+    args: dict,
+    *,
+    reauthorize: Callable[[], Awaitable[Repository]] | None = None,
+) -> dict:
     """Execute one validated read against a freshly authorized repository."""
     if name not in GITHUB_READ_TOOLS:
         raise ValueError("github_unknown_read_tool")
+    if name == "github_workflow_job_logs":
+        from backend.services.github_workflow_logs import read_verified_job_log
+
+        if reauthorize is None:
+            raise ValueError("github_log_authorization_required")
+        scope = await asyncio.to_thread(_confirmed_job_log_scope, repo, args)
+        preview = await read_verified_job_log(scope)
+        current = await reauthorize()
+        if (
+            current.id != repo.id
+            or current.full_name.casefold() != scope.repository.casefold()
+        ):
+            raise ValueError("github_repository_changed")
+        await asyncio.to_thread(
+            _current_head,
+            current,
+            {"number": scope.pr_number, "head_sha": scope.head_sha},
+        )
+        return {
+            "head_sha": scope.head_sha,
+            "run_id": scope.run_id,
+            "run_attempt": scope.run_attempt,
+            "job_id": scope.job_id,
+            **preview,
+        }
     if name != "github_ci_diagnostics":
         return await asyncio.to_thread(_read_metadata, repo, name, args)
     from backend.services.ci_failure_service import CIFailureService

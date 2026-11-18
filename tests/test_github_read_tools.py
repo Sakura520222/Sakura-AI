@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.models import database
 from backend.models.database import CIFailure
-from backend.services import chat_tools, github_read_tools
+from backend.services import chat_tools, github_read_tools, github_workflow_logs
 from backend.services.agent_team import cloud_tasks
 from backend.services.agent_team.network_policy import AgentTeamNetworkPolicy
 from backend.services.agent_team.tools import github_read_tool, registry
@@ -30,6 +30,7 @@ def arguments(name, **values):
 def repository():
     repo = Mock()
     repo.full_name = "Owner/Project"
+    repo.id = 13
     repo.get_pull.return_value = SimpleNamespace(
         number=9, head=SimpleNamespace(sha=SHA)
     )
@@ -179,6 +180,88 @@ async def test_job_reads_bind_head_run_and_attempt_and_construct_log_link(reposi
             "github_workflow_job",
             arguments("github_workflow_job", number=9, run_id=21, job_id=42),
         )
+
+
+@pytest.mark.asyncio
+async def test_job_log_reads_only_after_job_is_verified_and_rechecks_head(
+    repository, monkeypatch
+):
+    fetch = AsyncMock(
+        return_value={"log_excerpt": "test passed\n", "log_truncated": False}
+    )
+    monkeypatch.setattr(github_workflow_logs, "read_verified_job_log", fetch)
+    repository.get_workflow_run.return_value = SimpleNamespace(
+        id=21, run_attempt=2, head_sha=SHA
+    )
+    repository.get_workflow_job.return_value = SimpleNamespace(
+        id=42, run_id=21, run_attempt=1, head_sha=SHA
+    )
+    params = arguments(
+        "github_workflow_job_logs", number=9, run_id=21, job_id=42, head_sha=SHA
+    )
+    reauthorize = AsyncMock(return_value=repository)
+
+    with pytest.raises(ValueError, match="github_job_scope_mismatch"):
+        await github_read_tools.read_github_tool(
+            repository, "github_workflow_job_logs", params, reauthorize=reauthorize
+        )
+    fetch.assert_not_awaited()
+
+    repository.get_workflow_job.return_value.run_attempt = 2
+    result = await github_read_tools.read_github_tool(
+        repository, "github_workflow_job_logs", params, reauthorize=reauthorize
+    )
+    assert result == {
+        "head_sha": SHA,
+        "run_id": 21,
+        "run_attempt": 2,
+        "job_id": 42,
+        "log_excerpt": "test passed\n",
+        "log_truncated": False,
+    }
+    fetch.assert_awaited_once_with(
+        github_workflow_logs.GitHubJobLogScope("Owner/Project", 9, SHA, 21, 2, 42)
+    )
+
+    repository.get_pull.side_effect = [
+        SimpleNamespace(number=9, head=SimpleNamespace(sha=SHA)),
+        SimpleNamespace(number=9, head=SimpleNamespace(sha=OLD_SHA)),
+    ]
+    with pytest.raises(ValueError, match="github_head_changed"):
+        await github_read_tools.read_github_tool(
+            repository, "github_workflow_job_logs", params, reauthorize=reauthorize
+        )
+
+
+@pytest.mark.asyncio
+async def test_job_log_discards_preview_when_repository_access_is_revoked(
+    repository, monkeypatch
+):
+    repository.get_workflow_run.return_value = SimpleNamespace(
+        id=21, run_attempt=2, head_sha=SHA
+    )
+    repository.get_workflow_job.return_value = SimpleNamespace(
+        id=42, run_id=21, run_attempt=2, head_sha=SHA
+    )
+    fetch = AsyncMock(
+        return_value={"log_excerpt": "test output", "log_truncated": False}
+    )
+    monkeypatch.setattr(github_workflow_logs, "read_verified_job_log", fetch)
+    params = arguments("github_workflow_job_logs", number=9, run_id=21, job_id=42)
+    denied = AsyncMock(
+        side_effect=chat_tools.RepositoryAccessError("chat_repository_denied")
+    )
+    with pytest.raises(ValueError, match="github_log_authorization_required"):
+        await github_read_tools.read_github_tool(
+            repository, "github_workflow_job_logs", params
+        )
+    fetch.assert_not_awaited()
+    with pytest.raises(chat_tools.RepositoryAccessError):
+        await github_read_tools.read_github_tool(
+            repository, "github_workflow_job_logs", params, reauthorize=denied
+        )
+    fetch.assert_awaited_once()
+    denied.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -86,10 +86,17 @@ class GitHubReadTool(BaseTool):
                     error="Cloud Task scope changed.",
                     error_code="GITHUB_SCOPE_CHANGED",
                 )
-            await require_cloud_task_scope(task)
-            repo = await open_repository(task.repo_full_name, task.started_by or "")
+
+            async def authorize_repository():
+                await require_cloud_task_scope(task)
+                return await open_repository(task.repo_full_name, task.started_by or "")
+
+            repo = await authorize_repository()
             return ToolResult(
-                True, output=await read_github_tool(repo, self.name, parsed)
+                True,
+                output=await read_github_tool(
+                    repo, self.name, parsed, reauthorize=authorize_repository
+                ),
             )
         except Exception:
             logger.opt(exception=True).debug(
