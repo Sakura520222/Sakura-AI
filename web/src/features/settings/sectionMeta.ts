@@ -115,6 +115,7 @@ export interface SectionDescriptor {
   panel?:
     | "accounts"
     | "model-capabilities"
+    | "agent-runtime"
     | "plugins"
     | "system-maintenance"
     | "backup";
@@ -362,6 +363,12 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
     },
   ],
   agent: [
+    {
+      id: "runtime",
+      kind: "panel",
+      panel: "agent-runtime",
+      title: ["Agent 运行时", "Agent runtime"],
+    },
     {
       id: "agent_team",
       kind: "group",
@@ -797,6 +804,19 @@ export const WORKFLOW_SEARCH_ITEMS: readonly SearchableWorkflowItem[] = [
     ],
     keywords:
       "model capability context window max tokens vision thinking temperature 模型能力 上下文 思考 视觉",
+    adminOnly: true,
+  },
+  {
+    id: "workflow/agent-runtime",
+    category: "agent",
+    to: "/settings/agent#section-runtime",
+    section: ["Agent 运行时", "Agent runtime"],
+    title: ["检查 Pi 安装版本与运行状态", "Check Pi version and runtime status"],
+    description: [
+      "验证已安装的 Pi 能否启动并报告运行协议。",
+      "Verify that the installed Pi can start and report its protocol version.",
+    ],
+    keywords: "pi runtime agent version health 运行时 版本 诊断",
     adminOnly: true,
   },
   {

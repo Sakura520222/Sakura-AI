@@ -1,6 +1,7 @@
 """Versioned Skills/workspace management with the existing service boundaries."""
 
 import asyncio
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.encoders import jsonable_encoder
@@ -23,12 +24,26 @@ from backend.services.agent_team.skill_service import (
     AgentSkillService,
 )
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
+from backend.services.platform_runtime import get_platform_runtime
 from backend.webui.deps import get_db, require_csrf_header
 from backend.webui.helpers.admin_log import log_admin_action
 
 router = APIRouter(
     prefix="/agent", tags=["Agent Management"], route_class=PrivateAPIRoute
 )
+
+
+class AgentRuntimeStatus(BaseModel):
+    backend: str
+    state: Literal["not_installed", "unavailable", "ready"]
+    expected_version: str
+    version: str | None
+    protocol: int | None
+
+
+@router.get("/runtime", response_model=AgentRuntimeStatus)
+async def runtime_status(_user: dict = Depends(require_api_super_admin)):
+    return await get_platform_runtime().probe()
 
 
 class SkillView(BaseModel):

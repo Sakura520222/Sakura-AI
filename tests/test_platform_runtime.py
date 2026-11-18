@@ -30,6 +30,15 @@ def call(ident: str, name: str) -> dict:
 
 
 @pytest.mark.asyncio
+async def test_probe_confirms_the_installed_pi_bridge_protocol_and_version():
+    runtime = get_platform_runtime()
+    result = await runtime.probe()
+    assert result["state"] == "ready"
+    assert result["protocol"] == 1
+    assert result["version"] == result["expected_version"] == runtime.descriptor()["version"]
+
+
+@pytest.mark.asyncio
 async def test_pi_uses_metered_model_callback_and_refreshed_tool_permissions():
     invokes = []
     callbacks = []

@@ -52,6 +52,7 @@ import { SystemPanel } from "./SystemPanel";
 import SecurityPanel from "../security/SecurityPanel";
 import NotificationsPanel from "../notifications/NotificationsPanel";
 import { PluginsPanel } from "./PluginsPanel";
+import { RuntimePanel } from "./RuntimePanel";
 import { ChangesDialog } from "./ChangesDialog";
 import {
   CATEGORY_ITEMS,
@@ -1643,6 +1644,8 @@ function CategoryPanel({
                   <PluginsPanel store={store} />
                 </div>
               );
+            if (sec.panel === "agent-runtime")
+              return <RuntimePanel key={sec.id} id={sec.anchorId} />;
             if (sec.panel === "system-maintenance")
               return (
                 <div

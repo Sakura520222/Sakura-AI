@@ -887,6 +887,10 @@
     "候选",
     "Candidate"
   ],
+  "[\"重新检查\",\"Check again\"]": [
+    "重新检查",
+    "Check again"
+  ],
   "[\"配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。\",\"Specify skipped paths, ignored extensions and recognized source code extensions.\"]": [
     "配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。",
     "Specify skipped paths, ignored extensions and recognized source code extensions."
@@ -1439,6 +1443,10 @@
     "补充说明或反馈",
     "Add guidance or feedback"
   ],
+  "[\"需要版本 {0}\",\"Requires version {0}\"]": [
+    "需要版本 {0}",
+    "Requires version {0}"
+  ],
   "[\"最新消息\",\"Newest messages\"]": [
     "最新消息",
     "Newest messages"
@@ -1746,6 +1754,10 @@
   "[\"开发版可能包含尚未稳定的变更。选择后仍需通过部署预检，才能执行更新。\",\"Development builds may contain unstable changes. Deployment checks must pass before an update can run.\"]": [
     "开发版可能包含尚未稳定的变更。选择后仍需通过部署预检，才能执行更新。",
     "Development builds may contain unstable changes. Deployment checks must pass before an update can run."
+  ],
+  "[\"启动失败，请检查安装版本和运行环境。\",\"Startup failed. Check the installed version and runtime environment.\"]": [
+    "启动失败，请检查安装版本和运行环境。",
+    "Startup failed. Check the installed version and runtime environment."
   ],
   "[\"支付方式\",\"Payment method\"]": [
     "支付方式",
@@ -2439,6 +2451,10 @@
     "通知事件",
     "Event"
   ],
+  "[\"正在检查运行时…\",\"Checking the runtime…\"]": [
+    "正在检查运行时…",
+    "Checking the runtime…"
+  ],
   "[\"使用已有模型\",\"Use existing model\"]": [
     "使用已有模型",
     "Use existing model"
@@ -2562,6 +2578,10 @@
   "[\"任务\",\"Operation\"]": [
     "任务",
     "Operation"
+  ],
+  "[\"Agent 运行时\",\"Agent runtime\"]": [
+    "Agent 运行时",
+    "Agent runtime"
   ],
   "[\"需 ≤ 代码块大小\",\"Must be ≤ chunk size\"]": [
     "需 ≤ 代码块大小",
@@ -3775,6 +3795,10 @@
     "已持久化，重启应用后生效。",
     "Persisted; takes effect after restarting the application."
   ],
+  "[\"无法读取运行时状态。\",\"Could not read the runtime status.\"]": [
+    "无法读取运行时状态。",
+    "Could not read the runtime status."
+  ],
   "[\"角色\",\"Role\"]": [
     "角色",
     "Role"
@@ -4082,6 +4106,10 @@
   "[\"展开\",\"Expand\"]": [
     "展开",
     "Expand"
+  ],
+  "[\"未安装\",\"Not installed\"]": [
+    "未安装",
+    "Not installed"
   ],
   "[\"该分类不存在，或你的账号没有访问权限。\",\"This category does not exist or your account cannot access it.\"]": [
     "该分类不存在，或你的账号没有访问权限。",
@@ -5107,6 +5135,10 @@
     "站内通知默认开启。验证外部渠道后，选择希望接收的事件。",
     "Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive."
   ],
+  "[\"验证已安装的 Pi 能否启动并报告运行协议。\",\"Verify that the installed Pi can start and report its protocol version.\"]": [
+    "验证已安装的 Pi 能否启动并报告运行协议。",
+    "Verify that the installed Pi can start and report its protocol version."
+  ],
   "[\"有可用更新\",\"Update available\"]": [
     "有可用更新",
     "Update available"
@@ -5219,6 +5251,10 @@
     "设置实例默认界面语言与全局 AI 回复语言。",
     "Set instance default UI language and global AI output language."
   ],
+  "[\"已就绪\",\"Ready\"]": [
+    "已就绪",
+    "Ready"
+  ],
   "[\"源码提交\",\"Source revision\"]": [
     "源码提交",
     "Source revision"
@@ -5250,6 +5286,10 @@
   "[\"创建失败，请检查 Issue 权限与配置。\",\"Could not create this task. Check issue access and configuration.\"]": [
     "创建失败，请检查 Issue 权限与配置。",
     "Could not create this task. Check issue access and configuration."
+  ],
+  "[\"检查 Pi 安装版本与运行状态\",\"Check Pi version and runtime status\"]": [
+    "检查 Pi 安装版本与运行状态",
+    "Check Pi version and runtime status"
   ],
   "[\"查看由部署配置管理的数据库与 Redis 连接；连接测试位于底部系统维护区。\",\"View deployment-owned database and Redis connections; probe them in System maintenance below.\"]": [
     "查看由部署配置管理的数据库与 Redis 连接；连接测试位于底部系统维护区。",
@@ -6474,6 +6514,10 @@
   "[\"等待 CI 结果\",\"Waiting for CI\"]": [
     "等待 CI 结果",
     "Waiting for CI"
+  ],
+  "[\"版本 {0} · 协议 {1}\",\"Version {0} · Protocol {1}\"]": [
+    "版本 {0} · 协议 {1}",
+    "Version {0} · Protocol {1}"
   ],
   "[\"审计日志\",\"Audit logs\"]": [
     "审计日志",

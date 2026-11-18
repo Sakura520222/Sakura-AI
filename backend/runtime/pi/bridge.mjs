@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { readFileSync } from "node:fs";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
@@ -197,7 +198,16 @@ async function run(configuration) {
 }
 
 try {
-  send({ type: "ready", protocol: 1 });
+  const packageVersion = (name) =>
+    JSON.parse(
+      readFileSync(
+        new URL(`./node_modules/@earendil-works/${name}/package.json`, import.meta.url),
+        "utf8",
+      ),
+    ).version;
+  const version = packageVersion("pi-agent-core");
+  if (version !== packageVersion("pi-ai")) throw new Error("incompatible_pi_packages");
+  send({ type: "ready", protocol: 1, version });
   const configuration = await receive();
   if (configuration.type !== "run") throw new Error("invalid_start");
   await run(configuration);

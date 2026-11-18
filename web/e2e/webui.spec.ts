@@ -45,6 +45,26 @@ test('cross-category search and deep links locate a setting', async ({ page }) =
   await expect(page.locator('[id="setting-global/service_execution_lease_seconds"]')).toBeVisible();
 });
 
+test('Agent runtime diagnostics show the installed runtime and can recheck it', async ({ page }) => {
+  await page.goto('/app/settings/agent#section-runtime');
+  const section = page.getByRole('region', { name: 'Agent 运行时' });
+  const button = section.getByRole('button', { name: '重新检查' });
+  await expect(button).toBeEnabled();
+  const check = page.waitForResponse(response => response.url().endsWith('/api/v1/agent/runtime'));
+  await button.click();
+  const result = await check;
+  expect(result.ok()).toBeTruthy();
+  const runtime = await result.json();
+  if (runtime.state === 'ready') {
+    await expect(section.getByRole('status')).toHaveText('Pi · 已就绪');
+    await expect(section.getByText(`版本 ${runtime.version} · 协议 ${runtime.protocol}`)).toBeVisible();
+  } else {
+    await expect(section.getByText(`需要版本 ${runtime.expected_version}`)).toBeVisible();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(button).toBeVisible();
+});
+
 test('ordinary users cannot see administrator navigation or settings', async ({ context, page, baseURL }) => {
   await context.addCookies([{ name: 'test-role', value: 'user', url: baseURL! }]);
   await page.goto('/app/settings/personal');

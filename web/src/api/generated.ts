@@ -3614,6 +3614,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Runtime Status */
+        get: operations["runtime_status_api_v1_agent_runtime_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/skills": {
         parameters: {
             query?: never;
@@ -4721,6 +4738,22 @@ export interface components {
         AgentPrompt: {
             /** Content */
             content: string;
+        };
+        /** AgentRuntimeStatus */
+        AgentRuntimeStatus: {
+            /** Backend */
+            backend: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_installed" | "unavailable" | "ready";
+            /** Expected Version */
+            expected_version: string;
+            /** Version */
+            version: string | null;
+            /** Protocol */
+            protocol: number | null;
         };
         /** AgentTask */
         AgentTask: {
@@ -12907,6 +12940,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runtime_status_api_v1_agent_runtime_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRuntimeStatus"];
                 };
             };
         };

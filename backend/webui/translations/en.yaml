@@ -2743,6 +2743,7 @@ webui_v2:
   m_2056f7c8a65d: Transfer the exact amount using the specified network.
   m_205cbe72daa4: Past alerts
   m_209fb815f51b: Candidate
+  m_20c8d48f791b: Check again
   m_2122e3cdadac: Specify skipped paths, ignored extensions and recognized source code extensions.
   m_2131711c8ec4: No matching entries.
   m_213511b228a8: Verification failed. Try again or sign in with GitHub again.
@@ -2881,6 +2882,7 @@ webui_v2:
   m_332ec2a06d0b: No passkeys added
   m_335631293961: Manage GitHub label colors and descriptions, or add custom labels.
   m_335bbff128c3: Add guidance or feedback
+  m_338aa3866c29: Requires version {0}
   m_338c5ef18cd8: Newest messages
   m_33942fde23b3: Credentials are used to connect to the service. Saved secrets are never displayed.
   m_33aac21fe5e2: Release history
@@ -2958,6 +2960,7 @@ webui_v2:
   m_3d28304d7552: Useful links
   m_3d86f5101586: Configuration saved, but the audit record could not be written.
   m_3d9c33d3a666: Development builds may contain unstable changes. Deployment checks must pass before an update can run.
+  m_3df0d6e6a6be: Startup failed. Check the installed version and runtime environment.
   m_3e2b075e3379: Payment method
   m_3e4042d56c8e: Repository community is enabled
   m_3ea4f41ec742: Awaiting reconciliation
@@ -3131,6 +3134,7 @@ webui_v2:
   m_55f9292f30c3: Balance
   m_56d7e1634873: Orders
   m_573350868f8c: Event
+  m_5736c13f2bb1: Checking the runtime…
   m_5750830dd2fc: Use existing model
   m_57874b6ea163: Search queued repositories
   m_5797d75b9289: Not connected
@@ -3162,6 +3166,7 @@ webui_v2:
   m_5b5b00425e67: System
   m_5b794f23b482: An automatic or manual update check failed. Try again later.
   m_5b94bd61997f: Operation
+  m_5bbb5054b3cd: Agent runtime
   m_5bca8c2c68e1: Must be ≤ chunk size
   m_5bd06d2573e5: Enabled
   m_5bd1df2b6f9d: The selected account or model is unavailable. Select an available model; unsaved changes are retained.
@@ -3465,6 +3470,7 @@ webui_v2:
   m_87f380eaf37e: Supporting evidence
   m_880dfdedd8eb: Image digest
   m_8822cda1e4ae: Persisted; takes effect after restarting the application.
+  m_882306cf8c5c: Could not read the runtime status.
   m_885a77c73324: Role
   m_88632e66cfa1: Add account
   m_887904c730e5: The index will be updated in the background using the current configuration. This may take a few minutes.
@@ -3542,6 +3548,7 @@ webui_v2:
   m_92a5cd1a9f8b: Language
   m_92c9ba4a2d3c: Loaded {0} configuration entries.
   m_934337d0352d: Expand
+  m_9365d25e21aa: Not installed
   m_936810909e34: This category does not exist or your account cannot access it.
   m_936ef0edb262: Replace signing secret (leave blank to keep)
   m_93742227be67: OAuth callback URL
@@ -3798,6 +3805,7 @@ webui_v2:
   m_b41429271638: Payment events requiring reconciliation
   m_b415dfefb400: Supported
   m_b44ce9c36f3b: Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive.
+  m_b4cbd0af117d: Verify that the installed Pi can start and report its protocol version.
   m_b4ed2ae2aaae: Update available
   m_b4f6af8fc5d4: Rerank threshold
   m_b514bf896866: Apply “{1}” to {0} selected items?
@@ -3826,6 +3834,7 @@ webui_v2:
   m_b7eedc82b89f: No linked task
   m_b806c732a73b: Banned
   m_b807f56b5db3: Set instance default UI language and global AI output language.
+  m_b80c1d2fb42b: Ready
   m_b82e96f12e30: Source revision
   m_b8bc5e95d108: No plans available
   m_b8eaccdde98f: Close unavailable job record?
@@ -3834,6 +3843,7 @@ webui_v2:
   m_b94c0e029ccb: Initial user & admin quotas
   m_b98693a362d0: Agent tasks
   m_b9b0d48a7bfe: Could not create this task. Check issue access and configuration.
+  m_b9f2892a39a5: Check Pi version and runtime status
   m_b9ffb1b01b6d: View deployment-owned database and Redis connections; probe them in System maintenance below.
   m_ba0916a9ac4b: Updates
   m_ba340104a257: Start
@@ -4140,6 +4150,7 @@ webui_v2:
   m_e5150ff2688d: System maintenance & diagnostics
   m_e51672283f3c: Configure timeouts, retries, fallback candidate limits, compression and activity capture.
   m_e56070211788: Waiting for CI
+  m_e5715896f326: Version {0} · Protocol {1}
   m_e5846d3da70d: Audit logs
   m_e59c73274325: Sign out
   m_e5b47096a07b: 'Last used: '

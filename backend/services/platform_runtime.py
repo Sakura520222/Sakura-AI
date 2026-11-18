@@ -18,6 +18,7 @@ EventSink = Callable[[dict[str, Any]], Awaitable[None] | None]
 
 _MAX_FRAME_BYTES = 8 * 1024 * 1024
 _PI_VERSION = "1.5.2"
+_PI_PROTOCOL = 1
 TRUNCATED_STOP_REASONS = frozenset({"length", "max_tokens", "context_overflow"})
 
 
@@ -59,6 +60,8 @@ class PlatformRuntime(Protocol):
     def available(self) -> bool: ...
 
     def descriptor(self) -> dict[str, Any]: ...
+
+    async def probe(self) -> dict[str, Any]: ...
 
     async def run(
         self,
@@ -107,6 +110,23 @@ async def _write_frame(writer: asyncio.StreamWriter, frame: dict[str, Any]) -> N
         raise PlatformRuntimeError("Pi bridge closed unexpectedly") from None
 
 
+async def _verify_pi_greeting(reader: asyncio.StreamReader) -> None:
+    try:
+        greeting = await asyncio.wait_for(_read_frame(reader), timeout=10)
+        if greeting != {"type": "ready", "protocol": _PI_PROTOCOL, "version": _PI_VERSION}:
+            raise PlatformRuntimeError("Unsupported Pi bridge protocol or version")
+    except TimeoutError, PlatformRuntimeError:
+        raise PlatformRuntimeUnavailable("The installed Pi bridge could not start") from None
+
+
+def _kill_bridge(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is None:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+
+
 class PiRuntime:
     """Run the official Pi loop while this process owns credentials and effects."""
 
@@ -121,6 +141,30 @@ class PiRuntime:
 
     def descriptor(self) -> dict[str, Any]:
         return {"type": "runtime_selected", "backend": "pi", "version": _PI_VERSION}
+
+    async def probe(self) -> dict[str, Any]:
+        node = shutil.which("node")
+        status = {
+            "backend": "pi",
+            "expected_version": _PI_VERSION,
+            "state": "not_installed",
+            "version": None,
+            "protocol": None,
+        }
+        if node is None or not self.available():
+            return status
+        try:
+            process = await start_pi_orchestrator(node, frame_limit=_MAX_FRAME_BYTES)
+        except OSError:
+            return status | {"state": "unavailable"}
+        try:
+            await _verify_pi_greeting(process.stdout)
+        except PlatformRuntimeUnavailable:
+            return status | {"state": "unavailable"}
+        finally:
+            _kill_bridge(process)
+            await process.wait()
+        return status | {"state": "ready", "version": _PI_VERSION, "protocol": _PI_PROTOCOL}
 
     async def run(
         self,
@@ -190,11 +234,7 @@ class PiRuntime:
             try:
                 # Terminate the credential-free orchestrator first. Await
                 # callbacks so an interrupted tool can settle its own ledger.
-                if process.returncode is None:
-                    try:
-                        process.kill()
-                    except ProcessLookupError:
-                        pass
+                _kill_bridge(process)
                 await asyncio.gather(*tasks, return_exceptions=True)
             finally:
                 await process.wait()
@@ -225,14 +265,7 @@ class PiRuntime:
             ]
 
         reader, writer = process.stdout, process.stdin
-        try:
-            greeting = await asyncio.wait_for(_read_frame(reader), timeout=10)
-            if greeting != {"type": "ready", "protocol": 1}:
-                raise PlatformRuntimeError("Unsupported Pi bridge protocol")
-        except TimeoutError, PlatformRuntimeError:
-            raise PlatformRuntimeUnavailable(
-                "The installed Pi bridge could not start"
-            ) from None
+        await _verify_pi_greeting(reader)
         await _write_frame(
             writer,
             {

@@ -95,7 +95,7 @@ async def test_skill_upload_rejects_missing_csrf_and_invalid_or_oversize_files(a
 async def test_management_requires_super_admin_for_reads_and_writes(api, role):
     client, actor, _, _, _, _ = api
     actor["role"] = role
-    for path in ("/skills", "/workspaces"):
+    for path in ("/skills", "/workspaces", "/runtime"):
         response = await client.get("/api/v1/agent" + path)
         assert response.status_code == 403
         assert response.headers["cache-control"] == "no-store"

@@ -9596,6 +9596,27 @@
         }
       }
     },
+    "/api/v1/agent/runtime": {
+      "get": {
+        "tags": [
+          "Agent Management"
+        ],
+        "summary": "Runtime Status",
+        "operationId": "runtime_status_api_v1_agent_runtime_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRuntimeStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent/skills": {
       "get": {
         "tags": [
@@ -12887,6 +12908,58 @@
           "content"
         ],
         "title": "AgentPrompt"
+      },
+      "AgentRuntimeStatus": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "title": "Backend"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "not_installed",
+              "unavailable",
+              "ready"
+            ],
+            "title": "State"
+          },
+          "expected_version": {
+            "type": "string",
+            "title": "Expected Version"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol"
+          }
+        },
+        "type": "object",
+        "required": [
+          "backend",
+          "state",
+          "expected_version",
+          "version",
+          "protocol"
+        ],
+        "title": "AgentRuntimeStatus"
       },
       "AgentTask": {
         "properties": {
