@@ -4,7 +4,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
 from loguru import logger
@@ -45,6 +45,10 @@ from backend.services.database_reset_runtime_service import (
 from backend.services.issue_analyzer import IssueAnalyzer
 from backend.services.issue_service import issue_service
 from backend.services.issues.reanalysis_dispatch import durable_reanalysis_worker
+from backend.services.issues.repository_snapshot import (
+    issue_snapshot_execution_key,
+    open_issue_snapshot,
+)
 from backend.services.service_execution_capacity import (
     ServiceExecutionLeaseLost,
     service_execution_scope,
@@ -1089,26 +1093,55 @@ class IssueWorker:
                             logger.debug("issue observability callback failed: {}", exc)
 
                     self._raise_if_cancelled(cancel_event)
-                    analysis_result = await self.analyzer.analyze_issue(
-                        issue_info=issue_info,
-                        repo_owner=repo_owner,
-                        repo_name=repo_name,
-                        repo=repo,
-                        event_callback=_issue_event_callback,
-                        publication_coordinator=(
-                            execution.publication_coordinator
+                    async with AsyncExitStack() as snapshot_stack:
+                        snapshot = None
+
+                        async def code_snapshot():
+                            nonlocal snapshot
+                            if snapshot is None:
+                                snapshot = await snapshot_stack.enter_async_context(
+                                    open_issue_snapshot(
+                                        self.github_app,
+                                        repo,
+                                        expected_repository=repo_full_name,
+                                        repository_external_id=issue_info.get(
+                                            "repository_external_id"
+                                        ),
+                                        issue_number=issue_number,
+                                        execution_key=issue_snapshot_execution_key(
+                                            issue_info, task_id
+                                        ),
+                                    )
+                                )
+                            return snapshot
+
+                        analysis_result = await self.analyzer.analyze_issue(
+                            issue_info=issue_info,
+                            repo_owner=repo_owner,
+                            repo_name=repo_name,
+                            repo=repo,
+                            **(
+                                {"code_snapshot": code_snapshot}
+                                if repo is not None
+                                else {}
+                            ),
+                            event_callback=_issue_event_callback,
+                            publication_coordinator=(
+                                execution.publication_coordinator
+                                if execution is not None
+                                else None
+                            ),
+                            invocation_context=(
+                                execution.invocation_context
+                                if execution is not None
+                                else None
+                            ),
+                            observer=execution.observer
                             if execution is not None
-                            else None
-                        ),
-                        invocation_context=(
-                            execution.invocation_context
-                            if execution is not None
-                            else None
-                        ),
-                        observer=execution.observer if execution is not None else None,
-                        cancel_event=cancel_event,
-                        deadline=task_deadline,
-                    )
+                            else None,
+                            cancel_event=cancel_event,
+                            deadline=task_deadline,
+                        )
                     self._raise_if_cancelled(cancel_event)
 
                     # WorkUnit 终态由 execution.finish("completed") 统一收敛（见下方

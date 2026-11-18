@@ -2,6 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -256,8 +257,9 @@ async def test_protocol_repair_preserves_fallback_for_regular_error(monkeypatch)
         api_client=_Client(),
         tracker=SimpleNamespace(accumulate=lambda _response: None),
         max_attempts=1,
-        fallback_result_fn=lambda error: fallback_errors.append(error)
-        or {"parse_source": "fallback"},
+        fallback_result_fn=lambda error: (
+            fallback_errors.append(error) or {"parse_source": "fallback"}
+        ),
         log_label="Issue 分析",
         sse_channel="issue:protocol_repair",
     )
@@ -290,3 +292,61 @@ async def test_protocol_repair_rechecks_cancellation_before_success_return():
             on_repaired=on_repaired,
             cancel_event=SimpleNamespace(is_set=lambda: cancelled.value),
         )
+
+
+@pytest.mark.asyncio
+async def test_issue_required_snapshot_failure_surfaces_without_live_tool_fallback(
+    monkeypatch,
+):
+    from backend.services.issues.repository_snapshot import IssueSnapshotUnavailable
+
+    call = SimpleNamespace(
+        id="read-1", function=SimpleNamespace(name="read_file", arguments="{}")
+    )
+    model = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[
+                SimpleNamespace(message=SimpleNamespace(content="", tool_calls=[call]))
+            ],
+            usage=None,
+        )
+    )
+    analyzer = IssueAnalyzer.__new__(IssueAnalyzer)
+    _configure_analyzer(
+        monkeypatch,
+        analyzer,
+        SimpleNamespace(
+            resolve_role_model_context=lambda _role: _async_result(
+                ("model-x", 100_000)
+            ),
+            resolve_role_candidates=lambda _role: _async_result([]),
+            call_with_retry=model,
+        ),
+    )
+    analyzer.tool_manager.get_enabled_tools = AsyncMock(
+        return_value=[
+            {
+                "type": "function",
+                "function": {"name": "read_file", "parameters": {"type": "object"}},
+            }
+        ]
+    )
+    handler = AsyncMock()
+    analyzer.tool_handler = SimpleNamespace(handle_tool_call=handler)
+    parse = AsyncMock()
+    analyzer._parse_or_repair_analysis = parse
+    failure = IssueSnapshotUnavailable(
+        "Could not fetch the pinned Issue repository commit"
+    )
+    snapshot = AsyncMock(side_effect=failure)
+
+    with pytest.raises(IssueSnapshotUnavailable) as raised:
+        await analyzer.analyze_issue(
+            _issue_info(), "owner", "repo", code_snapshot=snapshot
+        )
+
+    assert raised.value is failure
+    model.assert_awaited_once()
+    snapshot.assert_awaited_once()
+    handler.assert_not_awaited()
+    parse.assert_not_awaited()

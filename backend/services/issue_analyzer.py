@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import timedelta
 from typing import Any
 
@@ -47,6 +47,7 @@ from backend.services.issues.relation_analyzer import (
     IssueRelationAnalyzer,
     IssueRelationResult,
 )
+from backend.services.issues.repository_snapshot import IssueSnapshotUnavailable
 from backend.services.platform_runtime import (
     TRUNCATED_STOP_REASONS,
     RuntimeReply,
@@ -105,6 +106,9 @@ Why this assignee fits.
 # 协作者缓存：{repo_full_name: {"collaborators": list, "updated_at": datetime}}
 _collaborator_cache: dict[str, dict[str, Any]] = {}
 _COLLABORATOR_CACHE_TTL = timedelta(hours=1)
+
+
+_PINNED_ISSUE_TOOLS = frozenset({"read_file", "list_directory", "search_in_files"})
 
 
 class _IssueAnalysisStopped(Exception):
@@ -515,6 +519,7 @@ class IssueAnalyzer:
         cancel_event: asyncio.Event | None = None,
         deadline: AITaskDeadline | None = None,
         relation_context: IssueRelationResult | None = None,
+        code_snapshot: Callable[[], Awaitable[Any]] | None = None,
     ) -> dict[str, Any]:
         """分析 Issue
 
@@ -741,7 +746,14 @@ class IssueAnalyzer:
                     logger.warning("event_callback failed: {}", exc)
 
         # 获取启用的工具
-        enabled_tools = await self.tool_manager.get_enabled_tools(repo_full_name)
+        enabled_tools = []
+        if code_snapshot is not None:
+            enabled_tools = [
+                tool
+                for tool in await self.tool_manager.get_enabled_tools(repo_full_name)
+                if (tool.get("function") or {}).get("name") in _PINNED_ISSUE_TOOLS
+            ]
+        admitted_tool_names = {tool["function"]["name"] for tool in enabled_tools}
 
         # 多轮对话循环（带工具调用）：不设轮次与时长上限，依赖模型自然停止
         # （无工具调用即交付最终结果）。
@@ -959,11 +971,33 @@ class IssueAnalyzer:
             self._raise_if_cancelled(cancel_event)
             if task_deadline.is_expired():
                 return deadline_result()
+            if (
+                code_snapshot is None
+                or tool_call.function.name not in admitted_tool_names
+            ):
+                return RuntimeToolReply(
+                    {
+                        "role": "tool",
+                        "tool_call_id": ident,
+                        "content": json.dumps(
+                            {"error": "issue_code_snapshot_required"}
+                        ),
+                    },
+                    is_error=True,
+                )
+            # Snapshot failures are terminal for code-dependent analysis.
+            # Never retry a live file API after authorization or fetch fails.
+            snapshot = await code_snapshot()
+            self._raise_if_cancelled(cancel_event)
+            if task_deadline.is_expired():
+                return deadline_result()
             try:
-                result = await self.tool_handler.handle_tool_call(tool_call, repo, None)
+                result = await self.tool_handler.handle_tool_call(
+                    tool_call, snapshot, None
+                )
                 self._raise_if_cancelled(cancel_event)
                 payload = json.dumps(result, ensure_ascii=False)
-            except ReviewCancelledError:
+            except ReviewCancelledError, IssueSnapshotUnavailable:
                 raise
             except Exception as exc:
                 logger.exception("Issue 分析工具执行失败")

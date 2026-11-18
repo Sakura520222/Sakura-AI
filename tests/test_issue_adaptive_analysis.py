@@ -304,6 +304,8 @@ async def test_scripted_issue_types_support_tool_free_and_deep_analysis(
         return {**result, "publication_verified": True}
 
     coordinator = SimpleNamespace(publish_issue_analysis=AsyncMock(side_effect=publish))
+    snapshot = object()
+    load_snapshot = AsyncMock(return_value=snapshot)
     result = await analyzer.analyze_issue(
         {"issue_number": 42, "title": title, "body": body},
         "owner",
@@ -312,6 +314,7 @@ async def test_scripted_issue_types_support_tool_free_and_deep_analysis(
         event_callback=record_event,
         publication_coordinator=coordinator,
         invocation_context=invocation,
+        code_snapshot=load_snapshot,
     )
     coordinator.publish_issue_analysis.assert_awaited_once()
     assert result["publication_verified"] is True
@@ -336,6 +339,8 @@ async def test_scripted_issue_types_support_tool_free_and_deep_analysis(
     assert result["suggested_labels"] == result["suggested_assignees"] == []
     assert result["duplicate_of"] is None and result["suggested_title"] is None
     assert handler.await_count == len(tools)
+    assert load_snapshot.await_count == len(tools)
+    assert all(call.args[1] is snapshot for call in handler.await_args_list)
     assert client.call_with_retry.await_count == len(tools) + 1
     assert all(
         call.kwargs["tool_choice"] == "auto"

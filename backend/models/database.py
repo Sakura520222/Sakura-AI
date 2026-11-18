@@ -655,6 +655,17 @@ class IssueAnalysis(Base):
         return f"<IssueAnalysis(id={self.id}, issue={self.issue_number}, repo={self.repo_name})>"
 
 
+class IssueRepositorySnapshot(Base):
+    """Immutable code evidence for one durable Issue execution."""
+
+    __tablename__ = "issue_repository_snapshots"
+
+    source_key = Column(String(64), primary_key=True)
+    repository_id = Column(BigInteger, nullable=False)
+    commit_sha = Column(String(64), nullable=False)
+    created_at = Column(UTCDateTime, default=utc_now, nullable=False)
+
+
 class PRIssueLink(Base):
     """PR-Issue 关联表"""
 
