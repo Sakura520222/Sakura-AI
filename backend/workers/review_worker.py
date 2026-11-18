@@ -1641,6 +1641,8 @@ class ReviewWorker:
                     label_results,
                     output_language=output_language,
                     execution=execution,
+                    approval_files=context.get("files") or [],
+                    remaining=task_deadline.remaining(),
                 )
 
                 # 11. 更新状态为完成
@@ -2228,6 +2230,8 @@ class ReviewWorker:
         label_results: dict[str, Any] | None = None,
         output_language: str | None = None,
         execution: Any = None,
+        approval_files: list[dict] | None = None,
+        remaining: float = 0.0,
     ) -> tuple[ReviewDecision | None, str | None, dict[str, Any] | None]:
         """做出审查决定并提交到GitHub（包含行内评论）
 
@@ -2266,6 +2270,20 @@ class ReviewWorker:
                     if output_language == "en"
                     else "无法确认本次审查对应的提交。合并前请核实 PR 的当前提交。"
                 )
+            if decision == ReviewDecision.APPROVE:
+                from backend.services.ai_reviewer.approval_rebuttal import (
+                    corroborate_approval,
+                )
+
+                evidence_check = await corroborate_approval(approval_files or [], approval_sha, remaining=remaining)
+                review_result["approval_corroboration"] = evidence_check
+                await self._log_activity(review_id, "approval_corroboration", {"verdict": evidence_check, "head_sha": approval_sha})
+                if evidence_check != "clear":
+                    decision = ReviewDecision.COMMENT
+                    if output_language == "en":
+                        decision_reason = "A separate evidence check could not support automatic approval. Review the changes before merging."
+                    else:
+                        decision_reason = "独立证据复核未确认可自动批准。合并前请人工复核变更。"
 
             logger.info(
                 f"[{task_id}] 决策引擎结果: decision={decision.value}, "
