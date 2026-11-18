@@ -20,7 +20,11 @@ db = wallet_db
 
 async def configure(db, monkeypatch):
     account = account_store.ProviderAccount(
-        id="acc_paid", name="Paid", provider_id="openai", default_model="m1"
+        id="acc_paid",
+        name="Paid",
+        provider_id="openai",
+        default_model="m1",
+        models=["m1", "unpriced"],
     )
     bindings = {"main": {"primary": {"account": account.id, "model": "m1"}}}
     for key, value in {
@@ -28,8 +32,9 @@ async def configure(db, monkeypatch):
         "ai_account.acc_paid": json.dumps(account.to_dict()),
         "ai_role_bindings": json.dumps(bindings),
         "enable_context_compression": "false",
-        "embedding_provider": "local",
-        "rerank_provider": "local",
+        "ai_model_override.openai.unpriced": json.dumps(
+            {"capabilities": {"embedding": True, "rerank": True}}
+        ),
     }.items():
         db.add(AppConfig(key_name=key, key_value=value))
     await BillingService(db).publish_price(
@@ -55,19 +60,26 @@ async def configure(db, monkeypatch):
     return account, bindings
 
 
+def retrieval_route_change(bindings, account, role):
+    return {
+        "ai_role_bindings": json.dumps(
+            {
+                **bindings,
+                role: {"primary": {"account": account.id, "model": "unpriced"}},
+            }
+        )
+    }
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"embedding_provider": "openai", "embedding_model": "unpriced"},
-        {"rerank_provider": "siliconflow", "rerank_model": "unpriced"},
-        {"enable_context_compression": True},
-    ],
-)
-async def test_enabled_billing_revalidates_partial_route_patch(
-    db, monkeypatch, changes
-):
-    await configure(db, monkeypatch)
+@pytest.mark.parametrize("kind", ["embedding", "rerank", "context_compression"])
+async def test_enabled_billing_revalidates_partial_route_patch(db, monkeypatch, kind):
+    account, bindings = await configure(db, monkeypatch)
+    changes = (
+        {"enable_context_compression": True}
+        if kind == "context_compression"
+        else retrieval_route_change(bindings, account, kind)
+    )
     with pytest.raises(BillingError, match="Missing exact pricing"):
         await validate_billing_configuration(db, changes)
 
@@ -100,13 +112,12 @@ async def test_account_and_bindings_validate_proposed_state_before_commit(
 
 @pytest.mark.asyncio
 async def test_disabling_billing_allows_unpriced_configuration(db, monkeypatch):
-    await configure(db, monkeypatch)
+    account, bindings = await configure(db, monkeypatch)
     await validate_billing_configuration(
         db,
         {
             "billing_enabled": False,
-            "embedding_provider": "openai",
-            "embedding_model": "new",
+            **retrieval_route_change(bindings, account, "embedding"),
         },
     )
 
@@ -161,7 +172,7 @@ async def test_currency_general_api_rejects_non_cny_alipay_without_write(
 
 @pytest.mark.asyncio
 async def test_guard_refreshes_previously_loaded_config_identity(db, monkeypatch):
-    await configure(db, monkeypatch)
+    account, bindings = await configure(db, monkeypatch)
     gate = (
         await db.execute(
             select(AppConfig).where(AppConfig.key_name == "billing_enabled")
@@ -180,10 +191,7 @@ async def test_guard_refreshes_previously_loaded_config_identity(db, monkeypatch
     with pytest.raises(BillingError, match="Missing exact pricing"):
         await validate_billing_configuration(
             db,
-            {
-                "embedding_provider": "openai",
-                "embedding_model": "unpriced",
-            },
+            retrieval_route_change(bindings, account, "embedding"),
         )
     assert gate.key_value == "true"
 

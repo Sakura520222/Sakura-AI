@@ -52,7 +52,7 @@ async def _model_snapshot(session, changes):
     from backend.core.ai_protocol.role_config import _parse_metadata_overrides
     from backend.models.database import AppConfig
 
-    rows = (await session.scalars(
+    result = await session.execute(
         select(AppConfig)
         .where(
             AppConfig.key_name.startswith("ai_account.")
@@ -61,8 +61,8 @@ async def _model_snapshot(session, changes):
         )
         .with_for_update()
         .execution_options(populate_existing=True)
-    )).all()
-    values = {row.key_name: row.key_value for row in rows}
+    )
+    values = {row.key_name: row.key_value for row in result.scalars().all()}
     values.update(changes)
     accounts, bindings = {}, {}
     for key, raw in values.items():
@@ -75,14 +75,20 @@ async def _model_snapshot(session, changes):
             accounts[account.id] = account
         elif key == "ai_role_bindings":
             for role, entry in data.items():
-                bindings[role] = account_store._role_binding_from_dict(entry) if isinstance(entry, dict) else None
+                bindings[role] = (
+                    account_store._role_binding_from_dict(entry)
+                    if isinstance(entry, dict)
+                    else None
+                )
     return accounts, bindings, _parse_metadata_overrides(values)
 
 
 def _unavailable_retrieval_route():
     return BillingConfigurationError(
         "The retrieval model is unavailable or lacks the selected capability",
-        "invalid_billing_config", "ai_role_bindings", "billing.validation.retrieval_role",
+        "invalid_billing_config",
+        "ai_role_bindings",
+        "billing.validation.retrieval_role",
     )
 
 
@@ -184,9 +190,14 @@ async def validate_billing_configuration(session, changes):
     snapshot = await _model_snapshot(session, changes) if model_route_changed else None
     if snapshot is not None:
         for role in AUXILIARY_ROLES:
-            if role in snapshot[1] and resolve_role_from_snapshot(role, *snapshot) is None:
+            if (
+                role in snapshot[1]
+                and resolve_role_from_snapshot(role, *snapshot) is None
+            ):
                 raise _unavailable_retrieval_route()
-    if gate is None and not config_bool(changes.get("billing_enabled", get_settings().billing_enabled)):
+    if gate is None and not config_bool(
+        changes.get("billing_enabled", get_settings().billing_enabled)
+    ):
         return
     if gate is None:
         try:
@@ -324,8 +335,15 @@ async def validate_billing_configuration(session, changes):
         for candidate in candidates:
             account_id = getattr(candidate, "account_id", None)
             kind = role if role in AUXILIARY_ROLES else "chat"
-            if getattr(getattr(candidate.model, "capabilities", None), "token_usage", True) is False:
-                unmetered.append(f"{candidate.provider.id}/{candidate.model.model_id}/{kind}")
+            if (
+                getattr(
+                    getattr(candidate.model, "capabilities", None), "token_usage", True
+                )
+                is False
+            ):
+                unmetered.append(
+                    f"{candidate.provider.id}/{candidate.model.model_id}/{kind}"
+                )
             routes.add(
                 (
                     str(candidate.provider.id),
@@ -345,9 +363,13 @@ async def validate_billing_configuration(session, changes):
                 )
     if unmetered:
         raise BillingConfigurationError(
-            "Selected models do not support token usage", "invalid_billing_config",
-            "billing_enabled", "billing.validation.token_usage_required", details=sorted(set(unmetered)),
-            help_url="/config/ai", help_label_key="config.ai_title",
+            "Selected models do not support token usage",
+            "invalid_billing_config",
+            "billing_enabled",
+            "billing.validation.token_usage_required",
+            details=sorted(set(unmetered)),
+            help_url="/config/ai",
+            help_label_key="config.ai_title",
         )
     missing = []
     for provider, model, kind, account_id in sorted(

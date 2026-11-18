@@ -82,10 +82,12 @@ RUN apt-get update && apt-get install -y \
     git \
     curl \
     ca-certificates \
+    libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=platform-runtime-builder /usr/local/bin/node /usr/local/bin/node
+RUN node --version
 
 # ── 应用代码（显式 COPY，不用 COPY . .）──
 WORKDIR /app
