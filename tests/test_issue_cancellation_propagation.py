@@ -1,5 +1,6 @@
 """Focused cancellation propagation tests for Issue analysis protocol paths."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -110,11 +111,58 @@ async def test_issue_analyzer_reraises_provider_cancellation(monkeypatch):
             _issue_info(),
             "owner",
             "repo",
-            cancel_event=SimpleNamespace(is_set=lambda: False),
+            cancel_event=asyncio.Event(),
             deadline=AITaskDeadline.from_timeout(120),
         )
 
     assert raised.value is cancellation
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("external_task_cancel", [False, True])
+async def test_native_issue_preserves_business_and_task_cancellation(
+    monkeypatch,
+    external_task_cancel,
+):
+    if not issue_analyzer_module.get_platform_runtime().available():
+        pytest.skip("the Pi runtime is not installed")
+    started = asyncio.Event()
+    drained = asyncio.Event()
+    event = asyncio.Event()
+
+    async def model(**_kwargs):
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            drained.set()
+
+    client = SimpleNamespace(
+        resolve_role_model_context=lambda _role: _async_result(("model-x", 100_000)),
+        resolve_role_candidates=lambda _role: _async_result([]),
+        call_with_retry=model,
+    )
+    analyzer = IssueAnalyzer.__new__(IssueAnalyzer)
+    _configure_analyzer(monkeypatch, analyzer, client)
+    task = asyncio.create_task(
+        analyzer.analyze_issue(_issue_info(), "owner", "repo", cancel_event=event)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=10)
+        if external_task_cancel:
+            event.set()
+            task.cancel()
+            expected = asyncio.CancelledError
+        else:
+            event.set()
+            expected = ReviewCancelledError
+        with pytest.raises(expected):
+            await asyncio.wait_for(task, timeout=10)
+        assert drained.is_set()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.asyncio

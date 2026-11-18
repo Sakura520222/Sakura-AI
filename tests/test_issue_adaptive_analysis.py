@@ -241,7 +241,15 @@ async def test_scripted_issue_types_support_tool_free_and_deep_analysis(
     analyzer = object.__new__(IssueAnalyzer)
     analyzer.api_client = client
     analyzer.tool_manager = SimpleNamespace(
-        get_enabled_tools=AsyncMock(return_value=[{"type": "function"}])
+        get_enabled_tools=AsyncMock(
+            return_value=[
+                {
+                    "type": "function",
+                    "function": {"name": name, "parameters": {"type": "object"}},
+                }
+                for name in dict.fromkeys(tools)
+            ]
+        )
     )
     analyzer.tool_handler = SimpleNamespace(handle_tool_call=handler)
     analyzer._refresh_ai_client = lambda: None
@@ -283,12 +291,46 @@ async def test_scripted_issue_types_support_tool_free_and_deep_analysis(
     )
     monkeypatch.setattr("backend.services.issue_service.get_settings", lambda: settings)
 
+    events = []
+
+    async def record_event(kind, data):
+        events.append((kind, data))
+
+    invocation = object()
+
+    async def publish(result, *, context):
+        assert context is invocation
+        events.append(("published", result["summary"]))
+        return {**result, "publication_verified": True}
+
+    coordinator = SimpleNamespace(publish_issue_analysis=AsyncMock(side_effect=publish))
     result = await analyzer.analyze_issue(
         {"issue_number": 42, "title": title, "body": body},
         "owner",
         "repo",
         relation_context=IssueRelationResult(status="verified"),
+        event_callback=record_event,
+        publication_coordinator=coordinator,
+        invocation_context=invocation,
     )
+    coordinator.publish_issue_analysis.assert_awaited_once()
+    assert result["publication_verified"] is True
+    assert events[-1] == ("published", summary)
+    for index in range(len(tools)):
+        call_id = f"call-{index}"
+        request_index = next(
+            offset
+            for offset, (kind, data) in enumerate(events)
+            if kind == "message"
+            and any(call["id"] == call_id for call in data.get("tool_calls", []))
+        )
+        running_index = events.index(("tool_running", call_id))
+        result_index = next(
+            offset
+            for offset, (kind, data) in enumerate(events)
+            if kind == "message" and data.get("tool_call_id") == call_id
+        )
+        assert request_index < running_index < result_index
     assert result["parse_source"] == "tagged_issue"
     assert result["summary"] == summary and result["feasibility"] == advice
     assert result["suggested_labels"] == result["suggested_assignees"] == []

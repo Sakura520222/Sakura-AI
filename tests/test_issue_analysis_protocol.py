@@ -376,7 +376,15 @@ async def test_issue_tool_loop_uses_tool_free_call_after_deadline_and_skips_tool
     analyzer = IssueAnalyzer.__new__(IssueAnalyzer)
     analyzer.api_client = client
     analyzer.tool_manager = SimpleNamespace(
-        get_enabled_tools=lambda _repo: _async_result([{"type": "function"}])
+        get_enabled_tools=lambda _repo: _async_result(
+            [
+                {
+                    "type": "function",
+                    "function": {"name": name, "parameters": {"type": "object"}},
+                }
+                for name in ("read_file", "search")
+            ]
+        )
     )
 
     async def handle_tool_call(*args):
@@ -468,23 +476,29 @@ async def test_issue_tool_loop_uses_tool_free_call_after_deadline_and_skips_tool
         if message.get("role") == "assistant" and message.get("tool_calls")
     ]
     tool_messages = [
-        message
-        for message in captured["messages"]
-        if message.get("role") == "tool"
+        message for message in captured["messages"] if message.get("role") == "tool"
     ]
-    assistant_ids = {
-        tool_call.id for tool_call in assistant_turns[0]["tool_calls"]
-    }
+    assistant_ids = {tool_call["id"] for tool_call in assistant_turns[0]["tool_calls"]}
     result_ids = {message["tool_call_id"] for message in tool_messages}
     assert assistant_ids == {"call-1"}
     assert result_ids == assistant_ids
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["pi", "source"])
 async def test_issue_tool_calls_returned_after_deadline_are_closed_before_timeout_call(
     monkeypatch,
+    backend,
 ):
     """跨 deadline 返回的 Issue 工具调用必须先闭合再进入最终回答。"""
+    if backend == "pi" and not issue_analyzer_module.get_platform_runtime().available():
+        pytest.skip("the Pi runtime is not installed")
+    if backend == "source":
+        monkeypatch.setattr(
+            issue_analyzer_module,
+            "get_platform_runtime",
+            lambda: SimpleNamespace(available=lambda: False),
+        )
 
     class _Settings:
         review_timeout_seconds = 120
@@ -560,9 +574,7 @@ async def test_issue_tool_calls_returned_after_deadline_are_closed_before_timeou
             ]
 
         async def call_with_retry(self, **kwargs):
-            self.calls.append(
-                {**kwargs, "messages": list(kwargs["messages"])}
-            )
+            self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
             response = self.responses.pop(0)
             if len(self.calls) == 1:
                 # The provider request crossed the deadline while in flight.
@@ -576,7 +588,15 @@ async def test_issue_tool_calls_returned_after_deadline_are_closed_before_timeou
     analyzer = IssueAnalyzer.__new__(IssueAnalyzer)
     analyzer.api_client = client
     analyzer.tool_manager = SimpleNamespace(
-        get_enabled_tools=lambda _repo: _async_result([{"type": "function"}])
+        get_enabled_tools=lambda _repo: _async_result(
+            [
+                {
+                    "type": "function",
+                    "function": {"name": name, "parameters": {"type": "object"}},
+                }
+                for name in ("read_file", "search")
+            ]
+        )
     )
 
     async def _must_not_execute(*args):
@@ -654,10 +674,13 @@ async def test_issue_tool_calls_returned_after_deadline_are_closed_before_timeou
     final_call = client.calls[1]
     assert final_call["tools"] == []
     assert final_call["tool_choice"] == "none"
-    assert sum(
-        message.get("content") == TIMEOUT_PROMPT
-        for message in final_call["messages"]
-    ) == 1
+    assert (
+        sum(
+            message.get("content") == TIMEOUT_PROMPT
+            for message in final_call["messages"]
+        )
+        == 1
+    )
 
     assistant_turns = [
         message
@@ -667,7 +690,7 @@ async def test_issue_tool_calls_returned_after_deadline_are_closed_before_timeou
     tool_messages = [
         message for message in final_call["messages"] if message.get("role") == "tool"
     ]
-    assistant_ids = {tool_call.id for tool_call in assistant_turns[0]["tool_calls"]}
+    assistant_ids = {tool_call["id"] for tool_call in assistant_turns[0]["tool_calls"]}
     result_ids = {message["tool_call_id"] for message in tool_messages}
     assert assistant_ids == {"call-issue-1", "call-issue-2"}
     assert result_ids == assistant_ids

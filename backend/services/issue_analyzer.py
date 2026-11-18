@@ -1,5 +1,6 @@
 """Issue AI 分析引擎"""
 
+import asyncio
 import json
 from collections.abc import Callable, Coroutine
 from datetime import timedelta
@@ -14,6 +15,7 @@ from backend.core.config import (
     get_strategy_config,
     get_user_dynamic_config,
 )
+from backend.core.log_sanitizer import sanitize_exception_text
 from backend.core.model_context import get_model_context_manager
 from backend.core.time_service import now_utc
 from backend.services.activity_observability.publication_service import (
@@ -45,10 +47,17 @@ from backend.services.issues.relation_analyzer import (
     IssueRelationAnalyzer,
     IssueRelationResult,
 )
+from backend.services.platform_runtime import (
+    TRUNCATED_STOP_REASONS,
+    RuntimeReply,
+    RuntimeToolReply,
+    get_platform_runtime,
+)
 from backend.services.protocol_repair import (
     append_skipped_tool_results,
     run_protocol_repair_loop,
 )
+from backend.utils.message_utils import tool_call_from_dict, tool_call_to_dict
 
 ISSUE_ANALYSIS_REPAIR_INSTRUCTION = """Your previous response did not match the required SAKURA_ISSUE_ANALYSIS protocol.
 Reformat the same Issue analysis conclusions only. Do not add, remove, or reconsider recommendations.
@@ -96,6 +105,11 @@ Why this assignee fits.
 # 协作者缓存：{repo_full_name: {"collaborators": list, "updated_at": datetime}}
 _collaborator_cache: dict[str, dict[str, Any]] = {}
 _COLLABORATOR_CACHE_TTL = timedelta(hours=1)
+
+
+class _IssueAnalysisStopped(Exception):
+    def __init__(self, result: dict[str, Any]) -> None:
+        self.result = result
 
 
 class IssueAnalyzer:
@@ -344,8 +358,6 @@ class IssueAnalyzer:
         if issue_number <= 0:
             return None
 
-        import asyncio
-
         settings = get_settings()
         bot_username = settings.bot_username
 
@@ -500,7 +512,7 @@ class IssueAnalyzer:
         publication_coordinator: Any = None,
         invocation_context: Any = None,
         observer: Any = None,
-        cancel_event: Any = None,
+        cancel_event: asyncio.Event | None = None,
         deadline: AITaskDeadline | None = None,
         relation_context: IssueRelationResult | None = None,
     ) -> dict[str, Any]:
@@ -786,16 +798,54 @@ class IssueAnalyzer:
             )
             return result
 
-        while True:
+        async def emit(kind: str, data: Any) -> None:
+            if event_callback is None:
+                return
+            try:
+                await event_callback(kind, data)
+            except ReviewCancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("event_callback failed: {}", exc)
+
+        def failure(summary: str, source: str) -> _IssueAnalysisStopped:
+            return _IssueAnalysisStopped(
+                {
+                    "category": "other",
+                    "priority": "medium",
+                    "summary": summary,
+                    "feasibility": "无法评估",
+                    "suggested_labels": [],
+                    "suggested_assignees": [],
+                    "suggested_milestone": None,
+                    "duplicate_of": relation_context.duplicate_of,
+                    "suggested_title": None,
+                    "parse_source": source,
+                    "prompt_tokens": tracker.prompt_tokens,
+                    "completion_tokens": tracker.completion_tokens,
+                    "tool_rounds": iteration,
+                    "estimated_cost": tracker.calculate_cost(
+                        settings.issue_price_per_1k_prompt,
+                        settings.issue_price_per_1k_completion,
+                    ),
+                    "issue_relations": relation_context.to_dict(),
+                }
+            )
+
+        async def persist_message(message):
+            messages.append(message)
+            await emit("message", message)
+
+        async def model_turn(_history, tools):
+            nonlocal iteration, safe_context, context_model
             iteration += 1
             self._raise_if_cancelled(cancel_event)
-
             try:
                 prompt_was_sent = task_deadline.timeout_prompt_sent
                 call_kwargs = {
                     "model": "",
                     "messages": messages,
-                    "tools": enabled_tools,
+                    "tools": tools,
                     "tool_choice": "auto",
                     "role": "main",
                     "cancel_event": cancel_event,
@@ -803,285 +853,253 @@ class IssueAnalyzer:
                     "observer": observer,
                 }
                 call_kwargs.update(task_deadline.prepare_call(messages))
-                if (
-                    not prompt_was_sent
-                    and task_deadline.timeout_prompt_sent
-                    and event_callback is not None
-                ):
-                    try:
-                        await event_callback("message", messages[-1])
-                    except ReviewCancelledError:
-                        raise
-                    except Exception as exc:
-                        logger.warning("event_callback failed: {}", exc)
-
+                if not prompt_was_sent and task_deadline.timeout_prompt_sent:
+                    await emit("message", messages[-1])
                 response = await self.api_client.call_with_retry(**call_kwargs)
             except ReviewCancelledError:
                 raise
-            except Exception as e:
+            except Exception as exc:
                 self._raise_if_cancelled(cancel_event)
-                logger.opt(exception=True).error("AI API 调用失败: {}", e)
-                api_error_result = {
-                    "category": "other",
-                    "priority": "medium",
-                    "summary": f"AI 分析失败: {e!s}",
-                    "feasibility": "无法评估",
-                    "suggested_labels": [],
-                    "suggested_assignees": [],
-                    "suggested_milestone": None,
-                    "duplicate_of": None,
-                    "suggested_title": None,
-                    "parse_source": "api_error",
-                    "prompt_tokens": tracker.prompt_tokens,
-                    "completion_tokens": tracker.completion_tokens,
-                    "tool_rounds": iteration,
-                    "estimated_cost": 0,
-                }
-                api_error_result["issue_relations"] = relation_context.to_dict()
-                api_error_result["duplicate_of"] = relation_context.duplicate_of
-                api_error_result["estimated_cost"] = tracker.calculate_cost(
-                    settings.issue_price_per_1k_prompt,
-                    settings.issue_price_per_1k_completion,
-                )
-                self._raise_if_cancelled(cancel_event)
-                return api_error_result
+                logger.exception("Issue 分析的模型调用失败")
+                raise failure(
+                    f"AI 分析失败: {sanitize_exception_text(exc)}", "api_error"
+                ) from None
 
             self._raise_if_cancelled(cancel_event)
-
-            # 验证响应有效性
             if not response.choices:
-                self._raise_if_cancelled(cancel_event)
                 logger.error("AI API 返回空响应")
-                empty_response_result = {
-                    "category": "other",
-                    "priority": "medium",
-                    "summary": "AI 分析失败：API 返回空响应",
-                    "feasibility": "无法评估",
-                    "suggested_labels": [],
-                    "suggested_assignees": [],
-                    "suggested_milestone": None,
-                    "duplicate_of": None,
-                    "suggested_title": None,
-                    "parse_source": "empty_response",
-                    "prompt_tokens": tracker.prompt_tokens,
-                    "completion_tokens": tracker.completion_tokens,
-                    "tool_rounds": iteration,
-                    "estimated_cost": 0,
-                }
-                empty_response_result["issue_relations"] = relation_context.to_dict()
-                empty_response_result["duplicate_of"] = relation_context.duplicate_of
-                empty_response_result["estimated_cost"] = tracker.calculate_cost(
-                    settings.issue_price_per_1k_prompt,
-                    settings.issue_price_per_1k_completion,
-                )
-                self._raise_if_cancelled(cancel_event)
-                return empty_response_result
+                raise failure("AI 分析失败：API 返回空响应", "empty_response")
 
-            # 累积 token 使用
             tracker.accumulate(response)
-
-            # fallback 可能切换到不同窗口/能力的模型，按实际 winner 更新上下文预算
-            # 与模型名，避免 reasoning_content 判断和日志百分比基于角色首选失真
             safe_context = self._resolve_safe_context(response, safe_context)
             context_model = self._resolve_served_model(response, context_model)
             tracker.log_context_usage(response, role_context_window, iteration)
 
-            # 检查是否有工具调用
-            tool_calls = (
-                response.choices[0].message.tool_calls if response.choices else None
-            )
+            answer = response.choices[0].message
+            content = answer.content or ""
+            message = {"role": "assistant", "content": content}
+            raw_stop = getattr(response, "stop_reason", None)
+            stop_reason = getattr(raw_stop, "value", raw_stop)
+            calls = answer.tool_calls or []
+            if not calls:
+                return RuntimeReply(message, stop_reason=stop_reason)
+            if stop_reason in TRUNCATED_STOP_REASONS:
+                if task_deadline.tools_disabled:
+                    return RuntimeReply(message, stop_reason=stop_reason)
+                # Partial arguments must not create recoverable tool rows.
+                await persist_message(message)
+                reminder = {
+                    "role": "user",
+                    "content": "Continue from the evidence already gathered. Reissue only complete tool calls or return the issue analysis.",
+                }
+                await persist_message(reminder)
+                return RuntimeReply(
+                    message, stop_reason=stop_reason, continue_with=reminder
+                )
 
-            if not tool_calls:
-                # AI 完成分析，解析结果
-                review_text = response.choices[0].message.content or ""
-                return await _complete_analysis(review_text)
-
-            # 处理工具调用
-            assistant_message = response.choices[0].message
-            assistant_msg_dict = {
-                "role": "assistant",
-                "content": assistant_message.content,
-                "tool_calls": tool_calls,
-            }
-
-            # reasoning_content 支持：优先用实际 winner 的有效能力（已含
-            # ai_model_override 覆盖），响应未携带能力信息时回退模型名判定
-            # / Prefer the winner's effective capabilities, falling back to
-            # model-name detection when the response carries no capabilities.
+            message["tool_calls"] = [tool_call_to_dict(call) for call in calls]
+            # The winner's effective model configuration owns reasoning replay.
             served_caps = getattr(
                 getattr(response, "meta", None), "served_capabilities", None
             )
-            if served_caps is not None:
-                supports_reasoning = served_caps.reasoning_content
-            else:
-                strategy_config = get_strategy_config()
-                supports_reasoning = (
-                    strategy_config.is_model_supports_reasoning_content(
-                        context_model or ""
-                    )
+            supports_reasoning = (
+                served_caps.reasoning_content
+                if served_caps is not None
+                else get_strategy_config().is_model_supports_reasoning_content(
+                    context_model or ""
                 )
-            if (
-                hasattr(assistant_message, "reasoning_content")
-                and assistant_message.reasoning_content
-                and supports_reasoning
-            ):
-                assistant_msg_dict["reasoning_content"] = (
-                    assistant_message.reasoning_content
-                )
+            )
+            reasoning = getattr(answer, "reasoning_content", None)
+            if supports_reasoning and reasoning:
+                message["reasoning_content"] = reasoning
 
-            messages.append(assistant_msg_dict)
-
-            # 通知前端：assistant 消息（包含 tool_calls → 自动创建 ToolCall 行）
-            if event_callback:
-                try:
-                    await event_callback("message", assistant_msg_dict)
-                except ReviewCancelledError:
-                    raise
-                except Exception as exc:
-                    logger.warning("event_callback failed: {}", exc)
-
-            # 即使 provider 在 deadline 前开始、在 deadline 后返回了 tool call，
-            # 也不能执行该工具；将 assistant 内容交给原有协议解析/修复。
-            if task_deadline.tools_disabled:
+            if task_deadline.tools_disabled or task_deadline.is_expired():
+                await persist_message(message)
                 await append_skipped_tool_results(
                     messages,
-                    tool_calls,
-                    event_callback=event_callback,
+                    calls,
+                    event_callback=emit,
                 )
-                return await _complete_analysis(assistant_message.content or "")
+                # The SDK continuation queues the next turn. prepare_call
+                # injects the real deadline prompt once into the transcript.
+                continuation = (
+                    {"role": "user", "content": "Return only the final issue analysis."}
+                    if not task_deadline.tools_disabled
+                    else None
+                )
+                return RuntimeReply(
+                    {"role": "assistant", "content": content},
+                    stop_reason=stop_reason,
+                    continue_with=continuation,
+                )
+            return RuntimeReply(message, stop_reason=stop_reason)
 
-            # 本次调用可能在 deadline 前启动、但返回时已经到期。保留累计
-            # assistant turn，下一轮由 prepare_call 追加一次 timeout prompt 并收尾。
+        async def invoke_tool(call):
+            self._raise_if_cancelled(cancel_event)
+            tool_call = tool_call_from_dict(call)
+            ident = tool_call.id
+
+            def deadline_result() -> RuntimeToolReply:
+                return RuntimeToolReply(
+                    {
+                        "role": "tool",
+                        "tool_call_id": ident,
+                        "content": json.dumps(
+                            {
+                                "error": "Task deadline reached; this tool call was not executed."
+                            }
+                        ),
+                    },
+                    is_error=True,
+                )
+
             if task_deadline.is_expired():
-                await append_skipped_tool_results(
-                    messages,
-                    tool_calls,
-                    event_callback=event_callback,
-                )
-                continue
-
-            # 执行工具调用
-            for tool_index, tool_call in enumerate(tool_calls):
+                return deadline_result()
+            await emit("tool_running", ident)
+            self._raise_if_cancelled(cancel_event)
+            if task_deadline.is_expired():
+                return deadline_result()
+            try:
+                result = await self.tool_handler.handle_tool_call(tool_call, repo, None)
                 self._raise_if_cancelled(cancel_event)
-                if task_deadline.is_expired():
-                    await append_skipped_tool_results(
-                        messages,
-                        tool_calls[tool_index:],
-                        event_callback=event_callback,
-                    )
-                    break
-                try:
-                    if event_callback:
-                        try:
-                            await event_callback("tool_running", tool_call.id)
-                        except ReviewCancelledError:
-                            raise
-                        except Exception as exc:
-                            logger.warning("event_callback failed: {}", exc)
-                    result = await self.tool_handler.handle_tool_call(
-                        tool_call, repo, None
-                    )
-                    self._raise_if_cancelled(cancel_event)
-                    tool_msg = {
+                payload = json.dumps(result, ensure_ascii=False)
+            except ReviewCancelledError:
+                raise
+            except Exception as exc:
+                logger.exception("Issue 分析工具执行失败")
+                return RuntimeToolReply(
+                    {
                         "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": json.dumps(result, ensure_ascii=False),
-                    }
-                    messages.append(tool_msg)
-                    # 在 INFO 日志里暴露本次工具调用的目标分支，便于追踪 Issue 分析读取的分支
-                    # 仅 read_file / list_directory / search_in_files 的结果含分支元数据
-                    branch_info = ""
-                    if isinstance(result, dict):
-                        branch_used = result.get("branch_used")
-                        if branch_used:
-                            branch_requested = result.get("branch_requested")
-                            if branch_requested and branch_requested != branch_used:
-                                branch_info = (
-                                    f", 请求分支={branch_requested}, 实际={branch_used}"
-                                )
-                            else:
-                                branch_info = f", 分支={branch_used}"
-                        if tool_call.function.name == "read_file":
-                            line_range = result.get("line_range")
-                            if isinstance(line_range, dict):
-                                range_status = line_range.get("status")
-                                range_truncated = bool(line_range.get("truncated"))
-                                stale_context_suspected = bool(
-                                    line_range.get("stale_context_suspected")
-                                )
-                                requested_range = line_range.get("requested")
-                                returned_range = line_range.get("returned")
-                                start_line_valid = line_range.get("start_line_valid")
-                                end_line_valid = line_range.get("end_line_valid")
-                                total_lines = line_range.get("total_lines")
-                            else:
-                                range_status = "error" if result.get("error") else None
-                                range_truncated = False
-                                stale_context_suspected = False
-                                requested_range = None
-                                returned_range = None
-                                start_line_valid = None
-                                end_line_valid = None
-                                total_lines = result.get("total_lines")
+                        "tool_call_id": ident,
+                        "content": json.dumps(
+                            {"error": sanitize_exception_text(exc)}, ensure_ascii=False
+                        ),
+                    },
+                    is_error=True,
+                )
+            # 在 INFO 日志里暴露本次工具调用的目标分支，便于追踪 Issue 分析读取的分支
+            # 仅 read_file / list_directory / search_in_files 的结果含分支元数据
+            branch_info = ""
+            if isinstance(result, dict):
+                branch_used = result.get("branch_used")
+                if branch_used:
+                    branch_requested = result.get("branch_requested")
+                    if branch_requested and branch_requested != branch_used:
+                        branch_info = (
+                            f", 请求分支={branch_requested}, 实际={branch_used}"
+                        )
+                    else:
+                        branch_info = f", 分支={branch_used}"
+                if tool_call.function.name == "read_file":
+                    line_range = result.get("line_range")
+                    if isinstance(line_range, dict):
+                        range_status = line_range.get("status")
+                        range_truncated = bool(line_range.get("truncated"))
+                        stale_context_suspected = bool(
+                            line_range.get("stale_context_suspected")
+                        )
+                        requested_range = line_range.get("requested")
+                        returned_range = line_range.get("returned")
+                        start_line_valid = line_range.get("start_line_valid")
+                        end_line_valid = line_range.get("end_line_valid")
+                        total_lines = line_range.get("total_lines")
+                    else:
+                        range_status = "error" if result.get("error") else None
+                        range_truncated = False
+                        stale_context_suspected = False
+                        requested_range = None
+                        returned_range = None
+                        start_line_valid = None
+                        end_line_valid = None
+                        total_lines = result.get("total_lines")
 
-                            # 只记录行号/分支定位元数据，不记录工具返回的文件内容、
-                            # hint 或完整错误文本，避免 Issue 内容或凭据进入日志。
-                            if result.get("error") or range_truncated:
-                                recovery = result.get("recovery")
-                                automatic_retry = (
-                                    recovery.get("automatic_retry")
-                                    if isinstance(recovery, dict)
-                                    else None
-                                )
-                                logger.warning(
-                                    "Issue 分析 read_file 行范围追踪: path={}, "
-                                    "status={}, requested={}, returned={}, "
-                                    "total_lines={}, start_line_valid={}, "
-                                    "end_line_valid={}, truncated={}, "
-                                    "stale_context_suspected={}, automatic_retry={}, "
-                                    "branch_requested={}, branch_used={}, ref_used={}, "
-                                    "tried_refs={}",
-                                    result.get("file_path"),
-                                    range_status,
-                                    requested_range,
-                                    returned_range,
-                                    total_lines,
-                                    start_line_valid,
-                                    end_line_valid,
-                                    range_truncated,
-                                    stale_context_suspected,
-                                    automatic_retry,
-                                    result.get("branch_requested"),
-                                    result.get("branch_used"),
-                                    result.get("ref_used"),
-                                    result.get("tried_refs"),
-                                )
-                    logger.info(
-                        "执行工具 {} (Issue 分析{})",
-                        tool_call.function.name,
-                        branch_info,
-                    )
-                    if event_callback:
-                        try:
-                            await event_callback("message", tool_msg)
-                        except ReviewCancelledError:
-                            raise
-                        except Exception as exc:
-                            logger.warning("event_callback failed: {}", exc)
-                except ReviewCancelledError:
-                    raise
-                except Exception as e:
-                    logger.error("工具调用失败: {}", e)
-                    error_tool_msg = {
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": json.dumps({"error": str(e)}, ensure_ascii=False),
-                    }
-                    messages.append(error_tool_msg)
-                    if event_callback:
-                        try:
-                            await event_callback("message", error_tool_msg)
-                        except ReviewCancelledError:
-                            raise
-                        except Exception as exc:
-                            logger.warning("event_callback failed: {}", exc)
+                    # 只记录行号/分支定位元数据，不记录工具返回的文件内容、
+                    # hint 或完整错误文本，避免 Issue 内容或凭据进入日志。
+                    if result.get("error") or range_truncated:
+                        recovery = result.get("recovery")
+                        automatic_retry = (
+                            recovery.get("automatic_retry")
+                            if isinstance(recovery, dict)
+                            else None
+                        )
+                        logger.warning(
+                            "Issue 分析 read_file 行范围追踪: path={}, "
+                            "status={}, requested={}, returned={}, "
+                            "total_lines={}, start_line_valid={}, "
+                            "end_line_valid={}, truncated={}, "
+                            "stale_context_suspected={}, automatic_retry={}, "
+                            "branch_requested={}, branch_used={}, ref_used={}, "
+                            "tried_refs={}",
+                            result.get("file_path"),
+                            range_status,
+                            requested_range,
+                            returned_range,
+                            total_lines,
+                            start_line_valid,
+                            end_line_valid,
+                            range_truncated,
+                            stale_context_suspected,
+                            automatic_retry,
+                            result.get("branch_requested"),
+                            result.get("branch_used"),
+                            result.get("ref_used"),
+                            result.get("tried_refs"),
+                        )
+            logger.info(
+                "执行工具 {} (Issue 分析{})",
+                tool_call.function.name,
+                branch_info,
+            )
+
+            return RuntimeToolReply(
+                {"role": "tool", "tool_call_id": ident, "content": payload},
+                is_error=isinstance(result, dict) and "error" in result,
+            )
+
+        async def on_runtime_event(event):
+            self._raise_if_cancelled(cancel_event)
+            kind = event["type"]
+            if kind == "tool_result" or (
+                kind == "assistant" and event["message"].get("tool_calls")
+            ):
+                await persist_message(event["message"])
+
+        runtime = get_platform_runtime()
+        try:
+            if runtime.available():
+                outcome = await runtime.run(
+                    messages=messages,
+                    tools=enabled_tools,
+                    invoke_model=model_turn,
+                    invoke_tool=invoke_tool,
+                    on_event=on_runtime_event,
+                    cancel_event=cancel_event,
+                )
+                answer = next(
+                    message
+                    for message in reversed(outcome.messages)
+                    if message["role"] == "assistant"
+                )
+                return await _complete_analysis(answer.get("content") or "")
+
+            # Python-only source installs keep the previous Issue driver.
+            # Model admission, diagnostics, and publication are shared above.
+            while True:
+                reply = await model_turn(messages, enabled_tools)
+                calls = reply.message.get("tool_calls", [])
+                if calls:
+                    await persist_message(reply.message)
+                    for call in calls:
+                        result = await invoke_tool(call)
+                        await persist_message(result.message)
+                elif reply.continue_with is None:
+                    return await _complete_analysis(reply.message["content"])
+        except _IssueAnalysisStopped as exc:
+            return exc.result
+        except asyncio.CancelledError:
+            # Pi owns the child task; an explicit business cancellation is
+            # still reported to IssueWorker with its established exception.
+            current = asyncio.current_task()
+            if current is None or not current.cancelling():
+                self._raise_if_cancelled(cancel_event)
+            raise
