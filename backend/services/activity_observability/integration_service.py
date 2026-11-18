@@ -471,7 +471,12 @@ class ActivityIntegrationService:
                 )
                 duplicate = await obs.get_trigger_by_dedupe_key(dedupe_key) is not None
                 trigger = await obs.create_manual_trigger(
-                    session.id, actor_id, manual_nonce, purpose
+                    session.id,
+                    actor_id,
+                    manual_nonce,
+                    purpose,
+                    base_sha=base_sha,
+                    head_sha=head_sha,
                 )
             else:
                 raise AdmissionError(f"unsupported trigger_kind: {trigger_kind}")

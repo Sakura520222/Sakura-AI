@@ -821,8 +821,12 @@ async def test_direct_delivery_cannot_merge_a_different_unrealized_pr_head(
 ):
     activity = ActivityIntegrationService(db=db)
     old_head, new_head = "a" * 40, "b" * 40
-    initial = await activity.admit_synchronize(
-        resource, delivery_id="old", head_sha=old_head
+    initial = await activity.admit_manual(
+        resource,
+        actor_id="fixture",
+        manual_nonce="first-review",
+        base_sha="c" * 40,
+        head_sha=old_head,
     )
     running = await activity.start_execution(
         session_id=initial.session_id,
@@ -831,6 +835,8 @@ async def test_direct_delivery_cannot_merge_a_different_unrealized_pr_head(
         evidence_head_sha=old_head,
     )
     await running._stop_lease_heartbeat()
+    assert running.invocation.base_sha == "c" * 40
+    assert running.invocation.initial_head_sha == old_head
     next_event = await activity.admit_synchronize(
         resource, delivery_id="new", head_sha=new_head
     )
@@ -859,3 +865,31 @@ async def test_direct_delivery_cannot_merge_a_different_unrealized_pr_head(
         assert new.invocation.final_head_sha == new_head
     finally:
         await new.finish("completed")
+
+
+@pytest.mark.asyncio
+async def test_legacy_manual_trigger_keeps_optional_sha_without_inventing_pr_evidence(
+    db, resource, snapshot
+):
+    activity = ActivityIntegrationService(db=db)
+    legacy = await activity.admit_manual(
+        resource, actor_id="fixture", manual_nonce="legacy"
+    )
+    with pytest.raises(AdmissionError, match="admitted evidence head"):
+        await activity.start_or_merge_review(
+            session_id=legacy.session_id,
+            trigger_ids=[legacy.trigger_id],
+            role_snapshot=snapshot,
+            evidence_head_sha="b" * 40,
+        )
+    assert legacy.trigger.head_sha is None
+    assert legacy.trigger.status == "pending"
+    execution = await activity.start_execution(
+        session_id=legacy.session_id,
+        trigger_ids=[legacy.trigger_id],
+        role_snapshot=snapshot,
+    )
+    try:
+        assert execution.invocation.final_head_sha is None
+    finally:
+        await execution.finish("completed")

@@ -1072,6 +1072,33 @@ async def test_manual_trigger_dedupe_returns_same_trigger(service):
     assert repeated.id == first.id
     assert repeated.dedupe_key == "manual:actor-7:nonce-1"
     assert repeated.metadata_json == '{"purpose":"review"}'
+    assert repeated.base_sha is None
+    assert repeated.head_sha is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("purpose", ["review", "retry", "admin_review"])
+async def test_manual_trigger_records_the_first_admitted_review_sha(service, purpose):
+    session = await _create_session(service)
+    first = await service.create_manual_trigger(
+        session.id,
+        "actor-7",
+        "nonce-1",
+        purpose,
+        base_sha="a" * 40,
+        head_sha="b" * 40,
+    )
+    repeated = await service.create_manual_trigger(
+        session.id,
+        "actor-7",
+        "nonce-1",
+        purpose,
+        base_sha="c" * 40,
+        head_sha="d" * 40,
+    )
+    assert repeated.id == first.id
+    assert repeated.base_sha == "a" * 40
+    assert repeated.head_sha == "b" * 40
 
 
 @pytest.mark.asyncio

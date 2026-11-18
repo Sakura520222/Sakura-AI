@@ -340,6 +340,9 @@ class ActivityObservabilityService:
         actor_id: str,
         nonce: str,
         purpose: str,
+        *,
+        base_sha: str | None = None,
+        head_sha: str | None = None,
     ) -> ActivityTrigger:
         """Create an idempotent manual trigger.
 
@@ -359,6 +362,8 @@ class ActivityObservabilityService:
                 trigger_kind="manual",
                 dedupe_key=dedupe_key,
                 actor_external_id=normalized_actor_id,
+                base_sha=_normalize_optional_text(base_sha, "base_sha"),
+                head_sha=_normalize_optional_text(head_sha, "head_sha"),
                 metadata_json=json.dumps(
                     {"purpose": normalized_purpose},
                     ensure_ascii=True,
