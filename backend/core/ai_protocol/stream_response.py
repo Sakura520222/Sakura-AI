@@ -1,6 +1,6 @@
 """Materialize a normalized provider response from an inactivity-bounded stream."""
 
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
 
 from backend.core.ai_protocol.errors import AIError
@@ -192,11 +192,15 @@ def as_buffered_stream_request(
 
 async def collect_stream_response(
     events: AsyncIterator[UnifiedStreamEvent],
+    *,
+    on_text: Callable[[str], Awaitable[None]] | None = None,
 ) -> UnifiedResponse:
     collector = _StreamResponse()
     try:
         async for event in events:
             collector.append(event)
+            if on_text is not None and event.type == "text_delta" and event.text:
+                await on_text(event.text)
         return collector.finish()
     except BaseException as error:
         collector.mark_failure(error)

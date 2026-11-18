@@ -15,10 +15,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.core.ai_protocol.models import (
     StopReason,
-    UnifiedResponse,
     UnifiedStreamEvent,
     UnifiedToolCall,
-    UnifiedUsage,
 )
 from backend.core.time_service import now_utc
 from backend.models import database
@@ -157,35 +155,59 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
     )
     open_repository = AsyncMock(return_value=repo)
     monkeypatch.setattr(chat_tools, "open_repository", open_repository)
+
+    async def stream(_self, messages, *, role, tools, **kwargs):
+        assert role == "main"
+        assert any(tool["function"]["name"] == "propose_create_issue" for tool in tools)
+
+        async def chunks():
+            if messages[-1]["role"] == "tool":
+                assert messages[-1]["tool_call_id"] == "call-1"
+                yield UnifiedStreamEvent(type="text_delta", text="Approve the ")
+                yield UnifiedStreamEvent(type="text_delta", text="proposed Issue.")
+                yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
+                return
+            yield UnifiedStreamEvent(type="text_delta", text="Preparing a proposal.")
+            yield UnifiedStreamEvent(
+                type="tool_call_start",
+                tool_index=0,
+                tool_call=UnifiedToolCall("call-1", "propose_create_issue", ""),
+            )
+            yield UnifiedStreamEvent(
+                type="tool_call_delta",
+                tool_index=0,
+                tool_call=UnifiedToolCall("", "", '{"title":"Test issue",'),
+            )
+            yield UnifiedStreamEvent(
+                type="tool_call_delta",
+                tool_index=0,
+                tool_call=UnifiedToolCall("", "", '"body":"Test body"}'),
+            )
+            yield UnifiedStreamEvent(type="done", stop_reason=StopReason.TOOL_USE)
+
+        return chunks()
+
     monkeypatch.setattr(
         chat_service.AIApiClient,
-        "call_with_retry",
-        AsyncMock(
-            side_effect=[
-                UnifiedResponse(
-                    "",
-                    [
-                        UnifiedToolCall(
-                            "call-1",
-                            "propose_create_issue",
-                            '{"title":"Test issue","body":"Test body"}',
-                        )
-                    ],
-                    StopReason.TOOL_USE,
-                    UnifiedUsage(),
-                ),
-                UnifiedResponse(
-                    "Approve the proposed Issue to publish it.",
-                    [],
-                    StopReason.END_TURN,
-                    UnifiedUsage(),
-                ),
-            ]
-        ),
+        "stream_with_retry",
+        stream,
     )
     turn = await admit(chat_db, conversation, "Create an issue")
     events = [event async for event in chat_service.stream_turn(turn)]
     assert events[-1]["status"] == "completed"
+    assert [event["type"] for event in events] == [
+        "admitted",
+        "text",
+        "tool",
+        "text",
+        "text",
+        "done",
+    ]
+    assert [event for event in events if event["type"] == "text"] == [
+        {"type": "text", "text": "Preparing a proposal."},
+        {"type": "text", "text": "Approve the ", "replace": True},
+        {"type": "text", "text": "proposed Issue."},
+    ]
     approval = next(event for event in events if event["type"] == "tool")
     assert approval["status"] == "approval_required"
     repo.create_issue.assert_not_called()

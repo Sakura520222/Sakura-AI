@@ -74,7 +74,7 @@ interface LiveTurn {
 }
 type StreamEvent =
   | { type: "admitted"; turn_id: string; replayed: boolean }
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; replace?: boolean }
   | ({ type: "tool" } & ToolEvent)
   | { type: "done"; status: string; error: string | null }
   | { type: "heartbeat" };
@@ -365,7 +365,10 @@ export default function ChatPage() {
         if (message.type === "text")
           setLive(
             (older) =>
-              older && { ...older, answer: older.answer + message.text },
+              older && {
+                ...older,
+                answer: message.replace ? message.text : older.answer + message.text,
+              },
           );
         if (message.type === "tool")
           setLive(

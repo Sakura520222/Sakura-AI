@@ -7,10 +7,12 @@
 """
 
 import asyncio
+import json
 import time
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from backend.core.ai_protocol import registry as registry_module
@@ -36,6 +38,7 @@ from backend.core.ai_protocol.models import (
     UnifiedUsage,
 )
 from backend.core.ai_protocol.registry import resolve_endpoint
+from backend.core.ai_protocol.stream_response import collect_stream_response
 from backend.services.ai_reviewer import unified_client as unified_client_module
 from backend.services.ai_reviewer.unified_client import (
     FallbackConfig,
@@ -130,6 +133,99 @@ class _StubAdapter:
 
     def build_headers(self, credential, endpoint):
         return {}
+
+
+@pytest.mark.parametrize("buffered", [False, True])
+@pytest.mark.asyncio
+async def test_stream_tools_preserve_identity_and_arguments_across_transport(buffered):
+    function = {"name": "github_issue", "parameters": {"type": "object"}}
+    call = {"id": "call_1", "type": "function"}
+
+    def respond(request):
+        body = json.loads(request.content)
+        assert body["stream"] is True
+        assert body["tools"] == [
+            {"type": "function", "function": function | {"description": ""}}
+        ]
+        if buffered:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "Checking the issue.",
+                                "tool_calls": [
+                                    call
+                                    | {
+                                        "function": {
+                                            "name": "github_issue",
+                                            "arguments": '{"number":12}',
+                                        }
+                                    }
+                                ],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ]
+                },
+            )
+        chunks = [
+            {"choices": [{"delta": {"content": "Checking "}}]},
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "content": "the issue.",
+                            "tool_calls": [
+                                call
+                                | {
+                                    "index": 0,
+                                    "function": {
+                                        "name": "github_issue",
+                                        "arguments": '{"number":',
+                                    },
+                                },
+                            ],
+                        }
+                    }
+                ]
+            },
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {"index": 0, "function": {"arguments": "12}"}},
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            },
+        ]
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            text="".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+            + "data: [DONE]\n\n",
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as transport:
+        client = UnifiedAIClient(http_client=transport)
+        events = client.stream_with_retry(
+            [_candidate(ProtocolFamily.OPENAI_COMPATIBLE, "stream-tools")],
+            [{"role": "user", "content": "Look up an issue"}],
+            tools=[{"type": "function", "function": function}],
+        )
+        response = await collect_stream_response(events)
+    assert response.content == "Checking the issue."
+    assert response.stop_reason is StopReason.TOOL_USE
+    assert [
+        (item.id, item.name, json.loads(item.arguments)) for item in response.tool_calls
+    ] == [
+        ("call_1", "github_issue", {"number": 12}),
+    ]
 
 
 @pytest.mark.asyncio

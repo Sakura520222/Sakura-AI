@@ -1003,6 +1003,7 @@ class UnifiedAIClient:
         *,
         model: str = "",
         temperature: float | None = None,
+        tools: list[dict[str, Any]] | list[UnifiedTool] | None = None,
         top_p: float | None = None,
         top_k: int | None = None,
         max_tokens: int | None = None,
@@ -1039,6 +1040,11 @@ class UnifiedAIClient:
             if (messages and isinstance(messages[0], UnifiedMessage))
             else messages_from_legacy(messages)  # type: ignore[arg-type]
         )
+        unified_tools = (
+            tools
+            if tools and isinstance(tools[0], UnifiedTool)
+            else _tools_from_legacy(tools)  # type: ignore[arg-type]
+        )
         requested_candidate = candidates[0]
         logical_call_id = str(active_logical_call_factory())
         update_log_context(logical_call_id=logical_call_id)
@@ -1070,9 +1076,11 @@ class UnifiedAIClient:
                         effort=effort,
                         max_tokens=max_tokens,
                         output_token_cap=output_token_cap,
+                        tools=unified_tools,
                         clamp_to_context=False,
                         stream=True,
                     )
+                    compressor_kwargs = {"tools": unified_tools} if unified_tools else {}
                     (
                         _compressed,
                         candidate_messages,
@@ -1084,6 +1092,7 @@ class UnifiedAIClient:
                             1, preflight_policy.max_output_tokens
                         ),
                         safety_reserve_tokens=(preflight_policy.safety_reserve_tokens),
+                        **compressor_kwargs,
                     )
                     request_messages = (
                         candidate_messages
@@ -1110,6 +1119,7 @@ class UnifiedAIClient:
                 effort=effort,
                 max_tokens=max_tokens,
                 output_token_cap=output_token_cap,
+                tools=unified_tools,
                 stream=True,
             )
             if not policy.fits_context:
@@ -1135,7 +1145,9 @@ class UnifiedAIClient:
                 top_k=policy.top_k,
                 thinking=policy.thinking,
                 effort=policy.effort,
+                tools=unified_tools,
                 stream=True,
+                accept_buffered_response=bool(unified_tools),
                 include_stream_usage=getattr(
                     candidate.model.capabilities, "stream_usage", True
                 ),

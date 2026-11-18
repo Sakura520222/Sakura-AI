@@ -5,7 +5,7 @@ import base64
 import hashlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import aclosing, closing, suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import timedelta
 from io import BytesIO
@@ -17,8 +17,8 @@ from PIL import Image, UnidentifiedImageError
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.ai_protocol.models import StopReason
 from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
+from backend.core.ai_protocol.stream_response import collect_stream_response
 from backend.core.log_sanitizer import sanitize_text
 from backend.core.time_service import now_utc
 from backend.models import database
@@ -468,34 +468,24 @@ async def _run_chat(
         )
     history.insert(0, {"role": "system", "content": "\n".join(instructions)})
     events = []
+    has_preview = False
 
     async def invoke_model(messages, tools):
-        if not tools:
-            parts = []
-            stop_reason = "stop"
-            stream = await client.stream_with_retry(
-                messages, role=ROLE_MAIN, output_token_cap=4096
-            )
-            async with aclosing(stream):
-                async for event in stream:
-                    if event.type == "text_delta" and event.text:
-                        parts.append(event.text)
-                        await emit({"type": "text", "text": event.text})
-                    if event.stop_reason is StopReason.MAX_TOKENS:
-                        stop_reason = "length"
-                    if event.type == "error":
-                        raise ChatError(502, "chat_generation_failed")
-            return RuntimeReply(
-                {"role": "assistant", "content": "".join(parts)},
-                stop_reason=stop_reason,
-            )
-        # Full tool responses retain each provider's exact call ids and args.
-        # The native runtime, rather than this callback, schedules subsequent turns.
-        response = await client.call_with_retry(
-            messages, tools=tools, role=ROLE_MAIN, output_token_cap=4096
+        first_delta = True
+
+        async def emit_text(text):
+            nonlocal first_delta, has_preview
+            event = {"type": "text", "text": text}
+            if first_delta and has_preview:
+                event["replace"] = True
+            await emit(event)
+            first_delta = False
+            has_preview = True
+
+        stream = await client.stream_with_retry(
+            messages, role=ROLE_MAIN, tools=tools, output_token_cap=4096
         )
-        if response.content and not response.tool_calls:
-            await emit({"type": "text", "text": response.content})
+        response = await collect_stream_response(stream, on_text=emit_text)
         return RuntimeReply(
             {
                 "role": "assistant",
@@ -510,9 +500,7 @@ async def _run_chat(
                 ],
                 "reasoning_content": response.reasoning_content,
             },
-            stop_reason="length"
-            if response.stop_reason is StopReason.MAX_TOKENS
-            else "stop",
+            stop_reason=response.stop_reason.value,
         )
 
     async def invoke_tool(call):
