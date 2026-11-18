@@ -172,7 +172,7 @@ async def test_scan_failure_is_retrievable_and_parallel_sessions_are_isolated(
         lambda: _AsyncSession(
             SimpleNamespace(
                 status=ScanStatus.PENDING.value,
-                repo_name="owner/repo",
+                repo_name=f"owner/repo-{get_log_context()['request_id']}",
                 triggered_by="webui:1",
             )
         ),
@@ -209,7 +209,7 @@ async def test_scan_failure_is_retrievable_and_parallel_sessions_are_isolated(
         worker._generate_reports = AsyncMock(return_value={})
 
         async def fail(*args, **kwargs):
-            await barrier.wait()
+            await asyncio.wait_for(barrier.wait(), timeout=5)
             logger.info("scan reached failure stage {}", stage)
             raise RuntimeError(f"{stage} stage failed for scan {scan_id}")
 
