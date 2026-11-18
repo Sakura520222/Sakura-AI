@@ -14,26 +14,22 @@ from backend.services.activity_observability.integration_service import (
 
 def test_get_pr_number_for_commit_uses_commits_pulls_endpoint(monkeypatch):
     client = GitHubAppClient()
-    repo_client = MagicMock()
-    repo_client._requester.requestJsonAndCheck.return_value = (
-        {},
-        [{"number": 42}],
-    )
+    commit = SimpleNamespace(get_pulls=lambda: [SimpleNamespace(number=42)])
+    repo = SimpleNamespace(get_commit=MagicMock(return_value=commit))
+    repo_client = SimpleNamespace(get_repo=MagicMock(return_value=repo))
     monkeypatch.setattr(client, "get_repo_client", lambda _owner, _repo: repo_client)
 
     result = client.get_pr_number_for_commit("owner", "repo", "sha1")
 
     assert result == 42
-    repo_client._requester.requestJsonAndCheck.assert_called_once_with(
-        "GET",
-        "/repos/owner/repo/commits/sha1/pulls",
-    )
+    repo_client.get_repo.assert_called_once_with("owner/repo")
+    repo.get_commit.assert_called_once_with("sha1")
 
 
 def test_get_pr_number_for_commit_returns_none_when_unassociated(monkeypatch):
     client = GitHubAppClient()
     repo_client = MagicMock()
-    repo_client._requester.requestJsonAndCheck.return_value = ({}, [])
+    repo_client.get_repo.return_value.get_commit.return_value.get_pulls.return_value = []
     monkeypatch.setattr(client, "get_repo_client", lambda _owner, _repo: repo_client)
 
     assert client.get_pr_number_for_commit("owner", "repo", "sha1") is None

@@ -1509,9 +1509,8 @@ class GitHubAppClient:
     ) -> int | None:
         """GET /repos/{o}/{r}/commits/{sha}/pulls 兜底封装。
 
-        CI 失败事件三层降级的第三层：当 check_run.pull_requests 为空且映射表
-        未命中时（典型 Fork 场景），调此端点解 pr_number。PyGithub 无直接 API，
-        用 requester 调 REST。失败返回 None（调用方忽略该 CI 事件）。
+        当 webhook 没有携带 PR 或本地 SHA 映射未命中时，
+        使用 PyGithub 的公开 Commit.get_pulls 接口查找关联 PR。
 
         Args:
             repo_owner: 仓库所有者
@@ -1525,23 +1524,15 @@ class GitHubAppClient:
             client = self.get_repo_client(repo_owner, repo_name)
             if not client:
                 return None
-            # PyGithub 无 commit→pulls 的公开封装，用内部 requester 调 REST。
-            # _requester 为私有 API，PyGithub 升级时需验证兼容性。
-            # requestJsonAndCheck 返回 (headers, data) 两元组（data 已解析为 list/dict），
-            # 不同于 requestJson 的 (status, headers, body:str) 三元组。
-            _, data = client._requester.requestJsonAndCheck(
-                "GET",
-                f"/repos/{repo_owner}/{repo_name}/commits/{head_sha}/pulls",
-            )
-            if isinstance(data, list):
-                for pr in data:
-                    number = pr.get("number") if isinstance(pr, dict) else None
-                    if number is not None:
-                        return int(number)
-            return None
-        except Exception as e:
-            logger.debug(
-                f"commit pulls 兜底失败 {repo_owner}/{repo_name}@{head_sha}: {e}"
+            repo = client.get_repo(f"{repo_owner}/{repo_name}")
+            pull = next(iter(repo.get_commit(head_sha).get_pulls()), None)
+            return pull.number if pull is not None else None
+        except Exception:
+            logger.opt(exception=True).debug(
+                "GitHub commit PR lookup failed: {}/{}@{}",
+                repo_owner,
+                repo_name,
+                head_sha,
             )
             return None
 
