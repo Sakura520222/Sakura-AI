@@ -5,13 +5,24 @@ from __future__ import annotations
 import logging
 
 import pytest
-from sqlalchemy import Boolean, Column, Index, String, create_engine, inspect, text
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Index,
+    String,
+    create_engine,
+    create_mock_engine,
+    inspect,
+    text,
+)
 from sqlalchemy.dialects import mysql, postgresql
 
 from backend.models.database import (
     _OBSERVABILITY_TRIGGER_UNIQUE_INDEX_NAME,
+    Base,
     PRReviewIncrementalQueue,
     _build_add_column_sql,
+    _ensure_model_modules_imported,
     _ensure_observability_trigger_unique_index,
 )
 
@@ -63,6 +74,29 @@ def test_add_column_sql_uses_postgresql_boolean_literals():
     assert _build_add_column_sql(mysql.dialect(), "flags", column).endswith(
         "BOOL NOT NULL DEFAULT 1"
     )
+
+
+@pytest.mark.parametrize("database_url", ["mysql://", "postgresql://", "sqlite://"])
+def test_full_metadata_ddl_compiles_on_supported_dialects(database_url):
+    _ensure_model_modules_imported()
+    statements = []
+
+    def compile_statement(statement, *_args, **_kwargs):
+        statements.append(str(statement.compile(dialect=engine.dialect)))
+
+    engine = create_mock_engine(database_url, compile_statement)
+    Base.metadata.create_all(engine, checkfirst=False)
+    binding = next(
+        sql for sql in statements
+        if "CREATE TABLE activity_observability_role_binding_snapshots" in sql
+    )
+    if engine.dialect.name == "mysql":
+        assert "candidate_chain_json LONGTEXT" in binding
+        assert "endpoint_fingerprint REGEXP" in binding
+    else:
+        assert "candidate_chain_json TEXT" in binding
+        if engine.dialect.name == "postgresql":
+            assert "endpoint_fingerprint ~" in binding
 
 
 @pytest.mark.asyncio

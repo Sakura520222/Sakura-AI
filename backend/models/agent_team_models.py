@@ -18,7 +18,7 @@ from sqlalchemy.orm import relationship
 from backend.models.database import Base, utc_now
 from backend.models.time_types import UTCDateTime
 
-LONGTEXT = MYSQL_LONGTEXT().with_variant(Text(), "sqlite")
+LONGTEXT = Text().with_variant(MYSQL_LONGTEXT(), "mysql", "mariadb")
 
 DEFAULT_AGENT_TEAM_MAX_ITERATIONS = 3
 

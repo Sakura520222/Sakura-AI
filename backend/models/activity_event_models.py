@@ -6,7 +6,7 @@ from sqlalchemy.dialects.mysql import LONGTEXT as MYSQL_LONGTEXT
 from backend.models.database import Base, utc_now
 from backend.models.time_types import UTCDateTime
 
-LONGTEXT = MYSQL_LONGTEXT().with_variant(Text(), "sqlite")
+LONGTEXT = Text().with_variant(MYSQL_LONGTEXT(), "mysql", "mariadb")
 
 
 class ActivityEvent(Base):

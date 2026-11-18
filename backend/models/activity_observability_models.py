@@ -19,6 +19,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    column,
     event,
     select,
 )
@@ -30,17 +31,20 @@ from backend.models.time_types import UTCDateTime
 
 OBSERVABILITY_PREFIX = "activity_observability_"
 ENDPOINT_FINGERPRINT_LENGTH = 64
-ENDPOINT_FINGERPRINT_CHECK = "endpoint_fingerprint REGEXP '^[0-9a-f]{64}$'"
-OBSERVABILITY_TEXT = LONGTEXT().with_variant(Text(), "sqlite")
-OBSERVABILITY_ASCII_512 = String(512, collation="ascii_bin").with_variant(
-    String(512), "sqlite"
-)
-OBSERVABILITY_ASCII_64 = String(64, collation="ascii_bin").with_variant(
-    String(64), "sqlite"
-)
-OBSERVABILITY_ASCII_128 = String(128, collation="ascii_bin").with_variant(
-    String(128), "sqlite"
-)
+OBSERVABILITY_TEXT = Text().with_variant(LONGTEXT(), "mysql", "mariadb")
+
+
+def _exact_string(length: int):
+    return (
+        String(length)
+        .with_variant(String(length, collation="ascii_bin"), "mysql", "mariadb")
+        .with_variant(String(length, collation="C"), "postgresql")
+    )
+
+
+OBSERVABILITY_ASCII_512 = _exact_string(512)
+OBSERVABILITY_ASCII_64 = _exact_string(64)
+OBSERVABILITY_ASCII_128 = _exact_string(128)
 
 
 class ActivityResourceIdentity(Base):
@@ -353,7 +357,7 @@ class ActivityObservabilityRoleBindingSnapshot(Base):
     __tablename__ = f"{OBSERVABILITY_PREFIX}role_binding_snapshots"
     __table_args__ = (
         CheckConstraint(
-            ENDPOINT_FINGERPRINT_CHECK,
+            column("endpoint_fingerprint").regexp_match("^[0-9a-f]{64}$"),
             name="ck_activity_observability_snapshot_endpoint_fingerprint",
             comment="仅允许保存小写 64 位 SHA-256 十六进制 endpoint 摘要。",
         ),
@@ -575,7 +579,7 @@ class ActivityModelAttempt(Base):
             name="ck_activity_observability_attempt_contextless_reason",
         ),
         CheckConstraint(
-            ENDPOINT_FINGERPRINT_CHECK,
+            column("endpoint_fingerprint").regexp_match("^[0-9a-f]{64}$"),
             name="ck_activity_observability_attempt_endpoint_fingerprint",
             comment="非空时仅允许小写 64 位 SHA-256 十六进制 endpoint 摘要。",
         ),
