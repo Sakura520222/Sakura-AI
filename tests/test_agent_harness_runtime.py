@@ -76,9 +76,21 @@ def client(monkeypatch):
         "create_agent_team_client",
         AsyncMock(return_value=(client, SimpleNamespace(agent_role="agent_team"))),
     )
-    monkeypatch.setattr(
-        runtime, "get_tool_definitions_fresh", AsyncMock(return_value=[])
-    )
+
+    async def test_tools(_role, *, ctx):
+        return [
+            tool.get_schema()
+            or {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "parameters": {"type": "object"},
+                },
+            }
+            for tool in ctx.executor.all_tools()
+        ]
+
+    monkeypatch.setattr(runtime, "get_tool_definitions_fresh", test_tools)
     return client
 
 
@@ -99,6 +111,27 @@ async def test_text_requires_one_reminder_then_finish(agent, client):
             ]
         )
         == 1
+    )
+
+
+@pytest.mark.asyncio
+async def test_truncated_reply_never_creates_a_recoverable_tool(agent, client):
+    events = []
+    agent.tool_executor.register(ProbeTool("write", events, False))
+    truncated = response(calls=[call("write", "partial", index=1)])
+    truncated.stop_reason = "max_tokens"
+    client.call_with_retry.side_effect = [
+        truncated,
+        response(calls=[call("finish_task", "complete", summary="verified")]),
+    ]
+
+    result = await agent.execute("test", "test")
+
+    assert result.success and events == []
+    assert not any(
+        item["id"] == "partial"
+        for message in agent.messages
+        for item in message.get("tool_calls", [])
     )
 
 

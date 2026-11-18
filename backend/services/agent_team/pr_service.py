@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from loguru import logger
@@ -93,6 +94,9 @@ class AgentTeamPRService:
         target_branch_name: str | None = None,
         expected_head_sha: str | None = None,
         new_branch_base_sha: str | None = None,
+        before_reference_write: Callable[[str], Awaitable[None]] | None = None,
+        validate_paths: Callable[[list[str]], None] | None = None,
+        verified_changes: list[_ApiCommitChange] | None = None,
     ) -> str:
         """将工作区变更通过 GitHub API 提交到远端分支，返回 commit SHA。
 
@@ -111,8 +115,10 @@ class AgentTeamPRService:
         if not push_branch_name:
             raise ValueError("提交目标分支不能为空")
 
-        # 确保 .gitignore 排除 Agent 工作区不应提交的路径
-        await self._ensure_gitignore(executor)
+        # Legacy tasks retain their workspace ignore setup. Scoped CI repair
+        # publishes only the change set the policy and verification admitted.
+        if validate_paths is None:
+            await self._ensure_gitignore(executor)
 
         # expected_head_sha 是 direct PR 的 CAS 基线。必须在任何 no-op early
         # return 之前验证本地 HEAD，否则 stale workspace 会被误认为成功。
@@ -143,6 +149,8 @@ class AgentTeamPRService:
             return base_sha
 
         changes = await self._collect_changes_for_api_commit(executor)
+        if verified_changes is not None and changes != verified_changes:
+            raise RuntimeError("CI repair workspace changed after verification")
         if not changes:
             logger.info("工作区没有可通过 API 提交的文件，跳过 commit")
             if expected_head_sha:
@@ -161,6 +169,8 @@ class AgentTeamPRService:
             raise RuntimeError(
                 "Cloud task changed a protected Git or GitHub automation path"
             )
+        if validate_paths is not None:
+            validate_paths([change.path for change in changes])
 
         github_app = GitHubAppClient()
         client = await asyncio.to_thread(
@@ -175,12 +185,18 @@ class AgentTeamPRService:
         )
 
         last_error: str | None = None
-        attempts = 1 if new_branch_base_sha else max_push_retries
+        attempts = (
+            1 if new_branch_base_sha or before_reference_write else max_push_retries
+        )
         for attempt in range(attempts):
             try:
                 new_branch_options = (
                     {"new_branch_only": True} if new_branch_base_sha else {}
                 )
+                if before_reference_write is not None:
+                    new_branch_options["before_reference_write"] = (
+                        before_reference_write
+                    )
                 sha = await self._commit_changes_via_api(
                     repo,
                     changes,
@@ -324,12 +340,19 @@ class AgentTeamPRService:
         expected_head_sha: str | None = None,
         *,
         new_branch_only: bool = False,
+        before_reference_write: Callable[[str], Awaitable[None]] | None = None,
     ) -> str:
         """使用 GitHub Git Data API 创建提交，身份由 installation token 决定。"""
         from github import GithubException
         from github.InputGitTreeElement import InputGitTreeElement
 
-        def _sync() -> str:
+        if before_reference_write is not None and not (
+            new_branch_only or expected_head_sha
+        ):
+            raise ValueError("A fenced write requires a new branch or expected head")
+
+        def _prepare():
+            ref = None
             if new_branch_only:
                 parent_sha = base_sha
             else:
@@ -381,15 +404,27 @@ class AgentTeamPRService:
 
             tree = repo.create_git_tree(tree_elements, parent.tree)
             commit = repo.create_git_commit(commit_message, tree, [parent])
+            return ref, commit.sha
+
+        def _publish(ref, sha):
             if new_branch_only:
                 # One atomic ref creation. An existing branch is never
                 # adopted or advanced, including after acknowledgement loss.
-                repo.create_git_ref(ref=f"refs/heads/{branch_name}", sha=commit.sha)
+                repo.create_git_ref(ref=f"refs/heads/{branch_name}", sha=sha)
             else:
-                ref.edit(commit.sha)
-            return commit.sha
+                if before_reference_write is not None:
+                    ref = repo.get_git_ref(f"heads/{branch_name}")
+                    if ref.object.sha.lower() != expected_head_sha.lower():
+                        raise RuntimeError(
+                            "The original pull request head changed before publication"
+                        )
+                ref.edit(sha)
 
-        return await asyncio.to_thread(_sync)
+        ref, sha = await asyncio.to_thread(_prepare)
+        if before_reference_write is not None:
+            await before_reference_write(sha)
+        await asyncio.to_thread(_publish, ref, sha)
+        return sha
 
     async def _sync_local_branch_to_commit(
         self,
@@ -585,20 +620,19 @@ class AgentTeamPRService:
 
         await asyncio.to_thread(_sync)
 
-    def _source_ref_label(self, source_type: str) -> str:
-        """根据 source_type 返回关联引用的标签文本。"""
-        if source_type == AgentTeamSourceType.PR_REVIEW.value:
-            return "修复来源 PR"
-        return "关联 Issue"
-
     @staticmethod
     def _ensure_source_closes(body: str, source_type: str, number: int | None) -> str:
         from backend.services.pr_body import remove_sakura_generated_sections
 
         issue_origins = {"issue_analysis", "scan_report_issue", "manual_issue"}
-        if source_type not in issue_origins or type(number) is not int or number <= 0:
+        if type(number) is not int or number <= 0:
             return body
-        canonical = f"Closes #{number}"
+        if source_type in issue_origins:
+            canonical = f"Closes #{number}"
+        elif source_type == AgentTeamSourceType.PR_REVIEW.value:
+            canonical = f"Refs #{number}"
+        else:
+            return body
         fence = None
         for line in remove_sakura_generated_sections(body).splitlines():
             match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
@@ -615,9 +649,17 @@ class AgentTeamPRService:
                 continue
             if fence is None and line == canonical:
                 return body
-        # Prefixing guarantees the trusted reference is outside any unterminated
-        # generated block or fenced code supplied by a model/custom fallback.
-        return canonical + "\n\n" + body
+        with_reference = (
+            f"{body.rstrip()}\n\n{canonical}" if body.strip() else canonical
+        )
+        if (
+            fence is not None
+            or body.rfind("<!--") > body.rfind("-->")
+            or not remove_sakura_generated_sections(with_reference).endswith(canonical)
+        ):
+            # A malformed body can still swallow a reference appended at EOF.
+            return canonical + "\n\n" + body
+        return with_reference
 
     def build_pr_body(
         self,
@@ -631,45 +673,19 @@ class AgentTeamPRService:
         source_issue_number: int | None = None,
     ) -> str:
         """构建 PR 描述。"""
-        parts = [
-            f"## [Sakura Agent]({SAKURA_AI_REPO_URL}) 自动生成的 PR\n",
-            f"**任务**: {task_title}\n",
-        ]
-        if source_issue_number:
-            ref_label = self._source_ref_label(source_type)
-            parts.append(f"**{ref_label}**: #{source_issue_number}\n")
-        parts.append(f"**来源**: {source_type}\n")
-        parts.append(f"**迭代轮次**: {iteration_count}\n")
+        parts = [f"## Summary\n\n{task_summary.strip() or task_title}"]
+        for heading, content in (
+            ("Changes", fullstack_analysis),
+            ("Plan", fullstack_plan),
+            ("Review", review_summary),
+        ):
+            if content.strip():
+                parts.append(f"## {heading}\n\n{content.strip()}")
 
-        parts.append(f"\n### 📋 任务描述\n{task_summary}\n")
-        parts.append(f"\n### 🔍 分析\n{fullstack_analysis}\n")
-        parts.append(f"\n### 📝 修改计划\n{fullstack_plan}\n")
-        parts.append(f"\n### ✅ 内部审查\n{review_summary}\n")
-
-        parts.append(
-            f"\n---\n"
-            f"*此 PR 由 [Sakura Agent]({SAKURA_AI_REPO_URL}) 自动生成，"
-            f"包含全栈专家的代码修改和专业审查角色的审查。*\n"
-            "*请仔细审查后合并。*\n"
-        )
+        parts.append(f"---\n\n*[Sakura Agent]({SAKURA_AI_REPO_URL})*")
         return self._ensure_source_closes(
-            "\n".join(parts), source_type, source_issue_number
+            "\n\n".join(parts), source_type, source_issue_number
         )
-
-    def _build_metadata_header(
-        self,
-        source_type: str,
-        source_issue_number: int | None,
-        iteration_count: int,
-    ) -> str:
-        """构建 PR body 头部的元数据引用块。"""
-        parts = [f"> **Auto-generated by [Sakura Agent]({SAKURA_AI_REPO_URL})**\n"]
-        if source_issue_number:
-            ref_label = self._source_ref_label(source_type)
-            parts.append(f"> **{ref_label}**: #{source_issue_number}\n")
-        parts.append(f"> **来源**: {source_type}\n")
-        parts.append(f"> **迭代轮次**: {iteration_count}\n")
-        return "\n".join(parts)
 
     async def generate_pr_body(
         self,
@@ -730,7 +746,7 @@ class AgentTeamPRService:
                 "  2. Changes - 按文件或功能模块列出主要改动，使用无序列表\n"
                 "  3. Review Assessment - 概述内部审查结论和关键发现\n"
                 "  4. Test plan - 描述如何验证这些更改\n"
-                "- 不要生成元数据信息（关联 Issue、来源、迭代轮次等），这些会自动添加\n"
+                "- 直接以 ## Summary 开始，省略标题、生成说明和任务元数据\n"
                 "- 不要使用 emoji\n"
                 "- 内容应基于提供的实际数据，不要编造信息\n"
                 "- 只返回 markdown 正文，不要用代码块包裹"
@@ -770,18 +786,10 @@ class AgentTeamPRService:
             body = re.sub(r"\n?```$", "", body)
             body = body.strip()
 
-            if not body or len(body) < 100:
-                logger.warning("AI 生成的 PR body 过短，使用硬编码模板")
+            if not body.startswith("## Summary\n") or len(body) < 100:
+                logger.warning("AI 生成的 PR 描述缺少摘要或内容过短，使用默认模板")
                 return fallback_body
-
-            header = self._build_metadata_header(
-                source_type,
-                source_issue_number,
-                iteration_count,
-            )
-            return self._ensure_source_closes(
-                header + "\n\n" + body, source_type, source_issue_number
-            )
+            return self._ensure_source_closes(body, source_type, source_issue_number)
 
         except Exception as e:
             logger.warning("AI 生成 PR body 失败，使用硬编码模板: {}", e)

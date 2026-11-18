@@ -722,6 +722,23 @@ async def test_record_worker_resume_and_manual_new_run_persist_distinct_identity
 
 
 @pytest.mark.asyncio
+async def test_configured_token_price_does_not_admit_a_model_without_token_usage(sql_runtime):
+    factory, engine, _ = sql_runtime
+    await fund_and_price(factory)
+    from backend.services.billing_service import BillingError
+
+    with bind_billing_context(BillingContext(1, str(uuid4()), "agent")):
+        with pytest.raises(BillingError, match="does not support token usage"):
+            async with ProviderUsageMeter(
+                provider_id="provider", model_id="model", protocol_family="openai-compatible",
+                call_kind="chat", role="agent", logical_call_id="fixture", token_usage_supported=False,
+            ):
+                pytest.fail("Unmetered model reached the provider boundary")
+    with Session(engine) as db:
+        assert db.scalar(select(BillingCallAttempt)) is None
+
+
+@pytest.mark.asyncio
 async def test_successful_non_token_request_has_exact_meter_without_fake_tokens(
     sql_runtime,
 ):
@@ -731,7 +748,7 @@ async def test_successful_non_token_request_has_exact_meter_without_fake_tokens(
         await BillingService(db).publish_price(
             "provider",
             "model",
-            "chat",
+            "web_search",
             {
                 **config,
                 "unit": "requests",
@@ -747,7 +764,7 @@ async def test_successful_non_token_request_has_exact_meter_without_fake_tokens(
             provider_id="provider",
             model_id="model",
             protocol_family="openai_compatible",
-            call_kind="chat",
+            call_kind="web_search",
             role="agent",
             logical_call_id="logical",
         ):

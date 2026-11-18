@@ -172,4 +172,16 @@ def validate_provider_base_url(
     )
 
 
-__all__ = ["validate_provider_base_url"]
+def valid_rerank_path(path: str) -> bool:
+    """A rerank request may select a relative path inside its admitted endpoint."""
+    return (
+        isinstance(path, str)
+        and len(path) <= 256
+        and not path.startswith("/")
+        and not any(char in path for char in ("?", "#", "\\", "%", ":"))
+        and not any(part in {".", ".."} for part in path.split("/"))
+        and not any(char.isspace() for char in path)
+    )
+
+
+__all__ = ["valid_rerank_path", "validate_provider_base_url"]

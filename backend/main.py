@@ -314,10 +314,15 @@ async def lifespan(app: FastAPI):
                     )
                     from backend.models.database import async_session
                     from backend.services.label_service import label_service
+                    from backend.services.retrieval_model_migration import (
+                        migrate_retrieval_model_config,
+                    )
 
                     async with async_session() as session:
                         # 一次性迁移旧 YAML 差异节（DB 无节键时才执行，幂等）
                         await migrate_yaml_files_to_db(session)
+                        await migrate_retrieval_model_config(session)
+                        await session.commit()
                         await load_section_configs(session)
                     # 清除可能已构建的 lru_cache facade 单例，后续读取走新 store
                     reload_strategy_config()
@@ -378,6 +383,9 @@ async def lifespan(app: FastAPI):
                     from backend.services.agent_team.cloud_tasks import (
                         run_cloud_task_dispatcher,
                     )
+                    from backend.services.repository_memory_service import (
+                        recover_repository_memory,
+                    )
                     from backend.services.webhook_review_dispatch import (
                         resume_queued_deliveries,
                     )
@@ -389,6 +397,9 @@ async def lifespan(app: FastAPI):
                     )
                     create_registered_background_task(
                         run_cloud_task_dispatcher(), "agent.cloud_dispatch"
+                    )
+                    create_registered_background_task(
+                        recover_repository_memory(), "memory.repository_recovery"
                     )
                     # Telegram is an optional notification provider.  A missing
                     # token must never prevent GitHub OAuth, Passkey, or the

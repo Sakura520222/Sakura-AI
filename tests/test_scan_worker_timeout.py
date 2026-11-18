@@ -153,14 +153,14 @@ def _prepare_scan_worker(monkeypatch, api_client, tool_handler, *, config_value=
     worker._update_scan = AsyncMock()
 
     import backend.services.ai_reviewer.reviewer as reviewer_module
-    import backend.services.ai_reviewer.tools.local_repo_adapter as adapter_module
+    import backend.services.ai_reviewer.tools.pinned_repo_adapter as adapter_module
     import backend.services.sakura_memory_service as memory_module
     import backend.services.scan_prompt_builder as prompt_builder
 
     monkeypatch.setattr(reviewer_module, "AIReviewer", _FakeReviewer)
     monkeypatch.setattr(
         adapter_module,
-        "LocalRepoAdapter",
+        "PinnedRepoAdapter",
         lambda *_args: SimpleNamespace(),
     )
     monkeypatch.setattr(
@@ -427,7 +427,10 @@ async def test_scan_tool_calls_returned_after_deadline_are_closed_before_timeout
         message for message in final_call["messages"] if message.get("role") == "tool"
     ]
     assert len(assistant_turns) == 1
-    assert {tool_call.id for tool_call in assistant_turns[0]["tool_calls"]} == {
+    assert {
+        tool_call["id"] if isinstance(tool_call, dict) else tool_call.id
+        for tool_call in assistant_turns[0]["tool_calls"]
+    } == {
         "scan-call-1",
         "scan-call-2",
     }

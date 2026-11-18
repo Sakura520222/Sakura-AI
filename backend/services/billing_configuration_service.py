@@ -45,6 +45,47 @@ def config_bool(value):
     )
 
 
+async def _model_snapshot(session, changes):
+    from sqlalchemy import select
+
+    from backend.core.ai_protocol import account_store
+    from backend.core.ai_protocol.role_config import _parse_metadata_overrides
+    from backend.models.database import AppConfig
+
+    rows = (await session.scalars(
+        select(AppConfig)
+        .where(
+            AppConfig.key_name.startswith("ai_account.")
+            | AppConfig.key_name.startswith("ai_model_override.")
+            | (AppConfig.key_name == "ai_role_bindings")
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )).all()
+    values = {row.key_name: row.key_value for row in rows}
+    values.update(changes)
+    accounts, bindings = {}, {}
+    for key, raw in values.items():
+        data = account_store._safe_json_loads(raw)
+        if not isinstance(data, dict):
+            continue
+        if key.startswith("ai_account."):
+            account = account_store._account_from_dict(data)
+            account.id = account.id or key.removeprefix("ai_account.")
+            accounts[account.id] = account
+        elif key == "ai_role_bindings":
+            for role, entry in data.items():
+                bindings[role] = account_store._role_binding_from_dict(entry) if isinstance(entry, dict) else None
+    return accounts, bindings, _parse_metadata_overrides(values)
+
+
+def _unavailable_retrieval_route():
+    return BillingConfigurationError(
+        "The retrieval model is unavailable or lacks the selected capability",
+        "invalid_billing_config", "ai_role_bindings", "billing.validation.retrieval_role",
+    )
+
+
 async def validate_billing_configuration(session, changes):
     issues = []
     for key in (
@@ -109,19 +150,23 @@ async def validate_billing_configuration(session, changes):
     route_keys = {
         "billing_enabled",
         "enable_context_compression",
-        "embedding_provider",
-        "embedding_model",
-        "rerank_provider",
-        "rerank_model",
         "ai_role_bindings",
     }
-    if not route_keys.intersection(changes) and not any(
-        key.startswith("ai_account.") for key in changes
-    ):
+    model_route_changed = "ai_role_bindings" in changes or any(
+        key.startswith(("ai_account.", "ai_model_override.")) for key in changes
+    )
+    if not route_keys.intersection(changes) and not model_route_changed:
         return
     from sqlalchemy import select
     from sqlalchemy.exc import IntegrityError
 
+    from backend.core.ai_protocol.role_config import (
+        ALL_ROLES,
+        AUXILIARY_ROLES,
+        resolve_auxiliary_model,
+        resolve_role_from_config,
+        resolve_role_from_snapshot,
+    )
     from backend.core.config import get_settings
     from backend.core.time_service import now_utc
     from backend.models.database import AppConfig
@@ -136,6 +181,13 @@ async def validate_billing_configuration(session, changes):
         .execution_options(populate_existing=True)
     )
     gate = (await session.execute(gate_query.with_for_update())).scalar_one_or_none()
+    snapshot = await _model_snapshot(session, changes) if model_route_changed else None
+    if snapshot is not None:
+        for role in AUXILIARY_ROLES:
+            if role in snapshot[1] and resolve_role_from_snapshot(role, *snapshot) is None:
+                raise _unavailable_retrieval_route()
+    if gate is None and not config_bool(changes.get("billing_enabled", get_settings().billing_enabled)):
+        return
     if gate is None:
         try:
             async with session.begin_nested():
@@ -237,54 +289,9 @@ async def validate_billing_configuration(session, changes):
                 help_url="/billing/admin/plans",
                 help_label_key="billing.admin_plans",
             )
-    from backend.core.ai_protocol.role_config import (
-        ALL_ROLES,
-        resolve_role_from_config,
-        resolve_role_from_snapshot,
-    )
-
-    snapshot = None
-    if "ai_role_bindings" in changes or any(
-        key.startswith("ai_account.") for key in changes
-    ):
-        from backend.core.ai_protocol import account_store
-
-        rows = (
-            (
-                await session.execute(
-                    select(AppConfig)
-                    .where(
-                        AppConfig.key_name.startswith("ai_account.")
-                        | (AppConfig.key_name == "ai_role_bindings")
-                    )
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        values = {row.key_name: row.key_value for row in rows}
-        values.update(changes)
-        accounts, bindings = {}, {}
-        for key, raw in values.items():
-            data = account_store._safe_json_loads(raw)
-            if not isinstance(data, dict):
-                continue
-            if key.startswith("ai_account."):
-                account = account_store._account_from_dict(data)
-                account.id = account.id or key.removeprefix("ai_account.")
-                accounts[account.id] = account
-            elif key == "ai_role_bindings":
-                for role, entry in data.items():
-                    if isinstance(entry, dict):
-                        binding = account_store._role_binding_from_dict(entry)
-                        if binding is not None:
-                            bindings[role] = binding
-        snapshot = accounts, bindings
-
     service = BillingService(session)
     routes = set()
+    unmetered = []
     compression = config_bool(
         changes.get(
             "enable_context_compression",
@@ -292,12 +299,20 @@ async def validate_billing_configuration(session, changes):
         )
     )
     for role in ALL_ROLES:
-        chain = (
-            resolve_role_from_snapshot(role, *snapshot)
-            if snapshot is not None
-            else await resolve_role_from_config(role)
-        )
-        if role == "main" and (chain is None or not chain.candidates):
+        if role in AUXILIARY_ROLES and snapshot is None:
+            try:
+                auxiliary = await resolve_auxiliary_model(role)
+            except ValueError as exc:
+                raise _unavailable_retrieval_route() from exc
+            candidates = [auxiliary] if auxiliary is not None else []
+        else:
+            chain = (
+                resolve_role_from_snapshot(role, *snapshot)
+                if snapshot is not None
+                else await resolve_role_from_config(role)
+            )
+            candidates = chain.candidates if chain else []
+        if role == "main" and not candidates:
             raise BillingConfigurationError(
                 "Configure an AI main role before enabling Credits billing",
                 "missing_price",
@@ -306,17 +321,20 @@ async def validate_billing_configuration(session, changes):
                 help_url="/config/ai",
                 help_label_key="config.ai_title",
             )
-        for candidate in chain.candidates if chain else ():
+        for candidate in candidates:
             account_id = getattr(candidate, "account_id", None)
+            kind = role if role in AUXILIARY_ROLES else "chat"
+            if getattr(getattr(candidate.model, "capabilities", None), "token_usage", True) is False:
+                unmetered.append(f"{candidate.provider.id}/{candidate.model.model_id}/{kind}")
             routes.add(
                 (
                     str(candidate.provider.id),
                     candidate.model.model_id,
-                    "chat",
+                    kind,
                     account_id,
                 )
             )
-            if compression:
+            if compression and role not in AUXILIARY_ROLES:
                 routes.add(
                     (
                         str(candidate.provider.id),
@@ -325,17 +343,12 @@ async def validate_billing_configuration(session, changes):
                         account_id,
                     )
                 )
-    for feature in ("embedding", "rerank"):
-        provider = changes.get(
-            f"{feature}_provider",
-            await get_dynamic_config(f"{feature}_provider", fresh=True),
+    if unmetered:
+        raise BillingConfigurationError(
+            "Selected models do not support token usage", "invalid_billing_config",
+            "billing_enabled", "billing.validation.token_usage_required", details=sorted(set(unmetered)),
+            help_url="/config/ai", help_label_key="config.ai_title",
         )
-        if provider not in {None, "", "none", "local"}:
-            model = changes.get(
-                f"{feature}_model",
-                await get_dynamic_config(f"{feature}_model", fresh=True),
-            )
-            routes.add((str(provider), str(model), feature, None))
     missing = []
     for provider, model, kind, account_id in sorted(
         routes, key=lambda item: tuple(value or "" for value in item)

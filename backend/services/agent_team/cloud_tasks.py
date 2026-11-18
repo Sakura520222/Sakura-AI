@@ -21,6 +21,7 @@ from backend.core.github_app import GitHubAppClient
 from backend.core.time_service import now_utc
 from backend.models import database
 from backend.models.agent_team_models import (
+    AgentCloudCIRepair,
     AgentCloudSubmission,
     AgentTeamSession,
     AgentTeamSourceType,
@@ -49,6 +50,8 @@ _DISPATCH_WINDOW = timedelta(minutes=5)
 _DISPATCH_BATCH = 64
 _RUNNING = frozenset({"queued", "cloning", "editing", "validating", "pushing"})
 _PAUSABLE = _RUNNING - {"pushing"}
+CLOUD_RESTART_RECOVERY_PHASE = "worker_restart_recovery"
+MAX_CLOUD_RESTARTS = 3
 
 
 class CloudTaskError(RuntimeError):
@@ -265,7 +268,7 @@ async def create_cloud_task(
 
 
 async def require_cloud_task_scope(
-    task: AgentTeamTask, *, before_publication=False
+    task: AgentTeamTask, *, before_publication=False, for_reconciliation=False
 ) -> str:
     """Recheck current actor and repository access before running or publishing."""
     async with database.async_session() as db:
@@ -278,7 +281,14 @@ async def require_cloud_task_scope(
             or current is None
             or current.billing_operation_id != task.billing_operation_id
             or current.resume_count != task.resume_count
-            or current.status not in _RUNNING
+            or (
+                (
+                    current.status != "failed"
+                    or current.failed_phase != "publication_unknown"
+                )
+                if for_reconciliation
+                else current.status not in _RUNNING
+            )
             or (before_publication and current.status != "pushing")
         ):
             raise CloudTaskError(409, "cloud_task_scope_changed")
@@ -346,8 +356,19 @@ async def continue_cloud_task(
         _check_and_consume_agent_quota,
     )
 
-    if task.status not in {"paused", "failed", "cancelled"} or (
-        task.pr_number or task.failed_phase == "publication_unknown"
+    if (
+        task.status not in {"paused", "failed", "cancelled"}
+        or task.failed_phase == "publication_unknown"
+    ):
+        raise CloudTaskError(409, "cloud_task_cannot_continue")
+    if task.pr_number and (
+        restart
+        or await db.scalar(
+            select(AgentCloudCIRepair.task_id).where(
+                AgentCloudCIRepair.task_id == task.id
+            )
+        )
+        is None
     ):
         raise CloudTaskError(409, "cloud_task_cannot_continue")
     op = (
@@ -516,15 +537,22 @@ async def recover_cloud_dispatch_candidates(db, *, now):
                 result.append((receipt_id, task_id))
             else:
                 if task.status in _RUNNING:
-                    phase = (
-                        "publication_unknown"
-                        if task.status == "pushing"
-                        else "worker_interrupted"
-                    )
-                    task.status = AgentTeamTaskStatus.FAILED.value
-                    task.current_phase = task.failed_phase = phase
-                    task.error_message = phase
-                    task.completed_at = now
+                    if (
+                        task.status != "pushing"
+                        and task.resume_count < MAX_CLOUD_RESTARTS
+                    ):
+                        task.status = AgentTeamTaskStatus.PAUSED.value
+                        task.current_phase = CLOUD_RESTART_RECOVERY_PHASE
+                    else:
+                        phase = (
+                            "publication_unknown"
+                            if task.status == "pushing"
+                            else "worker_interrupted"
+                        )
+                        task.status = AgentTeamTaskStatus.FAILED.value
+                        task.current_phase = task.failed_phase = phase
+                        task.error_message = phase
+                        task.completed_at = now
                 interrupted.append(
                     (
                         receipt.operation_id,
@@ -540,10 +568,101 @@ async def recover_cloud_dispatch_candidates(db, *, now):
     return result, interrupted
 
 
+async def resume_interrupted_cloud_tasks() -> None:
+    """Resume only crash-paused work after its previous billing attempt settled."""
+    async with database.async_session() as db:
+        ids = (
+            (
+                await db.execute(
+                    select(AgentTeamTask.id)
+                    .join(
+                        BillingOperation,
+                        BillingOperation.operation_id
+                        == AgentTeamTask.billing_operation_id,
+                    )
+                    .where(
+                        AgentTeamTask.source_type == AgentTeamSourceType.CLOUD.value,
+                        AgentTeamTask.status == "paused",
+                        AgentTeamTask.current_phase == CLOUD_RESTART_RECOVERY_PHASE,
+                        BillingOperation.outcome.is_not(None),
+                    )
+                    .order_by(AgentTeamTask.updated_at, AgentTeamTask.id)
+                    .limit(8)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    for task_id in ids:
+        async with database.async_session() as db:
+            task = await db.get(
+                AgentTeamTask, task_id, with_for_update=True, populate_existing=True
+            )
+            if (
+                task is None
+                or task.status != "paused"
+                or task.current_phase != CLOUD_RESTART_RECOVERY_PHASE
+            ):
+                continue
+            owner_id = await db.scalar(
+                select(AgentCloudSubmission.actor_user_id).where(
+                    AgentCloudSubmission.task_id == task.id
+                )
+            )
+            owner = (
+                await db.get(TelegramUser, owner_id) if owner_id is not None else None
+            )
+            if (
+                owner is None
+                or not owner.is_active
+                or (owner.github_username or "").casefold()
+                != (task.started_by or "").casefold()
+                or task.resume_count >= MAX_CLOUD_RESTARTS
+            ):
+                task.status = "failed"
+                task.current_phase = task.failed_phase = "worker_interrupted"
+                task.error_message = "Cloud task restart needs human intervention"
+                task.completed_at = now_utc()
+                await db.commit()
+                continue
+            try:
+                await continue_cloud_task(db, task, {"user_id": owner.id})
+            except CloudTaskError as exc:
+                await db.rollback()
+                if exc.code not in {
+                    "cloud_task_attempt_still_stopping",
+                    "cloud_task_billing_pending",
+                }:
+                    logger.warning(
+                        "Cloud restart admission denied: task_id={}, code={}",
+                        task_id,
+                        exc.code,
+                    )
+
+
 async def run_cloud_task_dispatcher() -> None:
     """Wake after commits and recover safe pending handoffs after restart."""
     from backend.services.agent_team.api_operations import _run_agent_task_background
+    from backend.services.agent_team.cloud_ci_repair import (
+        admit_pending_ci_repairs,
+        reconcile_cloud_ci_outcomes,
+    )
+    from backend.services.agent_team.cloud_publication import (
+        reconcile_cloud_publications,
+    )
 
+    create_registered_background_task(
+        _run_cloud_maintenance(reconcile_cloud_publications, 15),
+        "agent.cloud_reconcile",
+    )
+    create_registered_background_task(
+        _run_cloud_maintenance(admit_pending_ci_repairs, 30),
+        "agent.cloud_ci_admission",
+    )
+    create_registered_background_task(
+        _run_cloud_maintenance(reconcile_cloud_ci_outcomes, 30),
+        "agent.cloud_ci_outcomes",
+    )
     active = {}
     while True:
         try:
@@ -564,6 +683,7 @@ async def run_cloud_task_dispatcher() -> None:
                 worker.add_done_callback(
                     lambda _, key=receipt_id: active.pop(key, None)
                 )
+            await resume_interrupted_cloud_tasks()
             if len(batch) == _DISPATCH_BATCH:
                 # Allow workers to claim their rows before scanning another page.
                 await asyncio.sleep(1)
@@ -571,3 +691,12 @@ async def run_cloud_task_dispatcher() -> None:
         except Exception:
             logger.exception("Cloud task dispatch batch failed")
         await asyncio.sleep(5)
+
+
+async def _run_cloud_maintenance(job, interval):
+    while True:
+        try:
+            await job()
+        except Exception:
+            logger.exception("Cloud maintenance batch failed: {}", job.__name__)
+        await asyncio.sleep(interval)

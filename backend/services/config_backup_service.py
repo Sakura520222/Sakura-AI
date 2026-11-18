@@ -41,6 +41,7 @@ from backend.core.time_service import (
     resolve_timezone,
 )
 from backend.models.database import AppConfig
+from backend.services.retrieval_model_migration import LEGACY_RETRIEVAL_KEYS
 from backend.services.section_config_service import (
     SECTION_VALIDATORS,
     validate_section_config,
@@ -172,7 +173,7 @@ class ConfigImportResult:
 
 def config_section_for_key(key: str) -> str | None:
     """返回配置键所属的可备份分类。"""
-    if key in GLOBAL_CONFIG_KEYS:
+    if key in GLOBAL_CONFIG_KEYS or key in LEGACY_RETRIEVAL_KEYS:
         return GLOBAL_SECTION
     if key in AI_CONFIG_KEYS or key.startswith(AI_CONFIG_PREFIXES):
         return AI_SECTION
@@ -514,11 +515,15 @@ def _validate_assignment(assignment: dict[str, Any], label: str) -> None:
 
 
 def _validate_model_override(record: BackupRecord) -> None:
+    from backend.core.ai_protocol.endpoint_security import valid_rerank_path
+
     payload = _load_json_object(record, f"模型覆盖 {record.key}")
-    for key in ("context_window_tokens", "max_output_tokens"):
+    for key in ("context_window_tokens", "max_output_tokens", "embedding_dimensions"):
         value = payload.get(key)
-        if value is not None and (not isinstance(value, int) or value < 0):
+        if value is not None and (type(value) is not int or value < 0):
             raise ConfigBackupError(f"模型覆盖 {record.key} 的 {key} 无效")
+    if "rerank_path" in payload and not valid_rerank_path(payload["rerank_path"]):
+        raise ConfigBackupError(f"模型覆盖 {record.key} 的 rerank_path 无效")
 
     capabilities = payload.get("capabilities", {})
     reasoning_params = payload.get("reasoning_params", {})
@@ -797,10 +802,15 @@ async def restore_config_backup(
         protected_restore_keys = set(protected_keys or ())
         if not allow_database_url:
             protected_restore_keys.update({"database_url", "redis_url"})
+        legacy_input = {
+            key: record.value
+            for key, record in imported.items()
+            if key in LEGACY_RETRIEVAL_KEYS and not allow_database_url
+        }
         applied_imported = {
             key: record
             for key, record in imported.items()
-            if key not in protected_restore_keys
+            if key not in protected_restore_keys and key not in legacy_input
         }
         for key in sorted(
             (set(existing) | set(applied_imported)) - protected_restore_keys
@@ -820,9 +830,7 @@ async def restore_config_backup(
                 deleted += 1
                 deleted_keys.add(key)
 
-        for key, record in imported.items():
-            if key in protected_restore_keys:
-                continue
+        for key, record in applied_imported.items():
             row = existing.get(key)
             if row is None:
                 db.add(
@@ -840,6 +848,13 @@ async def restore_config_backup(
             else:
                 unchanged += 1
 
+        if legacy_input:
+            from backend.services.retrieval_model_migration import (
+                migrate_retrieval_model_config,
+            )
+
+            await db.flush()
+            await migrate_retrieval_model_config(db, legacy_input=legacy_input)
         await db.commit()
     except Exception:
         await db.rollback()

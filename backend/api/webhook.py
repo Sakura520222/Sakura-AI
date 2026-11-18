@@ -223,6 +223,18 @@ async def handle_github_webhook(
 
         # 记录事件
         logger.info(f"收到GitHub事件: {x_github_event}")
+        if x_github_event in {
+            "check_run",
+            "workflow_job",
+            "workflow_run",
+            "check_suite",
+            "status",
+        }:
+            from backend.services.agent_team.cloud_ci_repair import (
+                record_cloud_ci_outcome,
+            )
+
+            await record_cloud_ci_outcome(x_github_event, payload_data)
 
         # 处理PR事件
         if x_github_event == "pull_request":
@@ -240,6 +252,15 @@ async def handle_github_webhook(
             return await handle_check_run_event(payload_data)
         elif x_github_event == "workflow_job":
             return await handle_workflow_job_event(payload_data)
+        elif x_github_event in {"check_suite", "workflow_run", "status"}:
+            from backend.services.agent_team.cloud_ci_repair import (
+                record_cloud_ci_signal,
+            )
+
+            accepted = await record_cloud_ci_signal(x_github_event, payload_data)
+            return JSONResponse(
+                content={"status": "accepted" if accepted else "ignored"}
+            )
         elif x_github_event == "installation":
             return await handle_installation_event(payload_data)
         else:

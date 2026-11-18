@@ -55,6 +55,14 @@ class CIFailureService:
     def _is_enabled(self) -> bool:
         return bool(self._config().get("enabled", True))
 
+    async def _should_record(self, repository: str, name: str) -> bool:
+        if self._is_enabled():
+            return True
+        from backend.services.agent_team.cloud_ci_repair import _load_policy
+
+        rule = (await _load_policy()).get(repository.casefold())
+        return rule is not None and name in rule.checks
+
     # ------------------------------------------------------------------ record
 
     async def record_check_run_failure(
@@ -67,7 +75,9 @@ class CIFailureService:
         check_run_payload: dict,
     ) -> None:
         """处理 check_run.completed：过滤自身/非失败结论，拉 annotations，写表。"""
-        if not self._is_enabled():
+        if not await self._should_record(
+            repo_full_name, check_run_payload.get("name", "")
+        ):
             return
         try:
             name = check_run_payload.get("name", "")
@@ -133,7 +143,9 @@ class CIFailureService:
         workflow_job_payload: dict,
     ) -> None:
         """处理 workflow_job.completed：提取失败 step，写表（不拉原始日志）。"""
-        if not self._is_enabled():
+        if not await self._should_record(
+            repo_full_name, workflow_job_payload.get("name", "")
+        ):
             return
         try:
             conclusion = workflow_job_payload.get("conclusion", "")

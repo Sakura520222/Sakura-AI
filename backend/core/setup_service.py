@@ -1118,7 +1118,14 @@ class SetupService:
                 or backup_values.get("embedding_api_key")
                 or ""
             ).strip()
-            if not embedding_api_key:
+            from backend.core.ai_protocol.account_store import _safe_json_loads
+
+            restored_bindings = _safe_json_loads(backup_values.get("ai_role_bindings"))
+            has_restored_embedding = isinstance(restored_bindings, dict) and "embedding" in restored_bindings
+            local_embedding = (
+                all_config.get("EMBEDDING_PROVIDER") or backup_values.get("embedding_provider")
+            ) == "ollama"
+            if not embedding_api_key and not has_restored_embedding and not local_embedding:
                 all_config["ENABLE_RAG"] = "false"
                 logger.info("未配置嵌入 API Key，自动禁用 RAG 功能")
 

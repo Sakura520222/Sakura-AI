@@ -1,0 +1,283 @@
+import asyncio
+import base64
+import uuid
+from datetime import timedelta
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+import pytest_asyncio
+from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from backend.core.ai_protocol.models import (
+    StopReason,
+    UnifiedResponse,
+    UnifiedStreamEvent,
+    UnifiedToolCall,
+    UnifiedUsage,
+)
+from backend.core.time_service import now_utc
+from backend.models import database
+from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
+from backend.models.database import RepositoryMemory
+from backend.models.telegram_models import TelegramUser
+from backend.services import chat_service, chat_tools
+from backend.services.billing_context import get_billing_context
+
+USER = {"user_id": 1, "sub": "owner"}
+OTHER = {"user_id": 2, "sub": "other"}
+
+
+@pytest_asyncio.fixture
+async def chat_db(monkeypatch):
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        for model in (
+            TelegramUser,
+            ChatConversation,
+            ChatTurn,
+            ChatAction,
+            RepositoryMemory,
+        ):
+            await conn.run_sync(model.__table__.create)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(database, "async_session", factory)
+    model = SimpleNamespace(capabilities=SimpleNamespace(vision=True))
+    monkeypatch.setattr(
+        chat_service,
+        "resolve_role_from_config",
+        AsyncMock(
+            return_value=SimpleNamespace(candidates=[SimpleNamespace(model=model)])
+        ),
+    )
+    async with factory() as db:
+        db.add_all(
+            [
+                TelegramUser(id=1, github_username="owner"),
+                TelegramUser(id=2, github_username="other"),
+            ]
+        )
+        await db.commit()
+    yield factory
+    await engine.dispose()
+
+
+async def create(factory, *, repo=False):
+    conversation = str(uuid.uuid4())
+    async with factory() as db:
+        db.add(
+            ChatConversation(
+                id=conversation,
+                owner_id=1,
+                title="Conversation",
+                repository="owner/project" if repo else None,
+                repository_id="23" if repo else None,
+            )
+        )
+        await db.commit()
+    return conversation
+
+
+async def admit(factory, conversation, message="Hello", *, request_id=None, user=USER):
+    async with factory() as db:
+        return await chat_service.admit_turn(
+            db,
+            conversation_id=conversation,
+            user=user,
+            request_id=request_id or str(uuid.uuid4()),
+            message=message,
+        )
+
+
+@pytest.mark.asyncio
+async def test_native_chat_streams_and_recovers_history(chat_db, monkeypatch):
+    if not chat_service.get_platform_runtime().available():
+        pytest.skip("Pinned Pi runtime is unavailable in this source checkout")
+    conversation = await create(chat_db)
+
+    async def stream(_self, messages, **kwargs):
+        assert get_billing_context().user_id == 1
+        assert kwargs["role"] == "main"
+        assert messages[-1]["role"] == "user"
+
+        async def chunks():
+            yield UnifiedStreamEvent(type="text_delta", text="Hello ")
+            yield UnifiedStreamEvent(type="text_delta", text="world")
+            yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
+
+        return chunks()
+
+    monkeypatch.setattr(chat_service.AIApiClient, "stream_with_retry", stream)
+    request_id = str(uuid.uuid4())
+    first = await admit(chat_db, conversation, request_id=request_id)
+    events = [item async for item in chat_service.stream_turn(first)]
+    assert [(event["type"], event.get("text")) for event in events] == [
+        ("admitted", None),
+        ("text", "Hello "),
+        ("text", "world"),
+        ("done", None),
+    ]
+    assert events[-1]["status"] == "completed"
+    replay = await admit(chat_db, conversation, request_id=request_id)
+    assert replay.id == first.id and replay.replayed
+    with pytest.raises(chat_service.ChatError, match="chat_request_conflict"):
+        await admit(chat_db, conversation, "Different", request_id=request_id)
+    with pytest.raises(chat_service.ChatError, match="chat_conversation_missing"):
+        await admit(chat_db, conversation, user=OTHER)
+    second = await admit(chat_db, conversation, "Follow-up")
+    assert second.messages == [
+        {"role": "user", "content": "Hello"},
+        {"role": "assistant", "content": "Hello world"},
+        {"role": "user", "content": "Follow-up"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_native_tool_write_requires_an_owned_explicit_approval(
+    chat_db, monkeypatch
+):
+    if not chat_service.get_platform_runtime().available():
+        pytest.skip("Pinned Pi runtime is unavailable in this source checkout")
+    conversation = await create(chat_db, repo=True)
+    repo = SimpleNamespace(
+        full_name="owner/project",
+        id=23,
+        create_issue=Mock(
+            return_value=SimpleNamespace(
+                number=12, html_url="https://github.com/owner/project/issues/12"
+            )
+        ),
+    )
+    open_repository = AsyncMock(return_value=repo)
+    monkeypatch.setattr(chat_tools, "open_repository", open_repository)
+    monkeypatch.setattr(
+        chat_service.AIApiClient,
+        "call_with_retry",
+        AsyncMock(
+            side_effect=[
+                UnifiedResponse(
+                    "",
+                    [
+                        UnifiedToolCall(
+                            "call-1",
+                            "propose_create_issue",
+                            '{"title":"Test issue","body":"Test body"}',
+                        )
+                    ],
+                    StopReason.TOOL_USE,
+                    UnifiedUsage(),
+                ),
+                UnifiedResponse(
+                    "Approve the proposed Issue to publish it.",
+                    [],
+                    StopReason.END_TURN,
+                    UnifiedUsage(),
+                ),
+            ]
+        ),
+    )
+    turn = await admit(chat_db, conversation, "Create an issue")
+    events = [event async for event in chat_service.stream_turn(turn)]
+    assert events[-1]["status"] == "completed"
+    approval = next(event for event in events if event["type"] == "tool")
+    assert approval["status"] == "approval_required"
+    repo.create_issue.assert_not_called()
+
+    async with chat_db() as db:
+        with pytest.raises(chat_service.ChatError, match="chat_conversation_missing"):
+            await chat_service.decide_action(
+                db,
+                conversation_id=conversation,
+                action_id=approval["action_id"],
+                user=OTHER,
+                approve=True,
+            )
+    async with chat_db() as db:
+        result = await chat_service.decide_action(
+            db,
+            conversation_id=conversation,
+            action_id=approval["action_id"],
+            user=USER,
+            approve=True,
+        )
+        replay = await chat_service.decide_action(
+            db,
+            conversation_id=conversation,
+            action_id=approval["action_id"],
+            user=USER,
+            approve=True,
+        )
+        assert (
+            result
+            == replay
+            == {
+                "status": "completed",
+                "result": {
+                    "number": 12,
+                    "url": "https://github.com/owner/project/issues/12",
+                },
+            }
+        )
+    repo.create_issue.assert_called_once_with(title="Test issue", body="Test body")
+    open_repository.assert_awaited_with("owner/project", "owner", write=True)
+
+
+@pytest.mark.asyncio
+async def test_expired_turn_can_be_replaced_and_old_finish_is_fenced(
+    chat_db, monkeypatch
+):
+    monkeypatch.setattr(
+        chat_service,
+        "get_platform_runtime",
+        lambda: SimpleNamespace(available=lambda: True),
+    )
+    conversation = await create(chat_db)
+    old = await admit(chat_db, conversation)
+    with pytest.raises(chat_service.ChatError, match="chat_turn_in_progress"):
+        await admit(chat_db, conversation, "Busy")
+    async with chat_db() as db:
+        row = await db.get(ChatConversation, conversation)
+        row.active_until = now_utc() - timedelta(seconds=1)
+        await db.commit()
+    new = await admit(chat_db, conversation, "Continue")
+    await chat_service._finish_turn(old, "completed", "old", None)
+    async with chat_db() as db:
+        turns = (await db.scalars(select(ChatTurn))).all()
+        assert [(row.id, row.status) for row in turns] == [
+            (old.id, "failed"),
+            (new.id, "running"),
+        ]
+        assert (await db.get(ChatConversation, conversation)).active_turn_id == new.id
+
+
+@pytest.mark.asyncio
+async def test_closing_stream_releases_its_turn(chat_db, monkeypatch):
+    monkeypatch.setattr(
+        chat_service,
+        "get_platform_runtime",
+        lambda: SimpleNamespace(available=lambda: True),
+    )
+    monkeypatch.setattr(
+        chat_service, "_run_chat", AsyncMock(side_effect=lambda *_: asyncio.sleep(300))
+    )
+    conversation = await create(chat_db)
+    turn = await admit(chat_db, conversation)
+    stream = chat_service.stream_turn(turn)
+    assert (await anext(stream))["turn_id"] == turn.id
+    await stream.aclose()
+    async with chat_db() as db:
+        assert (await db.get(ChatTurn, turn.id)).status == "cancelled"
+        assert (await db.get(ChatConversation, conversation)).active_turn_id is None
+
+
+def test_images_require_exact_file_type():
+    output = BytesIO()
+    with Image.new("RGB", (2, 2)) as image:
+        image.save(output, format="PNG")
+    content = base64.b64encode(output.getvalue()).decode()
+    chat_service.validate_image(content, "image/png")
+    with pytest.raises(chat_service.ChatError, match="chat_invalid_image"):
+        chat_service.validate_image(content, "image/webp")

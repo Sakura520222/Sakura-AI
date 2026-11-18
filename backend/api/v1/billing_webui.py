@@ -448,7 +448,7 @@ async def list_admin_codes(
 
 # Canonical pricing vocabularies for the SPA pricing editor (定价编辑器共享词表).
 _PRICING_CALL_KINDS = PRICING_CALL_KINDS
-_PRICING_UNITS = ("tokens", "requests", "documents", "search_units")
+_PRICING_UNITS = ("tokens",)
 
 
 @router.get("/admin/pricing-context")

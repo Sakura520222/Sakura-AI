@@ -11,17 +11,19 @@ from sqlalchemy import func, select
 from backend.api.v1.agent import router
 from backend.core.time_service import now_utc
 from backend.models.agent_team_models import (
+    AgentCloudPublication,
     AgentCloudSubmission,
     AgentTeamSession,
     AgentTeamTask,
 )
 from backend.models.billing_models import BillingOperation
 from backend.models.webhook_execution_models import WebhookExecutionReceipt
-from backend.services.agent_team import cloud_tasks
+from backend.services.agent_team import cloud_publication, cloud_tasks
 from backend.services.agent_team.manual_dispatch import (
     claim_manual_agent_dispatch,
     manual_dispatch_receipt_id,
 )
+from backend.services.agent_team.pr_service import PRCreationResult
 from backend.services.billing_service import BillingService
 from backend.webui.auth import WEBUI_TOKEN_COOKIE_NAME
 from tests.billing_webui_fixtures import pricing_app as pricing_fixture
@@ -202,3 +204,109 @@ async def test_pause_then_continue_creates_new_receipt_for_same_checkpoint(
             db, manual_dispatch_receipt_id(task.billing_operation_id), task.id
         )
         assert old is None
+
+
+@pytest.mark.asyncio
+async def test_expired_editing_execution_automatically_resumes_same_billing_operation(
+    sql_runtime, source
+):
+    factory, _, _ = sql_runtime
+    async with factory() as db:
+        await BillingService(db).grant(1, "20", "cloud-restart-funding")
+        await db.commit()
+        task_id = await cloud_tasks.create_cloud_task(
+            db,
+            {"user_id": 1},
+            request_id=uuid4(),
+            repo_full_name="Owner1/Project",
+            goal="Recover an interrupted change",
+        )
+        task = await db.get(AgentTeamTask, task_id)
+        operation_id = task.billing_operation_id
+        receipt_id = manual_dispatch_receipt_id(operation_id)
+        receipt = await db.get(WebhookExecutionReceipt, receipt_id)
+        task.status = "editing"
+        task.workspace_path = "workspace"
+        task.branch_name = "sakura-agent/task-1-manual"
+        receipt.status = "processing"
+        now = now_utc()
+        receipt.updated_at = now - timedelta(minutes=10)
+        db.add(AgentTeamSession(task_id=task_id, iteration_number=1, role_name="agent"))
+        await db.commit()
+    async with factory() as db:
+        assert await cloud_tasks.recover_cloud_dispatch_candidates(db, now=now) == (
+            [],
+            [(operation_id, "cancelled")],
+        )
+    await cloud_tasks._finish_interrupted_operation(operation_id, "cancelled")
+    await cloud_tasks.resume_interrupted_cloud_tasks()
+    async with factory() as db:
+        task = await db.get(AgentTeamTask, task_id)
+        assert task.status == "queued"
+        assert task.current_phase == "resuming"
+        assert task.billing_operation_id == operation_id
+        assert task.resume_count == 1
+        assert (
+            await db.get(
+                WebhookExecutionReceipt, manual_dispatch_receipt_id(operation_id, 1)
+            )
+        ).source["resume"]
+
+
+@pytest.mark.asyncio
+async def test_publication_reconciliation_records_exact_existing_pr_without_replaying(
+    sql_runtime, source, monkeypatch
+):
+    factory, _, _ = sql_runtime
+    async with factory() as db:
+        await BillingService(db).grant(1, "20", "cloud-publication-funding")
+        await db.commit()
+        task_id = await cloud_tasks.create_cloud_task(
+            db,
+            {"user_id": 1},
+            request_id=uuid4(),
+            repo_full_name="Owner1/Project",
+            goal="Recover a GitHub draft acknowledgement",
+        )
+        task = await db.get(AgentTeamTask, task_id)
+        task.status = "pushing"
+        task.branch_name = "sakura-agent/task-1-manual"
+        await db.commit()
+    sha = "b" * 40
+    await cloud_publication.record_cloud_reference_intent(task, sha)
+    await cloud_publication.record_cloud_draft_intent(
+        task, sha, "Test draft", cloud_publication.cloud_publication_marker(task)
+    )
+    async with factory() as db:
+        task = await db.get(AgentTeamTask, task_id)
+        task.status = "failed"
+        task.failed_phase = "publication_unknown"
+        await db.commit()
+    observed = Mock(
+        return_value=(
+            True,
+            PRCreationResult(
+                14,
+                "https://github.com/Owner1/Project/pull/14",
+                sha,
+                task.branch_name,
+                sha,
+            ),
+        )
+    )
+    monkeypatch.setattr(cloud_publication, "_inspect_remote_publication", observed)
+    create = AsyncMock()
+    monkeypatch.setattr(
+        cloud_publication.AgentTeamPRService, "create_pull_request", create
+    )
+    await cloud_publication.reconcile_cloud_publications()
+    await cloud_publication.reconcile_cloud_publications()
+    observed.assert_called_once()
+    create.assert_not_awaited()
+    async with factory() as db:
+        task = await db.get(AgentTeamTask, task_id)
+        proof = await db.get(AgentCloudPublication, task_id)
+        assert task.status == "completed"
+        assert task.pr_head_sha == proof.commit_sha == sha
+        assert task.pr_number == 14
+        assert proof.reconciliation_attempts == 1

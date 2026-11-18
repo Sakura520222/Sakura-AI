@@ -47,23 +47,23 @@ def _get_key_material() -> str:
     )
 
 
-def get_fernet() -> Fernet:
+def get_fernet(*, key_material: str | None = None) -> Fernet:
     """获取当前配置派生的 Fernet 实例。"""
-    material = _get_key_material()
+    material = key_material if key_material is not None else _get_key_material()
     if not material:
         # webui_secret_key 有默认值，理论上不会走到这里；保留防御性校验
         raise SecretCryptoError("encryption key material is empty")
     return Fernet(_derive_fernet_key(material))
 
 
-def encrypt_secret(plaintext: str | None) -> str:
+def encrypt_secret(plaintext: str | None, *, key_material: str | None = None) -> str:
     """加密机密字符串，返回可入库的密文。
 
     ``None`` / 空串原样返回空串，避免把"未设置"与"空密文"混淆。
     """
     if not plaintext:
         return ""
-    return get_fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+    return get_fernet(key_material=key_material).encrypt(plaintext.encode("utf-8")).decode("utf-8")
 
 
 def decrypt_secret(encrypted: str | None) -> str:

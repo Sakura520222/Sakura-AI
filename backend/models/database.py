@@ -774,6 +774,7 @@ def _ensure_model_modules_imported() -> None:
         ai_usage_models,
         announcement_models,
         billing_models,
+        chat_models,
         identity_models,
         legacy_entitlement_models,
         notification_models,
@@ -1132,6 +1133,32 @@ class RepositoryMemoryRevision(Base):
     content = Column(Text, nullable=False)
     status = Column(String(16), nullable=False)
     created_at = Column(UTCDateTime, nullable=False, default=utc_now)
+
+
+class RepositoryMemoryExtraction(Base):
+    """Durable, per-source model admission and retry state for project memory."""
+
+    __tablename__ = "repository_memory_extractions"
+    __table_args__ = (
+        UniqueConstraint("repository_id", "source_kind", "source_id"),
+        Index("ix_repository_memory_extraction_pending", "status", "ready_at", "id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    repository_id = Column(BigInteger, nullable=False)
+    repository = Column(String(255), nullable=False)
+    source_kind = Column(String(16), nullable=False)
+    source_id = Column(BigInteger, nullable=False)
+    source_number = Column(BigInteger, nullable=False)
+    source_revision = Column(String(64), nullable=True)
+    evidence = Column(Text, nullable=True)
+    status = Column(String(16), nullable=False, default="pending")
+    attempts = Column(Integer, nullable=False, default=0)
+    ready_at = Column(UTCDateTime, nullable=False, default=utc_now)
+    claim_token = Column(String(36), nullable=True)
+    error_code = Column(String(36), nullable=True)
+    created_at = Column(UTCDateTime, nullable=False, default=utc_now)
+    updated_at = Column(UTCDateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class SchemaMigration(Base):

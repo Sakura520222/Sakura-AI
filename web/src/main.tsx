@@ -55,6 +55,7 @@ const AnnouncementRedirect = lazy(() =>
 );
 const CommunityPage = lazy(() => import("./features/community/CommunityPage"));
 const MemoryPage = lazy(() => import("./features/memory/MemoryPage"));
+const ChatPage = lazy(() => import("./features/chat/ChatPage"));
 const NotificationsPage = lazy(
   () => import("./features/notifications/NotificationsPage"),
 );
@@ -142,6 +143,7 @@ const router = createBrowserRouter(
         { path: "queue/:id", element: <QueuePage /> },
         { path: "settings/:category?", element: <SettingsPage /> },
         { path: "agent", element: <AgentPage /> },
+        { path: "chat", element: <ChatPage /> },
         { path: "cloud-tasks", element: <CloudTasksPage /> },
         { path: "agent/skills", element: <SkillsPage /> },
         { path: "agent/candidates", element: <CandidatesPage /> },

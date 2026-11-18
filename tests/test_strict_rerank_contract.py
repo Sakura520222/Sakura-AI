@@ -24,6 +24,8 @@ main_analyzer = test_issue_relations.main_analyzer
 
 @pytest.fixture
 def provider(monkeypatch):
+    from tests.retrieval_model_fixtures import retrieval_candidate
+
     service = embedding_service.RerankerService.__new__(
         embedding_service.RerankerService
     )
@@ -36,7 +38,13 @@ def provider(monkeypatch):
             )
         )
     )
-    service._refresh_client = lambda: None
+    service._refresh_client = lambda _: service.client
+    candidate = retrieval_candidate("rerank")
+
+    async def resolve(_):
+        return candidate if service.client is not None else None
+
+    monkeypatch.setattr(embedding_service, "resolve_auxiliary_model", resolve)
     monkeypatch.setattr(
         embedding_service,
         "get_settings",

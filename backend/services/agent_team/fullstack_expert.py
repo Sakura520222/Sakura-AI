@@ -59,10 +59,18 @@ from backend.services.agent_team.tools.use_skill_tool import UseSkillTool
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.ai_reviewer.compression.errors import UsagePersistenceError
 from backend.services.ai_reviewer.token_tracker import TokenTracker
+from backend.services.platform_runtime import (
+    TRUNCATED_STOP_REASONS,
+    PlatformRuntimeError,
+    RuntimeReply,
+    RuntimeToolReply,
+    get_platform_runtime,
+)
 from backend.utils.message_utils import (
     get_missing_tool_calls,
     has_missing_tool_results,
     serialize_tool_result,
+    tool_call_from_dict,
     tool_call_to_dict,
 )
 
@@ -100,6 +108,11 @@ class FullStackResult:
         }:
             return "blocked"
         return "unrecoverable_error"
+
+
+class _AgentRunStopped(Exception):
+    def __init__(self, result: FullStackResult):
+        self.result = result
 
 
 def _get_missing_tool_calls(messages: list[dict[str, Any]]) -> list[Any]:
@@ -627,46 +640,37 @@ class FullStackExpertAgent:
                 completion_tokens=token_tracker.completion_tokens,
             )
 
-        while True:
-            round_num += 1
+        def check_cancelled() -> None:
             if (cancel_check and cancel_check()) or (
                 cancel_event and cancel_event.is_set()
             ):
-                return FullStackResult(
-                    success=False,
-                    summary="任务已取消",
-                    modified_files=sorted(ctx.modified_files),
-                    error="cancelled",
-                    prompt_tokens=token_tracker.prompt_tokens,
-                    completion_tokens=token_tracker.completion_tokens,
-                )
-            logger.debug("Agent tool call round {}", round_num)
+                raise asyncio.CancelledError
 
-            pending_tool_calls = _get_missing_tool_calls(self.messages)
-            if pending_tool_calls:
-                terminal_output = await self._execute_tool_calls(
-                    pending_tool_calls,
-                    ctx,
-                    round_num,
-                )
-                tool_calls_count += len(pending_tool_calls)
-                if terminal_output is not None:
-                    ai_files = terminal_output.get("modified_files", [])
-                    if isinstance(ai_files, list):
-                        merged = set(ai_files) | ctx.modified_files
-                    else:
-                        merged = ctx.modified_files
-                    return FullStackResult(
-                        success=True,
-                        summary=terminal_output.get("summary", ""),
-                        modified_files=sorted(merged),
-                        risk_level=terminal_output.get("risk_level", "medium"),
-                        test_result=terminal_output.get("test_result", ""),
-                        tool_calls_count=tool_calls_count,
-                        prompt_tokens=token_tracker.prompt_tokens,
-                        completion_tokens=token_tracker.completion_tokens,
-                    )
-                continue
+        def completed(output: dict[str, Any]) -> FullStackResult:
+            ai_files = output.get("modified_files", [])
+            merged = (
+                (set(ai_files) | ctx.modified_files)
+                if isinstance(ai_files, list)
+                else ctx.modified_files
+            )
+            return FullStackResult(
+                success=True,
+                summary=output.get("summary", ""),
+                modified_files=sorted(merged),
+                risk_level=output.get("risk_level", "medium"),
+                test_result=output.get("test_result", ""),
+                tool_calls_count=tool_calls_count,
+                prompt_tokens=token_tracker.prompt_tokens,
+                completion_tokens=token_tracker.completion_tokens,
+            )
+
+        projected = []
+
+        async def prepare_turn():
+            nonlocal round_num, projected
+            check_cancelled()
+            round_num += 1
+            logger.debug("Agent tool call round {}", round_num)
 
             # 消费新的管理员指导
             if guidance_callback:
@@ -714,13 +718,15 @@ class FullStackExpertAgent:
                         "Agent guidance admission failed; stopping before model call: {}",
                         exc,
                     )
-                    return FullStackResult(
-                        success=False,
-                        summary="管理员指导未能安全注入，已停止模型调用",
-                        modified_files=sorted(ctx.modified_files),
-                        error="guidance_admission_failed",
-                        prompt_tokens=token_tracker.prompt_tokens,
-                        completion_tokens=token_tracker.completion_tokens,
+                    raise _AgentRunStopped(
+                        FullStackResult(
+                            success=False,
+                            summary="管理员指导未能安全注入，已停止模型调用",
+                            modified_files=sorted(ctx.modified_files),
+                            error="guidance_admission_failed",
+                            prompt_tokens=token_tracker.prompt_tokens,
+                            completion_tokens=token_tracker.completion_tokens,
+                        )
                     )
 
             for self_check in strategy.update(self.messages):
@@ -739,6 +745,9 @@ class FullStackExpertAgent:
             projected = self._project_model_messages(ctx)
             self._compressor.bind_source_messages(projected)
             tool_schemas = await get_tool_definitions_fresh("agent", ctx=ctx)
+            return tool_schemas
+
+        async def invoke_model(_messages, tool_schemas):
             model_messages = await compress_agent_team_messages(
                 projected,
                 candidate=candidate,
@@ -799,23 +808,33 @@ class FullStackExpertAgent:
             )
 
             if not response.choices:
-                return FullStackResult(
-                    success=False,
-                    summary="AI 返回空响应",
-                    modified_files=sorted(ctx.modified_files),
-                    error="empty_response",
-                    prompt_tokens=token_tracker.prompt_tokens,
-                    completion_tokens=token_tracker.completion_tokens,
+                raise _AgentRunStopped(
+                    FullStackResult(
+                        success=False,
+                        summary="AI 返回空响应",
+                        modified_files=sorted(ctx.modified_files),
+                        error="empty_response",
+                        prompt_tokens=token_tracker.prompt_tokens,
+                        completion_tokens=token_tracker.completion_tokens,
+                    )
                 )
 
             choice = response.choices[0]
             message = choice.message
+            normalized_stop = getattr(response, "stop_reason", None)
+            stop_reason = getattr(normalized_stop, "value", normalized_stop) or getattr(
+                choice, "finish_reason", None
+            )
 
             # 构建助手消息
             assistant_msg: dict[str, Any] = {"role": "assistant"}
             if message.content:
                 assistant_msg["content"] = message.content
-            if message.tool_calls:
+            if stop_reason in TRUNCATED_STOP_REASONS:
+                # A crash between model receipt and native validation must
+                # never turn a partial tool call into a recoverable effect.
+                assistant_msg["metadata"] = {"model_stop_reason": stop_reason}
+            elif message.tool_calls:
                 existing_ids = {
                     call.get("id")
                     for previous in self.messages
@@ -825,53 +844,148 @@ class FullStackExpertAgent:
                 if any(not ident or ident in existing_ids for ident in new_ids) or len(
                     set(new_ids)
                 ) != len(new_ids):
-                    return blocked("checkpoint_inconsistent")
+                    raise _AgentRunStopped(blocked("checkpoint_inconsistent"))
                 assistant_msg["tool_calls"] = [
                     tool_call_to_dict(tc) for tc in message.tool_calls
                 ]
             await self._append_message(assistant_msg)
 
-            # Text never completes a run. One durable reminder is allowed.
-            if not message.tool_calls:
-                await self._append_message(
-                    {
-                        "role": "user",
-                        "content": "Continue using tools. A text response does not complete this task. When the work and verification are complete, call finish_task with the summary and test evidence.",
-                        "metadata": {"completion_reminder": True},
+            reminder = None
+            if not assistant_msg.get("tool_calls"):
+                # Only finish_task may complete the coding workflow.
+                guidance = (
+                    "The previous provider response was truncated. Reissue any necessary tool calls with complete arguments."
+                    if stop_reason in TRUNCATED_STOP_REASONS
+                    else "Continue using tools. A text response does not complete this task. When the work and verification are complete, call finish_task with the summary and test evidence."
+                )
+                reminder = {
+                    "role": "user",
+                    "content": guidance,
+                    "metadata": {"completion_reminder": True},
+                }
+                await self._append_message(reminder)
+            return RuntimeReply(assistant_msg, stop_reason, reminder)
+
+        try:
+            check_cancelled()
+            # Recovery preserves the existing checkpoint reconciliation rule.
+            # Pi only receives new turns after unresolved historical effects
+            # have been handled through the original platform ledger.
+            pending = _get_missing_tool_calls(self.messages)
+            if pending:
+                terminal = await self._execute_tool_calls(pending, ctx, round_num)
+                tool_calls_count += len(pending)
+                if terminal is not None:
+                    return completed(terminal)
+
+            runtime = get_platform_runtime()
+            if runtime.available():
+                terminal = None
+
+                async def invoke_tool_batch(calls):
+                    nonlocal terminal
+                    check_cancelled()
+                    captured = {}
+                    terminal = await self._execute_tool_calls(
+                        [tool_call_from_dict(call) for call in calls],
+                        ctx,
+                        round_num,
+                        capture=captured,
+                    )
+                    return [
+                        RuntimeToolReply(
+                            captured[call["id"]][0],
+                            is_error=captured[call["id"]][1] != "completed",
+                            terminate=terminal is not None,
+                        )
+                        for call in calls
+                    ]
+
+                async def invoke_tool(call):
+                    return (await invoke_tool_batch([call]))[0]
+
+                async def on_runtime_event(event):
+                    nonlocal tool_calls_count
+                    if event["type"] != "tool_result":
+                        return
+                    tool_calls_count += 1
+                    if not event["rejected"]:
+                        return
+                    call_id = event["call"]["id"]
+                    status = "cancelled" if terminal is not None else "failed"
+                    code = (
+                        "CANCELLED_AFTER_FINISH"
+                        if terminal is not None
+                        else "PI_TOOL_REJECTED"
+                    )
+                    error = (
+                        "Skipped after successful finish_task"
+                        if terminal is not None
+                        else "The native runtime rejected the tool name or arguments."
+                    )
+                    message = {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": serialize_tool_result(
+                            ToolResult(False, error=error, error_code=code)
+                        ),
                     }
-                )
-                continue
+                    if self.checkpoint and self.session_id:
+                        await self.checkpoint.record_tool_result(
+                            self.session_id, call_id, message, status, error
+                        )
+                    self.messages.append(message)
 
-            # 逐个执行工具调用
-            terminal_output = await self._execute_tool_calls(
-                message.tool_calls,
-                ctx,
-                round_num,
+                if self.checkpoint and self.session_id:
+                    await self._persist_harness_audit(runtime.descriptor())
+                await runtime.run(
+                    messages=self.messages,
+                    tools=[],
+                    invoke_model=invoke_model,
+                    invoke_tool=invoke_tool,
+                    on_event=on_runtime_event,
+                    refresh_tools=prepare_turn,
+                    cancel_event=cancel_event,
+                    invoke_tool_batch=invoke_tool_batch,
+                    parallel_tool=lambda name: (
+                        self.tool_executor.metadata(name).parallel_safe
+                    ),
+                )
+                if terminal is not None:
+                    return completed(terminal)
+                return blocked("no_progress")
+
+            # Source-only installations without the Pi distribution can
+            # still read and continue historical work using the same controls.
+            # The shipped container installs Pi and takes the path above.
+            logger.debug(
+                "Pi is absent from this source installation; using the compatibility driver"
             )
-            tool_calls_count += len(message.tool_calls)
-
-            if terminal_output is not None:
-                ai_files = terminal_output.get("modified_files", [])
-                if isinstance(ai_files, list):
-                    merged = set(ai_files) | ctx.modified_files
-                else:
-                    merged = ctx.modified_files
-                return FullStackResult(
-                    success=True,
-                    summary=terminal_output.get("summary", ""),
-                    modified_files=sorted(merged),
-                    risk_level=terminal_output.get("risk_level", "medium"),
-                    test_result=terminal_output.get("test_result", ""),
-                    tool_calls_count=tool_calls_count,
-                    prompt_tokens=token_tracker.prompt_tokens,
-                    completion_tokens=token_tracker.completion_tokens,
-                )
+            while True:
+                tool_schemas = await prepare_turn()
+                reply = await invoke_model(self.messages, tool_schemas)
+                calls = [
+                    tool_call_from_dict(call)
+                    for call in reply.message.get("tool_calls", [])
+                ]
+                if calls:
+                    terminal = await self._execute_tool_calls(calls, ctx, round_num)
+                    tool_calls_count += len(calls)
+                    if terminal is not None:
+                        return completed(terminal)
+        except _AgentRunStopped as exc:
+            return exc.result
+        except PlatformRuntimeError as exc:
+            logger.warning("Agent native runtime execution stopped: {}", exc)
+            return blocked("reconciliation_required")
 
     async def _execute_tool_calls(
         self,
         tool_calls: list[Any],
         ctx: ToolContext,
         round_num: int,
+        *,
+        capture: dict[str, tuple[dict[str, Any], str]] | None = None,
     ) -> dict[str, Any] | None:
         async def before(tool_call: Any) -> None:
             logger.info("Agent tool: {} (round={})", tool_call.function.name, round_num)
@@ -921,6 +1035,8 @@ class FullStackExpertAgent:
                     self.session_id, tool_call.id, message, status, result.error
                 )
             self.messages.append(message)
+            if capture is not None:
+                capture[tool_call.id] = (message, status)
 
         async def cancelled(tool_call: Any) -> None:
             if self.checkpoint and self.session_id:

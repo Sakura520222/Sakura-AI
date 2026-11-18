@@ -6,5 +6,21 @@
       "maxFindings": 5,
       "maxChars": 8000
     }
+  },
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "web/src/components/workflow/Workflow.css",
+          "web/src/components/workflow/workflow.css"
+        ],
+        "createdAt": "2026-11-18T17:41:53.509Z",
+        "reason": "Agent: The neutral rule identifies semantic Markdown blockquotes. Both path spellings refer to the same tracked stylesheet on Windows."
+      }
+    ]
   }
 }

@@ -431,6 +431,8 @@ config:
   ai_role_main: "Primary model"
   ai_role_summary: "Summary model"
   ai_role_agent_team: "Agent model"
+  ai_role_embedding: "Embedding model"
+  ai_role_rerank: "Rerank model"
   ai_account_save_failed: "Failed to save account"
   ai_account_saved: "Account saved"
   ai_account_delete_confirm: "Delete this account?"
@@ -587,6 +589,7 @@ config:
     agent_team_execution_backend: "Agent Execution Backend"
     agent_team_network_policy: "Agent Network Policy"
     agent_team_repo_allowlist: "Repo Allowlist"
+    agent_team_ci_repair_policy: "CI repair policy"
     agent_team_subagent_concurrency: "Concurrent Subagent Slots"
     agent_team_min_priority: "Min Issue Priority"
     agent_team_feasibility_keywords: "Feasibility Keywords"
@@ -682,6 +685,7 @@ config:
     agent_team_execution_backend: "Agent command execution backend; sandbox uses the independent sandboxd isolation boundary, while local is source-development-only and rejected for image deployments"
     agent_team_network_policy: "Agent network policy: offline denies all egress; web_tools (default) allows controlled Web tools and temporary dependency egress, while ordinary Shell remains offline. Dependency runs request egress implicitly; run_command can explicitly set network_capability=dependency_egress for any command, including package hooks, with no command or domain allowlist. Egress ends with that execution. full_access allows all runner egress; local requires full_access and provides no OS isolation."
     agent_team_repo_allowlist: "Allowed repos for Agent operations (comma-separated owner/repo), empty means no restriction"
+    agent_team_ci_repair_policy: "JSON rules that authorize one automatic repair per pull request. An empty object authorizes no repositories."
     agent_team_subagent_concurrency: "Read-only subagents running at once in a new parent session. Additional children queue; cumulative spawns and calls are unlimited and do not end the parent task"
     agent_team_min_priority: "Minimum Issue priority requirement for candidate tasks"
     agent_team_feasibility_keywords: "Keywords for judging if an Issue is auto-fixable (comma-separated)"
@@ -905,6 +909,8 @@ billing:
     legacy_plan: "Configure Credits for plan {plan_id}, or disable this legacy paid plan before enabling Credits billing."
     main_role: "Configure the main model role in AI settings before enabling Credits billing."
     missing_prices: "Configure complete pricing and conversion for these {count} model calls before enabling Credits billing."
+    retrieval_role: "Select an enabled account and a model with the corresponding retrieval capability."
+    token_usage_required: "Credits billing requires provider-reported token usage for the selected models."
   pending_payment_events: "Payment and refund events awaiting reconciliation"
   payment_events_help: "Only previously verified incoming events are handled here. Reprocessing never sends a new payment or refund request. Incomplete evidence remains pending."
   payment_event_type: "Event type"
@@ -2059,6 +2065,7 @@ config_center:
   add_fallback: "Add fallback"
   remove_fallback: "Remove fallback"
   binding_help: "Select an account and model, then save the primary model and fallback order together."
+  retrieval_binding_help: "Select one model. Enable its matching capability in the model settings first. After changing an embedding model, rebuild the vector index."
   binding_incomplete: "Choose an account and enter a model for every row, then save."
   account_disabled: "Disabled"
   account_unavailable: "Account no longer exists; choose another"
@@ -2097,6 +2104,12 @@ config_center:
   deployment: Deployment configuration
   deployment_owned: Connections are owned by connection.json or deployment environment variables. Edit deployment configuration and restart; runtime database overrides cannot move the live connection.
   field:
+    chat: "Chat"
+    embedding: "Embedding"
+    rerank: "Rerank"
+    token_usage: "Reports token usage"
+    embedding_dimensions: "Embedding dimensions (0 to detect from the response)"
+    rerank_path: "Relative rerank path"
     type: "Thinking mode"
     context_window_tokens: "Context window (tokens)"
     max_output_tokens: "Maximum output (tokens)"
@@ -2342,6 +2355,12 @@ config_center:
     ignored_patterns: "One excluded file pattern per row, such as *.md."
     repo_overrides: "Add an owner/repo and choose settings to override. Unset settings continue to inherit the global value."
     context_window_tokens: "Total model context length. The inherited value comes from the selected provider's model metadata."
+    chat: "Allow this model to handle chat, review, summary and agent requests."
+    embedding: "Allow this model to generate text vectors for retrieval."
+    rerank: "Allow this model to score retrieved text by relevance."
+    token_usage: "Select this only when the provider reports actual token counters for this model. Credits billing requires this capability."
+    embedding_dimensions: "Expected vector length. Set to 0 when the provider determines the length. Rebuild the index after changing the model or dimension."
+    rerank_path: "Request path relative to the account endpoint. Leave this empty only when the account endpoint is itself the rerank API."
     max_output_tokens: "Maximum output tokens for one generation; match the actual model's capabilities."
     thinking: "Choose a thinking mode. An unset value inherits the model default."
     temperature: "Output randomness; used only when the model supports this parameter."
@@ -2525,6 +2544,7 @@ webui_v2:
   m_02fb8f5b981c: AI & models
   m_0309fb157426: Backup scope
   m_031c49e04cd3: Connection probes, application restart & database reset
+  m_03225bf8758f: Assign primary and fallback models for reviews, summaries, and Agents. Choose the embedding and rerank models here too.
   m_0323217bdfe5: When to use
   m_03a13e8739d4: Next
   m_03c70af5ace3: Version
@@ -2566,8 +2586,8 @@ webui_v2:
   m_08d238289a05: No credential
   m_09505f8fe7d0: Newest
   m_095ccc8edbd2: Cache write
-  m_0972b8d4daf7: Reranking service
   m_09bd23e00422: Loading accounts…
+  m_09c630bd2a16: Archived
   m_0a10311e7f6a: This account changed elsewhere. Close the editor and reload before trying again.
   m_0a3c806f94ff: This content is restricted or was not captured.
   m_0a5875c4f435: 'Unit: {0}'
@@ -2610,6 +2630,7 @@ webui_v2:
   m_0ffec27b9ccf: Collection
   m_101d422a8332: Existing authenticators and passkeys are retained. Users required to enroll must complete security setup first.
   m_10a3ee0b4078: Discard model changes
+  m_10bb246cbd19: New conversation
   m_10d2982bb8c0: Version details
   m_10ea5f4572d0: Review feedback
   m_10eb4566b20c: Enable
@@ -2640,6 +2661,7 @@ webui_v2:
   m_14500454eb1a: Completed
   m_1459f80ed958: Add a verification method to continue.
   m_1475233a78f5: Configure your workspace
+  m_14874c5f24fc: Remove image
   m_149ff3fe176c: PR quota
   m_14edc30083f4: Cancel order?
   m_14f706073e84: Development
@@ -2647,6 +2669,7 @@ webui_v2:
   m_15268584bc5b: Cancel order
   m_15467e39f552: Overlaps with a whole-section edit in the same group; skipped to prevent overwriting.
   m_156c003a51d2: Control URL fetching, domain policy, HTTPS enforcement and size limits.
+  m_1577b2c2070a: Configure a usable main model in Settings to start chatting.
   m_157b8bee9663: Disconnected
   m_1591efae3da8: Generate new codes
   m_15ac3f44b070: Mark read
@@ -2654,7 +2677,6 @@ webui_v2:
   m_15eda6aacfac: Pull request opened
   m_1607a152dc72: Configure the optional Telegram notification binding bot.
   m_16511d4a045a: Last checked
-  m_1652b0b75c93: Configure secondary relevance reranking for retrieved context chunks.
   m_16a886d3a200: All sources
   m_16e00f6c700d: Review strategies
   m_171f81d17d52: Enrollment required
@@ -2668,6 +2690,8 @@ webui_v2:
   m_1822f2d5fa60: Your receiver must return the expected ownership challenge response.
   m_187c268799c0: Error details
   m_1894fae6d3ad: Checkout amount (minor units)
+  m_18add96f1312: Unarchive
+  m_18b2c32b1929: Approve action
   m_18cf0995f245: Alert threshold (Credits)
   m_18db84d8266d: All activity
   m_19091cd509ef: Clear completed records
@@ -2702,6 +2726,7 @@ webui_v2:
   m_1d1733f7f96f: Version pages
   m_1d38050b5b77: Effective limit
   m_1d9d43e49daa: Usage completeness
+  m_1d9edfd26d89: Archive
   m_1dfd94c411a1: UI language, theme appearance, account security and notifications
   m_1e18fc052cec: Verify delivery channel
   m_1e202de4e83a: Delete this code?
@@ -2754,6 +2779,7 @@ webui_v2:
   m_24c467ba381a: Account details
   m_24d7ce20b8a2: No collections
   m_24dd8f3779c1: Refund request reason
+  m_24ef8a62af4d: Model test passed.
   m_24f8e6373d61: Major
   m_25150bc22a65: Project links
   m_2519e76e7e19: Usage
@@ -2783,6 +2809,7 @@ webui_v2:
   m_288d680147c1: Model usage
   m_288f9ea8d0ea: Verify and sign in
   m_28be8b877799: No usage records
+  m_294be1dcee8a: Model test failed. Check the model capability, endpoint, and credentials.
   m_29665382ccbf: Time
   m_29775c3ba4e8: Setup will verify your existing primary model before finishing.
   m_29b3c439176b: Reset database
@@ -2808,16 +2835,19 @@ webui_v2:
   m_2ba3ab76001b: Workspace deleted
   m_2bbb3adc24cd: Administration
   m_2bccc320bc7a: Actor
+  m_2c266a5eb7a0: Decline
   m_2ce5d56493a5: documents
   m_2cfa70246ea5: shared repositories
   m_2d1ba7b6300b: Reconnecting; the update outcome is not yet confirmed
   m_2d4ac5b71365: 'Min: {0}'
   m_2d64e2b8f571: The action could not complete. Refresh the task and try again.
+  m_2dd099dace84: Declined
   m_2de3b7ab0332: Triggers, approval/blocking policy, review tiers and context tools
   m_2e104e31386b: Send test
   m_2e25a5c275bc: Search tasks or repositories
   m_2e39fdaa62a0: Access denied
   m_2f0ffc4388dd: bytes
+  m_2f444f0e8699: The reply was interrupted.
   m_2f5560045bf7: Findings
   m_2f615cbc3ef8: Keep up with your reviews and pick up where you left off.
   m_2f8616fa6cb1: GitHub access
@@ -2838,8 +2868,10 @@ webui_v2:
   m_30f3c444989e: Automatic label recommendation
   m_313742ee5aa5: Memory entries
   m_318a310f3e14: Order ID
+  m_319abd6af1d2: Create branch
   m_319c413da254: Quick access
   m_31d5c3a91db5: Latest security event
+  m_31de82910579: Choose a valid PNG, JPEG, or WebP image under 768 KB.
   m_32157adcc31e: All reviews
   m_321c6121e853: Welcome back
   m_323a14872cfe: Delete plan {0}?
@@ -2854,12 +2886,14 @@ webui_v2:
   m_332ec2a06d0b: No passkeys added
   m_335631293961: Manage GitHub label colors and descriptions, or add custom labels.
   m_335bbff128c3: Add guidance or feedback
+  m_338c5ef18cd8: Newest messages
   m_33942fde23b3: Credentials are used to connect to the service. Saved secrets are never displayed.
   m_33aac21fe5e2: Release history
   m_33d3c0415e44: Delete {0} selected documents?
   m_33d54c724e11: Internal
   m_34407ed68cfd: Model call
   m_3473d55589e2: Setup expired. Please start again.
+  m_349f43d80b07: The reply reached its execution limit.
   m_34c6e3e1a6ba: Enable channel
   m_34fdd5f8460c: No usage yet
   m_350776c06f06: Cache write support
@@ -2935,14 +2969,15 @@ webui_v2:
   m_3ea4f41ec742: Awaiting reconciliation
   m_3ebe5067520b: Add protection to your sign-in
   m_3edd17413755: No tasks yet
+  m_3f148072a090: The operation failed. Try again shortly.
   m_3f4d6cbde5b6: Default
   m_3f575503beca: Pending changes & save results
+  m_3f74058b964b: GitHub did not confirm the result. Check the repository before trying again.
   m_3fb2517a80c0: Add AI account
   m_3fd708ab4ba3: Model calls
   m_403b81ea18d1: Repository not found
   m_40509f837be5: Reload to use the new version
   m_40722432f2fe: Health score
-  m_40783491ecb1: Embedding service
   m_409f05c899aa: Add delivery channel
   m_40e01c1aabec: No models discovered. You can still enter model IDs manually.
   m_4113d3eff908: Reset database…
@@ -3016,6 +3051,7 @@ webui_v2:
   m_49ea33ef68a7: No findings match this filter
   m_4a6d17c96f57: Triage, priorities and next steps
   m_4a942fd98407: Save account
+  m_4ae76d182cc7: Set the minimum relevance score for retaining reranked results.
   m_4af05344a3bb: Clear protected content
   m_4af6a4122086: records
   m_4b168b55e0d4: Not displayed
@@ -3088,6 +3124,7 @@ webui_v2:
   m_53c03c675c46: Select a memory entry
   m_53de84160ef9: Erase and restart
   m_54189cef33bf: Install from GitHub or upload a SKILL.md / ZIP file.
+  m_54520fe4e978: Newest
   m_5466a7f14cb5: Passkeys require a supported browser and an HTTPS connection.
   m_54e3d09bc7ee: An issued code retains its purchased offer. Generate a new code to use a different plan.
   m_54eeaa052ba9: PR summary prompts
@@ -3103,6 +3140,7 @@ webui_v2:
   m_5750830dd2fc: Use existing model
   m_57874b6ea163: Search queued repositories
   m_5797d75b9289: Not connected
+  m_579d2e4b02f7: View proposed changes
   m_579e3db809aa: GitHub repository
   m_5825124730d4: Sign-in options
   m_58a4c27fdacf: Verified
@@ -3164,6 +3202,7 @@ webui_v2:
   m_5fff2dd95dc1: Suggested title
   m_601cd773c0a3: Export CSV
   m_603e47cbbcf5: Plugins
+  m_6063a080689c: GitHub repository (optional)
   m_608276e92a6c: No scans yet
   m_609eafb10865: Bug
   m_60ec8b185805: Last push
@@ -3213,6 +3252,7 @@ webui_v2:
   m_6858329a428a: Saving configuration…
   m_686fee1b5706: Require verification globally
   m_687d91fc8373: Calls
+  m_6880b5f37372: Conversation title
   m_68c1ce795077: Positive adds Credits; negative deducts Credits.
   m_69111a804bd0: Probe active database/Redis connections, look up GitHub App slugs, restart Sakura AI or reset the database.
   m_6939a2ad1767: Minor
@@ -3263,6 +3303,7 @@ webui_v2:
   m_6fe3baac2fe2: Batch name
   m_70512ea00b26: Confirm and save
   m_70530a78f5fb: Review queue
+  m_70965e2ce665: GitHub is temporarily unavailable. Try again shortly.
   m_70a9668db793: Repository status
   m_70abb21f80f0: Management
   m_70f297fbb035: The complete deployment outcome is not verified. Check Host Updater and the running version.
@@ -3310,6 +3351,7 @@ webui_v2:
   m_7787667847b0: '{0} lines · {1} chars ({2}…)'
   m_778bc94ad04a: Check the user ID and amount (Credits allow up to six decimal places).
   m_77bee6301e1c: Account security
+  m_77d0e70fc105: Install the GitHub App on this repository first.
   m_78298e5f96fd: Repository name
   m_784f42d52adb: Update progress
   m_78592c655582: Restart application
@@ -3318,9 +3360,11 @@ webui_v2:
   m_7944d36ea16b: Maintenance
   m_79db5ab8907a: Clear search
   m_79f048036fb6: Available versions
+  m_7a20c60e8b6c: Test embeddings
   m_7a5a65649a64: Configure SMTP connection, encryption, credentials and sender address.
   m_7a9dea9c2f9d: Plugins & runtime permissions
   m_7ad3f05ca994: Credit transactions
+  m_7adebaab74c1: Test rerank
   m_7af529b02a7f: No matching settings
   m_7b6a1c9d4ca8: Worktrees cleaned
   m_7bd9b5a8bab2: Search repositories…
@@ -3328,6 +3372,7 @@ webui_v2:
   m_7c24b43c3577: Check failed; keeping the last successful result
   m_7c328c4265e9: Repository scan prompt
   m_7c3c0ba74f68: Create order
+  m_7c7a4bcd9ed1: Start a conversation
   m_7c7db4304e8c: Continue payment
   m_7c822f53ae9e: Plugin configuration saved
   m_7c8f78500c7e: Turn off
@@ -3379,6 +3424,7 @@ webui_v2:
   m_8246013af6e7: Submission could not be confirmed. Refresh your records before trying again.
   m_825acb0868c9: Repository scans
   m_829566cc8913: Delete collection?
+  m_82ad22155d81: Chat
   m_8301a91dca1c: Reset authenticator
   m_83230ac72984: Enter your setup credential to continue.
   m_833257af5b7d: Generated codes
@@ -3417,6 +3463,7 @@ webui_v2:
   m_8727bc13f0e1: Could not delete the workspace. Check that its tasks have finished.
   m_876d28328acb: Base branch
   m_87936ade9a32: Could not confirm the restore outcome. Refresh and inspect current settings before retrying.
+  m_87a36b13c25a: Image conversation
   m_87b5b1cc8349: Saved {0} change(s)
   m_87bd696d4277: Quota updated
   m_87e6d28d183a: Destination
@@ -3439,6 +3486,8 @@ webui_v2:
   m_8987b3644c19: PR reviews per day
   m_899a6dea9518: Expired
   m_89c004bb6ef7: Skill updated
+  m_89f2484d395d: Your GitHub account cannot access this repository.
+  m_8a06bdbb6922: Delete this conversation?
   m_8a10f8cee6d5: Reading the setup state failed. Try again.
   m_8a18227155fd: Delete all passkeys
   m_8a1a655b2e86: '{0} recovery codes and {1} passkeys.'
@@ -3482,6 +3531,8 @@ webui_v2:
   m_909af76c789f: Context operations
   m_90a0a392915b: Settled
   m_90b3c7a2d17b: Cleanup did not complete. Refresh the list and check task status.
+  m_90c760fe0c61: View cloud task
+  m_90c974ef4315: Message attachment
   m_90f185bed07e: Agent tasks per month
   m_90fdb1411e7c: Authenticator or recovery code
   m_91850fcf7f4b: Suggestion
@@ -3500,6 +3551,7 @@ webui_v2:
   m_936ef0edb262: Replace signing secret (leave blank to keep)
   m_93742227be67: OAuth callback URL
   m_93909bce4d60: Restart required
+  m_940068f3f548: View result on GitHub
   m_94688a3a4cec: Hide from order list
   m_9471013d85b2: Task conversation
   m_94c671b11191: Previous
@@ -3513,6 +3565,8 @@ webui_v2:
   m_959ba136eba7: View details
   m_95a3dede4668: Choose an issue and describe the goal. The task will use your current configuration.
   m_95a67140b782: Search versions
+  m_95dc469da3db: Submit cloud task
+  m_95e58fb3e108: Search conversations and messages
   m_95f1b2a49fe1: Activity type
   m_960cd604e0d4: Agent skills
   m_9649150fcb47: File
@@ -3580,6 +3634,7 @@ webui_v2:
   m_9d785e70be4a: AI model
   m_9dd73765260b: Add user
   m_9ded9ebaff6f: Cancelled
+  m_9e1383143cc7: Rename
   m_9e2d9d273b5e: Security events
   m_9e41fb168d33: Credits adjustment
   m_9e7e76765e30: Start eligible repository scans?
@@ -3628,6 +3683,7 @@ webui_v2:
   m_a38f8a6b1074: Restart required
   m_a3c6290e2312: Issue analysis
   m_a3c62fc054b8: Exhausted
+  m_a3e28a684adb: Stop
   m_a3e3416f7de8: Mark all read
   m_a3f34ea9d99c: Balance
   m_a406baec40f8: Notes
@@ -3643,6 +3699,7 @@ webui_v2:
   m_a543b977fca0: Sender address
   m_a59fd504e163: Confirm creation
   m_a5d002294b72: The action did not complete. Refresh the queue and try again.
+  m_a62dfce21cf9: Message
   m_a6598d012d65: Signing secret
   m_a65ef6d11a21: Organization
   m_a6727b7613d6: Saved {0} item(s) ({1} require application restart)
@@ -3699,6 +3756,7 @@ webui_v2:
   m_adae835b35cf: The target will be checked again before Host Updater applies it. The connection may briefly be interrupted.
   m_adafa3255753: Refresh repository documentation used for retrieval.
   m_adc04e3440c3: Queue updated
+  m_adcd3ba602a2: Search history
   m_addce7efe157: Submitted {0} repository scans
   m_ae522b5b46c8: No matching skills
   m_ae52342a2436: Security
@@ -3731,6 +3789,7 @@ webui_v2:
   m_b25a24f8f8e8: 'Concurrent task limit: {0}'
   m_b26f47024382: Uncommitted local changes will also be removed.
   m_b28ae5b7c12b: All tasks
+  m_b2a508268d82: Outcome requires verification
   m_b2a7673242a1: Verification code
   m_b2f0208b9680: Select model
   m_b2f2956f387b: Create user
@@ -3745,6 +3804,7 @@ webui_v2:
   m_b415dfefb400: Supported
   m_b44ce9c36f3b: Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive.
   m_b4ed2ae2aaae: Update available
+  m_b4f6af8fc5d4: Rerank threshold
   m_b514bf896866: Apply “{1}” to {0} selected items?
   m_b53efee332c8: Sign in with your fingerprint, face or device PIN.
   m_b543bb3afb22: Verify and use
@@ -3753,6 +3813,7 @@ webui_v2:
   m_b5879e7f5b62: Search pages or settings
   m_b58dd024f4f0: Invocation
   m_b58fa1271338: Enabled
+  m_b5f8075ebc09: Attach image
   m_b641c0aef9ee: Section match
   m_b644c72d62eb: Reload
   m_b653be6075e1: Manage access
@@ -3761,6 +3822,7 @@ webui_v2:
   m_b6a08d758238: Users with financial records will be disabled while their records are retained. Other users will be deleted.
   m_b6c48a7addcb: Clear collection?
   m_b6cc28749ec6: Deployment read-only
+  m_b7131215c629: Write a message
   m_b72f992913e5: Protocol
   m_b78650777d9a: Verify the amounts, currencies and payment source. This may complete a payment or refund.
   m_b78727c01cca: Order history
@@ -3777,7 +3839,6 @@ webui_v2:
   m_b94c0e029ccb: Initial user & admin quotas
   m_b98693a362d0: Agent tasks
   m_b9b0d48a7bfe: Could not create this task. Check issue access and configuration.
-  m_b9e540e269ef: Price per unit
   m_b9ffb1b01b6d: View deployment-owned database and Redis connections; probe them in System maintenance below.
   m_ba0916a9ac4b: Updates
   m_ba340104a257: Start
@@ -3851,6 +3912,7 @@ webui_v2:
   m_c63a4a289efa: Overall feedback
   m_c645951da6b3: Unable to complete this action. Try again later.
   m_c67d82626c17: Reload the plugin and permission configuration saved on the server.
+  m_c67e6afb376e: A reply is still in progress.
   m_c68dbd98c8e2: Users
   m_c6aea3fc9d28: Enter an account name and check the credential format.
   m_c6e557f952e0: Discover models
@@ -3866,7 +3928,6 @@ webui_v2:
   m_c80bf265972c: View record
   m_c8361792477e: Local file
   m_c850e6a7acc6: Restore the categories included in the backup. User backups follow the existing merge rules.
-  m_c8639fe40d48: Usage unit
   m_c87b2c1b30ce: Reject refund request?
   m_c8acb2838639: Search all settings
   m_c8bc456d9abc: Newest entries
@@ -3892,6 +3953,7 @@ webui_v2:
   m_ccb69047a545: All categories
   m_ccbdac1b20f3: Discard plugin changes?
   m_ccdae3b22acc: Save the current configuration or prepare for a migration.
+  m_cd08366da1e0: Generating a reply…
   m_cd12ceb01d1b: Retry queued task?
   m_cd1c72871657: Each preference links an event to one destination. Sensitive notifications use verified private destinations only.
   m_cd4dd922b140: Discovery failed; saved models remain available
@@ -3952,6 +4014,7 @@ webui_v2:
   m_d465584b46b0: Cancel this scan?
   m_d46dbe6e0da7: Future calls use the new version. Existing calls and historical bills keep their frozen prices.
   m_d47442d32ce3: Detailed content was not captured
+  m_d4972957d8bc: Create pull request
   m_d49cb96248e0: Read only
   m_d4aba2cbafaa: Restore backup
   m_d4bc942e1088: Mark all read
@@ -3962,13 +4025,14 @@ webui_v2:
   m_d4ffd45302c5: Delete selected
   m_d501d8c27412: Discard all unsaved setting changes?
   m_d50f636d1dc0: Listener runtime, GitHub access, notification channels, billing quotas and maintenance
+  m_d570932e9014: Submitted, awaiting result
   m_d5725bbf4ad4: Review summary
   m_d573d023e310: Resume from checkpoint
   m_d5abd6db3e8c: No credential → Will set new credential (hidden)
   m_d611074485e1: Issue analyses per month
   m_d68736a683b6: No matching repositories
   m_d6e45500970e: No transactions
-  m_d6fd2605966b: Assign primary models and ordered fallback chains for reviews, summaries and Agents.
+  m_d709347950c8: Awaiting approval
   m_d7234fe8fcc1: Waiting for service recovery. Do not submit another restart.
   m_d738574e0527: Tools
   m_d764b4d2641c: Your balance, spending and order history in one place.
@@ -3986,6 +4050,7 @@ webui_v2:
   m_d923bfb0d34e: Unban
   m_d93d72dcb832: Migration
   m_d95212cab7d2: Base branch
+  m_d9570fd6295a: Active conversation
   m_d96a3f2dce64: Changes requested
   m_d9773b808f51: Install reusable workflows and tool instructions for your Agents.
   m_d99d8e5add59: Notification pages
@@ -4020,6 +4085,8 @@ webui_v2:
   m_dd7c4a1b6c74: Order updated
   m_dda2ccb423f1: Candidate tasks
   m_ddbfb6c437b5: Configured credential → Will update (hidden)
+  m_ddc36f48961c: The chat runtime is currently unavailable.
+  m_ddcb700b1c33: Ask a question, or choose a GitHub repository to look up issues, pull requests, and checks.
   m_dddecc0176a5: Manage notification concurrency, retry backoff, Webhook policy and verification limits.
   m_ddf41461379d: Check your connection and try again. If this continues, check your account permissions.
   m_de1510069bb9: Find the credential in the .setup-token file inside the configuration directory.
@@ -4033,7 +4100,6 @@ webui_v2:
   m_dedadf342ad8: The default notification rules will apply to this event.
   m_def0763956e8: Copy
   m_df299a373736: Control whether findings are published directly on PR diff lines.
-  m_df4bc97e3b1e: Configure the embedding model and endpoint used for vector indexing.
   m_df859a7d97fa: The system will save configuration, create the administrator and restart the application.
   m_df87b28e3cd7: Check again
   m_df8b25bdbd59: Use a new model
@@ -4077,14 +4143,18 @@ webui_v2:
   m_e4cdac946be7: Edit, publish and manage announcement delivery.
   m_e5150ff2688d: System maintenance & diagnostics
   m_e51672283f3c: Configure timeouts, retries, fallback candidate limits, compression and activity capture.
+  m_e56070211788: Waiting for CI
   m_e5846d3da70d: Audit logs
   m_e59c73274325: Sign out
   m_e5b47096a07b: 'Last used: '
   m_e5f2d3e5d657: No historical alerts
   m_e601df7c1680: All priorities
   m_e6490a452d3b: Updates are unavailable here. Check the Host Updater connection, version and deployment configuration.
+  m_e652028abc49: Tool calls
   m_e65435abb67c: Search authorized repositories
+  m_e680c0dd6f1e: Conversation history
   m_e68aac42562f: Super administrator
+  m_e68e925e3731: Older
   m_e6bce7b711a3: Verify model
   m_e6f268f8488d: Check the address, verification code, or channel status and try again.
   m_e70a7e5814ec: Previous page
@@ -4094,7 +4164,9 @@ webui_v2:
   m_e81d1bacf19a: Validation output
   m_e8258905c572: Decision rationale
   m_e861c71d8b10: This task is not accepting feedback in its current state.
+  m_e9331d22c2c6: This conversation already has a reply in progress.
   m_e9d5acf28b04: Private
+  m_e9ddecbd8123: Update issue
   m_e9e5c315db2e: Could not load accounts or provider catalog.
   m_e9ec9ade1488: Enable repository display?
   m_e9fd2a349aa1: Look up
@@ -4132,7 +4204,6 @@ webui_v2:
   m_ef1195d46d5b: Details
   m_ef403320985d: Branch
   m_efc016afbf49: Grant this plan?
-  m_efcab8534ad5: Reported usage meter
   m_f0370fafb527: Check the repository, branch, and issue.
   m_f058f39b0f9c: Must be ≤ max interval
   m_f07cfbf0dd72: Plan
@@ -4158,10 +4229,12 @@ webui_v2:
   m_f3171248b548: Title (optional)
   m_f31db8e475fb: Choose repository
   m_f37e8dc8a9b1: Override context window, max output tokens, tool/vision capabilities and thinking mode per model.
+  m_f37e91cd0131: Create issue
   m_f3952207f6d6: Application timezone (blank uses system)
   m_f3bfa9ee2012: Edit plan
   m_f3d3eb5ef99a: Saving…
   m_f3da338521ab: Issue analyses per day
+  m_f46bda1a6aa2: The current model route cannot process images.
   m_f4838009bb37: Input tokens
   m_f48ede8cbacb: Updated
   m_f4bafe36d89a: There are no unsaved setting changes.
@@ -4169,6 +4242,7 @@ webui_v2:
   m_f4e28a6a12a3: Refund policy
   m_f52a759476c4: Default branch
   m_f538dce8806c: No matching queue records
+  m_f54be3ef3738: Older messages
   m_f574ead78d39: Edit announcement
   m_f57aca2e721c: This release has no notes.
   m_f587e342638d: Keep pending verification
@@ -4177,6 +4251,7 @@ webui_v2:
   m_f65f6e1e6009: Amounts and IDs must be positive integers.
   m_f6684186983a: Apply
   m_f68f1c3a1eb2: Settings unavailable
+  m_f69039679280: Test chat
   m_f70e5eb0a78e: Needs attention
   m_f728949e790e: Read announcement
   m_f733ce5bcab7: Code index
@@ -4208,6 +4283,7 @@ webui_v2:
   m_fa4ca64ecee2: Sort order
   m_fa548f96fdbe: Manage users, billing configuration and audit history.
   m_fa8cc4910248: Briefly interrupt service to apply settings that require a restart
+  m_fad6a6a4b187: Conversations
   m_fad9d8279690: Secure your account
   m_faf42acc16ab: Pagination
   m_fb3e52a2364e: Discard your draft and load the current server value?
@@ -4224,6 +4300,7 @@ webui_v2:
   m_fd78d0dc9a94: Usage & billing
   m_fdb532c774f5: Enter prices and conversion parameters explicitly. Publishing creates a new version and preserves historical pricing.
   m_fde32be91e77: Save as a candidate
+  m_fe0599d9ebd3: No matching conversations.
   m_fe6f9d7d35d1: Create Agent task
   m_fe8b12cb211d: Reasoning / million tokens (optional)
   m_feb20f545078: Discard changes?

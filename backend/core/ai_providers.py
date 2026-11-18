@@ -73,6 +73,8 @@ _CTX_GEMINI = 1_048_576
 _CAP_TEXT = ModelCapabilitySet()
 _CAP_TOOLS = ModelCapabilitySet(tools=True)
 _CAP_VISION_TOOLS = ModelCapabilitySet(vision=True, tools=True)
+_CAP_EMBEDDING = ModelCapabilitySet(chat=False, embedding=True, tools=False, streaming=False, stream_usage=False)
+_CAP_RERANK = ModelCapabilitySet(chat=False, rerank=True, tools=False, streaming=False, stream_usage=False)
 # 推理模型（DeepSeek-R1 / Qwen 风格 reasoning_content）
 _CAP_REASON = ModelCapabilitySet(
     vision=False, tools=True, reasoning_content=True, effort=True, temperature=False
@@ -136,6 +138,14 @@ _BUILTIN: list[ProviderDeclaration] = [
                 max_output_tokens=131072,
                 capabilities=_CAP_VISION_TOOLS,
                 reasoning_params=_params(131072, effort="low"),
+            ),
+            BuiltinModel(
+                model_id="text-embedding-3-small", display_name="Text Embedding 3 Small",
+                context_window_tokens=8192, capabilities=_CAP_EMBEDDING, embedding_dimensions=1536,
+            ),
+            BuiltinModel(
+                model_id="text-embedding-3-large", display_name="Text Embedding 3 Large",
+                context_window_tokens=8192, capabilities=_CAP_EMBEDDING, embedding_dimensions=3072,
             ),
         ],
         notes="Official Chat Completions + Responses API. reasoning effort: none/low/medium/high/xhigh/max.",
@@ -610,6 +620,10 @@ _BUILTIN: list[ProviderDeclaration] = [
             "deepseek-ai/DeepSeek-V3",
             "Qwen/Qwen3-235B-A22B",
         ],
+        models=[
+            BuiltinModel(model_id="BAAI/bge-m3", capabilities=_CAP_EMBEDDING, embedding_dimensions=1024),
+            BuiltinModel(model_id="BAAI/bge-reranker-v2-m3", capabilities=_CAP_RERANK),
+        ],
     ),
     ProviderDeclaration(
         id="together",
@@ -836,6 +850,10 @@ def _capability_to_dict(caps: Any) -> dict[str, bool]:
         "temperature": caps.temperature,
         "top_p": caps.top_p,
         "top_k": caps.top_k,
+        "chat": caps.chat,
+        "embedding": caps.embedding,
+        "rerank": caps.rerank,
+        "token_usage": caps.token_usage,
     }
 
 
@@ -846,6 +864,7 @@ def _builtin_model_to_dict(model: Any) -> dict[str, Any]:
         "display_name": model.display_name or model.model_id,
         "context_window_tokens": model.context_window_tokens,
         "max_output_tokens": model.max_output_tokens,
+        "embedding_dimensions": model.embedding_dimensions,
         "capabilities": _capability_to_dict(model.capabilities),
         "aliases": list(model.aliases),
         "notes": model.notes,

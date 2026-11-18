@@ -355,7 +355,13 @@ async def test_strict_configured_reranker_failure_raises_preserving_rag_fallback
     service.client = (
         SimpleNamespace(post=AsyncMock()) if failure != "unavailable" else None
     )
-    service._refresh_client = lambda: None
+    service._refresh_client = lambda _: service.client
+    from tests.retrieval_model_fixtures import retrieval_candidate
+
+    route = AsyncMock(return_value=retrieval_candidate("rerank"))
+    if failure == "unavailable":
+        route.side_effect = ValueError("Configured reranker unavailable")
+    monkeypatch.setattr(module, "resolve_auxiliary_model", route)
     monkeypatch.setattr(
         module,
         "get_settings",
@@ -382,7 +388,7 @@ async def test_explicitly_disabled_reranking_is_success(monkeypatch):
     service = module.RerankerService.__new__(module.RerankerService)
     service.provider = "none"
     service.client = None
-    service._refresh_client = lambda: None
+    monkeypatch.setattr(module, "resolve_auxiliary_model", AsyncMock(return_value=None))
     monkeypatch.setattr(
         module,
         "get_settings",
@@ -588,7 +594,10 @@ async def test_strict_reranker_rejects_malformed_provider_results(
             )
         )
     )
-    service._refresh_client = lambda: None
+    service._refresh_client = lambda _: service.client
+    from tests.retrieval_model_fixtures import retrieval_candidate
+
+    monkeypatch.setattr(module, "resolve_auxiliary_model", AsyncMock(return_value=retrieval_candidate("rerank")))
     monkeypatch.setattr(
         module,
         "get_settings",

@@ -10,7 +10,11 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal, get_args, get_origin
 
-from backend.core.ai_protocol.role_config import ALL_ROLES, FOLLOW_MAIN_BY_DEFAULT
+from backend.core.ai_protocol.role_config import (
+    ALL_ROLES,
+    AUXILIARY_ROLES,
+    FOLLOW_MAIN_BY_DEFAULT,
+)
 from backend.core.config import (
     AI_STRATEGY_CONFIG_KEYS,
     DYNAMIC_CONFIG_GROUPS,
@@ -314,7 +318,7 @@ def field_catalog() -> dict[str, ConfigField]:
                 else {}
             ),
             storage="binding",
-            resettable=False,  # No safe unconfigured binding; never detach accounts implicitly.
+            resettable=role in AUXILIARY_ROLES,
         )
         fields[item.id] = item
     return fields
@@ -337,6 +341,8 @@ def model_fields(provider: str, model: str) -> dict[str, ConfigField]:
             "context_window_tokens",
             "max_output_tokens",
             "capabilities",
+            "embedding_dimensions",
+            "rerank_path",
             "reasoning_params",
         )
     }
@@ -352,6 +358,8 @@ def model_fields(provider: str, model: str) -> dict[str, ConfigField]:
             "top_k",
         }:
             kind, constraints = "integer", {"ge": 1}
+        elif path == ("embedding_dimensions",):
+            kind, constraints = "integer", {"ge": 0, "le": 65_536}
         elif path[0] != "capabilities" and path[-1] in {"temperature", "top_p"}:
             kind, constraints = "number", {"ge": 0}
         if path == ("reasoning_params", "thinking"):

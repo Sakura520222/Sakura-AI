@@ -11,6 +11,7 @@ from backend.api.v1 import (
     auth_webui,
     billing,
     billing_webui,
+    chat,
     community,
     config,
     config_center,
@@ -75,6 +76,7 @@ api_v1_router.include_router(agent_management.router)
 api_v1_router.include_router(personal_security.router)
 api_v1_router.include_router(notifications.router)
 api_v1_router.include_router(billing_webui.router)
+api_v1_router.include_router(chat.router)
 
 
 @api_v1_router.get("/health", tags=["Health"])

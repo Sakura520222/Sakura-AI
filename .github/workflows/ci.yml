@@ -40,6 +40,15 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
+      - name: 安装 Pi 运行时
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: backend/runtime/pi/package-lock.json
+
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix backend/runtime/pi
+
       - name: Ruff 检查
         run: ruff check .
 
@@ -97,8 +106,20 @@ jobs:
       - name: 同步锁定依赖
         run: uv sync --locked
 
+      - name: 安装 Pi 运行时
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: backend/runtime/pi/package-lock.json
+
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix backend/runtime/pi
+
       - name: 导入主后端模块
         run: uv run --no-sync python -c "import backend.main; print('backend import ok')"
+
+      - name: 验证 Pi 工具与取消协议
+        run: uv run --no-sync pytest tests/test_platform_runtime.py -q
 
       - name: Ruff 检查
         run: uv run --no-sync ruff check .

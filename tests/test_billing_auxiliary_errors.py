@@ -21,7 +21,7 @@ from backend.models.billing_models import (
 from backend.services import embedding_service
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import BillingContext, bind_billing_context
-from backend.services.billing_service import BillingService
+from tests.retrieval_model_fixtures import retrieval_candidate
 from tests.test_billing_usage_attribution import (
     fund_and_price,
 )
@@ -72,7 +72,9 @@ async def test_malformed_embeddings_retain_failed_usage(
     context = BillingContext(1, str(uuid4()), "pr_review")
     with bind_billing_context(context):
         with pytest.raises(ValueError, match="Malformed"):
-            await service._embed_via_openai_api(["first", "second"])
+            await service._embed_via_openai_api(
+                ["first", "second"], candidate=retrieval_candidate("embedding", model="aux"), client=service.client,
+            )
         await finish_billing_operation("completed")
     with Session(engine) as db:
         usage = db.scalar(select(AIUsageRecord))
@@ -133,13 +135,14 @@ async def test_malformed_success_response_preserves_usage_as_failed_call(
         )
     )
     docs = [{"content": "first"}, {"content": "second"}]
+    candidate = retrieval_candidate("rerank", model="aux")
     context = BillingContext(1, str(uuid4()), "pr_review")
     with bind_billing_context(context):
         if strict:
             with pytest.raises(ValueError, match="Malformed"):
-                await service._rerank_via_siliconflow("test", docs, 2, 0.1, strict=True)
+                await service._rerank_request("test", docs, 2, 0.1, candidate=candidate, client=service.client, strict=True)
         else:
-            assert await service._rerank_via_siliconflow("test", docs, 2, 0.1) == docs
+            assert await service._rerank_request("test", docs, 2, 0.1, candidate=candidate, client=service.client) == docs
         # Settlement must use the policy frozen before the provider call.
         policy["billing_charge_failed_calls"] = not charge_failed
         await finish_billing_operation("completed")
@@ -182,6 +185,7 @@ async def test_auxiliary_http_error_retains_reported_tokens_and_unknowns(
         embedding_model="aux", embedding_batch_size=10, rerank_model="aux"
     )
     monkeypatch.setattr(embedding_service, "get_settings", lambda: settings)
+    candidate = retrieval_candidate(call_kind, model="aux")
     context = BillingContext(1, str(uuid4()), "pr_review")
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda _: httpx.Response(500, json=payload)),
@@ -200,7 +204,7 @@ async def test_auxiliary_http_error_retains_reported_tokens_and_unknowns(
                     max_retries=0,
                 )
                 with pytest.raises(APIStatusError) as failure:
-                    await service._embed_via_openai_api(["test"])
+                    await service._embed_via_openai_api(["test"], candidate=candidate, client=service.client)
             else:
                 service = embedding_service.RerankerService.__new__(
                     embedding_service.RerankerService
@@ -208,8 +212,8 @@ async def test_auxiliary_http_error_retains_reported_tokens_and_unknowns(
                 service.provider = provider
                 service.client = http
                 with pytest.raises(httpx.HTTPStatusError) as failure:
-                    await service._rerank_via_siliconflow(
-                        "test", [{"content": "document"}], 1, 0.1, strict=True
+                    await service._rerank_request(
+                        "test", [{"content": "document"}], 1, 0.1, candidate=candidate, client=http, strict=True
                     )
             assert failure.value.response.status_code == 500
             await finish_billing_operation("failed")
@@ -246,28 +250,11 @@ async def test_auxiliary_http_error_retains_reported_tokens_and_unknowns(
 
 
 @pytest.mark.asyncio
-async def test_rerank_http_failure_keeps_native_document_meter(
+async def test_rerank_http_failure_keeps_native_meter_as_unpriced_evidence(
     sql_runtime, monkeypatch
 ):
     factory, engine, _ = sql_runtime
-    await fund_and_price(factory, kinds=())
-    async with factory() as db:
-        await BillingService(db).publish_price(
-            "siliconflow",
-            "native",
-            "rerank",
-            {
-                "currency": "USD",
-                "settlement_currency": "USD",
-                "fx_rate": "1",
-                "markup": "1",
-                "credits_per_currency_unit": "100",
-                "unit": "documents",
-                "unit_price": "0.01",
-            },
-            actor_id=1,
-        )
-        await db.commit()
+    await fund_and_price(factory, kinds=("rerank",), provider="siliconflow", model="native")
     monkeypatch.setattr(
         embedding_service,
         "get_settings",
@@ -289,8 +276,9 @@ async def test_rerank_http_failure_keeps_native_document_meter(
         service.client = http
         with bind_billing_context(context):
             with pytest.raises(httpx.HTTPStatusError):
-                await service._rerank_via_siliconflow(
-                    "test", [{"content": "document"}], 1, 0.1, strict=True
+                await service._rerank_request(
+                    "test", [{"content": "document"}], 1, 0.1,
+                    candidate=retrieval_candidate("rerank", model="native"), client=http, strict=True,
                 )
             await finish_billing_operation("failed")
     with Session(engine) as db:
@@ -300,7 +288,5 @@ async def test_rerank_http_failure_keeps_native_document_meter(
         native_units = {"documents": 7, "search_units": 0, "requests": 1}
         assert {key: usage.billing_units[key] for key in native_units} == native_units
         assert usage.raw_usage == {"meta": {"billed_units": native_units}}
-        assert Decimal(db.scalar(select(BillingUsageCharge)).provider_cost) == Decimal(
-            "0.07"
-        )
+        assert db.scalar(select(BillingUsageCharge)) is None
         assert db.get(BillingOperation, context.operation_id).settled_units == 0

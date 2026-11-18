@@ -7,11 +7,13 @@ External providers and deployment operations remain disabled by the base fixture
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from backend.api.v1 import (
     agent_management,
     auth_webui,
+    chat,
     console_data,
     notifications,
     personal_security,
@@ -21,9 +23,11 @@ from backend.api.v1 import (
     webui,
 )
 from backend.api.v1.deps import require_api_admin
+from backend.core.ai_protocol.models import StopReason, UnifiedStreamEvent
 from backend.core.config import get_settings
 from backend.core.time_service import monotonic
 from backend.models.agent_skill_models import AgentSkill
+from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
 from backend.models.database import (
     Base,
     RepositoryMemory,
@@ -32,7 +36,7 @@ from backend.models.database import (
 )
 from backend.models.notification_models import NotificationLockoutRound
 from backend.models.scan_models import RepoScan, ScanFinding
-from backend.services import mfa_lockout_service, webauthn_service
+from backend.services import chat_service, mfa_lockout_service, webauthn_service
 from backend.services.agent_team.skill_service import AgentSkillService
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.webui.routes import spa
@@ -88,11 +92,30 @@ app.include_router(agent_management.router, prefix="/api/v1")
 app.include_router(scans.router, prefix="/api/v1")
 app.include_router(queue.router, prefix="/api/v1")
 app.include_router(console_data.router, prefix="/api/v1")
+app.include_router(chat.router, prefix="/api/v1")
 app.dependency_overrides[spa.require_app_session] = user
 app.dependency_overrides[personal_security.security_user] = user
 app.dependency_overrides[require_api_admin] = admin
 
 _base_lifespan = app.router.lifespan_context
+
+
+class BrowserChatRuntime:
+    def available(self):
+        return True
+
+    async def run(self, *, messages, tools, invoke_model, **_kwargs):
+        reply = await invoke_model(messages, tools)
+        return SimpleNamespace(messages=[reply.message], finish_reason="stop")
+
+
+async def browser_chat_completion(_self, _messages, **_kwargs):
+    async def chunks():
+        yield UnifiedStreamEvent(type="text_delta", text="The browser fixture ")
+        yield UnifiedStreamEvent(type="text_delta", text="received your message.")
+        yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
+
+    return chunks()
 
 
 @asynccontextmanager
@@ -109,6 +132,9 @@ async def browser_lifespan(application):
                         ReviewQueue.__table__,
                         RepositoryMemory.__table__,
                         RepositoryMemoryRevision.__table__,
+                        ChatConversation.__table__,
+                        ChatTurn.__table__,
+                        ChatAction.__table__,
                         NotificationLockoutRound.__table__,
                     ],
                 )
@@ -178,7 +204,28 @@ async def browser_lifespan(application):
         workspaces = AgentTeamWorkspaceService(
             Path(fixture.temporary.name) / "workspaces"
         )
+        chat_runtime = BrowserChatRuntime()
+        chat_role = SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    model=SimpleNamespace(capabilities=SimpleNamespace(vision=True))
+                )
+            ]
+        )
         with (
+            patch.object(chat, "get_platform_runtime", lambda: chat_runtime),
+            patch.object(chat_service, "get_platform_runtime", lambda: chat_runtime),
+            patch.object(
+                chat, "resolve_role_from_config", AsyncMock(return_value=chat_role)
+            ),
+            patch.object(
+                chat_service,
+                "resolve_role_from_config",
+                AsyncMock(return_value=chat_role),
+            ),
+            patch.object(
+                chat_service.AIApiClient, "stream_with_retry", browser_chat_completion
+            ),
             patch.object(AgentSkillService, "list_skills", _real_list_skills),
             patch.object(agent_management, "AgentSkillService", lambda: skills),
             patch.object(

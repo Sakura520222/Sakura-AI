@@ -369,7 +369,7 @@
   font-size: 12px;
 }
 .wf-notice {
-  border-left: 3px solid var(--accent);
+  border: 1px solid var(--border);
   padding: 14px 18px;
   background: var(--accent-soft);
   color: var(--text);

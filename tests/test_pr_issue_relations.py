@@ -645,7 +645,7 @@ async def test_agent_without_custom_fallback_keeps_template_and_source():
         source_type="issue_analysis",
         source_issue_number=612,
     )
-    assert "Important task" in body
+    assert body.startswith("## Summary\n\ndetails")
     assert "Closes #612" in body
 
 
@@ -908,9 +908,12 @@ async def test_agent_trusted_source_survives_generated_or_fenced_prose(existing)
         source_issue_number=612,
         fallback_body=existing,
     )
-    assert body.startswith("Closes #612\n")
-    assert strip_sakura_generated_sections(body).splitlines()[0] == "Closes #612"
-    assert linker().build_updated_pr_body(body, []).splitlines()[0] == "Closes #612"
+    if existing.endswith(("```", "-->")):
+        assert body.endswith("\n\nCloses #612")
+    else:
+        assert body.startswith("Closes #612\n\n")
+    assert "Closes #612" in strip_sakura_generated_sections(body).splitlines()
+    assert "Closes #612" in linker().build_updated_pr_body(body, []).splitlines()
     assert obj._ensure_source_closes(body, "issue_analysis", 612) == body
 
 
@@ -924,8 +927,10 @@ async def test_agent_model_and_fallback_paths_keep_stable_source_metadata(
     from backend.services.pr_body import strip_sakura_generated_sections
 
     generated = (
+        "## Summary\n\n"
         "<!-- sakura-ai-issue-links-start -->\nCloses #612\n<!-- sakura-ai-issue-links-end -->\n"
-        + "Detailed summary " * 10
+        + "Detailed summary "
+        * 10
     )
 
     async def call(**kwargs):
@@ -965,8 +970,12 @@ async def test_agent_model_and_fallback_paths_keep_stable_source_metadata(
         source_issue_number=612,
         fallback_body="```text\nCloses #612\n```",
     )
-    assert strip_sakura_generated_sections(body).splitlines()[0] == "Closes #612"
-    assert linker().build_updated_pr_body(body, []).splitlines()[0] == "Closes #612"
+    if response_kind == "model":
+        assert body.startswith("## Summary\n\n")
+        assert "Detailed summary" in body
+    assert body.endswith("\n\nCloses #612")
+    assert strip_sakura_generated_sections(body).splitlines()[-1] == "Closes #612"
+    assert linker().build_updated_pr_body(body, []).splitlines()[-1] == "Closes #612"
 
 
 @pytest.mark.parametrize("body", ["Closes #612\nHuman", "    Closes #612\n\nHuman"])
@@ -977,7 +986,7 @@ def test_agent_deduplicates_only_effective_source_prose(body):
     if body.startswith("Closes"):
         assert result == body
     else:
-        assert result.startswith("Closes #612\n") and body in result
+        assert result == body + "\n\nCloses #612"
 
 
 def nested_generated_body(outer, inner):
@@ -1004,8 +1013,8 @@ async def test_complete_outer_owns_nested_sections_for_all_human_consumers(
     assert "sakura-ai-" not in human
     assert sorted(await linker().parse_issue_references(body)) == [123, 321]
     trusted = AgentTeamPRService._ensure_source_closes(body, "issue_analysis", 612)
-    assert trusted.startswith("Closes #612\n")
-    assert strip_sakura_generated_sections(trusted).splitlines()[0] == "Closes #612"
+    assert trusted.endswith("\n\nCloses #612")
+    assert strip_sakura_generated_sections(trusted).splitlines()[-1] == "Closes #612"
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,335 @@
+"""Private conversation API and the authoritative GitHub approval boundary."""
+
+import base64
+import json
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.api.v1.deps import require_api_auth
+from backend.api.v1.private_routes import PrivateAPIRoute
+from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
+from backend.core.time_service import format_rfc3339, now_utc
+from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
+from backend.services import chat_service, chat_tools
+from backend.services.platform_runtime import get_platform_runtime
+from backend.webui.deps import get_db, require_csrf_header
+
+router = APIRouter(prefix="/chat", tags=["Chat"], route_class=PrivateAPIRoute)
+
+
+class ChatInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class NewConversation(ChatInput):
+    title: str = Field(min_length=1, max_length=160)
+    repository: str | None = Field(default=None, min_length=3, max_length=201)
+
+
+class EditConversation(ChatInput):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    archived: bool | None = None
+
+
+class SendTurn(ChatInput):
+    request_id: UUID
+    message: str = Field(max_length=20_000)
+    image: str | None = Field(
+        default=None, min_length=1, max_length=1_048_576, repr=False
+    )
+    image_mime_type: Literal["image/png", "image/jpeg", "image/webp"] | None = None
+
+    @model_validator(mode="after")
+    def require_content(self):
+        if bool(self.image) != bool(self.image_mime_type) or not (
+            self.message or self.image
+        ):
+            raise ValueError("A message or a complete image attachment is required")
+        return self
+
+
+class DecideAction(ChatInput):
+    approve: bool = Field(strict=True)
+
+
+def _date(value):
+    return format_rfc3339(value) if value else None
+
+
+def _conversation(row: ChatConversation) -> dict:
+    return {
+        "id": row.id,
+        "title": row.title,
+        "repository": row.repository,
+        "archived_at": _date(row.archived_at),
+        "updated_at": _date(row.updated_at),
+        "running": bool(row.active_until and row.active_until > now_utc()),
+    }
+
+
+def _turn(row: ChatTurn, conversation: ChatConversation) -> dict:
+    expired = row.status == "running" and (
+        row.id != conversation.active_turn_id
+        or conversation.active_until is None
+        or conversation.active_until <= now_utc()
+    )
+    return {
+        "id": row.id,
+        "message": row.message,
+        "answer": row.answer,
+        "has_image": bool(row.image_mime_type),
+        "created_at": _date(row.created_at),
+        "status": "failed" if expired else row.status,
+        "error": "chat_interrupted" if expired else row.error_code,
+        "tool_events": row.tool_events,
+    }
+
+
+def _action(action: ChatAction) -> dict:
+    status, result = chat_service.action_outcome(action)
+    return {
+        "id": action.id,
+        "turn_id": action.turn_id,
+        "name": action.name,
+        "status": status,
+        "repository": action.repository,
+        "arguments": action.arguments,
+        "result": result,
+    }
+
+
+@router.get("/capabilities")
+async def capabilities(user: dict = Depends(require_api_auth)):
+    chain = await resolve_role_from_config(ROLE_MAIN)
+    candidates = chain.candidates if chain else []
+    return {
+        "runtime_available": get_platform_runtime().available(),
+        "model_available": bool(candidates),
+        "image_input": bool(candidates)
+        and all(candidate.model.capabilities.vision for candidate in candidates),
+    }
+
+
+@router.get("/conversations")
+async def conversations(
+    q: str = Query(default="", max_length=200),
+    archived: bool = False,
+    offset: int = Query(default=0, ge=0, le=100_000),
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    rows = await chat_service.list_conversations(
+        db, user["user_id"], q.strip(), archived, offset
+    )
+    return {
+        "items": [_conversation(row) for row in rows[:50]],
+        "next": offset + 50 if len(rows) > 50 else None,
+    }
+
+
+@router.post(
+    "/conversations", status_code=201, dependencies=[Depends(require_csrf_header)]
+)
+async def create_conversation(
+    body: NewConversation,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    repository = body.repository
+    repository_id = None
+    if repository:
+        try:
+            repo = await chat_tools.open_repository(repository, user["sub"])
+        except chat_tools.RepositoryAccessError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        repository, repository_id = repo.full_name, str(repo.id)
+    row = ChatConversation(
+        id=str(uuid4()),
+        owner_id=user["user_id"],
+        title=body.title,
+        repository=repository,
+        repository_id=repository_id,
+    )
+    db.add(row)
+    await db.flush()
+    result = _conversation(row)
+    await db.commit()
+    return result
+
+
+@router.get("/conversations/{conversation_id}")
+async def conversation(
+    conversation_id: UUID,
+    offset: int = Query(default=0, ge=0, le=100_000),
+    q: str = Query(default="", max_length=200),
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        row = await chat_service.get_conversation(
+            db, str(conversation_id), user["user_id"]
+        )
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    statement = select(ChatTurn).where(ChatTurn.conversation_id == row.id)
+    if q.strip():
+        statement = statement.where(
+            or_(
+                ChatTurn.message.icontains(q.strip(), autoescape=True),
+                ChatTurn.answer.icontains(q.strip(), autoescape=True),
+            )
+        )
+    from sqlalchemy.orm import defer
+
+    turns = (
+        await db.scalars(
+            statement.options(defer(ChatTurn.image))
+            .order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc())
+            .offset(offset)
+            .limit(51)
+        )
+    ).all()
+    actions = (
+        await db.scalars(
+            select(ChatAction)
+            .where(ChatAction.turn_id.in_([turn.id for turn in turns[:50]]))
+            .order_by(ChatAction.created_at, ChatAction.id)
+        )
+    ).all()
+    return {
+        **_conversation(row),
+        "turns": [_turn(turn, row) for turn in reversed(turns[:50])],
+        "actions": [_action(action) for action in actions],
+        "next": offset + 50 if len(turns) > 50 else None,
+    }
+
+
+@router.patch(
+    "/conversations/{conversation_id}", dependencies=[Depends(require_csrf_header)]
+)
+async def edit_conversation(
+    conversation_id: UUID,
+    body: EditConversation,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        await chat_service.update_conversation(
+            db,
+            str(conversation_id),
+            user["user_id"],
+            title=body.title,
+            archived=body.archived,
+        )
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    return {"success": True}
+
+
+@router.delete(
+    "/conversations/{conversation_id}", dependencies=[Depends(require_csrf_header)]
+)
+async def delete_conversation(
+    conversation_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        await chat_service.update_conversation(
+            db, str(conversation_id), user["user_id"], delete=True
+        )
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    return {"success": True}
+
+
+@router.post(
+    "/conversations/{conversation_id}/turns",
+    dependencies=[Depends(require_csrf_header)],
+)
+async def send_turn(
+    conversation_id: UUID,
+    body: SendTurn,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        admission = await chat_service.admit_turn(
+            db,
+            conversation_id=str(conversation_id),
+            user=user,
+            request_id=str(body.request_id),
+            message=body.message,
+            image=body.image,
+            image_mime_type=body.image_mime_type,
+        )
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+
+    async def events():
+        from contextlib import aclosing
+
+        async with aclosing(chat_service.stream_turn(admission)) as stream:
+            async for event in stream:
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        events(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+    )
+
+
+@router.get("/conversations/{conversation_id}/turns/{turn_id}/image")
+async def turn_image(
+    conversation_id: UUID,
+    turn_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        await chat_service.get_conversation(db, str(conversation_id), user["user_id"])
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    row = await db.scalar(
+        select(ChatTurn).where(
+            ChatTurn.id == str(turn_id),
+            ChatTurn.conversation_id == str(conversation_id),
+        )
+    )
+    if row is None or not row.image:
+        raise HTTPException(404, "chat_attachment_missing")
+    return Response(
+        base64.b64decode(row.image),
+        media_type=row.image_mime_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/actions/{action_id}",
+    dependencies=[Depends(require_csrf_header)],
+)
+async def decide(
+    conversation_id: UUID,
+    action_id: UUID,
+    body: DecideAction,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        return await chat_service.decide_action(
+            db,
+            conversation_id=str(conversation_id),
+            action_id=str(action_id),
+            user=user,
+            approve=body.approve,
+        )
+    except chat_tools.RepositoryAccessError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc

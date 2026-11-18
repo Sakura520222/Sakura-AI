@@ -619,7 +619,7 @@ class Settings(BaseSettings):
     enable_rag: bool = True
     chroma_persist_dir: str = "./data/chroma"
 
-    # 嵌入模型配置
+    # Import-only inputs from configurations created before the model center.
     embedding_model: str = "BAAI/bge-m3"
     embedding_provider: str = "siliconflow"  # openai|ollama|siliconflow
     embedding_base_url: str = "https://api.siliconflow.cn/v1"
@@ -627,7 +627,7 @@ class Settings(BaseSettings):
     embedding_dimension: int = 1024
     embedding_batch_size: int = 64  # 每批处理的文本数量（SiliconFlow 限制为 64）
 
-    # 重排序模型配置
+    # Import-only inputs, with retrieval ranking settings below.
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     rerank_provider: str = "siliconflow"  # huggingface|ollama|siliconflow|none
     rerank_base_url: str = "https://api.siliconflow.cn/v1/rerank"
@@ -912,6 +912,7 @@ class Settings(BaseSettings):
     agent_team_sandbox_expected_instance_id: str | None = None
     agent_team_sandbox_expected_workspace_root: str | None = None
     agent_team_repo_allowlist: str = ""  # 允许使用的仓库列表，逗号分隔 owner/repo
+    agent_team_ci_repair_policy: str = Field("{}", max_length=20000)
     # 推理参数和单次传输保护由 AI 配置页角色绑定及统一协议层负责。
     agent_team_subagent_concurrency: int = Field(4, ge=1)
     agent_team_min_priority: str = "high"
@@ -1278,29 +1279,11 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
             },
         ),
         (
-            "embedding",
-            {
-                "label": "嵌入模型配置",
-                "icon": "layers",
-                "keys": [
-                    "embedding_model",
-                    "embedding_provider",
-                    "embedding_base_url",
-                    "embedding_api_key",
-                    "embedding_dimension",
-                ],
-            },
-        ),
-        (
             "rerank",
             {
                 "label": "重排序配置",
                 "icon": "shuffle",
                 "keys": [
-                    "rerank_model",
-                    "rerank_provider",
-                    "rerank_base_url",
-                    "rerank_api_key",
                     "rerank_score_threshold",
                 ],
             },
@@ -1456,6 +1439,7 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                         "full_access 允许 Agent/Dependency 使用 sandboxd 固定出口网络"
                     ),
                     "agent_team_repo_allowlist": "允许 Agent 操作的仓库列表，逗号分隔 owner/repo；为空时仅允许候选预览",
+                    "agent_team_ci_repair_policy": "按仓库授权自动修复 CI，填写 JSON 策略；每个 PR 最多一次自动修复。空对象不授权任何仓库。",
                     "agent_team_subagent_concurrency": "新主会话中同时运行的只读子 Agent 槽位；其余排队，不限制累计创建或调用次数，不结束主任务",
                     "agent_team_pr_closed_loop_enabled": "启用后，Agent 创建的 PR 会根据 Sakura PR 审查结果自动判定通过、继续迭代或等待人工处理",
                     "agent_team_pr_review_pass_score": "Agent PR 审查通过分数阈值（1-10），低于该分数会进入迭代",
@@ -1473,6 +1457,7 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                     "agent_team_execution_backend",
                     "agent_team_network_policy",
                     "agent_team_repo_allowlist",
+                    "agent_team_ci_repair_policy",
                     "agent_team_subagent_concurrency",
                     "agent_team_min_priority",
                     "agent_team_feasibility_keywords",
@@ -1986,6 +1971,7 @@ DYNAMIC_CONFIG_LABELS: dict[str, str] = {
     "agent_team_execution_backend": "Agent 执行后端",
     "agent_team_network_policy": "Agent 网络策略",
     "agent_team_repo_allowlist": "仓库白名单",
+    "agent_team_ci_repair_policy": "CI 自动修复策略",
     "agent_team_subagent_concurrency": "子 Agent 并发运行槽位",
     "agent_team_min_priority": "最低 Issue 优先级",
     "agent_team_feasibility_keywords": "可行性关键词",

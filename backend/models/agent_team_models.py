@@ -38,6 +38,7 @@ class AgentTeamTaskStatus(str, enum.Enum):
     EXTERNAL_REVIEWING = "external_reviewing"
     ITERATING = "iterating"
     WAITING_HUMAN = "waiting_human"
+    WAITING_CI = "waiting_ci"
     PAUSED = "paused"
     COMPLETED = "completed"
     FAILED = "failed"
@@ -176,6 +177,61 @@ class AgentCloudSubmission(Base):
     actor_user_id = Column(Integer, nullable=False)
     reference_context = Column(LONGTEXT, nullable=False, default="")
     created_at = Column(UTCDateTime, default=utc_now, nullable=False)
+
+
+class AgentCloudPublication(Base):
+    """Prepared GitHub write evidence, owned by one task attempt."""
+
+    __tablename__ = "agent_cloud_publications"
+
+    task_id = Column(
+        Integer,
+        ForeignKey("agent_team_tasks.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    generation = Column(Integer, nullable=False)
+    operation_id = Column(String(128), nullable=False)
+    commit_sha = Column(String(40), nullable=False)
+    candidate_pr_number = Column(BigInteger, nullable=True)
+    pr_title = Column(String(500), nullable=True)
+    pr_body = Column(LONGTEXT, nullable=True)
+    reconciliation_attempts = Column(Integer, nullable=False, default=0)
+    reconcile_after = Column(UTCDateTime, nullable=False, default=utc_now, index=True)
+    reconcile_token = Column(String(36), nullable=True)
+
+
+class AgentCloudCIRepair(Base):
+    """One bounded automatic repair lane per repository pull request."""
+
+    __tablename__ = "agent_cloud_ci_repairs"
+
+    repository_key = Column(String(201), primary_key=True)
+    pr_number = Column(BigInteger, primary_key=True)
+    failure_id = Column(Integer, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    claim_token = Column(String(36), nullable=True)
+    next_attempt_at = Column(UTCDateTime, nullable=False, default=utc_now)
+    status = Column(String(16), nullable=False, default="pending")
+    task_id = Column(
+        Integer,
+        ForeignKey("agent_team_tasks.id", ondelete="SET NULL"),
+        nullable=True,
+        unique=True,
+    )
+    head_sha = Column(String(40), nullable=True)
+    head_branch = Column(String(255), nullable=True)
+    policy_digest = Column(String(64), nullable=True)
+    event_type = Column(String(32), nullable=True)
+    check_name = Column(String(255), nullable=True)
+    external_id = Column(BigInteger, nullable=True)
+    run_id = Column(BigInteger, nullable=True)
+    run_attempt = Column(Integer, nullable=True)
+    producer_key = Column(String(48), nullable=True)
+    observed_event_id = Column(BigInteger, nullable=True)
+    observed_run_attempt = Column(Integer, nullable=True)
+    observed_conclusion = Column(String(16), nullable=True)
+    outcome_check_after = Column(UTCDateTime, nullable=True)
+    outcome_check_attempts = Column(Integer, nullable=False, default=0)
 
 
 class AgentTeamIteration(Base):

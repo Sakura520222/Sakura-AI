@@ -142,6 +142,15 @@ def validate_field(item: ConfigField, value: Any, *, strict=True) -> Any:
         not value.strip() or "****" in value or value == "[REDACTED]"
     ):
         raise ConfigError("credential_required", field_id=item.id)
+    if item.key == "agent_team_ci_repair_policy":
+        from backend.services.agent_team.cloud_ci_repair import parse_ci_repair_policy
+
+        try:
+            if len(value) > 20000:
+                raise ValueError("CI repair policy exceeds size limit")
+            parse_ci_repair_policy(value)
+        except ValueError, TypeError:
+            raise ConfigError("invalid_value", field_id=item.id) from None
     if item.storage == "app" and item.key in SYSTEM_CONFIG_UPDATE_KEYS:
         try:
             normalized = system_config_service.validate_updates({item.key: value})[
@@ -217,6 +226,7 @@ class ConfigCenterService:
         """Compatibility model editor: validate submitted leaves and preserve siblings."""
         fields = model_fields(provider, model)
         by_path = {item.path: item for item in fields.values()}
+        from backend.core.ai_protocol.endpoint_security import valid_rerank_path
         from backend.services.config_metadata import leaf_items
 
         for path, value in leaf_items(payload):
@@ -227,6 +237,8 @@ class ConfigCenterService:
                 raise ConfigError("unknown_field")
             elif value is not None:
                 validate_field(by_path[path], value)
+                if path == ("rerank_path",) and not valid_rerank_path(value):
+                    raise ConfigError("invalid_value")
         key = next(iter(fields.values())).key
         try:
             await lock_config(db, "validation/global")
@@ -247,9 +259,9 @@ class ConfigCenterService:
             for path, leaf in list(leaf_items(value)):
                 if leaf is None:
                     value = replace_path(value, path, None, remove=True)
-            await self._write_app(
-                db, key, json.dumps(value, ensure_ascii=False) if value else None
-            )
+            raw = json.dumps(value, ensure_ascii=False) if value else None
+            await self.validate_app_combination(db, {key: raw})
+            await self._write_app(db, key, raw)
             revision.revision += 1
             await db.commit()
         except BaseException:
@@ -707,7 +719,12 @@ class ConfigCenterService:
                 f"config_center.help.{item.path[-1]}",
             )
         if item.storage == "binding":
-            desc_keys.insert(0, "config_center.binding_help")
+            desc_keys.insert(
+                0,
+                "config_center.retrieval_binding_help"
+                if item.path[0] in {"embedding", "rerank"}
+                else "config_center.binding_help",
+            )
         if item.key.startswith("activity_"):
             desc_keys.append("config.ai_observability_capture_desc")
         description = ""
@@ -966,6 +983,13 @@ class ConfigCenterService:
                                     "disabled",
                                 }:
                                     raise ValueError("Invalid thinking mode")
+                            elif item.path == ("rerank_path",) and value is not None:
+                                from backend.core.ai_protocol.endpoint_security import (
+                                    valid_rerank_path,
+                                )
+
+                                if not valid_rerank_path(value):
+                                    raise ValueError("Invalid rerank endpoint path")
                         except ValueError:
                             raise ConfigError(
                                 "invalid_structure", field_id=field_id
@@ -976,7 +1000,7 @@ class ConfigCenterService:
                             if pruned is _PRUNED
                             else json.dumps(pruned, ensure_ascii=False)
                         )
-                        if item.storage == "binding":
+                        if item.storage in {"binding", "model"}:
                             await self.validate_app_combination(db, {item.key: raw})
                         await self._write_app(db, item.key, raw)
                         committed[item.key] = raw
@@ -1062,6 +1086,9 @@ class ConfigCenterService:
             raise ConfigError(
                 "invalid_value", detail="Invalid billing configuration"
             ) from exc
+        updates = {key: value for key, value in updates.items() if key in Settings.model_fields}
+        if not updates:
+            return
         result = await db.execute(
             select(AppConfig)
             .where(AppConfig.key_name.in_(Settings.model_fields))

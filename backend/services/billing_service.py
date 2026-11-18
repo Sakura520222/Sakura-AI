@@ -32,7 +32,10 @@ from backend.models.billing_models import (
     BillingUsageCharge,
     BillingWallet,
 )
-from backend.services.billing_price_identity import canonical_price_call_kind
+from backend.services.billing_price_identity import (
+    AI_TOKEN_CALL_KINDS,
+    canonical_price_call_kind,
+)
 from backend.services.billing_pricing import (
     DECIMAL_PRECISION,
     PricingPending,
@@ -1017,6 +1020,8 @@ class BillingService:
     ):
         config = validate_price_config(config)
         call_kind = canonical_price_call_kind(call_kind)
+        if call_kind in AI_TOKEN_CALL_KINDS and config["unit"] != "tokens":
+            raise BillingError("AI model prices must use provider-reported tokens", "invalid_billing_config")
         scope_key = price_scope_key(account_id)
         provider_id = str(provider_id)
         if (
@@ -1079,7 +1084,7 @@ class BillingService:
         # Only explicitly published unified model tariffs admit new calls.
         # Legacy stream-only prices remain available through their pinned IDs.
         call_kind = canonical_price_call_kind(call_kind)
-        return (
+        profile = (
             await self.session.execute(
                 select(BillingPriceProfile)
                 .where(
@@ -1094,6 +1099,9 @@ class BillingService:
                 .with_for_update()
             )
         ).scalar_one_or_none()
+        if profile and call_kind in AI_TOKEN_CALL_KINDS and profile.config.get("unit") != "tokens":
+            return None
+        return profile
 
     async def _operation(self, operation_id, *, allow_missing=False):
         identity = (
@@ -1319,6 +1327,7 @@ class BillingService:
         protocol_family=None,
         *,
         account_id=None,
+        token_usage_supported=True,
     ):
         operation = await self._operation(operation_id)
         existing = await self.session.get(BillingCallAttempt, call_id)
@@ -1331,6 +1340,12 @@ class BillingService:
             raise BillingError(
                 "Operation cannot admit a new request", "operation_closed"
             )
+        if (
+            operation.charging_enabled
+            and operation.user_id is not None
+            and not token_usage_supported
+        ):
+            raise BillingError("The selected model does not support token usage", "missing_price")
         profile = await self._price(
             provider_id, model_id, call_kind, account_id=account_id
         )

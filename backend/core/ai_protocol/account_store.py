@@ -126,7 +126,7 @@ def _mask_api_key(key: str) -> str:
     return "****"
 
 
-def protect_account_config(value: str) -> str:
+def protect_account_config(value: str, *, key_material: str | None = None) -> str:
     """Protect a legacy credential before storing or exporting the account."""
     from backend.services.secret_crypto_service import encrypt_secret
 
@@ -136,7 +136,7 @@ def protect_account_config(value: str) -> str:
     key = data.get("api_key")
     if not isinstance(key, str) or not key or key.startswith(_ENCRYPTED_KEY_PREFIX):
         return value
-    data["api_key"] = _ENCRYPTED_KEY_PREFIX + encrypt_secret(key)
+    data["api_key"] = _ENCRYPTED_KEY_PREFIX + encrypt_secret(key, key_material=key_material)
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -237,12 +237,17 @@ def validate_role_bindings_payload(
     payload is rejected. ``error_message`` is a controlled, user-facing string
     so callers can surface it directly without leaking exception internals.
     """
-    supported_roles = {"main", "summary", "agent_team"}
+    from backend.core.ai_protocol.role_config import (
+        ALL_ROLES,
+        AUXILIARY_ROLES,
+        FOLLOW_MAIN_BY_DEFAULT,
+    )
+
     result: dict[str, RoleBindingConfig] = {}
 
     for raw_role, raw_binding in payload.items():
         role = str(raw_role)
-        if role not in supported_roles:
+        if role not in ALL_ROLES:
             return {}, f"不支持的 AI 角色: {role}"
         if not isinstance(raw_binding, dict):
             return {}, f"角色 {role} 的绑定必须是对象"
@@ -259,6 +264,8 @@ def validate_role_bindings_payload(
         binding = _role_binding_from_dict(raw_binding)
         if binding is None:
             return {}, f"角色 {role} 的绑定格式无效"
+        if role in AUXILIARY_ROLES and binding.fallback:
+            return {}, f"角色 {role} 仅支持一个模型"
 
         assignments = [binding.primary, *binding.fallback]
         for assignment in assignments:
@@ -267,7 +274,7 @@ def validate_role_bindings_payload(
 
             follows_main = assignment.account == "main" or assignment.model == "follow"
             if follows_main:
-                if role == "main" or not (
+                if role not in FOLLOW_MAIN_BY_DEFAULT or not (
                     assignment.account == "main" and assignment.model == "follow"
                 ):
                     return {}, f"角色 {role} 的跟随绑定无效"

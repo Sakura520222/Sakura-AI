@@ -13,7 +13,7 @@ from backend.core.ai_protocol.account_store import (
     get_role_bindings,
     initialize_main_account,
 )
-from backend.core.ai_protocol.role_config import ALL_ROLES, resolve_role_from_config
+from backend.core.ai_protocol.role_config import CHAT_ROLES, resolve_role_from_config
 from backend.core.setup_ai import SetupAIAccount
 from backend.models import database
 from backend.services.config_backup_service import export_config_backup
@@ -78,7 +78,7 @@ async def test_verified_account_and_legacy_export_use_encrypted_storage(monkeypa
         await initialize_main_account(model.to_provider_account())
         role = (await get_role_bindings())["main"].primary
         assert role.model == "test-model"
-        for model_role in ALL_ROLES:
+        for model_role in CHAT_ROLES:
             chain = await resolve_role_from_config(model_role)
             assert [candidate.account_id for candidate in chain.candidates] == [role.account]
         account = await get_account(role.account)

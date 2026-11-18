@@ -434,23 +434,17 @@ describe("pricing editor", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
-  it("requires a native unit price and omits token-only fields for documents", async () => {
+  it("publishes token prices without a legacy usage unit selector", async () => {
     const user = userEvent.setup();
     const publish = openEditor();
     await user.click(
       await screen.findByRole("button", { name: "Use for new version" }),
     );
-    await user.selectOptions(screen.getByLabelText("Usage unit"), "documents");
+    expect(screen.queryByLabelText("Usage unit")).not.toBeInTheDocument();
     expect(
-      screen.queryByLabelText("Input / million tokens"),
+      screen.queryByLabelText("Reported usage meter"),
     ).not.toBeInTheDocument();
-    const native = screen.getByLabelText("Price per unit");
-    expect(native).toBeRequired();
-    expect(native).toHaveValue("");
-    expect(screen.getByLabelText("Reported usage meter")).toHaveValue(
-      "documents",
-    );
-    fireEvent.change(native, { target: { value: precision } });
+    expect(screen.getByLabelText("Input / million tokens")).toBeRequired();
     await user.click(
       screen.getByRole("button", { name: "Publish new version" }),
     );
@@ -459,17 +453,7 @@ describe("pricing editor", () => {
         name: "Publish",
       }),
     );
-    const {
-      input_price: _input,
-      output_price: _output,
-      ...commercial
-    } = stored;
-    expect(publish).toHaveBeenCalledExactlyOnceWith({
-      ...commercial,
-      unit: "documents",
-      meter: "documents",
-      unit_price: precision,
-    });
+    expect(publish).toHaveBeenCalledExactlyOnceWith(stored);
   });
 
   it("preserves entered prices after a failed publish and retries with the same config", async () => {

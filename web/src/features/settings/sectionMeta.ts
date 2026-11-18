@@ -160,15 +160,18 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       group: "bindings",
       title: ["2. 分配任务模型与回退链", "2. Task models & fallback chains"],
       summary: [
-        "为主审查、变更摘要与 Agent 指定主模型和按优先级排列的备用模型。",
-        "Assign primary models and ordered fallback chains for reviews, summaries and Agents.",
+        "为审查、摘要和 Agent 分配主模型与回退链，并选择嵌入和重排模型。",
+        "Assign primary and fallback models for reviews, summaries, and Agents. Choose the embedding and rerank models here too.",
       ],
     },
     {
       id: "model-capabilities",
       kind: "panel",
       panel: "model-capabilities",
-      title: ["3. 单模型能力与参数覆盖", "3. Per-model capabilities & parameters"],
+      title: [
+        "3. 单模型能力与参数覆盖",
+        "3. Per-model capabilities & parameters",
+      ],
       summary: [
         "从已启用账号中选择具体模型，按需调整上下文窗口、工具/视觉能力与推理参数。",
         "Select a model from an enabled account to override context limits, capabilities and reasoning.",
@@ -178,7 +181,10 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       id: "ai_strategy",
       kind: "group",
       group: "ai_strategy",
-      title: ["4. 调用超时、回退策略与活动采集", "4. Request policy, fallback & capture"],
+      title: [
+        "4. 调用超时、回退策略与活动采集",
+        "4. Request policy, fallback & capture",
+      ],
       summary: [
         "控制请求重试超时、回退候选上限、上下文自动压缩以及运行活动记录范围。",
         "Configure timeouts, retries, fallback candidate limits, compression and activity capture.",
@@ -195,23 +201,13 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       ],
     },
     {
-      id: "embedding",
-      kind: "group",
-      group: "embedding",
-      title: ["嵌入模型服务", "Embedding service"],
-      summary: [
-        "配置生成代码切片与文档向量所使用的嵌入模型与接口。",
-        "Configure the embedding model and endpoint used for vector indexing.",
-      ],
-    },
-    {
       id: "rerank",
       kind: "group",
       group: "rerank",
-      title: ["检索结果重排序", "Reranking service"],
+      title: ["重排阈值", "Rerank threshold"],
       summary: [
-        "配置对向量检索候选片段进行二次相关度排序的服务。",
-        "Configure secondary relevance reranking for retrieved context chunks.",
+        "设定保留重排结果所需的最低相关度。",
+        "Set the minimum relevance score for retaining reranked results.",
       ],
     },
   ],
@@ -342,7 +338,10 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       id: "issue_analysis",
       kind: "group",
       group: "issue_analysis",
-      title: ["自动分析、指派与查重", "Automatic analysis, assignment & deduplication"],
+      title: [
+        "自动分析、指派与查重",
+        "Automatic analysis, assignment & deduplication",
+      ],
       summary: [
         "设置 Issue 查重、指派建议及分析上下文。",
         "Configure Issue duplicate detection, assignee suggestions and analysis context.",
@@ -352,7 +351,10 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       id: "strategy.issue_analysis",
       kind: "group",
       group: "strategy.issue_analysis",
-      title: ["分类规则、优先级与评论模板", "Categories, priority rules & templates"],
+      title: [
+        "分类规则、优先级与评论模板",
+        "Categories, priority rules & templates",
+      ],
       summary: [
         "定义 Issue 分类关键词、紧急度判定规则及中英文回复模板。",
         "Define Issue categories, priority rules and bilingual comment templates.",
@@ -364,7 +366,10 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       id: "agent_team",
       kind: "group",
       group: "agent_team",
-      title: ["任务执行、隔离沙箱与闭环验证", "Execution, sandbox & PR closed loop"],
+      title: [
+        "任务执行、隔离沙箱与闭环验证",
+        "Execution, sandbox & PR closed loop",
+      ],
       summary: [
         "配置 Agent 仓库授权、沙箱与网络策略、依赖安装、测试运行及 Draft PR 审查闭环。",
         "Configure Agent allowlists, sandbox/network policy, test execution and Draft PR review.",
@@ -518,7 +523,10 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       id: "notifications",
       kind: "group",
       group: "notifications",
-      title: ["通知投递与 Webhook 策略", "Notification delivery & Webhook policy"],
+      title: [
+        "通知投递与 Webhook 策略",
+        "Notification delivery & Webhook policy",
+      ],
       summary: [
         "管理通知并发、重试退避、外部 Webhook 安全限制与验证码有效期。",
         "Manage notification concurrency, retry backoff, Webhook policy and verification limits.",
@@ -699,7 +707,10 @@ export function lookupSectionTitle(
   translate: (zh: string, en: string) => string,
 ): string {
   if (group === "model")
-    return translate("3. 单模型能力与参数覆盖", "3. Per-model capabilities & parameters");
+    return translate(
+      "3. 单模型能力与参数覆盖",
+      "3. Per-model capabilities & parameters",
+    );
   const match = (CATEGORY_SECTION_BLUEPRINTS[category] ?? []).find(
     (item) => item.group === group || item.id === group,
   );
@@ -725,12 +736,16 @@ export const WORKFLOW_SEARCH_ITEMS: readonly SearchableWorkflowItem[] = [
     category: "personal",
     to: "/settings/personal?tab=security",
     section: ["账号安全", "Security"],
-    title: ["两步验证与通行密钥（2FA / Passkey）", "Two-factor authentication & Passkeys"],
+    title: [
+      "两步验证与通行密钥（2FA / Passkey）",
+      "Two-factor authentication & Passkeys",
+    ],
     description: [
       "设置 TOTP 身份验证器、恢复码或设备指纹/安全密钥登录。",
       "Configure TOTP authenticator apps, recovery codes and WebAuthn passkeys.",
     ],
-    keywords: "2fa mfa totp passkey webauthn authenticator 验证码 两步验证 通行密钥 恢复码 安全",
+    keywords:
+      "2fa mfa totp passkey webauthn authenticator 验证码 两步验证 通行密钥 恢复码 安全",
     adminOnly: false,
   },
   {
@@ -738,12 +753,16 @@ export const WORKFLOW_SEARCH_ITEMS: readonly SearchableWorkflowItem[] = [
     category: "personal",
     to: "/settings/personal?tab=notifications",
     section: ["通知与绑定", "Notifications"],
-    title: ["个人通知渠道与订阅偏好", "Personal delivery channels & subscriptions"],
+    title: [
+      "个人通知渠道与订阅偏好",
+      "Personal delivery channels & subscriptions",
+    ],
     description: [
       "绑定个人邮箱、Telegram 或 Webhook 接收渠道，并设置事件通知规则。",
       "Bind personal email, Telegram or Webhook channels and configure event subscriptions.",
     ],
-    keywords: "notification email telegram webhook inbox 通知 订阅 绑定 邮箱 电报 渠道",
+    keywords:
+      "notification email telegram webhook inbox 通知 订阅 绑定 邮箱 电报 渠道",
     adminOnly: false,
   },
   {
@@ -756,20 +775,28 @@ export const WORKFLOW_SEARCH_ITEMS: readonly SearchableWorkflowItem[] = [
       "添加、测试、编辑或停用 OpenAI、Anthropic、Gemini 及自定义兼容接口账号。",
       "Add, test, edit or disable OpenAI, Anthropic, Gemini and custom AI accounts.",
     ],
-    keywords: "ai account provider openai anthropic claude gemini deepseek api key 供应商 账号 密钥 连接测试",
+    keywords:
+      "ai account provider openai anthropic claude gemini deepseek api key 供应商 账号 密钥 连接测试",
     adminOnly: true,
   },
   {
     id: "workflow/model-capabilities",
     category: "ai",
     to: "/settings/ai#section-model-capabilities",
-    section: ["3. 单模型能力与参数覆盖", "3. Per-model capabilities & parameters"],
-    title: ["单模型上下文窗口、视觉工具与推理参数", "Per-model context window, capabilities & reasoning"],
+    section: [
+      "3. 单模型能力与参数覆盖",
+      "3. Per-model capabilities & parameters",
+    ],
+    title: [
+      "单模型上下文窗口、视觉工具与推理参数",
+      "Per-model context window, capabilities & reasoning",
+    ],
     description: [
       "按已启用账号中的具体模型覆盖 Token 上限、流式用量、思考模式与采样参数。",
       "Override context window, max output tokens, tool/vision capabilities and thinking mode per model.",
     ],
-    keywords: "model capability context window max tokens vision thinking temperature 模型能力 上下文 思考 视觉",
+    keywords:
+      "model capability context window max tokens vision thinking temperature 模型能力 上下文 思考 视觉",
     adminOnly: true,
   },
   {
@@ -777,7 +804,10 @@ export const WORKFLOW_SEARCH_ITEMS: readonly SearchableWorkflowItem[] = [
     category: "agent",
     to: "/settings/agent#plugins",
     section: ["插件与运行权限", "Plugins & runtime permissions"],
-    title: ["MCP 服务、钩子与 Agent 运行权限", "MCP servers, hooks & runtime permission profile"],
+    title: [
+      "MCP 服务、钩子与 Agent 运行权限",
+      "MCP servers, hooks & runtime permission profile",
+    ],
     description: [
       "管理 Agent 可调用的 MCP 工具服务、生命周期钩子与只读/工作区写入权限。",
       "Manage MCP servers, lifecycle hooks and read-only or workspace-write permission profiles.",
@@ -790,12 +820,16 @@ export const WORKFLOW_SEARCH_ITEMS: readonly SearchableWorkflowItem[] = [
     category: "system",
     to: "/settings/system#section-maintenance",
     section: ["系统维护与连接诊断", "System maintenance & diagnostics"],
-    title: ["连接测试、重启应用与重置数据库", "Connection probes, application restart & database reset"],
+    title: [
+      "连接测试、重启应用与重置数据库",
+      "Connection probes, application restart & database reset",
+    ],
     description: [
       "测试数据库与 Redis 连通性、查找 GitHub App Slug、重启当前实例或清空重置数据库。",
       "Probe active database/Redis connections, look up GitHub App slugs, restart Sakura AI or reset the database.",
     ],
-    keywords: "restart reboot test connection database redis slug reset 重启 测试连接 重置数据库 维护",
+    keywords:
+      "restart reboot test connection database redis slug reset 重启 测试连接 重置数据库 维护",
     adminOnly: true,
   },
   {
@@ -803,7 +837,10 @@ export const WORKFLOW_SEARCH_ITEMS: readonly SearchableWorkflowItem[] = [
     category: "backup",
     to: "/settings/backup#section-backup",
     section: ["导出与恢复备份", "Export & restore backups"],
-    title: ["导出配置备份与导入恢复", "Export configuration backup & import restore"],
+    title: [
+      "导出配置备份与导入恢复",
+      "Export configuration backup & import restore",
+    ],
     description: [
       "按分类下载 JSON 备份文件，或上传备份文件恢复配置与用户数据。",
       "Download scoped JSON backups or upload a backup file to restore configuration and users.",

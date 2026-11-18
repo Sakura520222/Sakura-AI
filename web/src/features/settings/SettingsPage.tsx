@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  useMutation,
   useQuery,
   useQueryClient,
   type UseQueryResult,
@@ -1749,7 +1750,8 @@ function FieldRow({
     !structured &&
     !field.constraints.enum &&
     field.type !== "boolean" &&
-    (/prompt|template/.test(field.path.at(-1) ?? field.key) ||
+    (field.key === "agent_team_ci_repair_policy" ||
+      /prompt|template/.test(field.path.at(-1) ?? field.key) ||
       (typeof field.value === "string" &&
         (field.value.includes("\n") || field.value.length > 160)));
   const wide = structured || isPromptOrMultiline;
@@ -2130,6 +2132,40 @@ function ModelSettings({
         ? Math.max(1000, q.state.data.syncIntervalMs)
         : false,
   });
+  const modelProbe = useMutation({
+    mutationFn: async ({
+      account,
+      model,
+      capability,
+    }: {
+      account: string;
+      model: string;
+      capability: string;
+    }) => {
+      const result = await api<{ data?: { success?: boolean } }>(
+        `/api/v1/config/ai/accounts/${encodeURIComponent(account)}/test`,
+        {
+          method: "POST",
+          body: JSON.stringify({ model, capability }),
+        },
+      );
+      if (!result.data?.success) throw new Error("model_probe_failed");
+    },
+  });
+  const probes = [
+    ["chat", t("测试对话", "Test chat")],
+    ["embedding", t("测试嵌入", "Test embeddings")],
+    ["rerank", t("测试重排", "Test rerank")],
+  ].filter(([capability]) =>
+    query.data?.fields.some(
+      (field) =>
+        field.path.join("/") === `capabilities/${capability}` &&
+        field.value === true,
+    ),
+  );
+  const currentProbe =
+    modelProbe.variables?.account === selection?.account &&
+    modelProbe.variables?.model === selection?.model;
 
   useEffect(() => {
     if (query.data && selectionAvailable) {
@@ -2280,6 +2316,41 @@ function ModelSettings({
             </label>
           </div>
         </>
+      )}
+
+      {selectionAvailable && selection && probes.length > 0 && (
+        <div className="wf-actions">
+          {probes.map(([capability, label]) => (
+            <button
+              key={capability}
+              type="button"
+              className="button"
+              disabled={modelProbe.isPending}
+              onClick={() =>
+                modelProbe.mutate({
+                  account: selection.account,
+                  model: selection.model,
+                  capability,
+                })
+              }
+            >
+              {label}
+            </button>
+          ))}
+          {currentProbe && modelProbe.isSuccess && (
+            <span role="status">
+              {t("模型测试通过。", "Model test passed.")}
+            </span>
+          )}
+          {currentProbe && modelProbe.isError && (
+            <span role="alert">
+              {t(
+                "模型测试失败。请检查模型能力、接口和凭据。",
+                "Model test failed. Check the model capability, endpoint, and credentials.",
+              )}
+            </span>
+          )}
+        </div>
       )}
 
       {selection && !selectionAvailable && (

@@ -443,6 +443,7 @@ async def test_legacy_general_projects_inheritance_without_materializing_rows(
     monkeypatch.setenv("REVIEW_TIMEOUT_SECONDS", "321")
     monkeypatch.setenv("OUTPUT_LANGUAGE", "en")
     monkeypatch.setenv("EMBEDDING_API_KEY", "opaque-environment-credential")
+    monkeypatch.setenv("WEB_SEARCH_API_KEY", "opaque-active-credential")
     get_settings().review_timeout_seconds = 999
     async with config_db() as db:
         db.add_all(_build_default_configs())
@@ -453,8 +454,10 @@ async def test_legacy_general_projects_inheritance_without_materializing_rows(
     assert configs["review_timeout_seconds"] == "321"
     assert configs["enable_check_runs"] == "true"
     assert configs["output_language"] == "en"
-    assert configs["embedding_api_key"] == "****"
+    assert "embedding_api_key" not in configs
+    assert configs["web_search_api_key"] == "****"
     assert "opaque-environment-credential" not in response.text
+    assert "opaque-active-credential" not in response.text
     async with config_db() as db:
         assert len((await db.execute(select(AppConfig))).scalars().all()) == 1
         db.add_all(
@@ -477,7 +480,7 @@ async def test_legacy_general_projects_inheritance_without_materializing_rows(
     assert "enable_auto_review" not in configs
     assert configs["output_language"] == ""
     assert configs["historical_extension"] == "retained"
-    assert configs["embedding_api_key"] == "****"
+    assert "embedding_api_key" not in configs
     assert "opaque-database-credential" not in response.text
 
 
@@ -1123,16 +1126,31 @@ async def test_account_delete_rechecks_binding_under_database_lock(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key", ["embedding_model", "rerank_model"])
-async def test_existing_provider_client_refresh_remains_live(config_db, key):
+@pytest.mark.parametrize("role", ["embedding", "rerank"])
+async def test_retrieval_role_updates_and_resets_without_restarting(config_db, monkeypatch, role):
+    from backend.core.ai_protocol.role_config import resolve_auxiliary_model
+
+    monkeypatch.setattr("backend.models.database.async_session", config_db)
     service = ConfigCenterService()
     async with config_db() as db:
-        current = await field(service, db, "global/" + key)
+        db.add(AppConfig(key_name="ai_account.acc_test", key_value=json.dumps({
+            "id": "acc_test", "provider_id": "custom", "api_base": "https://provider.example/v1",
+            "api_key": "fixture", "models": ["model"],
+        })))
+        await db.commit()
+        assignment = {"primary": {"account": "acc_test", "model": "model"}, "fallback": []}
+        current = await field(service, db, f"binding/{role}")
+        with pytest.raises(ConfigError):
+            await service.mutate(db, ADMIN, current["id"], version=current["version"], value=assignment)
+        await service.save_model_overrides(db, "custom", "model", {"capabilities": {role: True}})
+        current = await field(service, db, f"binding/{role}")
         saved = await service.mutate(
-            db, ADMIN, current["id"], version=current["version"], value="changed-model"
+            db, ADMIN, current["id"], version=current["version"], value=assignment
         )
         assert not saved["requiresRestart"] and saved["effect"] == "live"
-        assert getattr(get_settings(), key) == "changed-model"
+        assert (await resolve_auxiliary_model(role)).account_id == "acc_test"
+        await service.mutate(db, ADMIN, saved["id"], version=saved["version"], reset=True)
+        assert await resolve_auxiliary_model(role) is None
 
 
 @pytest.mark.asyncio

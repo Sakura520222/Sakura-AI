@@ -68,6 +68,7 @@ AGENT_TEAM_ACTIVE_STATUSES = [
     AgentTeamTaskStatus.EXTERNAL_REVIEWING.value,
     AgentTeamTaskStatus.ITERATING.value,
     AgentTeamTaskStatus.WAITING_HUMAN.value,
+    AgentTeamTaskStatus.WAITING_CI.value,
 ]
 
 _VALID_TASK_PRIORITIES = {"critical", "high", "medium", "low"}
@@ -87,7 +88,7 @@ def _can_send_agent_prompt(task: AgentTeamTask) -> tuple[bool, str]:
     if task.source_type == AgentTeamSourceType.CLOUD.value:
         if (
             task.status in AGENT_TEAM_ACTIVE_STATUSES
-            and task.status not in {"pushing", "pr_opened", "waiting_human"}
+            and task.status not in {"pushing", "pr_opened", "waiting_human", "waiting_ci"}
         ) or task.status == "paused":
             return True, ""
         return False, "task_inactive"
@@ -1171,6 +1172,7 @@ async def cancel_task(
         "pr_opened",
         "external_reviewing",
         "waiting_human",
+        "waiting_ci",
         "paused",
     }
     if task.status not in cancellable:

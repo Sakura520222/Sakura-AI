@@ -3,7 +3,7 @@
 import asyncio
 import contextvars
 from datetime import UTC, datetime
-from unittest.mock import Mock, call, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
 from fastapi import FastAPI
@@ -282,6 +282,8 @@ async def test_lifespan_resolves_persisted_timezone_after_database_load(monkeypa
 
     # 3.5 段统一节配置加载：测试环境无真实 DB，stub 掉 session 与加载函数
     class _NullSession:
+        commit = AsyncMock()
+
         async def __aenter__(self):
             return self
 
@@ -298,6 +300,10 @@ async def test_lifespan_resolves_persisted_timezone_after_database_load(monkeypa
     monkeypatch.setattr(
         "backend.core.config_sections.load_section_configs",
         no_op_load_section_configs,
+    )
+    monkeypatch.setattr(
+        "backend.services.retrieval_model_migration.migrate_retrieval_model_config",
+        AsyncMock(),
     )
     monkeypatch.setattr(
         "backend.core.config_sections.migrate_yaml_files_to_db",
@@ -339,6 +345,8 @@ async def test_lifespan_loads_section_configs_after_dynamic_settings(monkeypatch
     migrated_with = []
 
     class _NullSession:
+        commit = AsyncMock()
+
         async def __aenter__(self):
             return self
 
@@ -355,6 +363,10 @@ async def test_lifespan_loads_section_configs_after_dynamic_settings(monkeypatch
     monkeypatch.setattr(
         "backend.core.config_sections.load_section_configs",
         record_load_section_configs,
+    )
+    monkeypatch.setattr(
+        "backend.services.retrieval_model_migration.migrate_retrieval_model_config",
+        AsyncMock(),
     )
     monkeypatch.setattr(
         "backend.core.config_sections.migrate_yaml_files_to_db",
@@ -586,6 +598,8 @@ async def test_lifespan_installs_shared_manual_checker_before_background_skip(
     )
 
     class NullSession:
+        commit = AsyncMock()
+
         async def __aenter__(self):
             return self
 
@@ -595,6 +609,10 @@ async def test_lifespan_installs_shared_manual_checker_before_background_skip(
     monkeypatch.setattr("backend.models.database.async_session", NullSession)
     monkeypatch.setattr(
         "backend.core.config_sections.load_section_configs", AsyncMock()
+    )
+    monkeypatch.setattr(
+        "backend.services.retrieval_model_migration.migrate_retrieval_model_config",
+        AsyncMock(),
     )
     monkeypatch.setattr(
         "backend.core.config_sections.migrate_yaml_files_to_db", AsyncMock()

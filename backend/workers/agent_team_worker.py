@@ -337,6 +337,8 @@ class AgentTeamWorker:
 
         control_watch = None
         cloud_publishing = False
+        is_cloud = False
+        ci_rule = None
         try:
             task = await self._load_task(task_id)
             is_cloud = task.source_type == AgentTeamSourceType.CLOUD.value
@@ -351,6 +353,12 @@ class AgentTeamWorker:
                     watch_cloud_task_control(task, cancel_event)
                 )
                 cloud_reference = await require_cloud_task_scope(task)
+                if task.pr_number is not None:
+                    from backend.services.agent_team.cloud_ci_repair import (
+                        load_ci_repair_rule,
+                    )
+
+                    ci_rule = await load_ci_repair_rule(task)
             (
                 skills_summary,
                 skills_context,
@@ -366,7 +374,7 @@ class AgentTeamWorker:
             )
 
             git_service = AgentTeamGitWorkspaceService()
-            direct_pr = _is_original_pr_task(task)
+            direct_pr = ci_rule is not None or _is_original_pr_task(task)
             if direct_pr:
                 workspace_repo_owner, workspace_repo_name, head_branch, head_sha = (
                     _get_original_pr_target(task)
@@ -582,6 +590,26 @@ class AgentTeamWorker:
                     current_phase="validating",
                 )
 
+                pr_service = AgentTeamPRService()
+                verified_changes = None
+                if ci_rule is not None:
+                    from backend.services.agent_team.cloud_ci_repair import (
+                        run_ci_repair_verification,
+                    )
+
+                    await self._require_control_capability(
+                        task_id, "shell", ("shell.execute",)
+                    )
+                    verified_changes = await run_ci_repair_verification(
+                        task,
+                        ci_rule,
+                        workspace,
+                        git_service.workspace_service,
+                        execution_runner,
+                        pr_service,
+                        cancel_event,
+                    )
+
                 # ── Phase 4: PUSHING ──
                 await self._update_task(
                     task_id,
@@ -589,7 +617,6 @@ class AgentTeamWorker:
                     current_phase="pushing",
                 )
 
-                pr_service = AgentTeamPRService()
                 fallback_msg = self._build_commit_message(task, outcome)
                 commit_message = await pr_service.generate_commit_message(
                     task_title=task.title,
@@ -627,10 +654,31 @@ class AgentTeamWorker:
                         raise RuntimeError("Cloud task has no verified base commit")
                     await require_cloud_task_scope(task, before_publication=True)
                     push_kwargs["new_branch_base_sha"] = task.base_commit_sha
+                if is_cloud:
+                    from backend.services.agent_team.cloud_publication import (
+                        record_cloud_reference_intent,
+                    )
+
+                    async def before_reference_write(sha: str) -> None:
+                        nonlocal cloud_publishing
+                        if ci_rule is not None:
+                            await load_ci_repair_rule(task)
+                        await record_cloud_reference_intent(task, sha)
+                        cloud_publishing = True
+
+                    push_kwargs["before_reference_write"] = before_reference_write
+                    if ci_rule is not None:
+                        from backend.services.agent_team.cloud_ci_repair import (
+                            _validate_change_scope,
+                        )
+
+                        push_kwargs["verified_changes"] = verified_changes
+                        push_kwargs["validate_paths"] = lambda paths: (
+                            _validate_change_scope(ci_rule, paths)
+                        )
                 await self._require_control_capability(
                     task_id, "git", ("git.write", "git.push")
                 )
-                cloud_publishing = is_cloud
                 commit_sha = await pr_service.commit_and_push(
                     **push_kwargs,
                 )
@@ -649,6 +697,14 @@ class AgentTeamWorker:
                             current_phase="waiting_human",
                             estimated_cost=estimated_cost,
                             error_message=_DIRECT_PR_NOOP_MESSAGE,
+                        )
+                        return task_id
+                    if ci_rule is not None:
+                        await self._update_task(
+                            task_id,
+                            status=AgentTeamTaskStatus.WAITING_CI.value,
+                            current_phase="waiting_ci",
+                            pr_head_sha=commit_sha,
                         )
                         return task_id
                     await self._finalize_original_pr_task(
@@ -740,6 +796,11 @@ class AgentTeamWorker:
 
                 publication_options = {}
                 if is_cloud:
+                    from backend.services.agent_team.cloud_publication import (
+                        cloud_publication_marker,
+                        record_cloud_draft_intent,
+                    )
+
                     # Use persisted execution data to identify the evidence.
                     # The model's summary is a report, not a verified CI result.
                     report = sanitize_text(
@@ -756,9 +817,11 @@ class AgentTeamWorker:
                     )
                     if task.source_issue_number:
                         pr_body += f"\n\nRefs #{task.source_issue_number}"
+                    pr_body += f"\n\n{cloud_publication_marker(task)}"
                     pr_body = sanitize_text(pr_body)
                     pr_title = sanitize_text(pr_title)
                     await require_cloud_task_scope(task, before_publication=True)
+                    await record_cloud_draft_intent(task, commit_sha, pr_title, pr_body)
                     publication_options["expected_head_sha"] = commit_sha
                 await self._require_control_capability(
                     task_id, "github", ("github.write",)
@@ -781,8 +844,11 @@ class AgentTeamWorker:
                 )
                 await self._update_task(
                     task_id,
-                    status=AgentTeamTaskStatus.PR_OPENED.value,
-                    current_phase="pr_opened",
+                    status=AgentTeamTaskStatus.COMPLETED.value
+                    if is_cloud
+                    else AgentTeamTaskStatus.PR_OPENED.value,
+                    current_phase="completed" if is_cloud else "pr_opened",
+                    **({"completed_at": _utc_now()} if is_cloud else {}),
                     pr_number=pr_result.pr_number,
                     pr_url=pr_result.pr_url,
                     pr_head_sha=getattr(pr_result, "head_sha", "") or None,
@@ -793,7 +859,7 @@ class AgentTeamWorker:
                     rate_limit_reset_at=None,
                 )
 
-                if not closed_loop_enabled:
+                if not is_cloud and not closed_loop_enabled:
                     await self._update_task(
                         task_id,
                         status=AgentTeamTaskStatus.COMPLETED.value,
@@ -845,19 +911,30 @@ class AgentTeamWorker:
 
         except asyncio.CancelledError:
             cancel_event.set()
-            await self._update_task(
-                task_id,
-                status=AgentTeamTaskStatus.FAILED.value
-                if cloud_publishing
-                else AgentTeamTaskStatus.CANCELLED.value,
-                current_phase="publication_unknown"
-                if cloud_publishing
-                else "cancelled",
-                failed_phase="publication_unknown" if cloud_publishing else None,
-                error_message="publication_unknown"
-                if cloud_publishing
-                else "cancelled",
-            )
+            if is_cloud and not cloud_publishing:
+                from backend.services.agent_team.cloud_tasks import (
+                    CLOUD_RESTART_RECOVERY_PHASE,
+                )
+
+                await self._update_task(
+                    task_id,
+                    status=AgentTeamTaskStatus.PAUSED.value,
+                    current_phase=CLOUD_RESTART_RECOVERY_PHASE,
+                )
+            else:
+                await self._update_task(
+                    task_id,
+                    status=AgentTeamTaskStatus.FAILED.value
+                    if cloud_publishing
+                    else AgentTeamTaskStatus.CANCELLED.value,
+                    current_phase="publication_unknown"
+                    if cloud_publishing
+                    else "cancelled",
+                    failed_phase="publication_unknown" if cloud_publishing else None,
+                    error_message="publication_unknown"
+                    if cloud_publishing
+                    else "cancelled",
+                )
             raise
         except Exception as e:
             logger.opt(exception=True).error(

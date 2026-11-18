@@ -109,6 +109,10 @@ class ModelCapabilitySet:
     temperature: bool = True
     top_p: bool = True
     top_k: bool = False
+    chat: bool = True
+    embedding: bool = False
+    rerank: bool = False
+    token_usage: bool = True
 
 
 @dataclass(frozen=True)
@@ -222,6 +226,7 @@ class BuiltinModel:
     reasoning_params: ReasoningParams = field(default_factory=ReasoningParams)
     aliases: list[str] = field(default_factory=list)
     notes: str = ""
+    embedding_dimensions: int = 0
 
     def to_metadata(
         self,
@@ -240,6 +245,7 @@ class BuiltinModel:
             capabilities=self.capabilities,
             reasoning_params=self.reasoning_params,
             source=source,
+            embedding_dimensions=self.embedding_dimensions,
         )
 
 
@@ -260,6 +266,8 @@ class ModelMetadata:
     capabilities: ModelCapabilitySet
     reasoning_params: ReasoningParams
     source: MetadataSource = MetadataSource.BUILTIN
+    embedding_dimensions: int = 0
+    rerank_path: str = "rerank"
 
 
 @dataclass(frozen=True)

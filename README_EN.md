@@ -76,6 +76,8 @@ This installs the stable channel with Web, MySQL, Redis, Host Updater and the Ag
 
 During Setup, select an AI provider and verify a model that supports tool calling. Manage accounts, the primary model, and fallback chains in **Settings → AI**. AI account backups use the instance's encryption key material. Restore that key material when moving an existing configuration, or verify a new model during Setup.
 
+Assign embedding and rerank models in **Settings → AI**. One account can serve multiple model capabilities. New model prices apply to provider-reported token usage and existing bills retain their original tariff.
+
 See the [deployment guide](https://sakura-ai.pyabunny.com/DEPLOYMENT) for other installation options, the development channel, upgrades and uninstalling. For source development on Windows/macOS, use the [development guide](https://sakura-ai.pyabunny.com/development#english-summary). A Web-only container does not include the Linux Agent sandbox or Host Updater.
 
 ## Documentation and development

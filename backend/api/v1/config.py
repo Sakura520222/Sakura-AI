@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -211,6 +211,12 @@ from backend.core.ai_protocol.account_probe import probe_account
 from backend.core.ai_protocol.endpoint_security import (
     validate_provider_base_url,
 )
+from backend.core.ai_protocol.role_config import (
+    ALL_ROLES,
+    AUXILIARY_ROLES,
+    model_supports_role,
+    resolve_account_model,
+)
 from backend.core.ai_providers import (
     list_builtin_providers,
     list_provider_catalog,
@@ -371,11 +377,17 @@ async def delete_ai_account(
     return success_response(data={"deleted": account_id})
 
 
+class AccountModelProbeRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=255)
+    capability: Literal["chat", "embedding", "rerank"] | None = None
+
+
 @router.post("/ai/accounts/{account_id}/test")
 @limiter.limit("10/minute")
 async def test_ai_account(
     request: Request,
     account_id: str,
+    body: AccountModelProbeRequest | None = None,
     user: dict = Depends(require_api_super_admin),
 ):
     """测试已保存账号的连接 / Test a saved account's connection."""
@@ -384,13 +396,34 @@ async def test_ai_account(
         return error_response("账号不存在")
     if account.credential_unavailable:
         return error_response("The saved API key cannot be decrypted. Enter a replacement key.", code="credential_unavailable")
+    model = body.model if body and body.model is not None else account.default_model
+    if model:
+        candidate = await resolve_account_model(account, model)
+        if candidate is None:
+            return error_response("The selected model is unavailable", code="model_not_found")
+        caps = candidate.model.capabilities
+        role = body.capability if body and body.capability else next(
+            (kind for kind in ("chat", *AUXILIARY_ROLES) if getattr(caps, kind)), None
+        )
+        if role is None or not model_supports_role(candidate, role):
+            return error_response("The selected protocol or model does not support this capability", code="unsupported_model_capability")
+        if role in AUXILIARY_ROLES:
+            from backend.services.embedding_service import probe_retrieval_model
+
+            try:
+                await probe_retrieval_model(candidate, role)
+            except Exception as exc:
+                logger.bind(provider=account.provider_id, capability=role).warning("Retrieval probe failed: {}", type(exc).__name__)
+                return error_response("The retrieval model probe failed", code="retrieval_probe_failed")
+            return success_response(data={"success": True, "capability": role})
     result = await probe_account(
         provider_id=account.provider_id,
         protocol=account.protocol,
         api_base=account.api_base,
         api_key=account.api_key,
-        model=account.default_model,
-        verify_model=bool(account.default_model),
+        model=model,
+        verify_model=bool(model),
+        verify_tools=not model or candidate.model.capabilities.tools,
     )
     return success_response(data=result)
 
@@ -426,7 +459,7 @@ async def get_ai_bindings(user: dict = Depends(require_api_super_admin)):
         data={
             "bindings": raw,
             "accounts": [a.to_public_dict() for a in accounts],
-            "roles": ["main", "summary", "agent_team"],
+            "roles": list(ALL_ROLES),
         }
     )
 
@@ -688,6 +721,7 @@ async def get_general_config(
     """获取全局配置，兼容未物化默认行的新数据库。"""
     from backend.core.config import RETIRED_CORE_TASK_CONFIG_KEYS
     from backend.services.config_center_service import serialize_value
+    from backend.services.retrieval_model_migration import LEGACY_RETRIEVAL_KEYS
 
     deployment = Settings()
     configs = {
@@ -696,7 +730,7 @@ async def get_general_config(
     }
     result = await db.execute(select(AppConfig).order_by(AppConfig.key_name))
     for row in result.scalars().all():
-        if row.key_name not in RETIRED_CORE_TASK_CONFIG_KEYS:
+        if row.key_name not in RETIRED_CORE_TASK_CONFIG_KEYS | LEGACY_RETRIEVAL_KEYS:
             configs[row.key_name] = row.key_value
     configs = {key: _mask_sensitive(value, key) for key, value in configs.items()}
 

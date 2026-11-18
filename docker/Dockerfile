@@ -4,7 +4,7 @@ ARG SAKURA_BUILD_VERSION=unknown
 ARG SAKURA_BUILD_REVISION=unknown
 ARG SAKURA_BUILD_CREATED=1970-01-01T00:00:00Z
 
-# Build the WebUI once; the runtime image never needs a Node.js service.
+# Build the WebUI once; the runtime serves the built assets from Python.
 FROM node:26-bookworm-slim AS web-builder
 ARG SAKURA_BUILD_VERSION=unknown
 ARG SAKURA_BUILD_REVISION=unknown
@@ -17,6 +17,11 @@ RUN if [ "$SAKURA_WEBUI_PREBUILT" = "1" ]; then \
     else \
       npm ci && npm run build; \
     fi
+
+FROM node:26-bookworm-slim AS platform-runtime-builder
+WORKDIR /pi
+COPY backend/runtime/pi/package.json backend/runtime/pi/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # Stage 1: builder — Python 依赖构建（含编译头文件）
 FROM python:3.14-bookworm AS builder
@@ -70,7 +75,8 @@ LABEL org.opencontainers.image.source="https://github.com/Sakura520222/Sakura-AI
       com.sakura-ai.build.channel="${SAKURA_BUILD_CHANNEL}" \
       com.sakura-ai.component="web"
 
-# 运行期仅保留 git（TrustedGitRunner）与 curl（HEALTHCHECK）；Agent 编译
+# git 用于 TrustedGitRunner，curl 用于探活，Node 只运行受限的 Pi 编排进程。
+# Agent 编译
 # 工具链已迁移至独立的 sakura-ai-agent-runner 镜像（docker/Dockerfile.agent-sandbox）
 RUN apt-get update && apt-get install -y \
     git \
@@ -79,12 +85,14 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /opt/venv /opt/venv
+COPY --from=platform-runtime-builder /usr/local/bin/node /usr/local/bin/node
 
 # ── 应用代码（显式 COPY，不用 COPY . .）──
 WORKDIR /app
 COPY updater ./updater
 RUN pip install --no-cache-dir --no-deps ./updater
 COPY backend ./backend
+COPY --from=platform-runtime-builder /pi/node_modules ./backend/runtime/pi/node_modules
 COPY --from=web-builder /web/dist ./web/dist
 COPY scripts ./scripts
 COPY res ./res

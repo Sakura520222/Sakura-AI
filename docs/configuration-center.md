@@ -118,7 +118,9 @@ and deletion checks role references again inside the same database lock.
 
 Post-commit effects invalidate caches, update live Settings, reload strategy and
 label facades, reset review/Issue semaphores, and reconcile scan/Star Aid schedules.
-Embedding/reranker clients retain their existing live refresh. Frozen listener,
+Embedding and rerank resolve their configured account and model for each call. A
+started embedding batch keeps the same account, model, and credential for its
+remaining requests. Frozen listener,
 GitHub identity and Chroma directory bindings require restart. Restart-only fields do not mutate the active process. Each application process
 polls durable revisions using `config_sync_interval_seconds` (Settings default:
 2 seconds), restricted to registered runtime keys and cached users. This is
@@ -305,13 +307,23 @@ settings. Account and model storage formats remain compatible.
 
 `enable_rag`, `chroma_persist_dir`。
 
-**embedding** — `app`
-
-`embedding_model`, `embedding_provider`, `embedding_base_url`, `embedding_api_key`, `embedding_dimension`。
-
 **rerank** — `app`
 
-`rerank_model`, `rerank_provider`, `rerank_base_url`, `rerank_api_key`, `rerank_score_threshold`。
+`rerank_score_threshold`。
+
+在「任务模型」选择嵌入或重排的账号与模型。模型能力、向量维度及相对重排路径
+由「单模型能力与参数覆盖」管理，也可测试协议对应的真实请求。两种检索角色
+各选一个模型，更换嵌入模型后需要重建向量索引。
+
+升级时，已配置的旧检索接口和凭据会转换为同一模型目录的账号与绑定。原生
+多角色账号可共享端点和密钥，备份沿用现有加密配置。无效的旧地址留在迁移记录
+中供诊断，请在模型中心配置有效地址。迁移不自动改变检索模型或向量索引。
+
+Select one account and model per retrieval role in Task Models. Per-model
+settings control capabilities, embedding dimensions and the relative rerank path.
+Rebuild the vector index after changing the embedding model. Upgrades migrate
+supported legacy endpoints and credentials into the shared catalog and retain
+the selected model. Replace any rejected legacy endpoint in the catalog.
 
 **ai_strategy** — `app`
 

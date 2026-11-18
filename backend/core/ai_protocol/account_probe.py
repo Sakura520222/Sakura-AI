@@ -41,6 +41,7 @@ async def probe_account(
     model: str = "",
     timeout: float = 20.0,
     verify_model: bool = False,
+    verify_tools: bool = True,
 ) -> dict[str, Any]:
     """测试账号连接并返回可用模型 / Probe an account and return models.
 
@@ -112,7 +113,7 @@ async def probe_account(
                             messages=[
                                 UnifiedMessage(
                                     role="user",
-                                    content="Call sakura_verify with an empty object to confirm this connection.",
+                                    content=("Call sakura_verify with an empty object to confirm this connection." if verify_tools else "Reply with OK."),
                                 )
                             ],
                             max_tokens=256,
@@ -126,12 +127,12 @@ async def probe_account(
                                         "additionalProperties": False,
                                     },
                                 )
-                            ],
-                            tool_choice="sakura_verify",
+                            ] if verify_tools else None,
+                            tool_choice="sakura_verify" if verify_tools else None,
                         ),
                         timeout=timeout,
                     )
-                    if not any(
+                    if verify_tools and not any(
                         call.name == "sakura_verify" for call in response.tool_calls
                     ):
                         return {
@@ -139,6 +140,8 @@ async def probe_account(
                             "code": "model_tool_unsupported",
                             "message": "模型未按要求返回工具调用",
                         }
+                    if not verify_tools and not response.content.strip():
+                        return {"success": False, "code": "empty_response", "message": "模型未返回文本"}
                     return {
                         "success": True,
                         "code": "model_verified",

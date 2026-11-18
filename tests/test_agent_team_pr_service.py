@@ -64,6 +64,10 @@ async def test_cloud_commit_only_creates_a_ref_for_the_final_commit():
     service = AgentTeamPRService(workspace_service=object())
     repo = FakeRepo(branch_exists=False)
 
+    async def before_reference_write(sha):
+        assert sha == "commit-sha"
+        assert repo.created_ref is None
+
     sha = await service._commit_changes_via_api(
         repo,
         [_ApiCommitChange(path="main.py", mode="100644", content=b"print(1)\n")],
@@ -71,11 +75,35 @@ async def test_cloud_commit_only_creates_a_ref_for_the_final_commit():
         "fix: cloud task",
         "base-sha",
         new_branch_only=True,
+        before_reference_write=before_reference_write,
     )
 
     assert sha == "commit-sha"
     assert repo.created_commits[0]["parents"] == ["base-sha"]
     assert repo.created_ref == ("refs/heads/sakura-agent/test", "commit-sha")
+    assert repo.edited_sha is None
+
+
+@pytest.mark.asyncio
+async def test_fenced_remote_write_aborts_if_pr_branch_changes_after_prepare():
+    service = AgentTeamPRService(workspace_service=object())
+    repo = FakeRepo(
+        branch_exists=True, branch_name="feature/pr", remote_sha="pr-head-sha"
+    )
+
+    async def before_reference_write(_sha):
+        repo.ref.object.sha = "new-pr-head-sha"
+
+    with pytest.raises(RuntimeError, match="head changed before publication"):
+        await service._commit_changes_via_api(
+            repo,
+            [_ApiCommitChange(path="main.py", mode="100644", content=b"print(1)\n")],
+            "feature/pr",
+            "fix: cloud task",
+            "pr-head-sha",
+            expected_head_sha="pr-head-sha",
+            before_reference_write=before_reference_write,
+        )
     assert repo.edited_sha is None
 
 
@@ -101,7 +129,9 @@ async def test_api_commit_collects_new_files_inside_untracked_directories(tmp_pa
 
     publisher = AgentTeamPRService(AgentTeamWorkspaceService(tmp_path))
     assert await publisher._collect_changes_for_api_commit(WorkspaceGit()) == [
-        _ApiCommitChange(path="docs/new.md", mode="100644", content=b"# Published file\n")
+        _ApiCommitChange(
+            path="docs/new.md", mode="100644", content=b"# Published file\n"
+        )
     ]
 
 

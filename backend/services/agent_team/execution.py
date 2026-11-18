@@ -76,6 +76,7 @@ _TRUSTED_INTERNAL_ENV_KEYS = frozenset(
 _ALLOWED_EXECUTION_ENV_KEYS = _TRUSTED_ENV_KEYS | _TRUSTED_INTERNAL_ENV_KEYS
 _HOST_ENV_KEYS = frozenset({"SystemRoot", "SYSTEMROOT", "WINDIR", "PATHEXT"})
 _WORKSPACE_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+PI_RUNTIME_ROOT = Path(__file__).resolve().parents[2] / "runtime" / "pi"
 
 MAX_WORKSPACE_KEY_LENGTH = 128
 MAX_COMMAND_LENGTH = 32_768
@@ -86,6 +87,32 @@ MAX_ENV_KEY_LENGTH = 128
 MAX_ENV_VALUE_LENGTH = 8_192
 MAX_TIMEOUT_SECONDS = 3_600
 MAX_GIT_CONFIG_BYTES = 1_048_576
+
+
+async def start_pi_orchestrator(
+    node: str, *, frame_limit: int
+) -> asyncio.subprocess.Process:
+    """Launch the packaged control process without model-selected paths or secrets."""
+    return await asyncio.create_subprocess_exec(
+        node,
+        "--permission",
+        f"--allow-fs-read={PI_RUNTIME_ROOT}",
+        str(PI_RUNTIME_ROOT / "bridge.mjs"),
+        cwd=PI_RUNTIME_ROOT,
+        # No NODE_OPTIONS, credential variables, package hooks, or workspace
+        # paths are inherited. The tool callbacks retain the normal sandbox.
+        env={
+            name: os.environ[name]
+            for name in ("SystemRoot", "WINDIR")
+            if name in os.environ
+        },
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        limit=frame_limit,
+    )
+
+
 # Metadata scans intentionally avoid the potentially enormous Git object
 # database, but refs/logs and the bounded objects subtrees still need an
 # explicit fail-closed node budget so a malicious repository cannot turn a

@@ -2,6 +2,14 @@
 
 `/agent` 在配置和凭据就绪后默认无人值守。它可持续读取、搜索、修改、执行测试和创建只读子 Agent，直到明确完成、用户取消或遇到真实故障。模型轮次、累计工具调用及任务步数没有新增硬预算，不会因次数达到阈值强制总结或切换模型。重复相同操作仅触发自主策略自检，详见[仓库规则与 Skills](AGENT_REPOSITORY_CONTEXT.md)。
 
+## Pi 编排
+
+Docker 镜像内置锁定的 [Pi Agent Core 1.5.2](https://github.com/earendil-works/pi/tree/v1.5.2/packages/agent)。Pi 调度新会话轮次、工具调用和继续消息。模型调用仍经 Sakura 的 Provider 和用量服务，实际工具由平台校验权限并交给现有执行器。Pi 子进程的文件读取权限限于安装目录，模型和仓库无法向它传入可执行脚本、进程参数或凭据。符合条件的连续只读调用仍由平台并行执行，写入有各自的工作区屏障。
+
+源码调试可用 Node.js 22.19 或更新版本在仓库根目录执行 `npm ci --ignore-scripts --prefix backend/runtime/pi`。已安装 Pi 后，Agent 会话审计记录 Backend 和版本。已持久化的消息、工具账本与用量仍由 Sakura 管理。省略源码安装步骤时，原有 Agent 任务使用兼容驱动。
+
+仓库记忆提炼也通过同一编排入口调用计量后的摘要模型。每项提炼以仓库 ID、来源类型和来源记录 ID 唯一入库。过期执行权可由实例重启后的恢复任务接管，只有当前执行权能同时提交候选和结束状态。模型提供的证据须与已保存来源原文相符；管理员核实前，候选不会进入后续上下文。完成或耗尽后，仅保留必要的任务来源和诊断字段。
+
 ## 完成、并发与取消
 
 普通 assistant 文本不是成功事件。只有运行时认可的 `finish_task` 才能正常完成；必需的 `before_finish` 检查失败时，模型收到失败证据并可继续修正。其他工具的返回值不能伪造终态。取消、不可恢复错误和无法安全继续的 blocked 状态保留各自原因；blocked 不表示等待人工授权。
@@ -57,7 +65,33 @@ Hook 的独立参数 `{workspace}` 由所选执行后端展开：本地是实际
 
 本地和模拟验证的确切边界见[验收记录](https://github.com/Sakura520222/Sakura-AI/blob/develop/docs/AGENT_HARNESS_2_ACCEPTANCE.md)。真实 provider 完成率、生产 MySQL 竞争、多主机执行和实际 Docker 部署不能由 SQLite、HTTP fixture 或生成的容器命令推断。
 
+## 云端任务恢复与 CI 修复
+
+云端任务沿用 Agent 的任务 ID、工作区、活动记录与账单。Worker 中断后，服务会确认原执行租约已过期，再从已保存的工作区和检查点继续。恢复沿用同一个计费操作。准备发布时会先保存具体的 GitHub 提交 SHA。服务只会核对或继续已验证 SHA 的草稿 PR 发布，无法确认的远端状态保留为待人工核对。
+
+管理员可在 Agent 设置的「CI 自动修复策略」中按仓库授权。下面的例子允许已授权的 `maintainer` 为指定同仓库 PR 修复名为 `tests` 的检查，发布范围限于 `src/`，并使用隔离工作区执行配置中的测试。每个 PR 最多获得一次自动修复。修复通过本地验证并推送后，任务会等待同一检查提供方对新提交回报结果。再次失败或无法确认时交由人工处理。
+
+```json
+{
+  "owner/repository": {
+    "administrator": "maintainer",
+    "base_branches": ["main"],
+    "head_prefixes": ["feature/"],
+    "checks": ["tests"],
+    "allowed_paths": ["src/"],
+    "test_argv": ["python", "-m", "pytest", "-q"],
+    "test_timeout_seconds": 300
+  }
+}
+```
+
+可以使用 Check Run 名、Actions Job 或 Workflow 名、状态 Context，或 `suite:<app-slug>`。GitHub App 需要订阅对应事件，并能查询该检查及更新获准的 PR 分支。服务会复核失败记录、PR、head SHA、运行尝试与当前策略，执行测试后也会确认待提交文件内容保持一致。
+
 ## English summary
+
+Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
+
+The Agent settings field **CI repair policy** accepts the repository map above. It authorizes one automatic repair per matching same-repository pull request. The configured administrator must retain repository access. With the approved paths and sandbox test command satisfied, the worker updates the exact PR head without force. The task waits for a result from the same configured check producer on the repair commit. A failed or unconfirmed result returns the task to human review. Configure the GitHub App subscriptions for the check, suite, workflow, job or status event used by the policy.
 
 The unattended Agent has no new model-round, cumulative tool-call or task-step budgets. Only an accepted `finish_task` completes normally; required pre-finish hooks can return actionable failures. Repeated identical work prompts autonomous strategy review without terminating the task or changing models.
 

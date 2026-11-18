@@ -34,8 +34,8 @@ Token 使用当前角色，管理接口返回 403。缺失用户同样拒绝，�
 套餐购买金额、发放 Credits 和限流权益在 `/billing/admin/plans` 编辑。配置
 入口不以开启支付或收费为前提，购买与支付入口仍由 `payment_enabled` 控制。
 
-模型报价支持逐字段表单及高级 JSON。Token 单价可按每 Token、每千或每百万
-输入，服务器用 Decimal 统一到每百万；请求/文档/搜索单位使用实际接口计量。
+模型报价支持逐字段表单及高级 JSON。新模型价格统一以每百万 Token 的 Decimal
+单价发布。按请求、文档或搜索单位发布的旧模型价格保留为历史记录。
 币种、汇率、倍率与 Credits 价值均需明确填写，不预填商业参数。历史版本可
 载入编辑，但发布只新增版本，不能覆盖历史账单引用的报价。
 
@@ -70,8 +70,8 @@ ALTER 权限；本轮已验证 SQLite 及原生 DDL 编译/反射分支，未在
 已保存的模型及默认模型，再用账号的服务端凭据自动获取模型列表；失败时保留
 该账号保存的模型并提示重试。自动发现结果短暂缓存，手动「重新获取模型列表」
 绕过缓存。发现只请求模型元数据，不发送测试 Completion，不产生 AI Usage。
-独立 Embedding/Rerank 仍使用全局配置中的各自 Provider/模型，页面锁定该来源，
-不将其冒认作某个 AI 账号。API Key 和 API Base 不传到定价页面或模型列表响应。
+Embedding 和 Rerank 使用模型中心绑定的账号与模型。定价快捷入口引用同一账号
+和对应调用类型。API Key 和 API Base 不传到定价页面或模型列表响应。
 
 启用收费时，保存反馈会列出缺少的账号/Provider/模型/调用类型报价，标记收费开关
 并链接模型定价页；预留精度、回收时限等无效值会定位各自字段。配置页、批量
@@ -92,7 +92,8 @@ ALTER 权限；本轮已验证 SQLite 及原生 DDL 编译/反射分支，未在
 「模型调用」一份报价同时覆盖流式及非流式调用，定价类别统一为 `chat`。
 原始 Usage/请求尝试仍保存实际 `chat` 或 `chat_stream`，计价快照同时保存
 实际调用类型和定价类别。压缩、Embedding、Rerank 继续保留独立定价类别。
-独立辅助模型和历史未绑定报价使用 `account_id=null` 的 Provider 范围。
+历史未绑定报价使用 `account_id=null` 的 Provider 范围。迁移有 Token 报价的旧
+检索配置时，为对应账号追加价格版本，并记录新旧价格 ID，保留原始报价和引用。
 版本号继续使用 Provider/模型/调用类型的全局递增审计序列，以兼容原唯一约束；
 不同账号版本号可能不连续，查价仍严格按账号隔离。
 配置必须提供 `currency`、`settlement_currency`、`fx_rate`、`markup`、
@@ -101,7 +102,9 @@ ALTER 权限；本轮已验证 SQLite 及原生 DDL 编译/反射分支，未在
 | unit | 价格与单位 |
 | --- | --- |
 | tokens | input_price/output_price，每百万 Token；独立 cached_input_price/cache_creation_price/reasoning_price 需要实际对应计量 |
-| requests/documents/search_units | unit_price，每个单位；meter 必须匹配实际接口或权威完成时测得的计量 |
+
+历史执行可以按原有冻结的非 Token 报价结算和对账。启用 Credits 或发布模型报价
+时，配置须支持供应商报告 Token 用量，账本仍保留供应商返回的其他计量作为证据。
 
 原始 Usage、Provider 成本、结算金额与应付 Credits 分层保存。每条费用有 Usage
 引用、价格版本、语义/计量快照、换算参数及舍入规则。调用前冻结价格，管理员
@@ -128,8 +131,8 @@ cache_creation_supported / reasoning_supported=false，并保留缺失计量为 
 
 缺失字段与零不同；没有必要 Usage/价格不等于免费。OpenAI 缓存读取和推理
 通常属于父计数子集；Anthropic input 排除缓存读取/创建；Gemini thoughts 与
-候选输出分开；DeepSeek cache miss 是普通未缓存输入。Embedding/Rerank 按
-实际接口单位处理，不生成虚构输出 Token。取消时的流式中间快照保留为不完整
+候选输出分开；DeepSeek cache miss 是普通未缓存输入。Embedding/Rerank 使用
+实际输入 Token，可保留已报告的输出 Token。取消时的流式中间快照保留为不完整
 证据，不能作为最终精确费用。
 
 协议依据：[OpenAI](https://developers.openai.com/api/docs/guides/reasoning)、

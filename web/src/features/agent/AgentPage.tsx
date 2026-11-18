@@ -72,6 +72,7 @@ const active = [
   "external_reviewing",
   "iterating",
   "waiting_human",
+  "waiting_ci",
 ];
 export const taskSchema = z.object({
   issue_ref: z.string().trim().min(1),

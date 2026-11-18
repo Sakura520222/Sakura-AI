@@ -16,7 +16,10 @@ from typing import Any
 
 from loguru import logger
 
-from backend.core.ai_protocol.endpoint_security import validate_provider_base_url
+from backend.core.ai_protocol.endpoint_security import (
+    valid_rerank_path,
+    validate_provider_base_url,
+)
 from backend.core.ai_protocol.models import (
     MetadataSource,
     ModelCapabilitySet,
@@ -33,7 +36,11 @@ from backend.core.ai_providers import get_builtin_provider
 ROLE_MAIN = "main"
 ROLE_SUMMARY = "summary"
 ROLE_AGENT_TEAM = "agent_team"
-ALL_ROLES = (ROLE_MAIN, ROLE_SUMMARY, ROLE_AGENT_TEAM)
+ROLE_EMBEDDING = "embedding"
+ROLE_RERANK = "rerank"
+CHAT_ROLES = (ROLE_MAIN, ROLE_SUMMARY, ROLE_AGENT_TEAM)
+AUXILIARY_ROLES = (ROLE_EMBEDDING, ROLE_RERANK)
+ALL_ROLES = (*CHAT_ROLES, *AUXILIARY_ROLES)
 FOLLOW_MAIN_BY_DEFAULT = frozenset({ROLE_SUMMARY, ROLE_AGENT_TEAM})
 
 
@@ -119,6 +126,10 @@ def _parse_metadata_overrides(
                 temperature=bool(raw_caps.get("temperature", default_caps.temperature)),
                 top_p=bool(raw_caps.get("top_p", default_caps.top_p)),
                 top_k=bool(raw_caps.get("top_k", default_caps.top_k)),
+                chat=bool(raw_caps.get("chat", default_caps.chat)),
+                embedding=bool(raw_caps.get("embedding", default_caps.embedding)),
+                rerank=bool(raw_caps.get("rerank", default_caps.rerank)),
+                token_usage=bool(raw_caps.get("token_usage", default_caps.token_usage)),
             )
         else:
             caps = default_caps
@@ -153,6 +164,8 @@ def _parse_metadata_overrides(
             capabilities=caps,
             reasoning_params=params,
             source=MetadataSource.USER_OVERRIDE,
+            embedding_dimensions=int(parsed.get("embedding_dimensions", builtin.embedding_dimensions) or 0),
+            rerank_path=parsed.get("rerank_path", builtin.rerank_path),
         )
     return overrides
 
@@ -198,6 +211,8 @@ async def _load_model_overrides(
 
 async def _resolve_from_accounts(
     role: str,
+    *,
+    require_bound_route: bool = False,
 ) -> ResolvedChain | None:
     """从持久化账号解析角色链 / Resolve a role chain from saved accounts.
 
@@ -216,7 +231,10 @@ async def _resolve_from_accounts(
     accounts = {a.id: a for a in await account_store.list_accounts()}
     overrides = await _load_model_overrides(bindings, accounts)
 
-    return resolve_role_from_snapshot(role, accounts, bindings, overrides)
+    resolved = resolve_role_from_snapshot(role, accounts, bindings, overrides)
+    if resolved is None and require_bound_route and role in bindings:
+        raise ValueError(f"Configured {role} model is unavailable")
+    return resolved
 
 
 def _log_unavailable_assignment(
@@ -285,7 +303,7 @@ def resolve_role_from_snapshot(
             model_id,
             metadata_override=overrides.get((acct.provider_id, model_id)),
         )
-        if resolved is not None and resolved not in candidates:
+        if resolved is not None and model_supports_role(resolved, role) and resolved not in candidates:
             candidates.append(resolved)
 
     _add_assignment(binding.primary.account, binding.primary.model)
@@ -322,13 +340,39 @@ def _resolve_from_accounts_sync_cached(
             model_id,
             metadata_override=overrides.get((acct.provider_id, model_id)),
         )
-        if resolved is not None and resolved not in candidates:
+        if resolved is not None and model_supports_role(resolved, main_role) and resolved not in candidates:
             candidates.append(resolved)
 
     _add(binding.primary.account, binding.primary.model)
     for fb in binding.fallback:
         _add(fb.account, fb.model)
     return candidates
+
+
+def model_supports_role(candidate: ResolvedModel, role: str) -> bool:
+    caps = candidate.model.capabilities
+    if role in AUXILIARY_ROLES:
+        return (
+            candidate.effective_protocol in (ProtocolFamily.OPENAI_COMPATIBLE, ProtocolFamily.OPENAI_RESPONSES)
+            and getattr(caps, role, False)
+            and (role != ROLE_RERANK or valid_rerank_path(candidate.model.rerank_path))
+        )
+    return caps.chat
+
+
+async def resolve_auxiliary_model(role: str) -> ResolvedModel | None:
+    """Snapshot the one configured retrieval model, preserving disable vs failure."""
+    chain = await _resolve_from_accounts(role, require_bound_route=True)
+    return chain.primary if chain else None
+
+
+async def resolve_account_model(account: Any, model_id: str) -> ResolvedModel | None:
+    """Resolve the catalog entry selected by a saved account's connection test."""
+    if not account.enabled or not model_id or model_id not in {account.default_model, *account.models}:
+        return None
+    key = f"ai_model_override.{account.provider_id}.{model_id}"
+    overrides = _parse_metadata_overrides(await _load_app_config_map([key]))
+    return _build_candidate_from_account(account, model_id, overrides.get((account.provider_id, model_id)))
 
 
 def _build_candidate_from_account(

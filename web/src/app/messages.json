@@ -71,6 +71,10 @@
     "连接测试、重启应用与重置数据库",
     "Connection probes, application restart & database reset"
   ],
+  "[\"为审查、摘要和 Agent 分配主模型与回退链，并选择嵌入和重排模型。\",\"Assign primary and fallback models for reviews, summaries, and Agents. Choose the embedding and rerank models here too.\"]": [
+    "为审查、摘要和 Agent 分配主模型与回退链，并选择嵌入和重排模型。",
+    "Assign primary and fallback models for reviews, summaries, and Agents. Choose the embedding and rerank models here too."
+  ],
   "[\"适用场景\",\"When to use\"]": [
     "适用场景",
     "When to use"
@@ -235,13 +239,13 @@
     "缓存创建",
     "Cache write"
   ],
-  "[\"检索结果重排序\",\"Reranking service\"]": [
-    "检索结果重排序",
-    "Reranking service"
-  ],
   "[\"正在加载账号…\",\"Loading accounts…\"]": [
     "正在加载账号…",
     "Loading accounts…"
+  ],
+  "[\"已归档\",\"Archived\"]": [
+    "已归档",
+    "Archived"
   ],
   "[\"此账号已被其他人修改。请关闭编辑器并重新加载后再试。\",\"This account changed elsewhere. Close the editor and reload before trying again.\"]": [
     "此账号已被其他人修改。请关闭编辑器并重新加载后再试。",
@@ -411,6 +415,10 @@
     "放弃此模型的修改",
     "Discard model changes"
   ],
+  "[\"新建对话\",\"New conversation\"]": [
+    "新建对话",
+    "New conversation"
+  ],
   "[\"版本详情\",\"Version details\"]": [
     "版本详情",
     "Version details"
@@ -531,6 +539,10 @@
     "配置工作空间",
     "Configure your workspace"
   ],
+  "[\"移除图片\",\"Remove image\"]": [
+    "移除图片",
+    "Remove image"
+  ],
   "[\"PR 配额\",\"PR quota\"]": [
     "PR 配额",
     "PR quota"
@@ -559,6 +571,10 @@
     "控制网页读取工具开关、域名访问策略、HTTPS 强制与下载体积上限。",
     "Control URL fetching, domain policy, HTTPS enforcement and size limits."
   ],
+  "[\"请先在设置中配置可用的主模型。\",\"Configure a usable main model in Settings to start chatting.\"]": [
+    "请先在设置中配置可用的主模型。",
+    "Configure a usable main model in Settings to start chatting."
+  ],
   "[\"已断开\",\"Disconnected\"]": [
     "已断开",
     "Disconnected"
@@ -586,10 +602,6 @@
   "[\"上次检查\",\"Last checked\"]": [
     "上次检查",
     "Last checked"
-  ],
-  "[\"配置对向量检索候选片段进行二次相关度排序的服务。\",\"Configure secondary relevance reranking for retrieved context chunks.\"]": [
-    "配置对向量检索候选片段进行二次相关度排序的服务。",
-    "Configure secondary relevance reranking for retrieved context chunks."
   ],
   "[\"全部来源\",\"All sources\"]": [
     "全部来源",
@@ -642,6 +654,14 @@
   "[\"支付金额（最小货币单位）\",\"Checkout amount (minor units)\"]": [
     "支付金额（最小货币单位）",
     "Checkout amount (minor units)"
+  ],
+  "[\"取消归档\",\"Unarchive\"]": [
+    "取消归档",
+    "Unarchive"
+  ],
+  "[\"确认执行\",\"Approve action\"]": [
+    "确认执行",
+    "Approve action"
   ],
   "[\"提醒阈值（Credits）\",\"Alert threshold (Credits)\"]": [
     "提醒阈值（Credits）",
@@ -778,6 +798,10 @@
   "[\"用量完整性\",\"Usage completeness\"]": [
     "用量完整性",
     "Usage completeness"
+  ],
+  "[\"归档\",\"Archive\"]": [
+    "归档",
+    "Archive"
   ],
   "[\"界面语言、外观主题、账号安全与个人通知\",\"UI language, theme appearance, account security and notifications\"]": [
     "界面语言、外观主题、账号安全与个人通知",
@@ -987,6 +1011,10 @@
     "退款申请原因",
     "Refund request reason"
   ],
+  "[\"模型测试通过。\",\"Model test passed.\"]": [
+    "模型测试通过。",
+    "Model test passed."
+  ],
   "[\"主要\",\"Major\"]": [
     "主要",
     "Major"
@@ -1103,6 +1131,10 @@
     "暂无用量记录",
     "No usage records"
   ],
+  "[\"模型测试失败。请检查模型能力、接口和凭据。\",\"Model test failed. Check the model capability, endpoint, and credentials.\"]": [
+    "模型测试失败。请检查模型能力、接口和凭据。",
+    "Model test failed. Check the model capability, endpoint, and credentials."
+  ],
   "[\"时间\",\"Time\"]": [
     "时间",
     "Time"
@@ -1203,6 +1235,10 @@
     "操作者",
     "Actor"
   ],
+  "[\"拒绝\",\"Decline\"]": [
+    "拒绝",
+    "Decline"
+  ],
   "[\"个文档\",\"documents\"]": [
     "个文档",
     "documents"
@@ -1223,6 +1259,10 @@
     "操作未完成，请刷新状态后重试。",
     "The action could not complete. Refresh the task and try again."
   ],
+  "[\"已拒绝\",\"Declined\"]": [
+    "已拒绝",
+    "Declined"
+  ],
   "[\"触发并发、批准阻断策略、分级提示词与上下文工具\",\"Triggers, approval/blocking policy, review tiers and context tools\"]": [
     "触发并发、批准阻断策略、分级提示词与上下文工具",
     "Triggers, approval/blocking policy, review tiers and context tools"
@@ -1242,6 +1282,10 @@
   "[\"字节\",\"bytes\"]": [
     "字节",
     "bytes"
+  ],
+  "[\"回复已中断。\",\"The reply was interrupted.\"]": [
+    "回复已中断。",
+    "The reply was interrupted."
   ],
   "[\"发现\",\"Findings\"]": [
     "发现",
@@ -1323,6 +1367,10 @@
     "订单 ID",
     "Order ID"
   ],
+  "[\"创建分支\",\"Create branch\"]": [
+    "创建分支",
+    "Create branch"
+  ],
   "[\"快速开始\",\"Quick access\"]": [
     "快速开始",
     "Quick access"
@@ -1330,6 +1378,10 @@
   "[\"最近安全事件\",\"Latest security event\"]": [
     "最近安全事件",
     "Latest security event"
+  ],
+  "[\"请选择有效的 PNG、JPEG 或 WebP 图片（768 KB 以内）。\",\"Choose a valid PNG, JPEG, or WebP image under 768 KB.\"]": [
+    "请选择有效的 PNG、JPEG 或 WebP 图片（768 KB 以内）。",
+    "Choose a valid PNG, JPEG, or WebP image under 768 KB."
   ],
   "[\"所有审查\",\"All reviews\"]": [
     "所有审查",
@@ -1387,6 +1439,10 @@
     "补充说明或反馈",
     "Add guidance or feedback"
   ],
+  "[\"最新消息\",\"Newest messages\"]": [
+    "最新消息",
+    "Newest messages"
+  ],
   "[\"凭据只用于连接服务，已保存的密钥不会显示。\",\"Credentials are used to connect to the service. Saved secrets are never displayed.\"]": [
     "凭据只用于连接服务，已保存的密钥不会显示。",
     "Credentials are used to connect to the service. Saved secrets are never displayed."
@@ -1410,6 +1466,10 @@
   "[\"设置已过期，请重新开始。\",\"Setup expired. Please start again.\"]": [
     "设置已过期，请重新开始。",
     "Setup expired. Please start again."
+  ],
+  "[\"回复达到本轮运行上限。\",\"The reply reached its execution limit.\"]": [
+    "回复达到本轮运行上限。",
+    "The reply reached its execution limit."
   ],
   "[\"启用渠道\",\"Enable channel\"]": [
     "启用渠道",
@@ -1711,6 +1771,10 @@
     "还没有任务",
     "No tasks yet"
   ],
+  "[\"操作失败，请稍后重试。\",\"The operation failed. Try again shortly.\"]": [
+    "操作失败，请稍后重试。",
+    "The operation failed. Try again shortly."
+  ],
   "[\"默认\",\"Default\"]": [
     "默认",
     "Default"
@@ -1718,6 +1782,10 @@
   "[\"修改清单与保存结果\",\"Pending changes & save results\"]": [
     "修改清单与保存结果",
     "Pending changes & save results"
+  ],
+  "[\"GitHub 返回结果不明。请先核实仓库状态。\",\"GitHub did not confirm the result. Check the repository before trying again.\"]": [
+    "GitHub 返回结果不明。请先核实仓库状态。",
+    "GitHub did not confirm the result. Check the repository before trying again."
   ],
   "[\"添加 AI 账号\",\"Add AI account\"]": [
     "添加 AI 账号",
@@ -1738,10 +1806,6 @@
   "[\"健康评分\",\"Health score\"]": [
     "健康评分",
     "Health score"
-  ],
-  "[\"嵌入模型服务\",\"Embedding service\"]": [
-    "嵌入模型服务",
-    "Embedding service"
   ],
   "[\"添加通知渠道\",\"Add delivery channel\"]": [
     "添加通知渠道",
@@ -2035,6 +2099,10 @@
     "保存账号",
     "Save account"
   ],
+  "[\"设定保留重排结果所需的最低相关度。\",\"Set the minimum relevance score for retaining reranked results.\"]": [
+    "设定保留重排结果所需的最低相关度。",
+    "Set the minimum relevance score for retaining reranked results."
+  ],
   "[\"清除受保护的内容\",\"Clear protected content\"]": [
     "清除受保护的内容",
     "Clear protected content"
@@ -2323,6 +2391,10 @@
     "从 GitHub 安装技能，或上传 SKILL.md / ZIP 文件。",
     "Install from GitHub or upload a SKILL.md / ZIP file."
   ],
+  "[\"最新\",\"Newest\"]": [
+    "最新",
+    "Newest"
+  ],
   "[\"通行密钥需要支持的浏览器与 HTTPS 连接。\",\"Passkeys require a supported browser and an HTTPS connection.\"]": [
     "通行密钥需要支持的浏览器与 HTTPS 连接。",
     "Passkeys require a supported browser and an HTTPS connection."
@@ -2382,6 +2454,10 @@
   "[\"未连接\",\"Not connected\"]": [
     "未连接",
     "Not connected"
+  ],
+  "[\"查看操作内容\",\"View proposed changes\"]": [
+    "查看操作内容",
+    "View proposed changes"
   ],
   "[\"GitHub 仓库\",\"GitHub repository\"]": [
     "GitHub 仓库",
@@ -2627,6 +2703,10 @@
     "插件",
     "Plugins"
   ],
+  "[\"GitHub 仓库（可选）\",\"GitHub repository (optional)\"]": [
+    "GitHub 仓库（可选）",
+    "GitHub repository (optional)"
+  ],
   "[\"暂无扫描记录\",\"No scans yet\"]": [
     "暂无扫描记录",
     "No scans yet"
@@ -2822,6 +2902,10 @@
   "[\"调用数\",\"Calls\"]": [
     "调用数",
     "Calls"
+  ],
+  "[\"对话标题\",\"Conversation title\"]": [
+    "对话标题",
+    "Conversation title"
   ],
   "[\"正数增加，负数扣减。\",\"Positive adds Credits; negative deducts Credits.\"]": [
     "正数增加，负数扣减。",
@@ -3023,6 +3107,10 @@
     "审查队列",
     "Review queue"
   ],
+  "[\"暂时无法读取 GitHub 仓库，请稍后重试。\",\"GitHub is temporarily unavailable. Try again shortly.\"]": [
+    "暂时无法读取 GitHub 仓库，请稍后重试。",
+    "GitHub is temporarily unavailable. Try again shortly."
+  ],
   "[\"仓库状态\",\"Repository status\"]": [
     "仓库状态",
     "Repository status"
@@ -3211,6 +3299,10 @@
     "账号安全",
     "Account security"
   ],
+  "[\"请先将 GitHub App 安装到此仓库。\",\"Install the GitHub App on this repository first.\"]": [
+    "请先将 GitHub App 安装到此仓库。",
+    "Install the GitHub App on this repository first."
+  ],
   "[\"仓库名称\",\"Repository name\"]": [
     "仓库名称",
     "Repository name"
@@ -3243,6 +3335,10 @@
     "可用版本",
     "Available versions"
   ],
+  "[\"测试嵌入\",\"Test embeddings\"]": [
+    "测试嵌入",
+    "Test embeddings"
+  ],
   "[\"配置发送邮件通知与验证邮件所需的 SMTP 连接与发件人信息。\",\"Configure SMTP connection, encryption, credentials and sender address.\"]": [
     "配置发送邮件通知与验证邮件所需的 SMTP 连接与发件人信息。",
     "Configure SMTP connection, encryption, credentials and sender address."
@@ -3254,6 +3350,10 @@
   "[\"Credits 流水\",\"Credit transactions\"]": [
     "Credits 流水",
     "Credit transactions"
+  ],
+  "[\"测试重排\",\"Test rerank\"]": [
+    "测试重排",
+    "Test rerank"
   ],
   "[\"没有找到相关设置\",\"No matching settings\"]": [
     "没有找到相关设置",
@@ -3282,6 +3382,10 @@
   "[\"创建订单\",\"Create order\"]": [
     "创建订单",
     "Create order"
+  ],
+  "[\"开始对话\",\"Start a conversation\"]": [
+    "开始对话",
+    "Start a conversation"
   ],
   "[\"继续支付\",\"Continue payment\"]": [
     "继续支付",
@@ -3487,6 +3591,10 @@
     "删除集合？",
     "Delete collection?"
   ],
+  "[\"对话\",\"Chat\"]": [
+    "对话",
+    "Chat"
+  ],
   "[\"重置身份验证器\",\"Reset authenticator\"]": [
     "重置身份验证器",
     "Reset authenticator"
@@ -3639,6 +3747,10 @@
     "无法确认恢复结果。请先刷新并核对当前设置，再决定是否重试。",
     "Could not confirm the restore outcome. Refresh and inspect current settings before retrying."
   ],
+  "[\"图片对话\",\"Image conversation\"]": [
+    "图片对话",
+    "Image conversation"
+  ],
   "[\"已保存 {0} 项修改并生效\",\"Saved {0} change(s)\"]": [
     "已保存 {0} 项修改并生效",
     "Saved {0} change(s)"
@@ -3726,6 +3838,14 @@
   "[\"技能已更新\",\"Skill updated\"]": [
     "技能已更新",
     "Skill updated"
+  ],
+  "[\"当前 GitHub 账号没有该仓库的权限。\",\"Your GitHub account cannot access this repository.\"]": [
+    "当前 GitHub 账号没有该仓库的权限。",
+    "Your GitHub account cannot access this repository."
+  ],
+  "[\"删除此对话？\",\"Delete this conversation?\"]": [
+    "删除此对话？",
+    "Delete this conversation?"
   ],
   "[\"读取初始化状态失败，请重试。\",\"Reading the setup state failed. Try again.\"]": [
     "读取初始化状态失败，请重试。",
@@ -3899,6 +4019,14 @@
     "清理未完成，请刷新列表后检查任务状态。",
     "Cleanup did not complete. Refresh the list and check task status."
   ],
+  "[\"查看云端任务\",\"View cloud task\"]": [
+    "查看云端任务",
+    "View cloud task"
+  ],
+  "[\"消息图片\",\"Message attachment\"]": [
+    "消息图片",
+    "Message attachment"
+  ],
   "[\"每月 Agent 任务次数\",\"Agent tasks per month\"]": [
     "每月 Agent 任务次数",
     "Agent tasks per month"
@@ -3971,6 +4099,10 @@
     "修改需重启",
     "Restart required"
   ],
+  "[\"在 GitHub 查看结果\",\"View result on GitHub\"]": [
+    "在 GitHub 查看结果",
+    "View result on GitHub"
+  ],
   "[\"从订单列表隐藏\",\"Hide from order list\"]": [
     "从订单列表隐藏",
     "Hide from order list"
@@ -4022,6 +4154,14 @@
   "[\"搜索版本\",\"Search versions\"]": [
     "搜索版本",
     "Search versions"
+  ],
+  "[\"提交云端任务\",\"Submit cloud task\"]": [
+    "提交云端任务",
+    "Submit cloud task"
+  ],
+  "[\"搜索对话和消息\",\"Search conversations and messages\"]": [
+    "搜索对话和消息",
+    "Search conversations and messages"
   ],
   "[\"活动类型\",\"Activity type\"]": [
     "活动类型",
@@ -4291,6 +4431,10 @@
     "取消",
     "Cancelled"
   ],
+  "[\"重命名\",\"Rename\"]": [
+    "重命名",
+    "Rename"
+  ],
   "[\"安全事件\",\"Security events\"]": [
     "安全事件",
     "Security events"
@@ -4483,6 +4627,10 @@
     "已用尽",
     "Exhausted"
   ],
+  "[\"停止\",\"Stop\"]": [
+    "停止",
+    "Stop"
+  ],
   "[\"全部已读\",\"Mark all read\"]": [
     "全部已读",
     "Mark all read"
@@ -4542,6 +4690,10 @@
   "[\"操作未完成，请刷新队列状态后重试。\",\"The action did not complete. Refresh the queue and try again.\"]": [
     "操作未完成，请刷新队列状态后重试。",
     "The action did not complete. Refresh the queue and try again."
+  ],
+  "[\"消息\",\"Message\"]": [
+    "消息",
+    "Message"
   ],
   "[\"签名密钥\",\"Signing secret\"]": [
     "签名密钥",
@@ -4767,6 +4919,10 @@
     "队列已更新",
     "Queue updated"
   ],
+  "[\"搜索历史\",\"Search history\"]": [
+    "搜索历史",
+    "Search history"
+  ],
   "[\"已提交 {0} 个仓库扫描\",\"Submitted {0} repository scans\"]": [
     "已提交 {0} 个仓库扫描",
     "Submitted {0} repository scans"
@@ -4895,6 +5051,10 @@
     "所有任务",
     "All tasks"
   ],
+  "[\"结果待核对\",\"Outcome requires verification\"]": [
+    "结果待核对",
+    "Outcome requires verification"
+  ],
   "[\"验证码\",\"Verification code\"]": [
     "验证码",
     "Verification code"
@@ -4951,6 +5111,10 @@
     "有可用更新",
     "Update available"
   ],
+  "[\"重排阈值\",\"Rerank threshold\"]": [
+    "重排阈值",
+    "Rerank threshold"
+  ],
   "[\"对选中的 {0} 项执行「{1}」？\",\"Apply “{1}” to {0} selected items?\"]": [
     "对选中的 {0} 项执行「{1}」？",
     "Apply “{1}” to {0} selected items?"
@@ -4983,6 +5147,10 @@
     "已启用",
     "Enabled"
   ],
+  "[\"添加图片\",\"Attach image\"]": [
+    "添加图片",
+    "Attach image"
+  ],
   "[\"分区匹配\",\"Section match\"]": [
     "分区匹配",
     "Section match"
@@ -5014,6 +5182,10 @@
   "[\"部署只读\",\"Deployment read-only\"]": [
     "部署只读",
     "Deployment read-only"
+  ],
+  "[\"输入消息\",\"Write a message\"]": [
+    "输入消息",
+    "Write a message"
   ],
   "[\"协议\",\"Protocol\"]": [
     "协议",
@@ -5078,10 +5250,6 @@
   "[\"创建失败，请检查 Issue 权限与配置。\",\"Could not create this task. Check issue access and configuration.\"]": [
     "创建失败，请检查 Issue 权限与配置。",
     "Could not create this task. Check issue access and configuration."
-  ],
-  "[\"每单位价格\",\"Price per unit\"]": [
-    "每单位价格",
-    "Price per unit"
   ],
   "[\"查看由部署配置管理的数据库与 Redis 连接；连接测试位于底部系统维护区。\",\"View deployment-owned database and Redis connections; probe them in System maintenance below.\"]": [
     "查看由部署配置管理的数据库与 Redis 连接；连接测试位于底部系统维护区。",
@@ -5375,6 +5543,10 @@
     "重新加载服务器上保存的插件与权限配置。",
     "Reload the plugin and permission configuration saved on the server."
   ],
+  "[\"回复仍在生成。\",\"A reply is still in progress.\"]": [
+    "回复仍在生成。",
+    "A reply is still in progress."
+  ],
   "[\"用户\",\"Users\"]": [
     "用户",
     "Users"
@@ -5434,10 +5606,6 @@
   "[\"仅恢复备份包含的分类；用户备份按现有规则合并。\",\"Restore the categories included in the backup. User backups follow the existing merge rules.\"]": [
     "仅恢复备份包含的分类；用户备份按现有规则合并。",
     "Restore the categories included in the backup. User backups follow the existing merge rules."
-  ],
-  "[\"计量单位\",\"Usage unit\"]": [
-    "计量单位",
-    "Usage unit"
   ],
   "[\"拒绝退款申请？\",\"Reject refund request?\"]": [
     "拒绝退款申请？",
@@ -5538,6 +5706,10 @@
   "[\"保存当前配置，或为迁移准备备份。\",\"Save the current configuration or prepare for a migration.\"]": [
     "保存当前配置，或为迁移准备备份。",
     "Save the current configuration or prepare for a migration."
+  ],
+  "[\"正在生成回复…\",\"Generating a reply…\"]": [
+    "正在生成回复…",
+    "Generating a reply…"
   ],
   "[\"重试队列任务？\",\"Retry queued task?\"]": [
     "重试队列任务？",
@@ -5779,6 +5951,10 @@
     "详细内容未能记录",
     "Detailed content was not captured"
   ],
+  "[\"创建 Pull Request\",\"Create pull request\"]": [
+    "创建 Pull Request",
+    "Create pull request"
+  ],
   "[\"只读\",\"Read only\"]": [
     "只读",
     "Read only"
@@ -5819,6 +5995,10 @@
     "应用监听、GitHub 接入、通知渠道、计费配额与实例维护",
     "Listener runtime, GitHub access, notification channels, billing quotas and maintenance"
   ],
+  "[\"已提交，等待结果\",\"Submitted, awaiting result\"]": [
+    "已提交，等待结果",
+    "Submitted, awaiting result"
+  ],
   "[\"审查摘要\",\"Review summary\"]": [
     "审查摘要",
     "Review summary"
@@ -5843,9 +6023,9 @@
     "暂无流水",
     "No transactions"
   ],
-  "[\"为主审查、变更摘要与 Agent 指定主模型和按优先级排列的备用模型。\",\"Assign primary models and ordered fallback chains for reviews, summaries and Agents.\"]": [
-    "为主审查、变更摘要与 Agent 指定主模型和按优先级排列的备用模型。",
-    "Assign primary models and ordered fallback chains for reviews, summaries and Agents."
+  "[\"待确认\",\"Awaiting approval\"]": [
+    "待确认",
+    "Awaiting approval"
   ],
   "[\"正在等待服务恢复。请勿重复提交重启。\",\"Waiting for service recovery. Do not submit another restart.\"]": [
     "正在等待服务恢复。请勿重复提交重启。",
@@ -5914,6 +6094,10 @@
   "[\"基础分支\",\"Base branch\"]": [
     "基础分支",
     "Base branch"
+  ],
+  "[\"当前对话\",\"Active conversation\"]": [
+    "当前对话",
+    "Active conversation"
   ],
   "[\"需要修改\",\"Changes requested\"]": [
     "需要修改",
@@ -6051,6 +6235,14 @@
     "已配置凭据 → 将更新（不显示内容）",
     "Configured credential → Will update (hidden)"
   ],
+  "[\"对话运行时当前不可用。\",\"The chat runtime is currently unavailable.\"]": [
+    "对话运行时当前不可用。",
+    "The chat runtime is currently unavailable."
+  ],
+  "[\"提问，或选择一个 GitHub 仓库来查看 Issue、PR 和检查结果。\",\"Ask a question, or choose a GitHub repository to look up issues, pull requests, and checks.\"]": [
+    "提问，或选择一个 GitHub 仓库来查看 Issue、PR 和检查结果。",
+    "Ask a question, or choose a GitHub repository to look up issues, pull requests, and checks."
+  ],
   "[\"管理通知并发、重试退避、外部 Webhook 安全限制与验证码有效期。\",\"Manage notification concurrency, retry backoff, Webhook policy and verification limits.\"]": [
     "管理通知并发、重试退避、外部 Webhook 安全限制与验证码有效期。",
     "Manage notification concurrency, retry backoff, Webhook policy and verification limits."
@@ -6102,10 +6294,6 @@
   "[\"控制是否将发现的问题直接评论在 PR 代码差异对应行。\",\"Control whether findings are published directly on PR diff lines.\"]": [
     "控制是否将发现的问题直接评论在 PR 代码差异对应行。",
     "Control whether findings are published directly on PR diff lines."
-  ],
-  "[\"配置生成代码切片与文档向量所使用的嵌入模型与接口。\",\"Configure the embedding model and endpoint used for vector indexing.\"]": [
-    "配置生成代码切片与文档向量所使用的嵌入模型与接口。",
-    "Configure the embedding model and endpoint used for vector indexing."
   ],
   "[\"系统将保存配置、创建管理员并重启应用。\",\"The system will save configuration, create the administrator and restart the application.\"]": [
     "系统将保存配置、创建管理员并重启应用。",
@@ -6279,6 +6467,10 @@
     "控制请求重试超时、回退候选上限、上下文自动压缩以及运行活动记录范围。",
     "Configure timeouts, retries, fallback candidate limits, compression and activity capture."
   ],
+  "[\"等待 CI 结果\",\"Waiting for CI\"]": [
+    "等待 CI 结果",
+    "Waiting for CI"
+  ],
   "[\"审计日志\",\"Audit logs\"]": [
     "审计日志",
     "Audit logs"
@@ -6303,13 +6495,25 @@
     "当前无法通过界面更新。请检查 Host Updater 连接、版本与部署配置。",
     "Updates are unavailable here. Check the Host Updater connection, version and deployment configuration."
   ],
+  "[\"工具调用\",\"Tool calls\"]": [
+    "工具调用",
+    "Tool calls"
+  ],
   "[\"搜索已授权仓库\",\"Search authorized repositories\"]": [
     "搜索已授权仓库",
     "Search authorized repositories"
   ],
+  "[\"对话历史\",\"Conversation history\"]": [
+    "对话历史",
+    "Conversation history"
+  ],
   "[\"超级管理员\",\"Super administrator\"]": [
     "超级管理员",
     "Super administrator"
+  ],
+  "[\"更早\",\"Older\"]": [
+    "更早",
+    "Older"
   ],
   "[\"验证模型\",\"Verify model\"]": [
     "验证模型",
@@ -6347,9 +6551,17 @@
     "当前任务状态不接受新反馈。",
     "This task is not accepting feedback in its current state."
   ],
+  "[\"此会话有一条正在生成的回复。\",\"This conversation already has a reply in progress.\"]": [
+    "此会话有一条正在生成的回复。",
+    "This conversation already has a reply in progress."
+  ],
   "[\"私有\",\"Private\"]": [
     "私有",
     "Private"
+  ],
+  "[\"更新 Issue\",\"Update issue\"]": [
+    "更新 Issue",
+    "Update issue"
   ],
   "[\"无法加载账号或供应商目录。\",\"Could not load accounts or provider catalog.\"]": [
     "无法加载账号或供应商目录。",
@@ -6499,10 +6711,6 @@
     "发放套餐？",
     "Grant this plan?"
   ],
-  "[\"实际用量字段\",\"Reported usage meter\"]": [
-    "实际用量字段",
-    "Reported usage meter"
-  ],
   "[\"请检查仓库、分支和 Issue 是否有效。\",\"Check the repository, branch, and issue.\"]": [
     "请检查仓库、分支和 Issue 是否有效。",
     "Check the repository, branch, and issue."
@@ -6603,6 +6811,10 @@
     "按已启用账号中的具体模型覆盖 Token 上限、流式用量、思考模式与采样参数。",
     "Override context window, max output tokens, tool/vision capabilities and thinking mode per model."
   ],
+  "[\"创建 Issue\",\"Create issue\"]": [
+    "创建 Issue",
+    "Create issue"
+  ],
   "[\"应用时区（留空跟随系统）\",\"Application timezone (blank uses system)\"]": [
     "应用时区（留空跟随系统）",
     "Application timezone (blank uses system)"
@@ -6618,6 +6830,10 @@
   "[\"每日 Issue 分析次数\",\"Issue analyses per day\"]": [
     "每日 Issue 分析次数",
     "Issue analyses per day"
+  ],
+  "[\"当前模型链无法处理图片。\",\"The current model route cannot process images.\"]": [
+    "当前模型链无法处理图片。",
+    "The current model route cannot process images."
   ],
   "[\"输入 Token\",\"Input tokens\"]": [
     "输入 Token",
@@ -6646,6 +6862,10 @@
   "[\"没有符合条件的队列记录\",\"No matching queue records\"]": [
     "没有符合条件的队列记录",
     "No matching queue records"
+  ],
+  "[\"更早消息\",\"Older messages\"]": [
+    "更早消息",
+    "Older messages"
   ],
   "[\"编辑公告\",\"Edit announcement\"]": [
     "编辑公告",
@@ -6678,6 +6898,10 @@
   "[\"此设置不可用\",\"Settings unavailable\"]": [
     "此设置不可用",
     "Settings unavailable"
+  ],
+  "[\"测试对话\",\"Test chat\"]": [
+    "测试对话",
+    "Test chat"
   ],
   "[\"校验或保存未通过\",\"Needs attention\"]": [
     "校验或保存未通过",
@@ -6803,6 +7027,10 @@
     "短暂中断服务，以应用需要重启的设置",
     "Briefly interrupt service to apply settings that require a restart"
   ],
+  "[\"会话列表\",\"Conversations\"]": [
+    "会话列表",
+    "Conversations"
+  ],
   "[\"完善账户安全\",\"Secure your account\"]": [
     "完善账户安全",
     "Secure your account"
@@ -6866,6 +7094,10 @@
   "[\"保存为候选任务\",\"Save as a candidate\"]": [
     "保存为候选任务",
     "Save as a candidate"
+  ],
+  "[\"暂无匹配的对话。\",\"No matching conversations.\"]": [
+    "暂无匹配的对话。",
+    "No matching conversations."
   ],
   "[\"创建 Agent 任务\",\"Create Agent task\"]": [
     "创建 Agent 任务",

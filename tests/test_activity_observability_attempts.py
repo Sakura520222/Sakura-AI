@@ -1839,6 +1839,7 @@ async def test_embedding_service_without_context_uses_fake_sdk_production_path(
     monkeypatch,
 ):
     from backend.services import embedding_service as module
+    from tests.retrieval_model_fixtures import retrieval_candidate
 
     settings = SimpleNamespace(
         embedding_provider="openai",
@@ -1862,6 +1863,7 @@ async def test_embedding_service_without_context_uses_fake_sdk_production_path(
 
     monkeypatch.setattr(module, "get_settings", lambda: settings)
     monkeypatch.setattr(module, "AsyncOpenAI", _FakeSDK)
+    monkeypatch.setattr(module, "resolve_auxiliary_model", AsyncMock(return_value=retrieval_candidate("embedding", model="embedding-model")))
     service = module.EmbeddingService()
     assert await service.embed_texts(["hello"]) == [[0.1, 0.2]]
     assert service.client.max_retries == 0

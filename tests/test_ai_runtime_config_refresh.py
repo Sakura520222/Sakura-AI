@@ -10,6 +10,7 @@ from backend.services import sakura_memory_service as sakura_memory_module
 from backend.services.ai_reviewer import reviewer as reviewer_module
 from backend.services.ai_reviewer.tools import ToolHandler
 from backend.services.issue_analyzer import IssueAnalyzer
+from tests.retrieval_model_fixtures import retrieval_candidate
 
 
 class _FakeAIApiClient:
@@ -115,6 +116,20 @@ class _FakeRerankerClient:
         self.headers = headers
 
 
+def _embedding_route(settings):
+    return retrieval_candidate(
+        "embedding", provider=settings.embedding_provider, key=settings.embedding_api_key,
+        base=settings.embedding_base_url, model=settings.embedding_model, account_id="embedding-account",
+    )
+
+
+def _rerank_route(settings):
+    return retrieval_candidate(
+        "rerank", provider=settings.rerank_provider, key=settings.rerank_api_key,
+        base=settings.rerank_base_url, model=settings.rerank_model, account_id="rerank-account",
+    )
+
+
 def test_embedding_and_reranker_services_refresh_dynamic_clients(monkeypatch):
     settings = SimpleNamespace(
         embedding_provider="openai",
@@ -131,7 +146,9 @@ def test_embedding_and_reranker_services_refresh_dynamic_clients(monkeypatch):
     monkeypatch.setattr(embedding_module.httpx, "AsyncClient", _FakeRerankerClient)
 
     embedding = embedding_module.EmbeddingService()
+    embedding._refresh_client(_embedding_route(settings))
     reranker = embedding_module.RerankerService()
+    reranker._refresh_client(_rerank_route(settings))
     old_embedding_client = embedding.client
     old_reranker_client = reranker.client
 
@@ -139,15 +156,15 @@ def test_embedding_and_reranker_services_refresh_dynamic_clients(monkeypatch):
     settings.embedding_api_key = "new-embedding-key"
     settings.rerank_base_url = "https://new-rerank.example"
     settings.rerank_api_key = "new-rerank-key"
-    embedding._refresh_client()
-    reranker._refresh_client()
+    embedding._refresh_client(_embedding_route(settings))
+    reranker._refresh_client(_rerank_route(settings))
 
     assert embedding.client is not old_embedding_client
-    assert embedding.client.base_url == "https://new-embedding.example/v1"
+    assert embedding.client.base_url == "https://new-embedding.example/v1/"
     assert embedding.client.api_key == "new-embedding-key"
     assert old_embedding_client in embedding._retired_clients
     assert reranker.client is not old_reranker_client
-    assert reranker.client.base_url == "https://new-rerank.example"
+    assert reranker.client.base_url == "https://new-rerank.example/"
     assert reranker.client.headers["Authorization"] == "Bearer new-rerank-key"
     assert old_reranker_client in reranker._retired_clients
 
@@ -204,8 +221,9 @@ def test_embedding_service_skips_rebuild_when_config_unchanged(monkeypatch):
     monkeypatch.setattr(embedding_module, "AsyncOpenAI", _FakeEmbeddingClient)
 
     embedding = embedding_module.EmbeddingService()
+    embedding._refresh_client(_embedding_route(settings))
     client_before = embedding.client
-    embedding._refresh_client()  # 配置不变
+    embedding._refresh_client(_embedding_route(settings))  # 配置不变
     assert embedding.client is client_before
     assert embedding._retired_clients == []
 
@@ -230,9 +248,10 @@ async def test_embedding_service_close_releases_retired_clients(monkeypatch):
     monkeypatch.setattr(embedding_module, "AsyncOpenAI", _ClosableEmbeddingClient)
 
     embedding = embedding_module.EmbeddingService()
+    embedding._refresh_client(_embedding_route(settings))
     first = embedding.client
     settings.embedding_api_key = "new-key"
-    embedding._refresh_client()
+    embedding._refresh_client(_embedding_route(settings))
     assert first in embedding._retired_clients
 
     await embedding.close()
@@ -261,9 +280,10 @@ async def test_reranker_service_close_releases_retired_clients(monkeypatch):
     monkeypatch.setattr(embedding_module.httpx, "AsyncClient", _ClosableRerankerClient)
 
     reranker = embedding_module.RerankerService()
+    reranker._refresh_client(_rerank_route(settings))
     first = reranker.client
     settings.rerank_api_key = "new-key"
-    reranker._refresh_client()
+    reranker._refresh_client(_rerank_route(settings))
     assert first in reranker._retired_clients
 
     await reranker.close()

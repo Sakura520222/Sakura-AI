@@ -22,6 +22,7 @@ from backend.services.payment.nowpayments_gateway import NowPaymentsGateway
 from backend.services.payment.paddle_gateway import PaddleGateway
 from backend.services.payment.stripe_gateway import StripeGateway
 from backend.services.payment_service import PaymentService
+from tests.retrieval_model_fixtures import retrieval_candidate
 from tests.test_billing_entitlements import db as real_database_fixture
 from tests.test_logging_security import secured_logs as real_log_fixture
 from tests.test_paddle_gateway import paddle_sdk_mock as mock_checkout_sdk_fixture
@@ -55,6 +56,7 @@ async def test_rerank_failure_and_caller_relog_redact_opaque_credentials(
     service.client = SimpleNamespace(
         post=fault, headers={"Authorization": f"Bearer {secret}"}
     )
+    candidate = retrieval_candidate("rerank", key=secret)
     monkeypatch.setattr(
         embedding_service,
         "get_settings",
@@ -71,13 +73,13 @@ async def test_rerank_failure_and_caller_relog_redact_opaque_credentials(
         with bind_billing_context(BillingContext(7, "rerank-operation", "pr_review")):
             if strict:
                 with pytest.raises(RuntimeError) as failure:
-                    await service._rerank_via_siliconflow(
-                        private_query, docs, 1, 0.1, strict=True
+                    await service._rerank_request(
+                        private_query, docs, 1, 0.1, candidate=candidate, client=service.client, strict=True
                     )
                 logger.opt(exception=failure.value).warning("Rerank caller failure")
             else:
                 assert (
-                    await service._rerank_via_siliconflow(private_query, docs, 1, 0.1)
+                    await service._rerank_request(private_query, docs, 1, 0.1, candidate=candidate, client=service.client)
                     == docs
                 )
     assert finish.await_args.kwargs["outcome"] == "failed"

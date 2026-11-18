@@ -40,6 +40,7 @@ interface Auxiliary {
   feature: string;
   provider_id: string;
   model_id: string;
+  account_id: string;
 }
 interface PricingContext {
   accounts: Account[];
@@ -212,10 +213,9 @@ function PriceEditor({
   const [kind, setKind] = useState(
     price?.call_kind === "chat_stream" ? "chat" : (price?.call_kind ?? "chat"),
   );
-  const [unit, setUnit] = useState(String(price?.config.unit ?? "tokens"));
   const [advanced, setAdvanced] = useState(false);
   const [fieldDefaults, setFieldDefaults] = useState<Record<string, unknown>>(
-    price?.config ?? {},
+    price?.config.unit === "tokens" ? price.config : {},
   );
   const [rawDraft, setRawDraft] = useState("");
   const [invalid, setInvalid] = useState(false);
@@ -261,36 +261,30 @@ function PriceEditor({
       onComplete();
     },
   });
-  const rateFields: Array<[string, string]> =
-    unit === "tokens"
-      ? [
-          ["input_price", t("输入 / 百万 Token", "Input / million tokens")],
-          ["output_price", t("输出 / 百万 Token", "Output / million tokens")],
-          [
-            "cached_input_price",
-            t(
-              "缓存读取 / 百万 Token（可选）",
-              "Cache read / million tokens (optional)",
-            ),
-          ],
-          [
-            "cache_creation_price",
-            t(
-              "缓存创建 / 百万 Token（可选）",
-              "Cache write / million tokens (optional)",
-            ),
-          ],
-          [
-            "reasoning_price",
-            t(
-              "推理 / 百万 Token（可选）",
-              "Reasoning / million tokens (optional)",
-            ),
-          ],
-        ]
-      : [["unit_price", t("每单位价格", "Price per unit")]];
+  const rateFields: Array<[string, string]> = [
+    ["input_price", t("输入 / 百万 Token", "Input / million tokens")],
+    ["output_price", t("输出 / 百万 Token", "Output / million tokens")],
+    [
+      "cached_input_price",
+      t(
+        "缓存读取 / 百万 Token（可选）",
+        "Cache read / million tokens (optional)",
+      ),
+    ],
+    [
+      "cache_creation_price",
+      t(
+        "缓存创建 / 百万 Token（可选）",
+        "Cache write / million tokens (optional)",
+      ),
+    ],
+    [
+      "reasoning_price",
+      t("推理 / 百万 Token（可选）", "Reasoning / million tokens (optional)"),
+    ],
+  ];
   function readFields(form: FormData): Record<string, unknown> {
-    const config: Record<string, unknown> = { unit };
+    const config: Record<string, unknown> = { unit: "tokens" };
     for (const key of [
       "currency",
       "settlement_currency",
@@ -302,16 +296,14 @@ function PriceEditor({
       const value = String(form.get(key) ?? "").trim();
       if (value) config[key] = value;
     }
-    if (unit !== "tokens") config.meter = String(form.get("meter"));
-    else
-      for (const key of [
-        "cache_read_supported",
-        "cache_creation_supported",
-        "reasoning_supported",
-      ]) {
-        const value = String(form.get(key) ?? "");
-        if (value) config[key] = value === "true";
-      }
+    for (const key of [
+      "cache_read_supported",
+      "cache_creation_supported",
+      "reasoning_supported",
+    ]) {
+      const value = String(form.get(key) ?? "");
+      if (value) config[key] = value === "true";
+    }
     return config;
   }
 
@@ -319,6 +311,7 @@ function PriceEditor({
     const config = JSON.parse(text);
     if (
       !config ||
+      config.unit !== "tokens" ||
       Array.isArray(config) ||
       typeof config !== "object" ||
       Object.values(config).some((value) => typeof value === "number")
@@ -337,7 +330,6 @@ function PriceEditor({
       } else {
         const config = parseDraft(rawDraft);
         setFieldDefaults(config);
-        setUnit(String(config.unit ?? unit));
       }
       setInvalid(false);
       setAdvanced(toggle.checked);
@@ -354,7 +346,7 @@ function PriceEditor({
       if ((!account?.enabled && !auxiliary) || (!auxiliary && !model))
         throw new Error("invalid");
       const body = {
-        account_id: account?.id ?? null,
+        account_id: account?.id ?? auxiliary?.account_id ?? null,
         provider_id: account?.provider_id ?? auxiliary?.provider_id,
         model_id: auxiliary?.model_id ?? model,
         call_kind: auxiliary?.feature ?? kind,
@@ -453,16 +445,6 @@ function PriceEditor({
             ))}
           </select>
         </Field>
-        <Field label={t("计量单位", "Usage unit")}>
-          <select
-            value={unit}
-            onChange={(event) => setUnit(event.target.value)}
-          >
-            {context.units.map((value) => (
-              <option key={value}>{value}</option>
-            ))}
-          </select>
-        </Field>
       </div>
       {account && (
         <div className="wf-actions">
@@ -550,44 +532,29 @@ function PriceEditor({
               />
             </Field>
           ))}
-          {unit === "tokens" ? (
+          {[
+            ["cache_read_supported", t("缓存读取能力", "Cache read support")],
             [
-              ["cache_read_supported", t("缓存读取能力", "Cache read support")],
-              [
-                "cache_creation_supported",
-                t("缓存创建能力", "Cache write support"),
-              ],
-              ["reasoning_supported", t("推理能力", "Reasoning support")],
-            ].map(([key, label]) => (
-              <Field key={key} label={label}>
-                <select
-                  name={key}
-                  defaultValue={
-                    fieldDefaults[key] == null ? "" : String(fieldDefaults[key])
-                  }
-                >
-                  <option value="">
-                    {t("沿用用量语义", "Use reported usage semantics")}
-                  </option>
-                  <option value="true">{t("支持", "Supported")}</option>
-                  <option value="false">{t("不支持", "Not supported")}</option>
-                </select>
-              </Field>
-            ))
-          ) : (
-            <Field label={t("实际用量字段", "Reported usage meter")}>
+              "cache_creation_supported",
+              t("缓存创建能力", "Cache write support"),
+            ],
+            ["reasoning_supported", t("推理能力", "Reasoning support")],
+          ].map(([key, label]) => (
+            <Field key={key} label={label}>
               <select
-                name="meter"
-                defaultValue={String(fieldDefaults.meter ?? unit)}
+                name={key}
+                defaultValue={
+                  fieldDefaults[key] == null ? "" : String(fieldDefaults[key])
+                }
               >
-                {context.units
-                  .filter((value) => value !== "tokens")
-                  .map((value) => (
-                    <option key={value}>{value}</option>
-                  ))}
+                <option value="">
+                  {t("沿用用量语义", "Use reported usage semantics")}
+                </option>
+                <option value="true">{t("支持", "Supported")}</option>
+                <option value="false">{t("不支持", "Not supported")}</option>
               </select>
             </Field>
-          )}
+          ))}
         </div>
       )}
       {invalid && (

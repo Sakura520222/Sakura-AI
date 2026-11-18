@@ -112,7 +112,9 @@ export function StructuredEditor({
                     message={message}
                     disabled={disabled}
                     onChange={(child) =>
-                      onChange(items.map((old, i) => (i === index ? child : old)))
+                      onChange(
+                        items.map((old, i) => (i === index ? child : old)),
+                      )
                     }
                   />
                 </div>
@@ -456,6 +458,9 @@ export function BindingEditor({
     primary: {},
     fallback: [],
   }) as unknown as Binding;
+  const retrievalRole = ["binding/embedding", "binding/rerank"].includes(
+    field.id,
+  );
   const update = (next: Binding) => onChange(next as unknown as Json);
   const [dragging, setDragging] = useState<number | null>(null);
   const [dragTarget, setDragTarget] = useState<number | null>(null);
@@ -508,7 +513,7 @@ export function BindingEditor({
             }
           >
             <option value="">{message("select_account")}</option>
-            {field.id !== "binding/main" && (
+            {!retrievalRole && field.id !== "binding/main" && (
               <option value="main">{message("follow_main")}</option>
             )}
             {accounts.map((item) => (
@@ -562,122 +567,124 @@ export function BindingEditor({
         <h4>{message("primary_assignment")}</h4>
         {assignment(binding.primary ?? {}, -1)}
       </div>
-      <div className="settings-binding-fallbacks">
-        <div className="settings-binding-fallback-header">
-          <h4>{message("fallback")}</h4>
-          <p className="settings-hint">{message("fallback_help")}</p>
-        </div>
-        {fallbacks.length === 0 && (
-          <p className="settings-hint">{message("fallback_empty")}</p>
-        )}
-        {fallbacks.map((entry, index) => (
-          <div
-            className={`settings-structured-item settings-fallback-row${dragging === index ? " is-dragging" : ""}${dragTarget === index && dragging !== index ? " is-drop-target" : ""}`}
-            key={index}
-            role="group"
-            aria-label={`${message("fallback_item")} ${index + 1}`}
-            onDragOver={(event) => {
-              if (!disabled && dragging !== null) {
+      {!retrievalRole && (
+        <div className="settings-binding-fallbacks">
+          <div className="settings-binding-fallback-header">
+            <h4>{message("fallback")}</h4>
+            <p className="settings-hint">{message("fallback_help")}</p>
+          </div>
+          {fallbacks.length === 0 && (
+            <p className="settings-hint">{message("fallback_empty")}</p>
+          )}
+          {fallbacks.map((entry, index) => (
+            <div
+              className={`settings-structured-item settings-fallback-row${dragging === index ? " is-dragging" : ""}${dragTarget === index && dragging !== index ? " is-drop-target" : ""}`}
+              key={index}
+              role="group"
+              aria-label={`${message("fallback_item")} ${index + 1}`}
+              onDragOver={(event) => {
+                if (!disabled && dragging !== null) {
+                  event.preventDefault();
+                  setDragTarget(index);
+                }
+              }}
+              onDragLeave={() => {
+                if (dragTarget === index) setDragTarget(null);
+              }}
+              onDrop={(event) => {
                 event.preventDefault();
-                setDragTarget(index);
-              }
-            }}
-            onDragLeave={() => {
-              if (dragTarget === index) setDragTarget(null);
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              if (dragging !== null) move(dragging, index);
-              setDragging(null);
-              setDragTarget(null);
-            }}
-          >
-            <div className="settings-structured-heading">
-              <span className="settings-fallback-title">
-                <span className="settings-order-badge" aria-hidden="true">
-                  {index + 1}
+                if (dragging !== null) move(dragging, index);
+                setDragging(null);
+                setDragTarget(null);
+              }}
+            >
+              <div className="settings-structured-heading">
+                <span className="settings-fallback-title">
+                  <span className="settings-order-badge" aria-hidden="true">
+                    {index + 1}
+                  </span>
+                  <span>
+                    {message("fallback_item")} {index + 1}
+                  </span>
                 </span>
-                <span>
-                  {message("fallback_item")} {index + 1}
-                </span>
-              </span>
-              <div className="settings-icon-actions">
-                <button
-                  type="button"
-                  className="icon-button settings-drag-handle"
-                  disabled={disabled}
-                  draggable={!disabled}
-                  aria-label={`${message("editor_drag")}: ${index + 1}`}
-                  onDragStart={(event) => {
-                    if (disabled) return;
-                    setDragging(index);
-                    event.dataTransfer.effectAllowed = "move";
-                    event.dataTransfer.setData(
-                      "text/plain",
-                      `${field.id}:${index}`,
-                    );
-                  }}
-                  onDragEnd={() => {
-                    setDragging(null);
-                    setDragTarget(null);
-                  }}
-                >
-                  <GripVertical size={16} />
-                </button>
-                {[-1, 1].map((direction) => (
+                <div className="settings-icon-actions">
+                  <button
+                    type="button"
+                    className="icon-button settings-drag-handle"
+                    disabled={disabled}
+                    draggable={!disabled}
+                    aria-label={`${message("editor_drag")}: ${index + 1}`}
+                    onDragStart={(event) => {
+                      if (disabled) return;
+                      setDragging(index);
+                      event.dataTransfer.effectAllowed = "move";
+                      event.dataTransfer.setData(
+                        "text/plain",
+                        `${field.id}:${index}`,
+                      );
+                    }}
+                    onDragEnd={() => {
+                      setDragging(null);
+                      setDragTarget(null);
+                    }}
+                  >
+                    <GripVertical size={16} />
+                  </button>
+                  {[-1, 1].map((direction) => (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      key={direction}
+                      disabled={
+                        disabled ||
+                        index + direction < 0 ||
+                        index + direction >= fallbacks.length
+                      }
+                      aria-label={`${message(direction === -1 ? "editor_move_up" : "editor_move_down")}: ${index + 1}`}
+                      onClick={() => move(index, index + direction)}
+                    >
+                      {direction === -1 ? (
+                        <ArrowUp size={16} />
+                      ) : (
+                        <ArrowDown size={16} />
+                      )}
+                    </button>
+                  ))}
                   <button
                     type="button"
                     className="icon-button"
-                    key={direction}
-                    disabled={
-                      disabled ||
-                      index + direction < 0 ||
-                      index + direction >= fallbacks.length
+                    disabled={disabled}
+                    aria-label={`${message("remove_fallback")}: ${index + 1}`}
+                    onClick={() =>
+                      update({
+                        ...binding,
+                        fallback: fallbacks.filter((_, i) => i !== index),
+                      })
                     }
-                    aria-label={`${message(direction === -1 ? "editor_move_up" : "editor_move_down")}: ${index + 1}`}
-                    onClick={() => move(index, index + direction)}
                   >
-                    {direction === -1 ? (
-                      <ArrowUp size={16} />
-                    ) : (
-                      <ArrowDown size={16} />
-                    )}
+                    <Trash2 size={16} />
                   </button>
-                ))}
-                <button
-                  type="button"
-                  className="icon-button"
-                  disabled={disabled}
-                  aria-label={`${message("remove_fallback")}: ${index + 1}`}
-                  onClick={() =>
-                    update({
-                      ...binding,
-                      fallback: fallbacks.filter((_, i) => i !== index),
-                    })
-                  }
-                >
-                  <Trash2 size={16} />
-                </button>
+                </div>
               </div>
+              {assignment(entry, index)}
             </div>
-            {assignment(entry, index)}
-          </div>
-        ))}
-        <button
-          type="button"
-          className="button button-secondary"
-          disabled={disabled}
-          onClick={() =>
-            update({
-              ...binding,
-              fallback: [...fallbacks, { account: "", model: "" }],
-            })
-          }
-        >
-          <Plus size={16} />
-          {message("add_fallback")}
-        </button>
-      </div>
+          ))}
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={disabled}
+            onClick={() =>
+              update({
+                ...binding,
+                fallback: [...fallbacks, { account: "", model: "" }],
+              })
+            }
+          >
+            <Plus size={16} />
+            {message("add_fallback")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

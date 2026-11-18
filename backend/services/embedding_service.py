@@ -1,10 +1,4 @@
-"""嵌入服务
-
-支持多种嵌入模型提供商：
-- SiliconFlow (默认): BAAI/bge-m3
-- OpenAI: text-embedding-3-small/large
-- Ollama: 本地模型
-"""
+"""Metered retrieval requests from the shared model catalog."""
 
 import math
 import threading
@@ -15,6 +9,12 @@ import httpx
 from loguru import logger
 from openai import AsyncOpenAI
 
+from backend.core.ai_protocol.models import ResolvedModel
+from backend.core.ai_protocol.role_config import (
+    ROLE_EMBEDDING,
+    ROLE_RERANK,
+    resolve_auxiliary_model,
+)
 from backend.core.config import get_settings
 from backend.core.log_sanitizer import sanitize_exception_text, sensitive_log_scope
 from backend.services.activity_observability.contracts import InvocationContext
@@ -35,78 +35,30 @@ class EmbeddingService:
         self, *, observer: Any = None, context: InvocationContext | None = None
     ):
         """初始化服务；observer/context 仅用于可选真实发送观察。"""
-        self.provider = ""
         self._observer = observer
         self._context = context
         self.client = None
         self._client_config = None
         self._retired_clients = []
-        self._refresh_client()
 
-    def _refresh_client(self):
-        """配置变化时刷新客户端，旧客户端延迟到服务关闭时释放。
-
-        本方法被 async 的 ``embed_texts`` 同步调用，须保持轻量：当前仅做配置
-        比较与客户端对象构造（AsyncOpenAI 构造不建连）；若未来
-        ``_init_client`` 引入耗时初始化需改用 ``asyncio.to_thread``。
-        """
-        settings = get_settings()
+    def _refresh_client(self, candidate: ResolvedModel):
         config = (
-            settings.embedding_provider.lower(),
-            settings.embedding_base_url,
-            settings.embedding_api_key,
-            settings.embedding_model,
+            candidate.account_id,
+            candidate.endpoint.base_url,
+            candidate.credential,
         )
-        if self._client_config == config:
-            return
-
-        if self.client is not None:
-            self._retired_clients.append(self.client)
-        self.provider = config[0]
-        self.client = None
-        self._init_client(settings)
-        self._client_config = config
-
-    def _init_client(self, settings):
-        """根据配置初始化对应的客户端"""
-        try:
-            if self.provider == "siliconflow":
-                # SiliconFlow 使用 OpenAI 兼容 API
-                self.client = AsyncOpenAI(
-                    base_url=settings.embedding_base_url,
-                    api_key=settings.embedding_api_key,
+        if self._client_config != config:
+            with sensitive_log_scope(candidate.credential):
+                client = AsyncOpenAI(
+                    base_url=candidate.endpoint.base_url,
+                    api_key=candidate.credential or "unused",
                     max_retries=0,
                 )
-                logger.info(
-                    f"嵌入服务初始化成功: {self.provider} ({settings.embedding_model})"
-                )
-
-            elif self.provider == "openai":
-                # OpenAI 官方 API
-                self.client = AsyncOpenAI(
-                    base_url=settings.embedding_base_url,
-                    api_key=settings.embedding_api_key,
-                    max_retries=0,
-                )
-                logger.info(
-                    f"嵌入服务初始化成功: {self.provider} ({settings.embedding_model})"
-                )
-
-            elif self.provider == "ollama":
-                # Ollama 本地 API（也兼容 OpenAI 格式）
-                self.client = AsyncOpenAI(
-                    base_url=settings.embedding_base_url,
-                    api_key=settings.embedding_api_key or "ollama",  # Ollama 不需要 key
-                    max_retries=0,
-                )
-                logger.info("嵌入服务初始化成功: {}", self.provider)
-
-            else:
-                raise ValueError(f"不支持的嵌入提供商: {self.provider}")
-
-        except Exception as e:
-            logger.error("嵌入服务初始化失败: type={}", type(e).__name__)
-            raise
+            if self.client is not None:
+                self._retired_clients.append(self.client)
+            self.client = client
+            self._client_config = config
+        return self.client
 
     async def embed_texts(
         self,
@@ -134,17 +86,18 @@ class EmbeddingService:
             raise ValueError("InvocationContext requires an observer")
         if active_observer is not None:
             active_observer.context = active_context
-        self._refresh_client()
         try:
-            if self.provider in ["siliconflow", "openai", "ollama"]:
-                # 使用 OpenAI 兼容 API
-                return await self._embed_via_openai_api(
-                    texts,
-                    observer=active_observer,
-                    context=active_context,
-                    logical_call_id=active_logical_call_id,
-                )
-            raise ValueError(f"不支持的嵌入提供商: {self.provider}")
+            candidate = await resolve_auxiliary_model(ROLE_EMBEDDING)
+            if candidate is None:
+                raise ValueError("Configure an embedding model in the AI Model Center")
+            return await self._embed_via_openai_api(
+                texts,
+                candidate=candidate,
+                client=self._refresh_client(candidate),
+                observer=active_observer,
+                context=active_context,
+                logical_call_id=active_logical_call_id,
+            )
         except Exception as e:
             logger.error("生成嵌入向量失败: type={}", type(e).__name__)
             raise
@@ -164,14 +117,15 @@ class EmbeddingService:
         self,
         texts: list[str],
         *,
+        candidate: ResolvedModel,
+        client: AsyncOpenAI,
         observer: Any = None,
         context: InvocationContext | None = None,
         logical_call_id: str | None = None,
     ) -> list[list[float]]:
-        """通过 OpenAI 兼容 API 生成嵌入（支持批处理）
-
-        支持：SiliconFlow、OpenAI、Ollama
-        """
+        """Use one immutable catalog route across all batches."""
+        provider_id = candidate.provider.id
+        model_id = candidate.model.model_id
         try:
             settings = get_settings()
             batch_size = settings.embedding_batch_size
@@ -187,42 +141,43 @@ class EmbeddingService:
                     f"正在处理批次 {batch_num}/{total_batches}: {len(batch)} 个文本"
                 )
 
-                with sensitive_log_scope(
-                    getattr(self.client, "api_key", None),
-                    getattr(settings, "embedding_api_key", None),
-                ):
+                with sensitive_log_scope(candidate.credential):
                     async with ProviderUsageMeter(
-                        provider_id=self.provider,
-                        model_id=settings.embedding_model,
+                        provider_id=provider_id,
+                        account_id=candidate.account_id,
+                        model_id=model_id,
                         protocol_family="openai-compatible",
                         call_kind="embedding",
                         role="embedding",
                         logical_call_id=logical_call_id or str(uuid4()),
                         input_only=True,
+                        token_usage_supported=candidate.model.capabilities.token_usage,
                     ) as usage_meter:
                         if observer is not None and context is not None:
                             response, _ = await observer.send_embedding(
-                                lambda batch=batch: self.client.embeddings.create(
-                                    model=settings.embedding_model,
+                                lambda batch=batch: client.embeddings.create(
+                                    model=model_id,
                                     input=batch,
                                 ),
                                 logical_call_id=logical_call_id or str(uuid4()),
                                 requested={
-                                    "provider_id": self.provider,
-                                    "model_id": settings.embedding_model,
+                                    "provider_id": provider_id,
+                                    "account_id": candidate.account_id,
+                                    "model_id": model_id,
                                     "protocol_family": "openai-compatible",
-                                    "endpoint_url": settings.embedding_base_url,
+                                    "endpoint_url": candidate.endpoint.base_url,
                                 },
                                 effective={
-                                    "provider_id": self.provider,
-                                    "model_id": settings.embedding_model,
+                                    "provider_id": provider_id,
+                                    "account_id": candidate.account_id,
+                                    "model_id": model_id,
                                     "protocol_family": "openai-compatible",
-                                    "endpoint_url": settings.embedding_base_url,
+                                    "endpoint_url": candidate.endpoint.base_url,
                                 },
                             )
                         else:
-                            response = await self.client.embeddings.create(
-                                model=settings.embedding_model,
+                            response = await client.embeddings.create(
+                                model=model_id,
                                 input=batch,
                             )
 
@@ -231,7 +186,11 @@ class EmbeddingService:
                         if not isinstance(data, list) or len(data) != len(batch):
                             raise ValueError("Malformed embedding batch count")
                         batch_embeddings = []
-                        dimensions = len(all_embeddings[0]) if all_embeddings else None
+                        dimensions = (
+                            len(all_embeddings[0])
+                            if all_embeddings
+                            else (candidate.model.embedding_dimensions or None)
+                        )
                         for item in data:
                             vector = getattr(item, "embedding", None)
                             if (
@@ -257,8 +216,8 @@ class EmbeddingService:
         except Exception as e:
             logger.error(
                 "Embedding API 请求失败 (provider={}, model={}): type={}",
-                self.provider,
-                settings.embedding_model,
+                provider_id,
+                model_id,
                 type(e).__name__,
             )
             raise
@@ -300,76 +259,45 @@ class EmbeddingService:
 
 
 class RerankerService:
-    """重排序服务
-
-    使用重排序模型对检索结果进行重新评分和排序。
-    支持 SiliconFlow Rerank API。
-    """
+    """Rerank using the account's compatible /rerank endpoint."""
 
     def __init__(self):
         """初始化重排序服务"""
-        self.provider = ""
         self.client = None
         self._client_config = None
         self._retired_clients = []
-        self._refresh_client()
 
-    def _refresh_client(self):
-        """配置变化时刷新客户端，旧客户端延迟到服务关闭时释放。"""
-        settings = get_settings()
+    def _refresh_client(self, candidate: ResolvedModel):
         config = (
-            settings.rerank_provider.lower(),
-            settings.rerank_base_url,
-            settings.rerank_api_key,
-            settings.rerank_model,
+            candidate.account_id,
+            candidate.endpoint.base_url,
+            candidate.credential,
         )
-        if self._client_config == config:
-            return
-
-        if self.client is not None:
-            self._retired_clients.append(self.client)
-        self.provider = config[0]
-        self.client = None
-        self._init_client(settings)
-        self._client_config = config
-
-    def _init_client(self, settings):
-        """根据配置初始化对应的客户端"""
-        try:
-            if self.provider == "siliconflow":
-                # SiliconFlow Rerank API (使用 httpx)
-                self.client = httpx.AsyncClient(
-                    base_url=settings.rerank_base_url,
-                    headers={"Authorization": f"Bearer {settings.rerank_api_key}"},
+        if self._client_config != config:
+            with sensitive_log_scope(candidate.credential):
+                client = httpx.AsyncClient(
+                    base_url=candidate.endpoint.base_url,
+                    headers={"Authorization": f"Bearer {candidate.credential}"}
+                    if candidate.credential
+                    else {},
                     timeout=30.0,
-                    follow_redirects=True,
+                    follow_redirects=False,
                 )
-                logger.info(
-                    f"重排序服务初始化成功: {self.provider} ({settings.rerank_model})"
-                )
-
-            elif self.provider == "none" or self.provider is None:
-                # 禁用重排序
-                logger.info("重排序服务已禁用")
-                self.client = None
-
-            else:
-                logger.warning("不支持的重排序提供商: {}，已禁用", self.provider)
-                self.client = None
-
-        except Exception as e:
-            logger.warning("重排序服务初始化失败: {}，已禁用", e)
-            self.client = None
+            if self.client is not None:
+                self._retired_clients.append(self.client)
+            self.client = client
+            self._client_config = config
+        return self.client
 
     async def rerank(
         self,
         query: str,
-        docs: list[dict[str, any]],
+        docs: list[dict[str, Any]],
         top_k: int | None = None,
         score_threshold: float | None = None,
         *,
         strict: bool = False,
-    ) -> list[dict[str, any]]:
+    ) -> list[dict[str, Any]]:
         """对检索结果重新排序
 
         Args:
@@ -386,7 +314,6 @@ class RerankerService:
         if not docs:
             return []
 
-        self._refresh_client()
         settings = get_settings()
         # 使用配置的默认值
         top_k = settings.rerank_top_k if top_k is None else top_k
@@ -396,41 +323,42 @@ class RerankerService:
             else score_threshold
         )
 
-        # 如果重排序服务未启用，直接返回原结果
-        if self.client is None:
-            if strict and self.provider != "none":
-                raise RuntimeError("Configured reranker unavailable")
-            logger.debug("重排序服务未启用，返回原始结果")
-            return docs[:top_k]
-
         try:
-            if self.provider == "siliconflow":
-                return await self._rerank_via_siliconflow(
-                    query, docs, top_k, score_threshold, strict=strict
-                )
-            else:
-                if strict:
-                    raise RuntimeError("Configured reranker unsupported")
+            candidate = await resolve_auxiliary_model(ROLE_RERANK)
+            if candidate is None:
                 return docs[:top_k]
+            return await self._rerank_request(
+                query,
+                docs,
+                top_k,
+                score_threshold,
+                candidate=candidate,
+                client=self._refresh_client(candidate),
+                strict=strict,
+            )
 
         except Exception as e:
             if is_billing_failure(e):
                 raise
             if strict:
                 raise
-            logger.warning("重排序失败: {}，返回原始结果", e)
+            logger.opt(exception=e).warning(
+                "Configured reranker unavailable; keeping original results"
+            )
             return docs[:top_k]
 
-    async def _rerank_via_siliconflow(
+    async def _rerank_request(
         self,
         query: str,
-        docs: list[dict[str, any]],
+        docs: list[dict[str, Any]],
         top_k: int,
         score_threshold: float,
         *,
+        candidate: ResolvedModel,
+        client: httpx.AsyncClient,
         strict: bool = False,
-    ) -> list[dict[str, any]]:
-        """通过 SiliconFlow Rerank API 重排序"""
+    ) -> list[dict[str, Any]]:
+        """Validate rankings within the metered provider attempt."""
         try:
             if strict:
                 if type(top_k) is not int or top_k <= 0:
@@ -443,32 +371,28 @@ class RerankerService:
                     or not math.isfinite(score_threshold)
                 ):
                     raise ValueError("Invalid strict reranker score_threshold")
-            settings = get_settings()
             # 提取文档内容
             texts = [doc["content"] for doc in docs]
             top_n = min(top_k, len(texts))
 
             # 调用 Rerank API
             logical_call_id = str(uuid4())
-            authorization = getattr(self.client, "headers", {}).get("Authorization", "")
-            with sensitive_log_scope(
-                getattr(settings, "rerank_api_key", None),
-                authorization,
-                authorization.removeprefix("Bearer "),
-            ):
+            with sensitive_log_scope(candidate.credential):
                 async with ProviderUsageMeter(
-                    provider_id=self.provider,
-                    model_id=settings.rerank_model,
+                    provider_id=candidate.provider.id,
+                    account_id=candidate.account_id,
+                    model_id=candidate.model.model_id,
                     protocol_family="siliconflow-rerank",
                     call_kind="rerank",
                     role="rerank",
                     logical_call_id=logical_call_id,
                     input_only=True,
+                    token_usage_supported=candidate.model.capabilities.token_usage,
                 ) as usage_meter:
-                    response = await self.client.post(
-                        "",
+                    response = await client.post(
+                        candidate.model.rerank_path,
                         json={
-                            "model": settings.rerank_model,
+                            "model": candidate.model.model_id,
                             "query": query,
                             "documents": texts,
                             "top_n": top_n,
@@ -542,6 +466,34 @@ _reranker_service_instance: RerankerService | None = None
 # 线程锁，确保单例初始化的线程安全
 _embedding_service_lock = threading.Lock()
 _reranker_service_lock = threading.Lock()
+
+
+async def probe_retrieval_model(candidate: ResolvedModel, role: str) -> None:
+    """Send one small measured request with the selected account and model."""
+    if role == ROLE_EMBEDDING:
+        service = EmbeddingService()
+        try:
+            await service._embed_via_openai_api(
+                ["Sakura AI model connectivity check"],
+                candidate=candidate,
+                client=service._refresh_client(candidate),
+            )
+        finally:
+            await service.close()
+        return
+    service = RerankerService()
+    try:
+        await service._rerank_request(
+            "Sakura AI model connectivity check",
+            [{"content": "Sakura AI"}],
+            1,
+            0,
+            candidate=candidate,
+            client=service._refresh_client(candidate),
+            strict=True,
+        )
+    finally:
+        await service.close()
 
 
 def get_embedding_service() -> EmbeddingService:

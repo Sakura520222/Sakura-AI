@@ -15,7 +15,10 @@ export class ApiError extends Error {
 }
 
 /** One same-origin boundary for cookie auth, CSRF, errors and session expiry. */
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiResponse(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
   if (
     !path.startsWith("/") ||
     path.startsWith("//") ||
@@ -24,7 +27,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   )
     throw new Error("A same-origin API path is required");
   const headers = new Headers(init.headers);
-  headers.set("Accept", "application/json");
+  if (!headers.has("Accept")) headers.set("Accept", "application/json");
   const method = (init.method ?? "GET").toUpperCase();
   if (init.body && !(init.body instanceof FormData))
     headers.set("Content-Type", "application/json");
@@ -36,9 +39,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     credentials: "same-origin",
     cache: "no-store",
   });
-  const body: unknown =
-    response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
     if (response.status === 401)
       window.dispatchEvent(new Event("sakura:session-expired"));
     if (
@@ -51,5 +53,12 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       window.dispatchEvent(new Event("sakura:enrollment-required"));
     throw new ApiError(response.status, body);
   }
-  return body as T;
+  return response;
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiResponse(path, init);
+  return (
+    response.status === 204 ? null : await response.json().catch(() => null)
+  ) as T;
 }

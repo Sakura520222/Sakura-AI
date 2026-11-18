@@ -596,6 +596,15 @@ class ScanWorker:
             iteration 为实际执行的轮次数。
         """
         from backend.services.ai_reviewer.reviewer import AIReviewer
+        from backend.services.ai_reviewer.tools.pinned_repo_adapter import (
+            PinnedRepoAdapter,
+        )
+        from backend.services.platform_runtime import (
+            TRUNCATED_STOP_REASONS,
+            RuntimeReply,
+            RuntimeToolReply,
+            get_platform_runtime,
+        )
         from backend.services.protocol_repair import (
             append_skipped_tool_results,
             run_protocol_repair_loop,
@@ -613,6 +622,7 @@ class ScanWorker:
             TaggedScanParser,
             safe_scan_protocol_failure,
         )
+        from backend.utils.message_utils import tool_call_from_dict, tool_call_to_dict
 
         task_deadline = deadline or AITaskDeadline.from_timeout(
             get_settings().review_timeout_seconds
@@ -658,30 +668,41 @@ class ScanWorker:
             for tool_def in tool_defs:
                 enabled_tools.append(tool_def)
 
-        # 4. 获取 repo 对象供工具使用（优先 GitHub API，回退本地适配器）
-        _owner, _name = repo_name.split("/", 1) if "/" in repo_name else ("", repo_name)
-        _client = await asyncio.to_thread(
-            self.github_app.get_installation_client, _owner, _name
+        # Repository evidence comes entirely from the selected local commit.
+        # Semantic indexes may represent a different snapshot.
+        enabled_tools = [
+            tool
+            for tool in enabled_tools
+            if (tool.get("function") or {}).get("name")
+            in {
+                "read_file",
+                "list_directory",
+                "search_in_files",
+            }
+        ]
+        _scan_repo = await asyncio.to_thread(
+            PinnedRepoAdapter, repo_path, repo_name, commit_sha
         )
-        if _client:
-            _scan_repo = await asyncio.to_thread(_client.get_repo, repo_name)
-            logger.info(f"使用 GitHub API repo 对象: {repo_name}")
-        else:
-            from backend.services.ai_reviewer.tools.local_repo_adapter import (
-                LocalRepoAdapter,
-            )
 
-            _scan_repo = LocalRepoAdapter(repo_path, repo_name)
-            logger.warning(f"GitHub client 不可用，使用本地文件系统适配器: {repo_name}")
+        # GitHub metadata is only consulted for the scoped database memory ID.
+        _owner, _name = repo_name.split("/", 1) if "/" in repo_name else ("", repo_name)
 
         # 5. 注入 .sakura/ 记忆上下文（放进 user 消息的不可信证据边界内）
         sakura_section = ""
         try:
             from backend.services.sakura_memory_service import get_sakura_memory_service
 
+            github_client = await asyncio.to_thread(
+                self.github_app.get_installation_client, _owner, _name
+            )
+            memory_repo = (
+                await asyncio.to_thread(github_client.get_repo, repo_name)
+                if github_client
+                else None
+            )
             sakura_memory_service = get_sakura_memory_service()
             sakura_context = await sakura_memory_service.get_sakura_context(
-                repo=_scan_repo,
+                repo=memory_repo,
                 repo_full_name=repo_full_name,
             )
             if sakura_context:
@@ -772,6 +793,139 @@ class ScanWorker:
 
         # 不设轮次与 token 上限，依赖模型自然停止（无工具调用即交付最终结果）
         iteration = 0
+        native_runtime = get_platform_runtime()
+        if native_runtime.available():
+
+            def tool_message(ident, content):
+                return {"role": "tool", "tool_call_id": ident, "content": content}
+
+            async def model_turn(_messages, tools):
+                nonlocal iteration
+                iteration += 1
+                await self._update_scan(scan_id, progress=min(25 + iteration * 3, 90))
+                had_timeout_prompt = task_deadline.timeout_prompt_sent
+                call_kwargs = {
+                    "model": "",
+                    "messages": messages,
+                    "tools": tools,
+                    "tool_choice": "auto",
+                    "role": "main",
+                    "context": invocation_context,
+                    "observer": observer,
+                }
+                call_kwargs.update(task_deadline.prepare_call(messages))
+                if not had_timeout_prompt and task_deadline.timeout_prompt_sent:
+                    await _event_callback("message", messages[-1])
+                response = await reviewer.api_client.call_with_retry(**call_kwargs)
+                tracker.accumulate(response)
+                tracker.log_context_usage(response, role_context_tokens, iteration)
+                answer = response.choices[0].message
+                message = {"role": "assistant", "content": answer.content or ""}
+                reasoning = getattr(answer, "reasoning_content", None)
+                if reasoning:
+                    message["reasoning_content"] = reasoning
+                calls = getattr(answer, "tool_calls", None) or []
+                raw_stop = getattr(response, "stop_reason", None)
+                stop_reason = getattr(raw_stop, "value", raw_stop)
+                reminder = None
+                if calls and stop_reason not in TRUNCATED_STOP_REASONS:
+                    message["tool_calls"] = [tool_call_to_dict(call) for call in calls]
+                    if task_deadline.tools_disabled:
+                        messages.append(message)
+                        await _event_callback("message", message)
+                        await append_skipped_tool_results(
+                            messages,
+                            calls,
+                            event_callback=_event_callback,
+                        )
+                        message = {"role": "assistant", "content": answer.content or ""}
+                elif (
+                    stop_reason in TRUNCATED_STOP_REASONS
+                    and not task_deadline.tools_disabled
+                ):
+                    reminder = {
+                        "role": "user",
+                        "content": "Continue from the prior evidence. Reissue complete tool calls or return the scan result.",
+                    }
+                    messages.extend((message, reminder))
+                    await _event_callback("message", reminder)
+                return RuntimeReply(
+                    message, stop_reason=stop_reason, continue_with=reminder
+                )
+
+            async def invoke_tool(call):
+                ident = call["id"]
+                if task_deadline.is_expired():
+                    return RuntimeToolReply(
+                        tool_message(
+                            ident,
+                            _json.dumps(
+                                {
+                                    "error": "Task deadline reached; this tool call was not executed."
+                                }
+                            ),
+                        ),
+                        is_error=True,
+                    )
+                try:
+                    result = await reviewer.tool_handler.handle_tool_call(
+                        tool_call_from_dict(call),
+                        _scan_repo,
+                        None,
+                    )
+                except Exception:
+                    logger.exception("处理固定提交扫描工具失败")
+                    result = {"error": "scan_tool_failed"}
+                return RuntimeToolReply(
+                    tool_message(ident, _json.dumps(result, ensure_ascii=False)),
+                    is_error=isinstance(result, dict) and "error" in result,
+                )
+
+            async def persist_native_event(event):
+                if event["type"] not in {"assistant", "tool_result"}:
+                    return
+                message = event["message"]
+                if event["type"] == "tool_result":
+                    message = {
+                        **message,
+                        "name": event["call"]["function"]["name"],
+                    }
+                    messages.append(message)
+                elif message.get("tool_calls"):
+                    messages.append(message)
+                await _event_callback("message", message)
+
+            outcome = await native_runtime.run(
+                messages=messages,
+                tools=enabled_tools,
+                invoke_model=model_turn,
+                invoke_tool=invoke_tool,
+                on_event=persist_native_event,
+            )
+            final_text = next(
+                message.get("content") or ""
+                for message in reversed(outcome.messages)
+                if message["role"] == "assistant"
+            )
+            result = await run_protocol_repair_loop(
+                parse_fn=TaggedScanParser().parse,
+                error_type=ScanProtocolError,
+                base_messages=messages,
+                final_text=final_text,
+                repair_instruction=SCAN_REPAIR_INSTRUCTION,
+                api_client=reviewer.api_client,
+                tracker=tracker,
+                max_attempts=max_attempts,
+                fallback_result_fn=safe_scan_protocol_failure,
+                log_label="扫描",
+                sse_channel="scan:protocol_repair",
+                invocation_context=invocation_context,
+                observer=observer,
+                event_callback=_event_callback,
+                deadline=task_deadline,
+            )
+            return result, iteration
+
         while True:
             iteration += 1
             logger.info(f"全仓扫描 第 {iteration} 轮 AI 调用 (模型: main role)...")

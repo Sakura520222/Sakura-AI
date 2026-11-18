@@ -1,3 +1,5 @@
+import asyncio
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -6,8 +8,14 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from backend.core.time_service import now_utc
 from backend.models import database
-from backend.models.database import RepositoryMemory, RepositoryMemoryRevision
+from backend.models.database import (
+    RepositoryMemory,
+    RepositoryMemoryExtraction,
+    RepositoryMemoryRevision,
+)
+from backend.services import repository_memory_service as memory
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.repository_memory_service import (
     Candidate,
@@ -19,11 +27,14 @@ from backend.services.repository_memory_service import (
 
 
 @pytest_asyncio.fixture
-async def memory_sessions(monkeypatch):
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+async def memory_sessions(monkeypatch, tmp_path):
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{(tmp_path / 'memory.db').as_posix()}"
+    )
     async with engine.begin() as conn:
         await conn.run_sync(RepositoryMemory.__table__.create)
         await conn.run_sync(RepositoryMemoryRevision.__table__.create)
+        await conn.run_sync(RepositoryMemoryExtraction.__table__.create)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(database, "async_session", sessions)
     yield sessions
@@ -108,6 +119,9 @@ async def test_memory_extraction_requires_source_evidence(memory_sessions, monke
     async with memory_sessions() as db:
         assert (await db.scalars(select(RepositoryMemory))).all() == []
     await service.reflect(**arguments)
+    assert call.await_count == 1
+    arguments["review_id"] = 11
+    await service.reflect(**arguments)
     await service.reflect(**arguments)
     assert call.await_count == 2
     assert call.await_args.kwargs["role"] == "summary"
@@ -115,3 +129,56 @@ async def test_memory_extraction_requires_source_evidence(memory_sessions, monke
         entry = (await db.scalars(select(RepositoryMemory))).one()
         assert entry.content == "The package includes a manifest"
         assert entry.status == "candidate"
+
+
+@pytest.mark.asyncio
+async def test_recovery_fences_the_result_of_an_expired_memory_claim(
+    memory_sessions, monkeypatch
+):
+    clock = [now_utc()]
+    monkeypatch.setattr(memory, "now_utc", lambda: clock[0])
+    first_claim = asyncio.Event()
+    release_first = asyncio.Event()
+    attempts = []
+
+    async def propose(evidence):
+        attempts.append(evidence)
+        if len(attempts) == 1:
+            first_claim.set()
+            await release_first.wait()
+            return Candidate(content="stale claim output", evidence=evidence)
+        return Candidate(content="recovered claim output", evidence=evidence)
+
+    monkeypatch.setattr(memory, "_propose", propose)
+    async with memory_sessions() as db:
+        job_id = await memory._admit_memory_extraction(
+            db,
+            evidence="Archive manifest exists.",
+            repository_id=10,
+            repository="owner/demo",
+            source_kind="issue",
+            source_id=2,
+            source_number=8,
+            source_revision=None,
+        )
+        await db.commit()
+
+    stale = asyncio.create_task(memory.process_memory_extraction(job_id))
+    await asyncio.wait_for(first_claim.wait(), timeout=5)
+    await memory.process_memory_extraction(job_id)
+    assert len(attempts) == 1
+    clock[0] += timedelta(seconds=memory._CLAIM_SECONDS + 1)
+    await memory.process_memory_extraction(job_id)
+    release_first.set()
+    await asyncio.wait_for(stale, timeout=5)
+
+    async with memory_sessions() as db:
+        job = await db.get(RepositoryMemoryExtraction, job_id)
+        assert (job.status, job.attempts, job.claim_token, job.evidence) == (
+            "ready",
+            2,
+            None,
+            None,
+        )
+        record = await db.scalar(select(RepositoryMemory))
+        assert record.content == "recovered claim output"

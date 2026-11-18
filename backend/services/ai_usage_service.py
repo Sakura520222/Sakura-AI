@@ -718,6 +718,7 @@ async def begin_ai_call(
     call_kind: str,
     protocol_family: str,
     session_factory: Any = None,
+    token_usage_supported: bool = True,
 ) -> bool:
     """Commit an attempt and its frozen price BEFORE sending an external request.
 
@@ -760,6 +761,7 @@ async def begin_ai_call(
             logical_call_id=logical_call_id,
             protocol_family=protocol_family,
             account_id=account_id,
+            token_usage_supported=token_usage_supported,
         )
         await db.commit()
     from backend.services.billing_context import mark_registered_operation
@@ -1085,6 +1087,7 @@ class ProviderUsageMeter:
         role: str,
         logical_call_id: str,
         input_only: bool = False,
+        token_usage_supported: bool = True,
     ):
         from uuid import uuid4
 
@@ -1102,6 +1105,7 @@ class ProviderUsageMeter:
         }
         self.role = role
         self.input_only = input_only
+        self.token_usage_supported = token_usage_supported
         self._owned_context = None
 
     @classmethod
@@ -1119,6 +1123,7 @@ class ProviderUsageMeter:
             call_kind=call_kind,
             role=role,
             logical_call_id=logical_call_id,
+            token_usage_supported=getattr(getattr(candidate.model, "capabilities", None), "token_usage", True),
         )
 
     async def __aenter__(self) -> Self:
@@ -1141,7 +1146,8 @@ class ProviderUsageMeter:
             )
             self._owned_context.__enter__()
         try:
-            await begin_ai_call(**self.kwargs)
+            admission = {} if self.token_usage_supported else {"token_usage_supported": False}
+            await begin_ai_call(**self.kwargs, **admission)
         except Exception as exc:
             exc.billing_failure = True
             from backend.services.billing_context import mark_billing_failure

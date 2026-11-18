@@ -20,6 +20,7 @@ from backend.services.issues.pr_link_sync import PRRelationSyncService
 from backend.services.issues.pr_verifier import PRRelationVerifier
 from backend.services.issues.relation_analyzer import IssueRelationAnalyzer
 from tests import test_issue_candidate_foundation, test_issue_relations
+from tests.retrieval_model_fixtures import retrieval_candidate
 from tests.test_pr_issue_budget import Pull, changed_file, summary_candidate
 from tests.test_pr_issue_relations import linker
 from tests.test_relation_configuration_guards import config_db as _config_db
@@ -58,7 +59,10 @@ async def threshold_provider(monkeypatch):
         return httpx.Response(200, json=response)
 
     client_type = httpx.AsyncClient
+    candidate = retrieval_candidate("rerank", base="https://rerank.invalid")
     monkeypatch.setattr(embedding_service, "get_settings", lambda: settings)
+    resolve = AsyncMock(return_value=candidate)
+    monkeypatch.setattr(embedding_service, "resolve_auxiliary_model", resolve)
     monkeypatch.setattr(
         embedding_service.httpx,
         "AsyncClient",
@@ -86,6 +90,8 @@ async def threshold_provider(monkeypatch):
             usage=usage,
             attempts=attempts,
             state=state,
+            candidate=candidate,
+            resolve=resolve,
         )
     finally:
         await service.close()
@@ -118,7 +124,9 @@ async def test_strict_invalid_threshold_fails_before_http_or_usage(
     elif source == "explicit":
         call = case.service.rerank("query", docs, score_threshold=bad, strict=True)
     else:
-        call = case.service._rerank_via_siliconflow("query", docs, 2, bad, strict=True)
+        call = case.service._rerank_request(
+            "query", docs, 2, bad, candidate=case.candidate, client=case.service._refresh_client(case.candidate), strict=True,
+        )
 
     with pytest.raises(ValueError, match="score_threshold"):
         await call
@@ -196,7 +204,7 @@ async def test_disabled_strict_reranker_ignores_unused_invalid_threshold(
     threshold_provider, top_k, expected
 ):
     case = threshold_provider
-    case.settings.rerank_provider = "none"
+    case.resolve.return_value = None
     case.settings.rerank_score_threshold = float("nan")
     result = await case.service.rerank(
         "query", [{"content": "first"}, {"content": "second"}], top_k=top_k, strict=True

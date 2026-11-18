@@ -83,7 +83,7 @@ async def test_structured_prices_publish_immutable_canonical_versions(pricing_ap
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("unit", ["requests", "documents", "search_units"])
-async def test_non_token_editor_prices_native_meter(pricing_app, unit):
+async def test_new_model_price_rejects_legacy_units(pricing_app, unit):
     app, factory, _csrf_token = pricing_app
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -106,13 +106,9 @@ async def test_non_token_editor_prices_native_meter(pricing_app, unit):
                 },
             },
         )
-    assert response.status_code == 200, response.text
+    assert response.status_code == 400, response.text
     async with factory() as db:
-        price = (await db.execute(select(BillingPriceProfile))).scalar_one()
-        assert price.config["unit"] == unit
-        assert price.config["meter"] == unit
-        assert price.config["unit_price"] == "1E-8"
-        assert "input_price" not in price.config
+        assert (await db.execute(select(BillingPriceProfile))).scalar_one_or_none() is None
 
 
 @pytest.mark.asyncio

@@ -4,7 +4,10 @@ from collections import OrderedDict
 
 from backend.core.ai_protocol import account_store
 from backend.core.ai_protocol.account_probe import probe_account
-from backend.core.config import get_dynamic_config
+from backend.core.ai_protocol.role_config import (
+    AUXILIARY_ROLES,
+    resolve_role_from_config,
+)
 from backend.core.time_service import monotonic
 
 # Discovery is a metadata request, never a completion or billable AI probe.
@@ -37,19 +40,15 @@ def safe_account(account):
 async def configured_pricing_sources():
     accounts = await account_store.list_accounts()
     auxiliary = []
-    for feature in ("embedding", "rerank"):
-        provider = await get_dynamic_config(f"{feature}_provider", fresh=True)
-        model = await get_dynamic_config(f"{feature}_model", fresh=True)
-        if (
-            provider not in {None, "", "none", "local"}
-            and isinstance(model, str)
-            and model.strip()
-        ):
+    for feature in AUXILIARY_ROLES:
+        chain = await resolve_role_from_config(feature)
+        if chain and (model := chain.primary):
             auxiliary.append(
                 {
                     "feature": feature,
-                    "provider_id": str(provider),
-                    "model_id": model.strip(),
+                    "provider_id": model.provider.id,
+                    "model_id": model.model.model_id,
+                    "account_id": model.account_id,
                 }
             )
     return [safe_account(account) for account in accounts], auxiliary

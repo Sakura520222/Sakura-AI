@@ -17,6 +17,8 @@ db = wallet_db
 @pytest.mark.asyncio
 async def test_activation_rejects_missing_fallback_price(db, monkeypatch):
     async def chain(role):
+        if role in {"embedding", "rerank"}:
+            return None
         return SimpleNamespace(
             candidates=[
                 SimpleNamespace(

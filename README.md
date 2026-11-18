@@ -76,6 +76,8 @@ curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.s
 
 初始化时选择 AI 厂商和支持工具调用的模型，通过验证后再完成配置。后续在 **设置 → AI** 管理账号、主模型与回退链。AI 账号备份使用当前实例的密钥材料加密，跨实例恢复时需要对应的密钥材料，或者在 Setup 中验证一个新模型。
 
+嵌入和重排模型也在 **设置 → AI** 分配，同一账号可管理多种模型能力。新的 AI 模型报价按供应商报告的 Token 用量结算，历史账单保留原价。
+
 其他安装方式、开发频道、升级与卸载见[部署指南](https://sakura-ai.pyabunny.com/DEPLOYMENT)。Windows/macOS 源码开发见[开发指南](https://sakura-ai.pyabunny.com/development)；仅运行 Web 容器不包含 Linux Agent 沙箱或 Host Updater。
 
 ## 文档与开发
