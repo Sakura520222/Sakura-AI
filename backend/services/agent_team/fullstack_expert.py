@@ -912,17 +912,19 @@ class FullStackExpertAgent:
                     if not event["rejected"]:
                         return
                     call_id = event["call"]["id"]
-                    status = "cancelled" if terminal is not None else "failed"
-                    code = (
-                        "CANCELLED_AFTER_FINISH"
-                        if terminal is not None
-                        else "PI_TOOL_REJECTED"
-                    )
-                    error = (
-                        "Skipped after successful finish_task"
-                        if terminal is not None
-                        else "The native runtime rejected the tool name or arguments."
-                    )
+                    name = event["call"]["function"]["name"]
+                    if terminal is not None:
+                        status = "cancelled"
+                        code = "CANCELLED_AFTER_FINISH"
+                        error = "Skipped after successful finish_task"
+                    elif not self.tool_executor.allows_tool(name):
+                        status = "failed"
+                        code = "SUBAGENT_TOOL_RESTRICTED"
+                        error = f"Read-only subagent cannot use tool: {name}"
+                    else:
+                        status = "failed"
+                        code = "PI_TOOL_REJECTED"
+                        error = "The native runtime rejected the tool name or arguments."
                     message = {
                         "role": "tool",
                         "tool_call_id": call_id,
