@@ -632,7 +632,7 @@ def _http_failure_usage(exc: BaseException | None, *, input_only: bool) -> dict 
 
 
 async def admit_billing_operation(*, session_factory: Any = None) -> bool:
-    """Persist trusted user admission before waiting for service execution capacity.
+    """Persist trusted user admission before starting worker execution.
 
     Registration checks per-user limits and reserves according to the existing
     policy. It creates neither an AI attempt nor a consumption charge.

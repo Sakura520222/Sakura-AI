@@ -794,16 +794,16 @@ def test_anthropic_stream_reasoning_blocks_omit_text_and_redact_opaque_values():
 
 def test_openai_compatible_reasoning_content_is_provider_exposed_without_false_events():
     adapter = OpenAICompatibleAdapter()
-    reasoning = adapter._parse_sse_line(
+    (reasoning,) = adapter._parse_sse_line(
         'data: {"choices":[{"delta":{"reasoning_content":"step"}}]}'
     )
-    ordinary = adapter._parse_sse_line(
+    (ordinary,) = adapter._parse_sse_line(
         'data: {"choices":[{"delta":{"content":"answer"}}]}'
     )
-    no_reasoning = adapter._parse_sse_line(
-        'data: {"choices":[{"delta":{"role":"assistant"}}]}'
+    no_reasoning = list(
+        adapter._parse_sse_line('data: {"choices":[{"delta":{"role":"assistant"}}]}')
     )
-    usage_only = adapter._parse_sse_line(
+    (usage_only,) = adapter._parse_sse_line(
         'data: {"usage":{"prompt_tokens":4,"completion_tokens":2}}'
     )
 
@@ -813,9 +813,44 @@ def test_openai_compatible_reasoning_content_is_provider_exposed_without_false_e
         and reasoning.reasoning_availability == "provider_exposed"
     )
     assert ordinary.type == "text_delta" and ordinary.text == "answer"
-    assert no_reasoning is None
+    assert not no_reasoning
     assert usage_only.type == "usage"
     assert usage_only.usage is not None and usage_only.usage.input_tokens == 4
+
+
+def test_openai_compatible_compound_sse_retains_output_parallel_tools_and_usage():
+    events = list(
+        OpenAICompatibleAdapter._parse_sse_line(
+            'data: {"usage":{"prompt_tokens":7,"completion_tokens":3},"choices":['
+            '{"finish_reason":"tool_calls","delta":{"reasoning_content":null,"content":"checking",'
+            '"tool_calls":[{"index":0,"id":"a","function":{"name":"first"}},'
+            '{"index":1,"id":"b","function":{"name":"second"}}]}}]}'
+        )
+    )
+    assert [event.type for event in events] == [
+        "usage",
+        "reasoning_start",
+        "text_delta",
+        "tool_call_delta",
+        "tool_call_delta",
+        "done",
+    ]
+    assert events[0].usage.output_tokens == 3
+    assert events[2].text == "checking"
+    assert [event.tool_call.name for event in events[3:5]] == ["first", "second"]
+    assert events[4].provider_event_metadata["index"] == 1
+
+
+def test_openai_compatible_stream_error_retains_reported_usage_safely():
+    with pytest.raises(AIError) as error:
+        list(
+            OpenAICompatibleAdapter._parse_sse_line(
+                'data: {"error":{"message":"opaque secret"},"usage":{"prompt_tokens":7}}'
+            )
+        )
+    assert "opaque secret" not in str(error.value)
+    assert error.value.usage.input_tokens == 7
+    assert not error.value.usage_complete
 
 
 def test_gemini_thought_and_signature_are_not_confused_with_ordinary_text():

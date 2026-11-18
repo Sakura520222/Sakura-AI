@@ -73,6 +73,7 @@ const statusNames: Record<string, [string, string]> = {
   external_reviewing: ["外部审查中", "External review"],
   iterating: ["迭代中", "Iterating"],
   waiting_human: ["等待人工处理", "Awaiting human input"],
+  paused: ["已暂停", "Paused"],
   candidate: ["候选", "Candidate"],
   abandoned: ["已放弃", "Abandoned"],
   running: ["运行中", "Running"],

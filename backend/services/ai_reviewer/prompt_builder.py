@@ -258,10 +258,10 @@ class PromptBuilder:
                     message_parts.append(f"\n> {body}")
                 message_parts.append("")
 
-        # 注入 .sakura/ 记忆上下文 / Inject .sakura/ memory context
+        # Inject verified database memory as supporting project evidence.
         sakura_docs = context.get("sakura_docs_context", {})
         if sakura_docs:
-            message_parts.append("\n## 项目知识（来自 .sakura/ 目录，请主动参考）")
+            message_parts.append("\n## 项目记忆（辅助证据，以当前代码与任务为准）")
             message_parts.append(
                 "以下是该项目积累的审查经验和知识，请在审查中参考：\n"
                 "- 如果项目有已知的审查规则，按照规则检查代码\n"
@@ -293,9 +293,6 @@ class PromptBuilder:
 - `search_in_files`: 在指定目录或整个仓库中跨文件搜索关键词
 - `get_git_info`: 获取仓库基本信息和分支列表
 - `list_commits`: 查看提交历史记录
-- `read_sakura_docs`: 读取项目 .sakura/ 目录中的指导文档
-- `list_sakura_directory`: 列出 .sakura/ 目录的结构
-- `read_sakura_memory`: 读取 .sakura/memory/ 中的历史审查反思文件，了解项目审查经验
 """
             if compact:
                 tools_text += """- `get_file_diff`: 获取 PR 中指定文件的完整 diff
@@ -351,6 +348,16 @@ class PromptBuilder:
             "",
             "## Review focus",
             strategy_focus,
+            "",
+            "## Review writing style",
+            "- Write as an experienced maintainer. Use concrete evidence, impact, and a "
+            "specific correction. Distinguish confirmed defects from uncertainty.",
+            "- Use plain, concise prose. Omit emoji, greetings, stock praise, and "
+            "references to your identity or generation process.",
+            "- Summarize the outcome and remaining uncertainty without repeating findings. "
+            "Before recommending approval, check contrary evidence and the affected "
+            "fallback, error, build, and release paths. Recommend manual review if important "
+            "evidence is missing or coverage is incomplete.",
             "",
             "## Severity",
             "- critical: confirmed security compromise, data loss/corruption, or "

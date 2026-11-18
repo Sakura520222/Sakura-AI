@@ -69,7 +69,7 @@ def _ai_account_record(
 def test_combined_backup_round_trip_preserves_allowed_values_and_secrets():
     exported_at = datetime(2026, 7, 29, 10, 30, tzinfo=UTC)
     records = [
-        BackupRecord("max_concurrent_reviews", "4", "最大并发审查数量"),
+        BackupRecord("analysis_min_interval_sec", "4", "Analysis 快照间隔"),
         _ai_account_record(),
         BackupRecord(
             "ai_role_bindings",
@@ -98,7 +98,7 @@ def test_combined_backup_round_trip_preserves_allowed_values_and_secrets():
     assert document["contains_sensitive_values"] is True
     assert document["exported_at"] == "2026-07-29T10:30:00.000000Z"
     assert {record.key for record in parsed[GLOBAL_SECTION]} == {
-        "max_concurrent_reviews"
+        "analysis_min_interval_sec"
     }
     assert {record.key for record in parsed[SYSTEM_SECTION]} == {"app_port"}
     account = next(
@@ -149,7 +149,7 @@ def test_backup_skips_unknown_legacy_keys_instead_of_rejecting(version):
                 "count": 3,
                 "configs": [
                     {
-                        "key": "max_concurrent_reviews",
+                        "key": "analysis_min_interval_sec",
                         "value": "4",
                         "description": None,
                     },
@@ -171,7 +171,7 @@ def test_backup_skips_unknown_legacy_keys_instead_of_rejecting(version):
     parsed = parse_config_backup(json.dumps(document).encode())
 
     assert {record.key for record in parsed[GLOBAL_SECTION]} == {
-        "max_concurrent_reviews"
+        "analysis_min_interval_sec"
     }
 
 
@@ -187,7 +187,7 @@ def test_backup_rejects_unsafe_builtin_ai_endpoint():
 
 def test_backup_rejects_invalid_typed_global_value():
     document = build_backup_document(
-        [BackupRecord("max_concurrent_reviews", "many", None)],
+        [BackupRecord("analysis_min_interval_sec", "many", None)],
         "global",
     )
 
@@ -310,7 +310,7 @@ def test_v2_backup_without_section_configs_still_imports():
 
 def test_v3_all_backup_includes_strategy_and_label_sections():
     records = [
-        BackupRecord("max_concurrent_reviews", "4", None),
+        BackupRecord("analysis_min_interval_sec", "4", None),
         BackupRecord(
             "strategy.strategies",
             json.dumps({"standard": {"prompt": "custom standard prompt"}}),
@@ -340,7 +340,7 @@ def test_v3_all_backup_includes_strategy_and_label_sections():
     }
     assert {record.key for record in parsed[LABEL_SECTION]} == {"label.definitions"}
     assert {record.key for record in parsed[GLOBAL_SECTION]} == {
-        "max_concurrent_reviews"
+        "analysis_min_interval_sec"
     }
 
 
@@ -571,7 +571,7 @@ from tests.config_sqlite_session import SQLiteConfigSession as _FakeSession
 @pytest.mark.asyncio
 async def test_restore_replaces_only_the_included_section_exactly():
     changed = AppConfig(
-        key_name="max_concurrent_reviews",
+        key_name="analysis_min_interval_sec",
         key_value="2",
         description="old",
     )
@@ -583,8 +583,8 @@ async def test_restore_replaces_only_the_included_section_exactly():
     session = _FakeSession([changed, removed])
     sections = {
         GLOBAL_SECTION: [
-            BackupRecord("max_concurrent_reviews", "5", "new"),
-            BackupRecord("enable_auto_review", "true", "auto"),
+            BackupRecord("analysis_min_interval_sec", "5", "new"),
+            BackupRecord("enable_check_runs", "true", "auto"),
         ]
     }
 
@@ -600,7 +600,7 @@ async def test_restore_replaces_only_the_included_section_exactly():
     assert changed.key_value == "5"
     assert changed.description == "new"
     assert session.deleted == [removed]
-    assert [row.key_name for row in session.added] == ["enable_auto_review"]
+    assert [row.key_name for row in session.added] == ["enable_check_runs"]
     assert result.deleted_keys == frozenset({"web_search_provider"})
     assert session.committed is True
     assert session.rolled_back is False
@@ -743,7 +743,7 @@ def test_config_backup_mutations_require_form_csrf(path: str):
 @pytest.mark.asyncio
 async def test_download_response_is_attachment_and_never_cached(monkeypatch):
     document = build_backup_document(
-        [BackupRecord("max_concurrent_reviews", "4", None)],
+        [BackupRecord("analysis_min_interval_sec", "4", None)],
         "global",
     )
 

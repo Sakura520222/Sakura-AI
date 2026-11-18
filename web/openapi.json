@@ -81,6 +81,46 @@
         }
       }
     },
+    "/api/v1/setup/browser/ai-model/{operation}": {
+      "post": {
+        "tags": [
+          "Setup"
+        ],
+        "summary": "Browser Ai Model",
+        "operationId": "browser_ai_model_api_v1_setup_browser_ai_model__operation__post",
+        "parameters": [
+          {
+            "name": "operation",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Operation"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/setup/database-preflight": {
       "post": {
         "tags": [
@@ -3930,37 +3970,69 @@
         }
       }
     },
-    "/api/v1/console/memory/files": {
+    "/api/v1/console/memory/entries": {
       "get": {
         "tags": [
           "Console Data"
         ],
-        "summary": "Memory Files",
-        "operationId": "memory_files_api_v1_console_memory_files_get",
+        "summary": "List Memory",
+        "operationId": "list_memory_api_v1_console_memory_entries_get",
         "parameters": [
           {
-            "name": "repo",
+            "name": "repository_id",
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string",
-              "title": "Repo"
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "exclusiveMinimum": 0,
+              "title": "Repository Id"
             }
           },
           {
-            "name": "file",
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "candidate",
+                "verified",
+                "expired",
+                "deleted"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Status"
+            }
+          },
+          {
+            "name": "before",
             "in": "query",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "exclusiveMinimum": 0
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "File"
+              "title": "Before"
             }
           }
         ],
@@ -3986,34 +4058,24 @@
         }
       }
     },
-    "/api/v1/console/memory/file": {
-      "put": {
+    "/api/v1/console/memory/entries/{memory_id}": {
+      "get": {
         "tags": [
           "Console Data"
         ],
-        "summary": "Write Memory",
-        "operationId": "write_memory_api_v1_console_memory_file_put",
+        "summary": "Memory Entry",
+        "operationId": "memory_entry_api_v1_console_memory_entries__memory_id__get",
         "parameters": [
           {
-            "name": "X-CSRF-Token",
-            "in": "header",
+            "name": "memory_id",
+            "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "title": "X-Csrf-Token"
+              "type": "integer",
+              "title": "Memory Id"
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MemoryWrite"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -4035,29 +4097,20 @@
           }
         }
       },
-      "delete": {
+      "patch": {
         "tags": [
           "Console Data"
         ],
-        "summary": "Delete Memory",
-        "operationId": "delete_memory_api_v1_console_memory_file_delete",
+        "summary": "Update Memory",
+        "operationId": "update_memory_api_v1_console_memory_entries__memory_id__patch",
         "parameters": [
           {
-            "name": "repo",
-            "in": "query",
+            "name": "memory_id",
+            "in": "path",
             "required": true,
             "schema": {
-              "type": "string",
-              "title": "Repo"
-            }
-          },
-          {
-            "name": "file",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "File"
+              "type": "integer",
+              "title": "Memory Id"
             }
           },
           {
@@ -4070,6 +4123,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviseMemory"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -4097,31 +4160,9 @@
         "tags": [
           "Console Data"
         ],
-        "summary": "Memory Operation",
-        "operationId": "memory_operation_api_v1_console_memory__action__post",
+        "summary": "Retired File Memory",
+        "operationId": "retired_file_memory_api_v1_console_memory__action__post",
         "parameters": [
-          {
-            "name": "action",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "enum": [
-                "consolidate",
-                "extract"
-              ],
-              "type": "string",
-              "title": "Action"
-            }
-          },
-          {
-            "name": "repo",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Repo"
-            }
-          },
           {
             "name": "X-CSRF-Token",
             "in": "header",
@@ -4148,6 +4189,103 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/console/memory/file": {
+      "delete": {
+        "tags": [
+          "Console Data"
+        ],
+        "summary": "Retired File Memory",
+        "operationId": "retired_file_memory_api_v1_console_memory_file_delete",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Console Data"
+        ],
+        "summary": "Retired File Memory",
+        "operationId": "retired_file_memory_api_v1_console_memory_file_put",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/console/memory/files": {
+      "get": {
+        "tags": [
+          "Console Data"
+        ],
+        "summary": "Retired File Memory",
+        "operationId": "retired_file_memory_api_v1_console_memory_files_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           }
@@ -8934,6 +9072,58 @@
         }
       }
     },
+    "/api/v1/agent/cloud-tasks": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Submit Cloud Task",
+        "operationId": "submit_cloud_task_api_v1_agent_cloud_tasks_post",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCloudTask"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateCloudTaskResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent/tasks/from-candidate": {
       "post": {
         "tags": [
@@ -9089,6 +9279,55 @@
         ],
         "summary": "Cancel Task",
         "operationId": "cancel_task_api_v1_agent_tasks__task_id__cancel_post",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/cloud-tasks/{task_id}/pause": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Pause Cloud",
+        "operationId": "pause_cloud_api_v1_agent_cloud_tasks__task_id__pause_post",
         "parameters": [
           {
             "name": "task_id",
@@ -13620,6 +13859,9 @@
               }
             ],
             "title": "Rerank Provider"
+          },
+          "AI_ACCOUNT": {
+            "title": "Ai Account"
           }
         },
         "type": "object",
@@ -13778,6 +14020,79 @@
           "source_id"
         ],
         "title": "CreateCandidateTask"
+      },
+      "CreateCloudTask": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Request Id"
+          },
+          "repo_full_name": {
+            "type": "string",
+            "maxLength": 201,
+            "minLength": 3,
+            "title": "Repo Full Name"
+          },
+          "goal": {
+            "type": "string",
+            "maxLength": 12000,
+            "minLength": 1,
+            "title": "Goal"
+          },
+          "base_branch": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Branch"
+          },
+          "issue_number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Number"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "repo_full_name",
+          "goal"
+        ],
+        "title": "CreateCloudTask"
+      },
+      "CreateCloudTaskResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true,
+            "title": "Success",
+            "default": true
+          },
+          "task_id": {
+            "type": "integer",
+            "title": "Task Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id"
+        ],
+        "title": "CreateCloudTaskResponse"
       },
       "CreateIssueTask": {
         "properties": {
@@ -14340,31 +14655,6 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Membership"
-      },
-      "MemoryWrite": {
-        "properties": {
-          "repo": {
-            "type": "string",
-            "title": "Repo"
-          },
-          "file": {
-            "type": "string",
-            "title": "File"
-          },
-          "content": {
-            "type": "string",
-            "maxLength": 50000,
-            "title": "Content"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "repo",
-          "file",
-          "content"
-        ],
-        "title": "MemoryWrite"
       },
       "MfaRequirement": {
         "properties": {
@@ -15482,6 +15772,45 @@
         "type": "object",
         "title": "ReviewNote"
       },
+      "ReviseMemory": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Version"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "candidate",
+              "verified",
+              "deleted"
+            ],
+            "title": "Status"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "status"
+        ],
+        "title": "ReviseMemory"
+      },
       "RoleBindingSaveRequest": {
         "properties": {
           "bindings": {
@@ -16245,13 +16574,18 @@
           "github_app_configured": {
             "type": "boolean",
             "title": "Github App Configured"
+          },
+          "ai_configured": {
+            "type": "boolean",
+            "title": "Ai Configured"
           }
         },
         "type": "object",
         "required": [
           "payment_enabled",
           "agent_enabled",
-          "github_app_configured"
+          "github_app_configured",
+          "ai_configured"
         ],
         "title": "WebUIFeatures"
       },

@@ -396,7 +396,7 @@ def billable_record(feature: str):
                         ).scalar_one()
                     await finish_billing_operation(
                         "cancelled"
-                        if status == "cancelled"
+                        if status in {"cancelled", "paused"}
                         else "failed"
                         if status in {"failed", "abandoned"}
                         else "completed"

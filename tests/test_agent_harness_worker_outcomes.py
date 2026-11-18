@@ -188,6 +188,7 @@ async def test_blocked_checkpoint_resume_preserves_owner_and_status_checks(
 
     task = SimpleNamespace(
         id=912,
+        source_type="issue_analysis",
         status=status,
         current_phase=phase,
         started_by=owner,

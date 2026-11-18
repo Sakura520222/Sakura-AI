@@ -307,7 +307,7 @@ async def test_cancel_while_waiting_for_capacity_closes_prepared_row_and_reserve
     worker._log_activity = AsyncMock()
     monkeypatch.setattr(module, "async_session", factory)
     monkeypatch.setattr(
-        module, "_get_issue_semaphore", AsyncMock(return_value=CapacityWait())
+        module, "service_execution_scope", lambda *_a, **_kw: CapacityWait()
     )
     monkeypatch.setattr("backend.webui.sse.publish_event", AsyncMock())
     running = asyncio.create_task(worker.process_issue_analysis(payloads[0]))
@@ -388,7 +388,7 @@ async def test_real_worker_reuses_persisted_analysis_on_presend_failure(
     )
     monkeypatch.setattr(module, "async_session", factory)
     monkeypatch.setattr(
-        module, "_get_issue_semaphore", AsyncMock(return_value=asyncio.Semaphore(1))
+        module, "service_execution_scope", lambda *_a, **_kw: asyncio.Semaphore(1)
     )
     monkeypatch.setattr("backend.webui.sse.publish_event", AsyncMock())
     async with httpx.AsyncClient(

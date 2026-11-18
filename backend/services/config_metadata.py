@@ -10,6 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal, get_args, get_origin
 
+from backend.core.ai_protocol.role_config import ALL_ROLES, FOLLOW_MAIN_BY_DEFAULT
 from backend.core.config import (
     AI_STRATEGY_CONFIG_KEYS,
     DYNAMIC_CONFIG_GROUPS,
@@ -108,9 +109,8 @@ SEARCH_ALIASES: dict[str, str] = {
     "chroma_persist_dir": "向量数据库目录 chromadb vector directory",
     "embedding_model": "向量模型 embedding vector",
     "rerank_model": "重排模型 reranker",
-    "max_concurrent_reviews": "并发 队列 速度 concurrency parallel workers",
     "review_timeout_seconds": "审查超时 pr timeout",
-    "enable_auto_review": "自动审查 webhook pr trigger",
+    "service_execution_lease_seconds": "工作进程 心跳 恢复 worker heartbeat recovery",
     "enable_check_runs": "GitHub Check Checks 状态检查",
     "enable_inline_comments": "行内评论 代码行评论 diff inline comment",
     "enable_pr_summary": "PR 总结 摘要变更 summary",
@@ -119,8 +119,7 @@ SEARCH_ALIASES: dict[str, str] = {
     "strategy.strategies": "快速 标准 深度 大型 分级 提示词 quick standard deep large prompt tier",
     "strategy.file_filters": "忽略文件 排除目录 黑名单 ignore exclude filter",
     "strategy.context_enhancement": "仓库记忆 上下文 搜索 sakura memory tools",
-    "agent_team_enabled": "自动修复 代理 团队 coding agent draft pr",
-    "agent_team_execution_backend": "沙箱 容器 隔离 docker sandboxd local",
+    "agent_team_execution_backend": "自动修复 代理 沙箱 容器 隔离 coding agent docker sandboxd local",
     "agent_team_network_policy": "网络隔离 联网 egress firewall proxy",
     "web_search_enabled": "联网搜索 搜索引擎 tavily brave serper",
     "fetch_url_enabled": "网页抓取 链接读取 http fetch",
@@ -301,7 +300,7 @@ def field_catalog() -> dict[str, ConfigField]:
             constraints={"enum": PERSONAL_OPTIONS[key]},
         )
         fields[item.id] = item
-    for role in ("main", "summary", "agent_team"):
+    for role in ALL_ROLES:
         item = ConfigField(
             id=f"binding/{role}",
             key="ai_role_bindings",
@@ -309,7 +308,11 @@ def field_catalog() -> dict[str, ConfigField]:
             category="ai",
             group="bindings",
             type="object",
-            default={},
+            default=(
+                {"primary": {"account": "main", "model": "follow"}, "fallback": []}
+                if role in FOLLOW_MAIN_BY_DEFAULT
+                else {}
+            ),
             storage="binding",
             resettable=False,  # No safe unconfigured binding; never detach accounts implicitly.
         )

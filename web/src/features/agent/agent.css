@@ -54,6 +54,55 @@
 .agent-form .wf-disclosure {
   margin: 0;
 }
+.cloud-task-form {
+  display: grid;
+  gap: 16px;
+  padding: 20px 24px;
+}
+.cloud-task-scope {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 14px;
+}
+.cloud-task-form label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 550;
+}
+.cloud-task-form input,
+.cloud-task-form textarea {
+  width: 100%;
+  min-width: 0;
+}
+.cloud-task-form textarea {
+  resize: vertical;
+}
+.cloud-task-submit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.cloud-task-submit p {
+  margin: 0;
+  color: var(--muted);
+}
+.cloud-task-form .agent-error {
+  margin: 0;
+}
+@media (max-width: 680px) {
+  .cloud-task-form {
+    padding: 16px;
+  }
+  .cloud-task-scope {
+    grid-template-columns: 1fr 1fr;
+  }
+  .cloud-task-scope label:first-child {
+    grid-column: 1 / -1;
+  }
+}
 .agent-pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

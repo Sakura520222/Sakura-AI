@@ -269,8 +269,8 @@ validity.valueMissing=true/valid=false，点击更新不提交，选择支持币
 
 | 需求 | 实现与验证 |
 | --- | --- |
-| Agent 服务并发生效 | worker 的初始/恢复/自动审查续轮/人类 follow-up 均接入 service_execution_slot；test_worker_service_capacity 18 项覆盖入口、等待取消、故障收敛与第一次财务终态 |
-| PR/Issue 多实例共享 | ServiceExecutionGate + Lease 短事务写锁；test_service_execution_capacity：五个 spawn 进程共用 SQLite 两名额，取消/异常释放、动态降容量、嵌套 Task 隔离、过期 fencing |
+| Agent 执行租约 | 初始、恢复、自动审查续轮与人工 follow-up 均接入 `service_execution_scope`。测试覆盖入场、取消、租约故障收敛与账务终态。 |
+| 多实例执行 | 测试启动五个进程并持有各自的 SQL 租约，验证旧的全局容量配置不会阻塞并行执行。另有嵌套 Task 隔离、过期 fencing 和取消清理回归。 |
 | 取消和配置更新正确 | test_service_execution_lifecycle 12 项：重复取消覆盖整段 SQL cleanup、已提交未交付结果回收、AppConfig 新 timing 跨实例生效、旧租约保持期限及独立心跳 |
 | 两层文案与口径明确 | PR/Issue/Agent 为服务执行并发，套餐为每用户业务执行上限；test_service_concurrency_configuration 21 项：范围校验、双语及实际 SQL outcome=null 统计、跨功能与终态反例 |
 | 排队与恢复不绕用户上限 | admit_billing_operation 在等待前登记；resume_operation 重检查并发、不重算日配额；test_billing_execution_admission 6 项，包括拒绝恢复后任务仍可重试且旧财务结果保持 |

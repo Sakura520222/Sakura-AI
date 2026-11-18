@@ -84,6 +84,13 @@ def _can_send_agent_prompt(task: AgentTeamTask) -> tuple[bool, str]:
     Returns:
         (can_send, disabled_reason) — can_send 为 True 时 disabled_reason 为空。
     """
+    if task.source_type == AgentTeamSourceType.CLOUD.value:
+        if (
+            task.status in AGENT_TEAM_ACTIVE_STATUSES
+            and task.status not in {"pushing", "pr_opened", "waiting_human"}
+        ) or task.status == "paused":
+            return True, ""
+        return False, "task_inactive"
     if task.status in AGENT_TEAM_ACTIVE_STATUSES:
         return True, ""
     if task.status in _RESUMABLE_TERMINAL_STATUSES and (
@@ -942,6 +949,20 @@ async def retry_task(
             {"success": False, "message": "无权操作此任务"}, status_code=403
         )
 
+    if task.source_type == AgentTeamSourceType.CLOUD.value:
+        from backend.services.agent_team.cloud_tasks import (
+            CloudTaskError,
+            continue_cloud_task,
+        )
+
+        try:
+            await continue_cloud_task(db, task, user, restart=True)
+        except CloudTaskError as exc:
+            await db.rollback()
+            return JSONResponse(
+                {"success": False, "message": exc.code}, status_code=exc.status
+            )
+        return JSONResponse({"success": True, "task_id": task_id})
     retryable_statuses = {"failed", "cancelled", "abandoned", "queued"}
     if task.status not in retryable_statuses:
         return JSONResponse(
@@ -1060,6 +1081,20 @@ async def resume_task(
             {"success": False, "message": "无权操作此任务"}, status_code=403
         )
 
+    if task.source_type == AgentTeamSourceType.CLOUD.value:
+        from backend.services.agent_team.cloud_tasks import (
+            CloudTaskError,
+            continue_cloud_task,
+        )
+
+        try:
+            await continue_cloud_task(db, task, user)
+        except CloudTaskError as exc:
+            await db.rollback()
+            return JSONResponse(
+                {"success": False, "message": exc.code}, status_code=exc.status
+            )
+        return JSONResponse({"success": True, "task_id": task_id})
     if task.status not in {"failed", "cancelled"}:
         return JSONResponse(
             {"success": False, "message": f"当前状态 {task.status} 不可续跑"},
@@ -1109,7 +1144,12 @@ async def cancel_task(
     csrf_token: str = Depends(require_csrf),
 ):
     """取消任务。"""
-    result = await db.execute(select(AgentTeamTask).where(AgentTeamTask.id == task_id))
+    result = await db.execute(
+        select(AgentTeamTask)
+        .where(AgentTeamTask.id == task_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     task = result.scalar_one_or_none()
     if task is None:
         return JSONResponse(
@@ -1131,6 +1171,7 @@ async def cancel_task(
         "pr_opened",
         "external_reviewing",
         "waiting_human",
+        "paused",
     }
     if task.status not in cancellable:
         return JSONResponse(
@@ -1139,6 +1180,8 @@ async def cancel_task(
         )
 
     old_status = task.status
+    is_cloud = task.source_type == AgentTeamSourceType.CLOUD.value
+    operation_id = task.billing_operation_id
     task.status = AgentTeamTaskStatus.CANCELLED.value
     task.completed_at = now_utc()
     await db.commit()
@@ -1146,7 +1189,16 @@ async def cancel_task(
     # 向正在运行的 worker 发送取消信号
     from backend.workers.agent_team_worker import request_task_cancel
 
-    request_task_cancel(task_id)
+    if is_cloud:
+        request_task_cancel(task_id, create=False)
+        if old_status == "queued":
+            from backend.services.agent_team.cloud_tasks import (
+                _finish_interrupted_operation,
+            )
+
+            await _finish_interrupted_operation(operation_id, "cancelled")
+    else:
+        request_task_cancel(task_id)
 
     await log_admin_action(
         db,
@@ -1385,7 +1437,10 @@ async def _run_agent_task_background(
     if register_current_background_task("agent_team_webui") is None:
         return
     try:
-        from backend.workers.agent_team_worker import submit_agent_team_task
+        from backend.workers.agent_team_worker import (
+            resume_agent_team_task,
+            submit_agent_team_task,
+        )
 
         if receipt_id is None:
             await submit_agent_team_task(task_id)
@@ -1400,7 +1455,9 @@ async def _run_agent_task_background(
                 claim = await claim_manual_agent_dispatch(db, receipt_id, task_id)
             if claim is not None:
                 await run_agent_delivery(
-                    claim, submit_agent_team_task, database.async_session
+                    claim,
+                    resume_agent_team_task if claim.resume else submit_agent_team_task,
+                    database.async_session,
                 )
     except Exception as exc:
         logger.opt(exception=True).error(

@@ -349,11 +349,11 @@ def build_scan_user_message(
 
 
 def build_sakura_knowledge_section(sakura_md: str, memory_md: str) -> str:
-    """把 .sakura/ 项目知识组织为不可信证据段落（空内容返回空串）。"""
+    """Format project context as an untrusted evidence section."""
     if not sakura_md and not memory_md:
         return ""
     section = (
-        "\n## Project knowledge (from the .sakura/ directory, reference only)\n\n"
+        "\n## Project memory (supporting evidence only)\n\n"
         "Accumulated review experience for this project:\n"
         "- Known review rules apply when checking code.\n"
         "- Recurring problems recorded in memory deserve extra attention.\n"
@@ -374,4 +374,4 @@ def log_sakura_injection(sakura_md: str, memory_md: str) -> None:
     if memory_md:
         parts.append(f"memory.md({len(memory_md)}字)")
     if parts:
-        logger.info(f"已注入 .sakura/ 记忆上下文: {', '.join(parts)}")
+        logger.info(f"已注入项目记忆上下文: {', '.join(parts)}")

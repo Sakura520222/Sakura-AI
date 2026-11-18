@@ -1094,6 +1094,46 @@ class SakuraMemoryState(Base):
         return f"<SakuraMemoryState(repo={self.repo_full_name}, initialized={self.is_initialized})>"
 
 
+class RepositoryMemory(Base):
+    """Project memory scoped to the immutable GitHub repository ID."""
+
+    __tablename__ = "repository_memories"
+    __table_args__ = (
+        UniqueConstraint("repository_id", "source_kind", "source_id"),
+        UniqueConstraint("repository_id", "fingerprint"),
+        Index("ix_repository_memories_scope_status", "repository_id", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    repository_id = Column(BigInteger, nullable=False)
+    repository = Column(String(255), nullable=False)
+    source_kind = Column(String(16), nullable=False)
+    source_id = Column(BigInteger, nullable=False)
+    source_number = Column(BigInteger, nullable=False)
+    source_revision = Column(String(64), nullable=True)
+    evidence = Column(Text, nullable=False)
+    fingerprint = Column(String(64), nullable=False)
+    content = Column(Text, nullable=False)
+    status = Column(String(16), nullable=False)
+    version = Column(Integer, nullable=False, default=1)
+    created_at = Column(UTCDateTime, nullable=False, default=utc_now)
+    updated_at = Column(UTCDateTime, nullable=False, default=utc_now, onupdate=utc_now)
+    expires_at = Column(UTCDateTime, nullable=True)
+
+
+class RepositoryMemoryRevision(Base):
+    """Append-only history of candidate extraction and administrator decisions."""
+
+    __tablename__ = "repository_memory_revisions"
+
+    memory_id = Column(ForeignKey("repository_memories.id"), primary_key=True)
+    version = Column(Integer, primary_key=True)
+    actor_user_id = Column(BigInteger, nullable=True)
+    content = Column(Text, nullable=False)
+    status = Column(String(16), nullable=False)
+    created_at = Column(UTCDateTime, nullable=False, default=utc_now)
+
+
 class SchemaMigration(Base):
     """Schema 迁移记录 / Schema migration log"""
 

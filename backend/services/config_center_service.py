@@ -541,7 +541,11 @@ class ConfigCenterService:
             row = app.get(item.key)
             raw = _parse_override(row.key_value if row else None)
             effective = lookup_path(raw, item.path, deepcopy(item.default))
-            if isinstance(item.default, dict) and isinstance(effective, dict):
+            if (
+                item.storage != "binding"
+                and isinstance(item.default, dict)
+                and isinstance(effective, dict)
+            ):
                 effective = deep_merge(item.default, effective)
             inherited = deepcopy(item.default)
             marker = object()

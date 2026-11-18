@@ -202,16 +202,6 @@ class _PostCommentRecorder:
         self.messages.append(args[-1])
 
 
-async def _async_true(*a, **kw):
-    """返回 True 的异步函数，用于 mock 功能开关启用"""
-    return True
-
-
-async def _async_false(*a, **kw):
-    """返回 False 的异步函数，用于 mock 功能开关禁用"""
-    return False
-
-
 def _make_base_mocks(
     monkeypatch,
     telegram_service_cls=_FakeTelegramService,
@@ -224,8 +214,6 @@ def _make_base_mocks(
     monkeypatch.setattr(
         webhook, "get_async_session", lambda: _FakeSession(scalar_result=scalar_result)
     )
-    # get_dynamic_config 是 async 函数，返回 True 表示功能已启用
-    monkeypatch.setattr(webhook, "get_dynamic_config", _async_true)
     # _post_issue_comment 是 async 函数，静默忽略评论发送
     monkeypatch.setattr(webhook, "_post_issue_comment", _async_noop)
     # mock 提交上下文构建函数，避免真实 GitHub API 调用
@@ -246,15 +234,21 @@ def _make_base_mocks(
 
 
 @pytest.mark.asyncio
-async def test_agent_command_ignored_on_pr():
+async def test_agent_command_routes_pr_without_feature_flag(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from fastapi.responses import JSONResponse
+
     payload = _base_payload()
     payload["issue"]["pull_request"] = {"url": "https://github.com/owner/repo/pull/42"}
+
+    handle = AsyncMock(return_value=JSONResponse({"status": "accepted"}))
+    monkeypatch.setattr(webhook, "handle_pr_agent_command", handle)
 
     response = await webhook.handle_issue_comment_event(payload)
 
     assert response.status_code == 200
-    # /agent PR 命令由 handle_pr_agent_command 处理，功能禁用时返回 "skipped"
-    assert b"skipped" in response.body, f"Expected 'skipped' but got: {response.body}"
+    handle.assert_awaited_once_with(payload)
 
 
 @pytest.mark.asyncio
@@ -472,18 +466,6 @@ async def test_agent_command_ignores_bot_self_comment():
         assert b"bot self-comment" in response.body
     finally:
         settings.bot_username = old
-
-
-@pytest.mark.asyncio
-async def test_agent_command_skipped_when_feature_disabled(monkeypatch):
-    payload = _base_payload()
-    # 功能开关返回 False，其余 mock 不需要
-    monkeypatch.setattr(webhook, "get_dynamic_config", _async_false)
-
-    response = await webhook.handle_agent_command(payload)
-
-    assert response.status_code == 200
-    assert b"agent team feature disabled" in response.body
 
 
 @pytest.mark.asyncio

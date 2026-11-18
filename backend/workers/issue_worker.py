@@ -47,36 +47,13 @@ from backend.services.issue_service import issue_service
 from backend.services.issues.reanalysis_dispatch import durable_reanalysis_worker
 from backend.services.service_execution_capacity import (
     ServiceExecutionLeaseLost,
-    ServiceExecutionLimiter,
+    service_execution_scope,
 )
 from backend.services.webhook_review_dispatch import (
     delivery_worker,
     detached_delivery_context,
     prepare_delivery_dispatch,
 )
-
-# The legacy helper name is retained, but capacity belongs to the shared DB.
-_issue_semaphore = ServiceExecutionLimiter("issue_analysis")
-
-
-async def _get_issue_semaphore() -> ServiceExecutionLimiter:
-    """Return the shared service limiter; each acquisition reads current limits."""
-    return _issue_semaphore
-
-
-def reset_issue_semaphore():
-    """Compatibility hook: DB capacity reads fresh limits without replacing leases."""
-    logger.info("Issue 服务执行容量将在下次申请时读取最新配置")
-
-
-async def _load_max_concurrent() -> int:
-    """从动态配置读取最大并发 Issue 分析数"""
-    try:
-        val = await get_dynamic_config("max_concurrent_issues")
-        return int(val) if val is not None else get_settings().max_concurrent_issues
-    except Exception as e:
-        logger.warning(f"读取 max_concurrent_issues 配置失败，使用默认值: {e}")
-        return get_settings().max_concurrent_issues
 
 
 class IssueWorker:
@@ -89,10 +66,8 @@ class IssueWorker:
         # Cancellation signals are scoped by issue, but each running task owns
         # its event so a later task can never inherit an already-set signal.
         self._cancel_events: dict[str, dict[str, asyncio.Event]] = {}
-        # Keep task handles beside the event registry.  An Event alone cannot
-        # wake a task blocked in ``Semaphore.acquire()``; the handle lets the
-        # webhook interrupt and await that task before deleting/closing an
-        # Issue.
+        # Task handles let the webhook interrupt and await active preparation
+        # before deleting or closing an Issue.
         self._task_handles: dict[str, dict[str, asyncio.Task[Any] | None]] = {}
         # Each task owns exactly one analysis row.  Store the immutable row
         # identity here so cancellation/failure cleanup never selects a newer
@@ -354,10 +329,8 @@ class IssueWorker:
     async def cancel_task(self, task_key: str) -> bool:
         """Cancel and await every active task for one Issue.
 
-        Setting the event is still important for cooperative cancellation, but
-        it does not wake a task suspended in ``Semaphore.acquire``.  Cancel the
-        registered task handles as well and await their completion so lifecycle
-        webhooks can safely delete/close the Issue after worker cleanup.
+        Signal cooperative cancellation, then cancel and await the registered
+        task handles so a lifecycle webhook can safely close or delete the Issue.
         """
         from backend.services.webhook_review_dispatch import cancel_queued_deliveries
 
@@ -675,7 +648,7 @@ class IssueWorker:
             "_delivery_receipt_id"
         ):
             # The outer receipt fence already proved this durable admission.
-            # Include failures/cancellation before the capacity acquisition in
+            # Include failures/cancellation before execution admission in
             # settlement, instead of leaving a known unstarted reservation.
             mark_registered_operation(get_billing_context().operation_id)
         task_id = str(issue_info.get("task_id") or uuid.uuid4())
@@ -700,7 +673,7 @@ class IssueWorker:
                 task_id=task_id,
             )
         except ServiceExecutionLeaseLost:
-            # Heartbeat loss cancels the body before the capacity context raises
+            # Heartbeat loss cancels the body before the execution scope raises
             # its explicit infrastructure failure. Refresh the task-bound row
             # after rollback and never leave it ANALYZING or overwrite a sibling.
             terminal_status = IssueAnalysisStatus.FAILED.value
@@ -710,7 +683,7 @@ class IssueWorker:
                     record = await self._mark_analysis_failed(
                         cleanup_db,
                         analysis_id=identity[0],
-                        reason="Service execution capacity lease lost",
+                        reason="Service execution worker lease lost",
                     )
                 status = getattr(record, "status", None)
                 if status in {
@@ -727,13 +700,13 @@ class IssueWorker:
             ):
                 await execution.finish(
                     terminal_status,
-                    error_message="Service execution capacity lease lost",
+                    error_message="Service execution worker lease lost",
                 )
                 self._set_execution_status(task_key, task_id, terminal_status)
             raise
         except asyncio.CancelledError as cancellation:
             # ``task.cancel()`` can interrupt the worker outside the nested DB
-            # try block (notably while waiting for the semaphore).  If this
+            # try block (notably during admission). If this
             # task already created a row, finish that exact row in a fresh
             # session after the original session has rolled back.
             registered_event.set()
@@ -797,7 +770,7 @@ class IssueWorker:
         Returns:
             任务ID
         """
-        # Start the task budget before any semaphore wait; callers that already
+        # Start the task budget before admission; callers that already
         # created it (the background submission path) retain the same deadline.
         task_deadline = deadline or AITaskDeadline.from_timeout(
             get_settings().review_timeout_seconds
@@ -840,16 +813,12 @@ class IssueWorker:
 
         @asynccontextmanager
         async def _execution_scope():
-            """Keep cancellation cleanup around semaphore and DB admission."""
+            """Keep cancellation cleanup around database and worker admission."""
             cancellation_pending = False
             try:
-                semaphore = await _get_issue_semaphore()
-                capacity_scope = (
-                    semaphore.slot(cancel_event=cancel_event)
-                    if isinstance(semaphore, ServiceExecutionLimiter)
-                    else semaphore
-                )
-                async with capacity_scope:
+                async with service_execution_scope(
+                    "issue_analysis", cancel_event=cancel_event
+                ):
                     yield
             except ServiceExecutionLeaseLost:
                 # The outer task handler must refresh the exact analysis before
@@ -976,13 +945,11 @@ class IssueWorker:
                 observability_exc,
             )
 
-        # 获取并发信号量，限制同时运行的 Issue 分析任务数。
         # The scope also owns cancellation cleanup for a started execution.
         async with _execution_scope():
             async with async_session() as db:
                 try:
-                    # Check after semaphore admission so a queued task that was
-                    # cancelled never creates an analysis record or calls AI.
+                    # A cancelled task cannot create an analysis record or call AI.
                     self._raise_if_cancelled(cancel_event)
                     prepared_id = issue_info.get("_reanalysis_analysis_id")
                     if prepared_id:

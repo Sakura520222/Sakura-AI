@@ -1,0 +1,204 @@
+"""Cloud admission, ownership and recovery use the persisted Agent carrier."""
+
+from datetime import timedelta
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import httpx
+import pytest
+from sqlalchemy import func, select
+
+from backend.api.v1.agent import router
+from backend.core.time_service import now_utc
+from backend.models.agent_team_models import (
+    AgentCloudSubmission,
+    AgentTeamSession,
+    AgentTeamTask,
+)
+from backend.models.billing_models import BillingOperation
+from backend.models.webhook_execution_models import WebhookExecutionReceipt
+from backend.services.agent_team import cloud_tasks
+from backend.services.agent_team.manual_dispatch import (
+    claim_manual_agent_dispatch,
+    manual_dispatch_receipt_id,
+)
+from backend.services.billing_service import BillingService
+from backend.webui.auth import WEBUI_TOKEN_COOKIE_NAME
+from tests.billing_webui_fixtures import pricing_app as pricing_fixture
+from tests.test_billing_usage_attribution import sql_runtime as runtime_fixture
+
+pricing_app = pricing_fixture
+sql_runtime = runtime_fixture
+
+
+@pytest.fixture
+def source(monkeypatch):
+    target = cloud_tasks.CloudSource(
+        "Owner1/Project", "main", "a" * 40, "Issue evidence"
+    )
+    load = Mock(return_value=target)
+    monkeypatch.setattr(cloud_tasks, "_load_source", load)
+    monkeypatch.setattr(
+        cloud_tasks, "get_dynamic_config_fresh", AsyncMock(return_value="")
+    )
+    monkeypatch.setattr(
+        "backend.services.telegram_service.is_payment_enabled",
+        AsyncMock(return_value=False),
+    )
+    return load
+
+
+@pytest.mark.asyncio
+async def test_cloud_submission_replays_without_a_second_task_or_charge(
+    pricing_app, source
+):
+    app, factory, csrf = pricing_app
+    app.include_router(router, prefix="/api/v1")
+    async with factory() as db:
+        await BillingService(db).grant(1, "20", "cloud-task-funding")
+        await db.commit()
+    body = {
+        "request_id": str(uuid4()),
+        "repo_full_name": "Owner1/Project",
+        "issue_number": 5,
+        "goal": "Repair the parser's handling of empty input.",
+        "base_branch": "main",
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        cookies={WEBUI_TOKEN_COOKIE_NAME: "isolated"},
+    ) as client:
+        path = "/api/v1/agent/cloud-tasks"
+        rejected = await client.post(
+            path, json=body, headers={"X-CSRF-Token": "invalid"}
+        )
+        assert rejected.status_code == 403
+        headers = {"X-CSRF-Token": csrf}
+        first = await client.post(path, json=body, headers=headers)
+        repeated = await client.post(path, json=body, headers=headers)
+        conflicted = await client.post(
+            path, json={**body, "goal": "Change the other file."}, headers=headers
+        )
+
+    assert first.status_code == repeated.status_code == 202
+    assert first.json() == repeated.json()
+    assert conflicted.status_code == 409
+    source.assert_called_once_with("Owner1/Project", "main", 5)
+    async with factory() as db:
+        task = await db.get(AgentTeamTask, first.json()["task_id"])
+        assert task.status == "queued"
+        assert task.started_by == "owner1"
+        assert task.base_commit_sha == "a" * 40
+        assert task.source_issue_number == 5
+        assert await db.scalar(select(func.count()).select_from(BillingOperation)) == 1
+        submission = await db.scalar(select(AgentCloudSubmission))
+        assert submission.reference_context == "Issue evidence"
+        receipt = await db.get(
+            WebhookExecutionReceipt,
+            manual_dispatch_receipt_id(task.billing_operation_id),
+        )
+        assert receipt.status == "retryable"
+        assert receipt.source["task_id"] == task.id
+
+
+@pytest.mark.asyncio
+async def test_cloud_dispatch_recovers_only_prestart_and_never_replays_unknown_publish(
+    sql_runtime, source
+):
+    factory, _, _ = sql_runtime
+    async with factory() as db:
+        await BillingService(db).grant(1, "20", "cloud-recovery-funding")
+        await db.commit()
+        task_id = await cloud_tasks.create_cloud_task(
+            db,
+            {"user_id": 1},
+            request_id=uuid4(),
+            repo_full_name="Owner1/Project",
+            goal="Fix an issue",
+        )
+        task = await db.get(AgentTeamTask, task_id)
+        receipt_id = manual_dispatch_receipt_id(task.billing_operation_id)
+        first = await claim_manual_agent_dispatch(db, receipt_id, task_id)
+        assert first is not None
+        current = now_utc()
+        receipt = await db.get(WebhookExecutionReceipt, receipt_id)
+        receipt.updated_at = current - timedelta(minutes=10)
+        await db.commit()
+
+    async with factory() as db:
+        batch, interrupted = await cloud_tasks.recover_cloud_dispatch_candidates(
+            db, now=current
+        )
+        assert batch == [(receipt_id, task_id)]
+        assert interrupted == []
+        second = await claim_manual_agent_dispatch(db, receipt_id, task_id)
+        assert second is not None and second.owner_token != first.owner_token
+        receipt = await db.get(WebhookExecutionReceipt, receipt_id)
+        receipt.status = "processing"
+        receipt.updated_at = current - timedelta(minutes=10)
+        task = await db.get(AgentTeamTask, task_id)
+        task.status = "pushing"
+        await db.commit()
+
+    async with factory() as db:
+        batch, interrupted = await cloud_tasks.recover_cloud_dispatch_candidates(
+            db, now=current
+        )
+        assert batch == []
+        assert interrupted == [(second.operation_id, "failed")]
+        task = await db.get(AgentTeamTask, task_id)
+        assert task.status == "failed"
+        assert task.failed_phase == "publication_unknown"
+        with pytest.raises(
+            cloud_tasks.CloudTaskError, match="cloud_task_cannot_continue"
+        ):
+            await cloud_tasks.continue_cloud_task(db, task, {"user_id": 1})
+
+
+@pytest.mark.asyncio
+async def test_pause_then_continue_creates_new_receipt_for_same_checkpoint(
+    sql_runtime, source
+):
+    factory, _, _ = sql_runtime
+    user = {"user_id": 1, "sub": "owner1", "role": "user"}
+    async with factory() as db:
+        await BillingService(db).grant(1, "20", "cloud-pause-funding")
+        await db.commit()
+        task_id = await cloud_tasks.create_cloud_task(
+            db,
+            user,
+            request_id=uuid4(),
+            repo_full_name="Owner1/Project",
+            goal="Update test fixtures",
+        )
+        task = await db.get(AgentTeamTask, task_id)
+        task.workspace_path = "workspace"
+        task.branch_name = "sakura-agent/task-1-manual"
+        previous_operation_id = task.billing_operation_id
+        db.add(
+            AgentTeamSession(task_id=task_id, iteration_number=1, role_name="fullstack")
+        )
+        await db.commit()
+    async with factory() as db:
+        await cloud_tasks.pause_cloud_task(db, task_id, user)
+    async with factory() as db:
+        task = await db.get(AgentTeamTask, task_id)
+        assert task.status == "paused"
+        assert (
+            await db.get(BillingOperation, previous_operation_id)
+        ).outcome == "cancelled"
+        await cloud_tasks.continue_cloud_task(db, task, user)
+        assert task.status == "queued"
+        assert task.resume_count == 1
+        assert task.billing_operation_id == previous_operation_id
+        receipt = await db.get(
+            WebhookExecutionReceipt,
+            manual_dispatch_receipt_id(task.billing_operation_id, 1),
+        )
+        assert receipt.status == "retryable"
+        assert receipt.source["resume"] is True
+        old = await claim_manual_agent_dispatch(
+            db, manual_dispatch_receipt_id(task.billing_operation_id), task.id
+        )
+        assert old is None

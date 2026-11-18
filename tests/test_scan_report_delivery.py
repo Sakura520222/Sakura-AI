@@ -1,11 +1,13 @@
 """Scan reports publish GitHub results without selecting Telegram recipients."""
 
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from telegram import Bot
 
+from backend.core.time_service import now_utc
 from backend.services import scan_report_service
 
 
@@ -76,3 +78,24 @@ async def test_scan_delivery_returns_github_result_without_other_channel_selecti
     else:
         assert published == []
         assert result == {}
+
+
+@pytest.mark.asyncio
+async def test_older_scan_does_not_supersede_a_newer_report(monkeypatch):
+    started = now_utc()
+    older = SimpleNamespace(id=100, repo_name="Owner/Repo", started_at=started)
+    newer = SimpleNamespace(id=101, started_at=started + timedelta(seconds=1))
+    session = AsyncMock()
+    session.get.return_value = older
+    session.execute.side_effect = [
+        MagicMock(scalars=lambda: SimpleNamespace(all=list)),
+        MagicMock(scalar_one_or_none=lambda: newer),
+    ]
+    session.__aenter__.return_value = session
+    monkeypatch.setattr("backend.models.database.async_session", lambda: session)
+    service = scan_report_service.ScanReportService()
+    publish = AsyncMock()
+    monkeypatch.setattr(service, "_create_github_issue", publish)
+
+    assert await service.generate_and_deliver(older.id) == {}
+    publish.assert_not_awaited()

@@ -210,9 +210,7 @@ async def test_load_agent_team_ai_config_ignores_removed_dynamic_values(monkeypa
 
 def test_agent_team_config_includes_policy_keys():
     required = {
-        "agent_team_enabled",
         "agent_team_workspace_root",
-        "agent_team_max_concurrent",
     }
 
     assert required.issubset(AGENT_TEAM_DYNAMIC_KEYS)

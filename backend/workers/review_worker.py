@@ -62,8 +62,8 @@ from backend.services.decision_engine import get_decision_engine
 from backend.services.label_service import label_service
 from backend.services.pr_analyzer import PRAnalysis, PRAnalyzer
 from backend.services.service_execution_capacity import (
-    ServiceExecutionLimiter,
     current_service_execution_failure,
+    service_execution_scope,
 )
 from backend.services.webhook_review_dispatch import (
     delivery_worker,
@@ -73,12 +73,9 @@ from backend.services.webhook_review_dispatch import (
 
 settings = get_settings()
 
-# The legacy helper name is retained, but capacity belongs to the shared DB.
-_review_semaphore = ServiceExecutionLimiter("pr_review")
 
-
-def _review_capacity_cleanup(function):
-    """Cover cancellation while queued, before the main worker try/finally."""
+def _review_admission_cleanup(function):
+    """Cover cancellation during admission, before the main worker try/finally."""
 
     @wraps(function)
     async def wrapped(self, pr_info, *args, **kwargs):
@@ -102,7 +99,7 @@ def _review_capacity_cleanup(function):
                         task_key,
                         None,
                         None,
-                        "PR review cancelled while waiting for service capacity",
+                        "PR review cancelled during admission",
                         pr_info=pr_info,
                         head_sha=pr_info.get("head_sha"),
                     )
@@ -123,26 +120,6 @@ def _reflection_is_admissible(
         and sm_config.get("reflection", {}).get("enabled", True)
         and not task_deadline.is_expired()
     )
-
-
-async def _get_review_semaphore() -> ServiceExecutionLimiter:
-    """Return the shared service limiter; each acquisition reads current limits."""
-    return _review_semaphore
-
-
-def reset_review_semaphore():
-    """Compatibility hook: DB capacity reads fresh limits without replacing leases."""
-    logger.info("审查服务执行容量将在下次申请时读取最新配置")
-
-
-async def _load_max_concurrent() -> int:
-    """从动态配置读取最大并发审查数"""
-    try:
-        val = await get_dynamic_config("max_concurrent_reviews")
-        return int(val) if val is not None else get_settings().max_concurrent_reviews
-    except Exception as e:
-        logger.warning("读取 max_concurrent_reviews 配置失败，使用默认值: {}", e)
-        return get_settings().max_concurrent_reviews
 
 
 def _get_label_rec_setting(key: str, default=None):
@@ -388,8 +365,8 @@ class ReviewWorker:
     def is_task_active(self, task_key: str) -> bool:
         """Return whether this process has a registered task for ``task_key``.
 
-        The registration is read-only and includes tasks waiting for the review
-        semaphore.  Incremental queue stale detection can use it to distinguish
+        The registration is read-only and includes tasks in admission.
+        Incremental queue stale detection can use it to distinguish
         a live, slow worker from a persisted zombie review; after a process
         restart there is no registration and the queue keeps its age fallback.
         """
@@ -586,7 +563,7 @@ class ReviewWorker:
     @task_logging("pr")
     @delivery_worker("pr_review")
     @billable_payload("pr_review")
-    @_review_capacity_cleanup
+    @_review_admission_cleanup
     async def process_review_task(
         self,
         pr_info: dict[str, Any],
@@ -640,14 +617,9 @@ class ReviewWorker:
         # Cancel event was already registered in submit_review_task
         # before asyncio.create_task, so cancel_task works immediately
 
-        # 获取并发信号量，限制同时运行的审查任务数
-        semaphore = await _get_review_semaphore()
-        capacity_scope = (
-            semaphore.slot(cancel_event=self._cancel_events[task_key])
-            if isinstance(semaphore, ServiceExecutionLimiter)
-            else semaphore
-        )
-        async with capacity_scope:
+        async with service_execution_scope(
+            "pr_review", cancel_event=self._cancel_events[task_key]
+        ):
             try:
                 logger.info(
                     f"[{task_id}] 开始处理审查任务: {pr_info['repo_full_name']}#{pr_info['pr_number']}"
@@ -1055,7 +1027,7 @@ class ReviewWorker:
                 if pr_summary_text:
                     context["pr_summary"] = pr_summary_text
 
-                # 6.2 注入 .sakura/ 记忆上下文 / Inject .sakura/ memory context
+                # 6.2 Retrieve relevant verified memory from the database.
                 try:
                     from backend.services.sakura_memory_service import (
                         get_sakura_memory_service,
@@ -1065,6 +1037,7 @@ class ReviewWorker:
                     sakura_context = await sakura_memory_service.get_sakura_context(
                         repo=pr.base.repo,
                         repo_full_name=pr_info["repo_full_name"],
+                        query=pr_info.get("title") or "",
                     )
                     if sakura_context:
                         context["sakura_docs_context"] = sakura_context
@@ -1078,13 +1051,13 @@ class ReviewWorker:
                                 f"memory.md({len(sakura_context['memory_md'])}字)"
                             )
                         logger.info(
-                            "[{}] 已注入 .sakura/ 记忆上下文: {}",
+                            "[{}] 已注入项目记忆: {}",
                             task_id,
                             ", ".join(parts) or "空",
                         )
                 except Exception as e:
                     logger.opt(exception=True).warning(
-                        f"[{task_id}] .sakura/ 记忆上下文注入失败（不影响审查）: {e}",
+                        f"[{task_id}] 项目记忆检索失败（不影响审查）: {e}",
                     )
 
                 # 6.3 注入外部 CI 失败（由 check_run/workflow_job webhook 预先采集）
@@ -1924,9 +1897,9 @@ class ReviewWorker:
             except asyncio.CancelledError:
                 # 外部取消：except Exception 不接 CancelledError，需单独收尾
                 # review 状态，防止僵尸。配置 deadline 不会走这里的硬取消路径。
-                # Capacity heartbeat loss also interrupts this await. Classify
+                # Ownership heartbeat loss also interrupts this await. Classify
                 # it before the immutable operation's terminal financial write;
-                # the slot context will then raise ServiceExecutionLeaseLost.
+                # the scope will then raise ServiceExecutionLeaseLost.
                 execution_target_status = (
                     "failed" if current_service_execution_failure() else "cancelled"
                 )
@@ -2278,7 +2251,21 @@ class ReviewWorker:
             decision, decision_reason = decision_engine.make_decision(
                 review_result=review_result,
                 repo_full_name=pr_info["repo_full_name"],
+                output_language=output_language,
             )
+            approval_sha = (review_result.get("approval_evidence") or {}).get(
+                "head_sha"
+            )
+            if decision == ReviewDecision.APPROVE and (
+                not approval_sha
+                or approval_sha != (pr_info.get("after") or pr_info.get("head_sha"))
+            ):
+                decision = ReviewDecision.COMMENT
+                decision_reason = (
+                    "The reviewed commit could not be confirmed. Verify the current head commit before merging."
+                    if output_language == "en"
+                    else "无法确认本次审查对应的提交。合并前请核实 PR 的当前提交。"
+                )
 
             logger.info(
                 f"[{task_id}] 决策引擎结果: decision={decision.value}, "
@@ -2398,6 +2385,11 @@ class ReviewWorker:
                         bot_username=bot_username,
                         enable_idempotency_check=enable_idempotency,
                         output_language=output_language,
+                        **(
+                            {"expected_approval_sha": approval_sha}
+                            if review_event == "APPROVE"
+                            else {}
+                        ),
                     )
                     # 兼容旧 bool 返回
                     if isinstance(_submit_result, bool):
@@ -2463,9 +2455,7 @@ class ReviewWorker:
                         f"(无行内评论)"
                     )
             else:
-                logger.warning(
-                    f"[{task_id}] 提交Review到GitHub失败，但已保存到数据库"
-                )
+                logger.warning(f"[{task_id}] 提交Review到GitHub失败，但已保存到数据库")
 
             # 发布结果（Findings Check 数据来源）：total = publishable_findings 数，
             # published 取实际 inline 发布数（降级 fallback 时为 0，不算已发布）
@@ -2546,6 +2536,14 @@ class ReviewWorker:
                 enable_idempotency_check=False,
                 raise_on_error=True,
                 output_language=output_language,
+                **(
+                    {
+                        "expected_approval_sha": pr_info.get("after")
+                        or pr_info.get("head_sha")
+                    }
+                    if review_event == "APPROVE"
+                    else {}
+                ),
             )
             if isinstance(response, dict):
                 captured.update(response)
@@ -2638,8 +2636,7 @@ async def _run_review_task_with_timeout(
 ) -> str:
     """Run a review with a soft task deadline and no timeout cancellation.
 
-    The deadline is created before the worker coroutine is scheduled, so time
-    spent waiting for the review semaphore is part of the same budget.  The
+    The deadline is created before the worker coroutine is scheduled. The
     worker changes only the next AI request to final-only mode after expiry;
     explicit task cancellation still follows the existing cancellation path.
     """

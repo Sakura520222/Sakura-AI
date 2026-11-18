@@ -373,6 +373,7 @@ class GitHubUserAuthorizationService:
                         "private": private,
                         "visibility": visibility,
                         "html_url": _safe_github_url(raw_repository.get("html_url")),
+                        "can_push": _permissions(raw_repository).get("push", False),
                     }
                 )
             except (KeyError, TypeError, ValueError):

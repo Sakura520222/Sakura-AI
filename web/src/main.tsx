@@ -23,6 +23,11 @@ const ScansPage = lazy(() => import("./features/scans/ScansPage"));
 const QueuePage = lazy(() => import("./features/queue/QueuePage"));
 const SettingsPage = lazy(() => import("./features/settings/SettingsPage"));
 const AgentPage = lazy(() => import("./features/agent/AgentPage"));
+const CloudTasksPage = lazy(() =>
+  import("./features/agent/AgentPage").then(({ CloudTasksPage }) => ({
+    default: CloudTasksPage,
+  })),
+);
 const CandidatesPage = lazy(() => import("./features/agent/CandidatesPage"));
 const SkillsPage = lazy(() => import("./features/agent-management/SkillsPage"));
 const WorkspacesPage = lazy(
@@ -137,6 +142,7 @@ const router = createBrowserRouter(
         { path: "queue/:id", element: <QueuePage /> },
         { path: "settings/:category?", element: <SettingsPage /> },
         { path: "agent", element: <AgentPage /> },
+        { path: "cloud-tasks", element: <CloudTasksPage /> },
         { path: "agent/skills", element: <SkillsPage /> },
         { path: "agent/candidates", element: <CandidatesPage /> },
         { path: "agent/workspaces", element: <WorkspacesPage /> },

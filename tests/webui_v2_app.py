@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 from backend.api.v1 import (
     agent_management,
     auth_webui,
+    console_data,
     notifications,
     personal_security,
     queue,
@@ -23,7 +24,12 @@ from backend.api.v1.deps import require_api_admin
 from backend.core.config import get_settings
 from backend.core.time_service import monotonic
 from backend.models.agent_skill_models import AgentSkill
-from backend.models.database import Base, ReviewQueue
+from backend.models.database import (
+    Base,
+    RepositoryMemory,
+    RepositoryMemoryRevision,
+    ReviewQueue,
+)
 from backend.models.notification_models import NotificationLockoutRound
 from backend.models.scan_models import RepoScan, ScanFinding
 from backend.services import mfa_lockout_service, webauthn_service
@@ -81,6 +87,7 @@ app.include_router(settings_webui.router, prefix="/api/v1")
 app.include_router(agent_management.router, prefix="/api/v1")
 app.include_router(scans.router, prefix="/api/v1")
 app.include_router(queue.router, prefix="/api/v1")
+app.include_router(console_data.router, prefix="/api/v1")
 app.dependency_overrides[spa.require_app_session] = user
 app.dependency_overrides[personal_security.security_user] = user
 app.dependency_overrides[require_api_admin] = admin
@@ -100,11 +107,31 @@ async def browser_lifespan(application):
                         RepoScan.__table__,
                         ScanFinding.__table__,
                         ReviewQueue.__table__,
+                        RepositoryMemory.__table__,
+                        RepositoryMemoryRevision.__table__,
                         NotificationLockoutRound.__table__,
                     ],
                 )
             )
         async with fixture.sessions() as db:
+            from backend.services.repository_memory_service import (
+                Candidate,
+                save_candidate,
+            )
+
+            await save_candidate(
+                db,
+                repository_id=745,
+                repository="owner/browser-fixture",
+                source_kind="pull_request",
+                source_id=500,
+                source_number=42,
+                source_revision="1" * 40,
+                candidate=Candidate(
+                    content="The test archive requires the package manifest.",
+                    evidence="The build failed because the package manifest was missing.",
+                ),
+            )
             db.add_all(
                 [
                     RepoScan(

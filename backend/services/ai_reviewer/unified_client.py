@@ -1031,7 +1031,6 @@ class UnifiedAIClient:
         )
         last_error: AIError | None = None
         previous_attempt_id: int | None = None
-        final_usage = None
         budget_exhausted = False
         initial_attempt_admitted = False
         for candidate_index, candidate in enumerate(selected):
@@ -1176,6 +1175,7 @@ class UnifiedAIClient:
                     break
                 emitted = False
                 stream_done = False
+                final_usage = None
                 sender = active_observer
                 events = None
                 attempt_timeout = self._stream_attempt_timeout(timeout, remaining)
@@ -1226,7 +1226,13 @@ class UnifiedAIClient:
                                 emitted = True
                                 if getattr(event, "type", None) == "done":
                                     stream_done = True
-                                    final_usage = getattr(event, "usage", None)
+                                usage = getattr(event, "usage", None)
+                                if usage is not None:
+                                    final_usage = (
+                                        usage
+                                        if final_usage is None
+                                        else final_usage.merge_snapshot(usage)
+                                    )
                                 yield event
                             remaining_after_stream = self._remaining_budget(
                                 stream_deadline

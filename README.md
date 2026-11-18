@@ -27,10 +27,13 @@ Sakura AI 接入 GitHub 仓库，在 PR 和 Issue 中参与日常维护。审查
 - 审查 PR，给出变更摘要、分类问题和行内评论；新提交到来后继续增量审查，并通过 Check Runs 展示进度。
 - 分析 Issue 的可行性与优先级，推荐标签，结合代码和截图调查问题，识别重复报告及关联 PR。
 - 从 Issue 或 PR 委派 Agent 修复任务，在独立工作区中修改代码、安装依赖、运行测试并创建 Draft PR，不自动合并。
+- 在「云端任务」中提交自然语言目标、GitHub 仓库及可选分支和 Issue。任务固定基准提交，支持暂停、继续和取消，并将工作结果提交到独立分支上的草稿 PR。
 - 定期扫描仓库，将发现的代码质量与安全问题整理为报告 Issue。
 - 在 WebUI 中管理仓库、模型与任务，查看 AI 对话、工具调用和用量，并按需订阅邮件、Telegram 或 Webhook 通知。
 
 支持多家 AI 提供商与自定义兼容端点，可为审查、摘要和 Agent 分别选择模型，拖拽调整回退链。回退默认按配置顺序尝试完整链，保存后用于下一次调用；单模型能力从已配置账号和模型中选择。Agent 支持仓库规则、Skills、MCP 与 Hooks；生产部署使用独立的 Linux 容器沙箱执行命令。
+
+为仓库安装 GitHub App 并完成模型配置后，符合条件的 PR 和 Issue 事件自动进入分析。授权用户可以发起 Agent 修复，管理员可以运行仓库扫描。各任务独立执行，套餐仍可约束单个用户的同时任务数。
 
 功能细节与使用限制见[功能指南](https://sakura-ai.pyabunny.com/features)。
 
@@ -70,6 +73,8 @@ curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.s
 ```
 
 默认部署 stable 频道，包含 Web、MySQL、Redis、Host Updater 与 Agent 沙箱。完成后按脚本提示打开 `/setup`，使用本机私有文件中的验证 Token 初始化；Token 不会写入应用日志。
+
+初始化时选择 AI 厂商和支持工具调用的模型，通过验证后再完成配置。后续在 **设置 → AI** 管理账号、主模型与回退链。AI 账号备份使用当前实例的密钥材料加密，跨实例恢复时需要对应的密钥材料，或者在 Setup 中验证一个新模型。
 
 其他安装方式、开发频道、升级与卸载见[部署指南](https://sakura-ai.pyabunny.com/DEPLOYMENT)。Windows/macOS 源码开发见[开发指南](https://sakura-ai.pyabunny.com/development)；仅运行 Web 容器不包含 Linux Agent 沙箱或 Host Updater。
 

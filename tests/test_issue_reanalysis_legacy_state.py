@@ -180,8 +180,7 @@ async def test_null_state_out_of_scope_does_not_read_github(analysis_db, source)
     analysis_db.record.issue_state = None
     analysis_db.session.commit()
 
-    response = await admission_tests._reanalyze(analysis_db.db, {"sub": "outsider"}
-    )
+    response = await admission_tests._reanalyze(analysis_db.db, {"sub": "outsider"})
 
     assert response.status_code == 404
     assert source.reads == []
@@ -210,9 +209,7 @@ async def test_legacy_repository_identity_must_match_authorized_row(
 @pytest.mark.parametrize(
     "error", [asyncio.CancelledError(), ReviewCancelledError("stop")]
 )
-async def test_legacy_resolution_propagates_cancellation(
-    analysis_db, source, error
-):
+async def test_legacy_resolution_propagates_cancellation(analysis_db, source, error):
     analysis_db.record.issue_state = None
     analysis_db.session.commit()
     source.error = error
@@ -398,8 +395,8 @@ async def test_legacy_open_payload_reaches_real_worker_relation_and_persists_ope
     )
     monkeypatch.setattr(
         worker_module,
-        "_get_issue_semaphore",
-        AsyncMock(return_value=asyncio.Semaphore(1)),
+        "service_execution_scope",
+        lambda *_a, **_kw: asyncio.Semaphore(1),
     )
     monkeypatch.setattr(
         worker_module, "get_dynamic_config", AsyncMock(return_value=False)

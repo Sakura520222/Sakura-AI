@@ -1,4 +1,4 @@
-"""Worker entry points must enter service capacity before Git or AI work."""
+"""Worker entry points preserve execution ownership, cancellation and fencing."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -9,6 +9,8 @@ import pytest
 
 from backend.models.agent_team_models import AgentTeamTaskStatus
 from backend.workers import agent_team_worker as agent_module
+from backend.workers import issue_worker, review_worker
+from tests.test_service_execution_capacity import bind_test_operation
 
 ASYNC_COMPLETION_TIMEOUT = 20
 
@@ -23,8 +25,20 @@ def real_capacity(tmp_path, monkeypatch):
     # covered separately and must not depend on a slow runner's scheduling.
     instant = limiter.clock()
     limiter.clock = lambda: instant
-    monkeypatch.setattr(module, "service_execution_slot", limiter.slot)
-    monkeypatch.setattr(agent_module, "service_execution_slot", limiter.slot)
+    from backend.services.billing_context import get_billing_context
+
+    @asynccontextmanager
+    async def scope(feature, cancel_event=None):
+        if get_billing_context() is None:
+            with bind_test_operation(feature):
+                async with limiter.own(feature, cancel_event=cancel_event) as lease:
+                    yield lease
+        else:
+            async with limiter.own(feature, cancel_event=cancel_event) as lease:
+                yield lease
+
+    for worker_module in (agent_module, issue_worker, review_worker):
+        monkeypatch.setattr(worker_module, "service_execution_scope", scope)
     try:
         yield module, limiter, engine, path
     finally:
@@ -41,7 +55,7 @@ def real_capacity(tmp_path, monkeypatch):
         ("process_human_followup_iteration", {}),
     ],
 )
-async def test_every_agent_entry_enters_capacity_before_workspace(
+async def test_every_agent_entry_owns_execution_before_workspace(
     monkeypatch, method, kwargs
 ):
     from backend.models import database
@@ -71,7 +85,7 @@ async def test_every_agent_entry_enters_capacity_before_workspace(
         yield
 
     # Before the regression fix this hook is unused by every Agent entry point.
-    monkeypatch.setattr(agent_module, "service_execution_slot", slot, raising=False)
+    monkeypatch.setattr(agent_module, "service_execution_scope", slot, raising=False)
     worker = agent_module.AgentTeamWorker()
 
     async def load_task(_id):
@@ -121,6 +135,22 @@ async def test_every_agent_entry_enters_capacity_before_workspace(
         agent_module._cancel_events.pop(task_id, None)
 
 
+@asynccontextmanager
+async def _blocked_admission(monkeypatch, worker_module):
+    entered = asyncio.Event()
+
+    @asynccontextmanager
+    async def waiting(feature, cancel_event=None):
+        entered.set()
+        await cancel_event.wait()
+        raise asyncio.CancelledError
+        yield
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker_module, "service_execution_scope", waiting)
+        yield entered
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("method", "kwargs"),
@@ -132,12 +162,8 @@ async def test_every_agent_entry_enters_capacity_before_workspace(
     ],
 )
 async def test_agent_queue_cancellation_releases_registry_without_starting_work(
-    real_capacity, method, kwargs
+    monkeypatch, method, kwargs
 ):
-    from sqlalchemy import select
-    from sqlalchemy.orm import Session
-
-    module, limiter, engine, _ = real_capacity
     worker = agent_module.AgentTeamWorker()
     worker._load_task = AsyncMock(side_effect=AssertionError("queued work started"))
     worker._update_task = AsyncMock()
@@ -146,9 +172,9 @@ async def test_agent_queue_cancellation_releases_registry_without_starting_work(
     # Remove only the billing decorator, retaining the actual worker capacity
     # wrapper. Financial queue admission has its own service integration tests.
     entry = getattr(type(worker), method).__wrapped__
-    async with limiter.slot("agent"):
+    async with _blocked_admission(monkeypatch, agent_module) as entered:
         queued = asyncio.create_task(entry(worker, task_id, **kwargs))
-        await asyncio.sleep(0.02)
+        await asyncio.wait_for(entered.wait(), ASYNC_COMPLETION_TIMEOUT)
         assert task_id in agent_module._cancel_events
         worker._load_task.assert_not_awaited()
         agent_module.request_task_cancel(task_id)
@@ -161,27 +187,22 @@ async def test_agent_queue_cancellation_releases_registry_without_starting_work(
             error_message="Agent execution cancelled",
         )
         assert task_id not in agent_module._cancel_events
-        with Session(engine) as session:
-            assert len(session.scalars(select(module.ServiceExecutionLease)).all()) == 1
-    with Session(engine) as session:
-        assert not session.scalars(select(module.ServiceExecutionLease)).all()
 
 
 @pytest.mark.asyncio
 async def test_agent_external_task_cancellation_preserves_asyncio_semantics(
-    real_capacity,
+    monkeypatch,
 ):
-    _, limiter, _, _ = real_capacity
     worker = agent_module.AgentTeamWorker()
     worker._load_task = AsyncMock()
     worker._update_task = AsyncMock()
     worker._expire_pending_prompts_if_terminal = AsyncMock()
     task_id = 846
-    async with limiter.slot("agent"):
+    async with _blocked_admission(monkeypatch, agent_module) as entered:
         queued = asyncio.create_task(
             type(worker).process_task.__wrapped__(worker, task_id)
         )
-        await asyncio.sleep(0.02)
+        await asyncio.wait_for(entered.wait(), ASYNC_COMPLETION_TIMEOUT)
         queued.cancel()
         with pytest.raises(asyncio.CancelledError):
             await queued
@@ -191,12 +212,9 @@ async def test_agent_external_task_cancellation_preserves_asyncio_semantics(
 
 
 @pytest.mark.asyncio
-async def test_pr_waiting_cancellation_finishes_and_removes_event(
-    real_capacity, monkeypatch
-):
+async def test_pr_waiting_cancellation_finishes_and_removes_event(monkeypatch):
     from backend.workers import review_worker
 
-    _, limiter, _, _ = real_capacity
     worker = review_worker.ReviewWorker.__new__(review_worker.ReviewWorker)
     worker._cancel_events = {}
     worker._task_stages = {}
@@ -205,11 +223,11 @@ async def test_pr_waiting_cancellation_finishes_and_removes_event(
     finish = AsyncMock()
     monkeypatch.setattr(review_worker, "finish_billing_operation", finish)
     payload = {"repo_full_name": "owner/repo", "pr_number": 7}
-    async with limiter.slot("pr_review"):
+    async with _blocked_admission(monkeypatch, review_worker) as entered:
         queued = asyncio.create_task(
             type(worker).process_review_task.__wrapped__(worker, payload)
         )
-        await asyncio.sleep(0.02)
+        await asyncio.wait_for(entered.wait(), ASYNC_COMPLETION_TIMEOUT)
         assert worker.is_task_active("owner/repo#7")
         assert worker.cancel_task("owner/repo#7")
         assert (
@@ -222,10 +240,9 @@ async def test_pr_waiting_cancellation_finishes_and_removes_event(
 
 
 @pytest.mark.asyncio
-async def test_issue_waiting_cancellation_finishes_execution_without_ai(real_capacity):
+async def test_issue_waiting_cancellation_finishes_execution_without_ai(monkeypatch):
     from backend.workers import issue_worker
 
-    _, limiter, _, _ = real_capacity
     worker = issue_worker.IssueWorker.__new__(issue_worker.IssueWorker)
     worker._cancel_events = {}
     worker._task_handles = {}
@@ -242,31 +259,17 @@ async def test_issue_waiting_cancellation_finishes_execution_without_ai(real_cap
         "issue_number": 7,
         "task_id": "queued-issue",
     }
-    async with limiter.slot("issue_analysis"):
+    async with _blocked_admission(monkeypatch, issue_worker) as entered:
         queued = asyncio.create_task(
             type(worker).process_issue_analysis.__wrapped__(worker, payload)
         )
-        await asyncio.sleep(0.02)
+        await asyncio.wait_for(entered.wait(), ASYNC_COMPLETION_TIMEOUT)
         assert await worker.cancel_task("owner/repo#7")
         assert queued.cancelled()
     execution.finish.assert_awaited_once_with("cancelled", error_message=None)
     worker.analyzer.analyze.assert_not_awaited()
     assert not worker._cancel_events
     assert not worker._task_handles
-
-
-@pytest.mark.asyncio
-async def test_reset_hooks_keep_one_shared_limiter():
-    from backend.workers import issue_worker, review_worker
-
-    pr_limiter = await review_worker._get_review_semaphore()
-    issue_limiter = await issue_worker._get_issue_semaphore()
-    review_worker.reset_review_semaphore()
-    issue_worker.reset_issue_semaphore()
-    assert await review_worker._get_review_semaphore() is pr_limiter
-    assert await issue_worker._get_issue_semaphore() is issue_limiter
-    assert pr_limiter.feature == "pr_review"
-    assert issue_limiter.feature == "issue_analysis"
 
 
 @pytest.mark.asyncio
@@ -314,7 +317,7 @@ async def test_issue_lease_loss_converges_exact_record_and_preserves_terminal_ro
         await analyzing.wait()
         return False
 
-    monkeypatch.setattr(limiter, "renew", lost)
+    monkeypatch.setattr(limiter, "renew_ownership", lost)
     worker = issue_worker.IssueWorker.__new__(issue_worker.IssueWorker)
     worker._cancel_events = {}
     execution = SimpleNamespace(finish=AsyncMock())
@@ -325,9 +328,10 @@ async def test_issue_lease_loss_converges_exact_record_and_preserves_terminal_ro
             key, task_id, SimpleNamespace(id=901, analysis_version=1)
         )
         worker._bind_execution(key, task_id, execution)
-        async with limiter.slot("issue_analysis", cancel_event):
-            analyzing.set()
-            await asyncio.Event().wait()
+        with bind_test_operation("issue_analysis"):
+            async with limiter.own("issue_analysis", cancel_event):
+                analyzing.set()
+                await asyncio.Event().wait()
 
     monkeypatch.setattr(worker, "_run_issue_analysis", running)
     payload = {
@@ -345,7 +349,7 @@ async def test_issue_lease_loss_converges_exact_record_and_preserves_terminal_ro
         assert session.get(IssueAnalysis, 902).status == "analyzing"
     execution.finish.assert_awaited_once_with(
         "failed" if previous == "analyzing" else previous,
-        error_message="Service execution capacity lease lost",
+        error_message="Service execution worker lease lost",
     )
     assert not worker._cancel_events
 
@@ -371,7 +375,7 @@ async def test_pr_lease_loss_is_failed_before_financial_terminal_write(
         analyzing.set()
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(limiter, "renew", lost)
+    monkeypatch.setattr(limiter, "renew_ownership", lost)
     worker = review_worker.ReviewWorker.__new__(review_worker.ReviewWorker)
     worker._cancel_events = {}
     worker._task_stages = {}
@@ -416,7 +420,7 @@ async def test_agent_lease_loss_marks_failure_and_cleans_event(
         loading.set()
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(limiter, "renew", lost)
+    monkeypatch.setattr(limiter, "renew_ownership", lost)
     worker = agent_module.AgentTeamWorker()
     worker._load_task = load_task
     worker._update_task = AsyncMock()
@@ -429,7 +433,7 @@ async def test_agent_lease_loss_marks_failure_and_cleans_event(
 
 
 @pytest.mark.asyncio
-async def test_agent_capacity_admission_failure_never_starts_work_and_remains_error(
+async def test_agent_execution_admission_failure_never_starts_work_and_remains_error(
     monkeypatch,
 ):
     from backend.services.service_execution_capacity import (
@@ -441,7 +445,7 @@ async def test_agent_capacity_admission_failure_never_starts_work_and_remains_er
         raise ServiceExecutionCapacityError("test database unavailable")
         yield
 
-    monkeypatch.setattr(agent_module, "service_execution_slot", unavailable)
+    monkeypatch.setattr(agent_module, "service_execution_scope", unavailable)
     worker = agent_module.AgentTeamWorker()
     worker._load_task = AsyncMock()
     worker._update_task = AsyncMock()

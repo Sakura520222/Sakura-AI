@@ -118,7 +118,7 @@ async def test_service_exit_renews_billing_until_outer_finalization(billing_capa
     limiter, engine = billing_capacity
     context = BillingContext(1, str(uuid4()), "agent", {})
     with bind_billing_context(context):
-        async with limiter.slot("agent"):
+        async with limiter.own("agent"):
             with Session(engine) as db:
                 db.get(BillingOperation, context.operation_id).expires_at = (
                     now_utc() - timedelta(days=1)

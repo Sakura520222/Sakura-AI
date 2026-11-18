@@ -26,6 +26,7 @@ from backend.core.bootstrap import (
     mark_setup_completed,
 )
 from backend.core.log_sanitizer import sanitize_exception_text, sensitive_log_scope
+from backend.core.setup_ai import SetupAIAccount, verify_restored_ai
 from backend.core.setup_database import DatabaseSetupError, check_database
 from backend.core.time_service import now_utc
 
@@ -967,6 +968,8 @@ class SetupService:
         self,
         all_config: dict[str, str],
         backup_sections: dict[str, list[Any]] | None = None,
+        *,
+        ai_account: SetupAIAccount | None = None,
     ) -> dict[str, Any]:
         """完成 Setup 全流程
 
@@ -1095,11 +1098,11 @@ class SetupService:
             # 显式填写的数据库地址优先；从备份取得时也写回完成配置。
             all_config["DATABASE_URL"] = database_url
 
-            # 2. 优先沿用备份中的安全密钥，仅在新部署和备份都未提供时生成。
-            if not str(all_config.get("WEBUI_SECRET_KEY", "") or "").strip():
-                all_config["WEBUI_SECRET_KEY"] = str(
-                    backup_values.get("webui_secret_key") or secrets.token_hex(32)
-                )
+            if ai_account is not None:
+                verification = await ai_account.probe(verify_model=True)
+                if not verification["success"]:
+                    return verification
+
             # 活动可观测性 cursor HMAC 密钥：留空则新版 dispatcher 跳过，故自动生成
             if not str(
                 all_config.get("ACTIVITY_CURSOR_SIGNING_SECRET", "") or ""
@@ -1142,7 +1145,26 @@ class SetupService:
                 )
 
             # 6. 将 Setup 表单配置写入数据库。
+            if not str(all_config.get("WEBUI_SECRET_KEY", "") or "").strip():
+                from backend.core.config import _read_config_from_db
+
+                all_config["WEBUI_SECRET_KEY"] = str(
+                    backup_values.get("webui_secret_key")
+                    or await _read_config_from_db("webui_secret_key")
+                    or secrets.token_hex(32)
+                )
             await self.save_configs_to_db(all_config)
+
+            if ai_account is None:
+                verification = await verify_restored_ai()
+                if not verification["success"]:
+                    return verification
+            else:
+                from backend.core.ai_protocol.account_store import (
+                    initialize_main_account,
+                )
+
+                await initialize_main_account(ai_account.to_provider_account())
 
             # 7. 备份不包含用户，始终由当前部署者创建/确认超级管理员。
             await self.create_admin_user(admin_github, telegram_id_int, database_url)

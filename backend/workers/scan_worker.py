@@ -7,6 +7,7 @@ import shutil
 import tempfile
 from datetime import timedelta
 from typing import Any
+from weakref import WeakValueDictionary
 
 from loguru import logger
 from sqlalchemy import select
@@ -28,20 +29,7 @@ from backend.services.ai_reviewer.token_tracker import TokenTracker
 from backend.services.ai_task_deadline import AITaskDeadline
 from backend.services.billing_context import billable_record
 
-# 扫描并发控制信号量
-_scan_semaphore: asyncio.Semaphore | None = None
-
-
-async def _get_scan_semaphore() -> asyncio.Semaphore:
-    """获取扫描并发信号量（懒初始化）"""
-    global _scan_semaphore
-    if _scan_semaphore is None:
-        settings = get_settings()
-        _scan_semaphore = asyncio.Semaphore(settings.scan_max_concurrent)
-        logger.info(
-            f"扫描并发信号量初始化: 最大 {settings.scan_max_concurrent} 个并发任务"
-        )
-    return _scan_semaphore
+_report_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 async def _db_retry(func, max_retries=3, delay=1):
@@ -178,15 +166,33 @@ class ScanWorker:
         # Only trusted checkpoint recovery passes resume; explicit user retries
         # receive a fresh operation at admission. The billing decorator restores
         # and validates the original operation before entering any provider call.
-        # Deadline starts before semaphore admission so queueing time is part of
-        # the same task budget.  It is soft: only the next AI call is forced to
-        # produce a tool-free final response.
+        # A soft deadline forces only the next AI call into final-only mode.
         task_deadline = AITaskDeadline.from_timeout(
             get_settings().review_timeout_seconds
         )
-        semaphore = await _get_scan_semaphore()
-        async with semaphore:
-            await self._process_scan_inner(scan_id, deadline=task_deadline)
+        await self._process_scan_inner(scan_id, deadline=task_deadline)
+
+    async def _claim_scan(self, scan_id: int) -> tuple[str, str | None] | None:
+        """Start one scan record atomically while preserving its ORM outbox."""
+        from backend.models.database import async_session
+
+        async def _claim():
+            async with async_session() as session:
+                scan = await session.get(RepoScan, scan_id, with_for_update=True)
+                if scan is None or scan.status not in (
+                    ScanStatus.PENDING.value,
+                    ScanStatus.FAILED.value,
+                ):
+                    return None
+                reference = (scan.repo_name, scan.triggered_by)
+                scan.status = ScanStatus.INDEXING.value
+                scan.current_phase = "indexing"
+                scan.progress = 10
+                scan.started_at = now_utc()
+                await session.commit()
+                return reference
+
+        return await _db_retry(_claim)
 
     async def _start_threaded_execution(self, scan_id: int, repo_name: str):
         """接入活动观测（threaded）：失败降级为 None，不阻断扫描。"""
@@ -214,7 +220,13 @@ class ScanWorker:
     ):
         """扫描内部逻辑"""
         update_log_context(task_id=scan_id)
-        from backend.models.database import async_session
+        # Claim before observability, clone or provider work. A failed
+        # claim must never write an outcome over another worker's scan.
+        claimed = await self._claim_scan(scan_id)
+        if claimed is None:
+            logger.info("扫描 {} 不存在或已由其他执行处理", scan_id)
+            return
+        repo_name, triggered_by = claimed
 
         # 轮次与 token 均不设上限，由模型自然停止（与 Issue 分析一致）
         tracker = TokenTracker()
@@ -247,37 +259,12 @@ class ScanWorker:
             execution_status = status
 
         try:
-            # 1. 加载扫描记录
-            triggered_by = None
-            async with async_session() as session:
-                scan = await session.get(RepoScan, scan_id)
-                if not scan:
-                    logger.error(f"扫描记录不存在: {scan_id}")
-                    return
-                if scan.status not in (
-                    ScanStatus.PENDING.value,
-                    ScanStatus.FAILED.value,
-                ):
-                    logger.warning(f"扫描 {scan_id} 状态非 PENDING: {scan.status}")
-                    return
-                repo_name = scan.repo_name
-                triggered_by = scan.triggered_by
-
             logger.info(f"开始扫描仓库: {repo_name} (scan_id={scan_id})")
 
             # 2. 观测接入（threaded：对话流实时可见；失败降级继续）
             execution = await self._start_threaded_execution(scan_id, repo_name)
             update_log_context(
                 **invocation_log_fields(getattr(execution, "invocation_context", None))
-            )
-
-            # 3. 更新状态为 INDEXING
-            await self._update_scan(
-                scan_id,
-                status=ScanStatus.INDEXING.value,
-                current_phase="indexing",
-                progress=10,
-                started_at=now_utc(),
             )
 
             # 4. Clone 仓库到临时目录
@@ -429,10 +416,6 @@ class ScanWorker:
                 "completion_tokens": tracker.completion_tokens,
                 "output_language": output_language or "zh-CN",
             }
-            report_info = await self._generate_reports(scan_id, report_data)
-            issue_number = report_info.get("issue_number")
-            issue_url = report_info.get("issue_url")
-
             # 14. 计算 estimated_cost
             s = get_settings()
             estimated_cost = tracker.calculate_cost(
@@ -440,17 +423,20 @@ class ScanWorker:
                 s.review_price_per_1k_completion,
             )
 
-            # 15. 完成
-            await self._update_scan(
-                scan_id,
-                status=ScanStatus.COMPLETED.value,
-                current_phase=None,
-                progress=100,
-                report_issue_number=issue_number,
-                report_issue_url=issue_url,
-                estimated_cost=estimated_cost,
-                completed_at=now_utc(),
-            )
+            # The next report from this repository must see the outcome of
+            # the current publication, even when their analyses ran together.
+            async with _report_locks.setdefault(repo_name.casefold(), asyncio.Lock()):
+                report_info = await self._generate_reports(scan_id, report_data)
+                await self._update_scan(
+                    scan_id,
+                    status=ScanStatus.COMPLETED.value,
+                    current_phase=None,
+                    progress=100,
+                    report_issue_number=report_info.get("issue_number"),
+                    report_issue_url=report_info.get("issue_url"),
+                    estimated_cost=estimated_cost,
+                    completed_at=now_utc(),
+                )
 
             logger.info(
                 "扫描完成: {} | 轮数={}, tokens={}+{}, cost={} | "

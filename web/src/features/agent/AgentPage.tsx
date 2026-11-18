@@ -19,6 +19,7 @@ import {
   ArrowUpRight,
   Bot,
   GitBranch,
+  Pause,
   Plus,
   RotateCcw,
   Send,
@@ -49,6 +50,7 @@ import {
   Timestamp,
 } from "../../components/workflow/Workflow";
 import "./agent.css";
+import { CloudTaskComposer } from "./CloudTaskComposer";
 
 type Task = components["schemas"]["AgentTaskDetail"];
 type TaskPage = components["schemas"]["AgentTaskListResponse"];
@@ -97,12 +99,17 @@ export default function AgentPage() {
   return id ? <AgentDetail key={id} id={id} /> : <AgentList />;
 }
 
-function AgentList() {
+export function CloudTasksPage() {
+  return <AgentList cloud />;
+}
+
+function AgentList({ cloud = false }: { cloud?: boolean }) {
   const { t } = useLocale();
   const { permissions } = useAuth();
   const [params] = useSearchParams();
   const [creating, setCreating] = useState(false);
   const request = new URLSearchParams(params);
+  if (cloud) request.set("source_type", "cloud");
   if (request.has("search")) {
     request.set("q", request.get("search")!);
     request.delete("search");
@@ -116,28 +123,35 @@ function AgentList() {
   return (
     <div>
       <PageHeader
-        title="Agent"
-        description={t(
-          "把 Issue 交给 Agent，跟进计划、修改与审查。",
-          "Delegate an issue and follow its plan, changes, and reviews.",
-        )}
+        title={cloud ? t("云端任务", "Cloud tasks") : "Agent"}
+        description={
+          cloud
+            ? undefined
+            : t(
+                "把 Issue 交给 Agent，跟进计划、修改与审查。",
+                "Delegate an issue and follow its plan, changes, and reviews.",
+              )
+        }
         actions={
           <>
             <RefreshButton
               busy={query.isFetching}
               onClick={() => void query.refetch()}
             />
-            <button
-              className="button primary"
-              onClick={() => setCreating(true)}
-            >
-              <Plus size={17} />
-              {t("新建任务", "New task")}
-            </button>
+            {!cloud && (
+              <button
+                className="button primary"
+                onClick={() => setCreating(true)}
+              >
+                <Plus size={17} />
+                {t("新建任务", "New task")}
+              </button>
+            )}
           </>
         }
       />
-      {permissions.super_admin && (
+      {cloud && <CloudTaskComposer />}
+      {!cloud && permissions.super_admin && (
         <div className="agent-links">
           <Link to="/agent/candidates">{t("候选任务", "Candidate tasks")}</Link>
           <Link to="/agent/skills">{t("技能", "Skills")}</Link>
@@ -154,10 +168,18 @@ function AgentList() {
           options={[
             ["active", t("运行中", "Active")],
             ["waiting_human", t("等待反馈", "Needs feedback")],
+            ...(cloud
+              ? ([["paused", t("已暂停", "Paused")]] as [string, string][])
+              : []),
             ["completed", t("已完成", "Completed")],
             ["failed", t("失败", "Failed")],
             ["cancelled", t("已取消", "Cancelled")],
-            ["candidate", t("候选", "Candidate")],
+            ...(cloud
+              ? []
+              : ([["candidate", t("候选", "Candidate")]] as [
+                  string,
+                  string,
+                ][])),
           ]}
         />
         <FilterSelect
@@ -165,7 +187,12 @@ function AgentList() {
           label={t("最新创建", "Newest")}
           options={[
             ["updated", t("最近更新", "Recently updated")],
-            ["score", t("候选评分", "Candidate score")],
+            ...(cloud
+              ? []
+              : ([["score", t("候选评分", "Candidate score")]] as [
+                  string,
+                  string,
+                ][])),
           ]}
         />
       </Filters>
@@ -176,10 +203,17 @@ function AgentList() {
       ) : !query.data.data.items.length ? (
         <EmptyState
           title={t("还没有任务", "No tasks yet")}
-          description={t(
-            "从一个 GitHub Issue 创建任务，或调整当前筛选条件。",
-            "Create a task from a GitHub issue, or adjust your filters.",
-          )}
+          description={
+            cloud
+              ? t(
+                  "已提交的云端任务会显示在这里。",
+                  "Submitted cloud tasks appear here.",
+                )
+              : t(
+                  "从一个 GitHub Issue 创建任务，或调整当前筛选条件。",
+                  "Create a task from a GitHub issue, or adjust your filters.",
+                )
+          }
         />
       ) : (
         <>
@@ -189,7 +223,7 @@ function AgentList() {
                 <tr>
                   <th>{t("任务", "Task")}</th>
                   <th>{t("状态", "Status")}</th>
-                  <th>{t("进度", "Progress")}</th>
+                  <th>{cloud ? t("分支", "Branch") : t("进度", "Progress")}</th>
                   <th>{t("最近更新", "Updated")}</th>
                 </tr>
               </thead>
@@ -204,16 +238,24 @@ function AgentList() {
                         {task.title}
                       </Link>
                       <div className="wf-record-meta">
-                        {task.repo_full_name} · #
-                        {task.source_issue_number ?? task.id}
+                        {task.repo_full_name}
+                        {task.source_issue_number
+                          ? ` · #${task.source_issue_number}`
+                          : null}
                       </div>
                     </td>
                     <td>
                       <StatusBadge value={task.status} />
                     </td>
                     <td>
-                      {task.iteration_count} / {task.max_iterations}{" "}
-                      <span className="muted">{t("轮", "rounds")}</span>
+                      {cloud ? (
+                        task.base_branch || "—"
+                      ) : (
+                        <>
+                          {task.iteration_count} / {task.max_iterations}{" "}
+                          <span className="muted">{t("轮", "rounds")}</span>
+                        </>
+                      )}
                     </td>
                     <td>
                       <Timestamp value={task.updated_at} />
@@ -226,7 +268,7 @@ function AgentList() {
           <Pagination data={query.data.data} busy={query.isFetching} />
         </>
       )}
-      <CreateTask open={creating} onOpenChange={setCreating} />
+      {!cloud && <CreateTask open={creating} onOpenChange={setCreating} />}
     </div>
   );
 }
@@ -440,13 +482,18 @@ function AgentDetail({ id }: { id: string }) {
   const mutation = useMutation({
     mutationFn: (action: string) =>
       command(
-        `/api/v1/agent/tasks/${id}${action === "delete" ? "" : `/${action}`}`,
+        action === "pause"
+          ? `/api/v1/agent/cloud-tasks/${id}/pause`
+          : `/api/v1/agent/tasks/${id}${action === "delete" ? "" : `/${action}`}`,
         { method: action === "delete" ? "DELETE" : "POST" },
       ),
     onSuccess: (_, action) => {
       void client.invalidateQueries({ queryKey: ["agent-task", id] });
       void client.invalidateQueries({ queryKey: ["agent-tasks"] });
-      if (action === "delete") navigate("/agent");
+      if (action === "delete")
+        navigate(
+          query.data?.data.source_type === "cloud" ? "/cloud-tasks" : "/agent",
+        );
       else toast.success(t("操作已提交", "Action submitted"));
     },
     onError: () =>
@@ -480,10 +527,12 @@ function AgentDetail({ id }: { id: string }) {
   if (query.isPending) return <LoadingState />;
   if (query.isError) return <ErrorState retry={() => void query.refetch()} />;
   const task: Task = query.data.data;
+  const cloud = task.source_type === "cloud";
+  const publicationUnknown = task.failed_phase === "publication_unknown";
   const pr = safeExternalUrl(task.pr_url);
   return (
     <div>
-      <Link className="agent-back" to="/agent">
+      <Link className="agent-back" to={cloud ? "/cloud-tasks" : "/agent"}>
         <ArrowLeft size={16} />
         {t("所有任务", "All tasks")}
       </Link>
@@ -514,43 +563,63 @@ function AgentDetail({ id }: { id: string }) {
         )}
       </div>
       <div className="agent-actions">
-        {["failed", "cancelled", "abandoned", "queued"].includes(
-          task.status,
-        ) && (
-          <button
-            className="button"
-            disabled={mutation.isPending}
-            onClick={() => void perform("retry", t("重新运行", "Retry task"))}
-          >
-            <RotateCcw size={15} />
-            {t("重新运行", "Retry")}
-          </button>
-        )}
-        {["failed", "cancelled"].includes(task.status) && task.branch_name && (
-          <button
-            className="button"
-            disabled={mutation.isPending}
-            onClick={() =>
-              void perform(
-                "resume",
-                t("从检查点继续", "Resume from checkpoint"),
-              )
-            }
-          >
-            {t("继续运行", "Resume")}
-          </button>
-        )}
-        {active.includes(task.status) && task.status !== "pushing" && (
-          <button
-            className="button danger-text"
-            disabled={mutation.isPending}
-            onClick={() => void perform("cancel", t("取消任务", "Cancel task"))}
-          >
-            <Square size={14} />
-            {t("取消任务", "Cancel")}
-          </button>
-        )}
-        {(!active.includes(task.status) ||
+        {["failed", "cancelled", "abandoned", "queued"].includes(task.status) &&
+          (!cloud ||
+            (!publicationUnknown &&
+              !task.pr_number &&
+              task.status !== "queued")) && (
+            <button
+              className="button"
+              disabled={mutation.isPending}
+              onClick={() => void perform("retry", t("重新运行", "Retry task"))}
+            >
+              <RotateCcw size={15} />
+              {t("重新运行", "Retry")}
+            </button>
+          )}
+        {((["failed", "cancelled"].includes(task.status) && task.branch_name) ||
+          (cloud && task.status === "paused")) &&
+          (!cloud || (!task.pr_number && !publicationUnknown)) && (
+            <button
+              className="button"
+              disabled={mutation.isPending}
+              onClick={() =>
+                void perform(
+                  "resume",
+                  t("从检查点继续", "Resume from checkpoint"),
+                )
+              }
+            >
+              {t("继续运行", "Resume")}
+            </button>
+          )}
+        {cloud &&
+          ["queued", "cloning", "editing", "validating"].includes(
+            task.status,
+          ) && (
+            <button
+              className="button"
+              disabled={mutation.isPending}
+              onClick={() => void perform("pause", t("暂停任务", "Pause task"))}
+            >
+              <Pause size={15} />
+              {t("暂停", "Pause")}
+            </button>
+          )}
+        {(active.includes(task.status) || task.status === "paused") &&
+          task.status !== "pushing" && (
+            <button
+              className="button danger-text"
+              disabled={mutation.isPending}
+              onClick={() =>
+                void perform("cancel", t("取消任务", "Cancel task"))
+              }
+            >
+              <Square size={14} />
+              {t("取消任务", "Cancel")}
+            </button>
+          )}
+        {((!active.includes(task.status) && task.status !== "paused") ||
           ["pr_opened", "waiting_human"].includes(task.status)) && (
           <button
             className="button danger-text"
@@ -564,7 +633,17 @@ function AgentDetail({ id }: { id: string }) {
       </div>
       {task.error_message && (
         <div className="agent-error" role="alert">
-          {task.error_message}
+          {publicationUnknown
+            ? t(
+                "发布结果需要核对，请检查 GitHub 上的任务分支和草稿 PR。",
+                "Check the task branch and draft PR on GitHub to reconcile publication.",
+              )
+            : task.failed_phase === "worker_interrupted"
+              ? t(
+                  "后台执行已中断。可以从现有检查点继续。",
+                  "Execution was interrupted. Continue from the available checkpoint.",
+                )
+              : task.error_message}
         </div>
       )}
       {task.summary && (

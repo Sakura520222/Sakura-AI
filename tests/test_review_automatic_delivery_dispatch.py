@@ -526,7 +526,6 @@ async def test_signed_analyze_concurrent_delivery_is_claimed_before_quota_and_su
     monkeypatch.setattr(
         webhook.settings, "github_webhook_secret", "TEST-native-signature"
     )
-    monkeypatch.setattr(webhook, "get_dynamic_config", AsyncMock(return_value=True))
     monkeypatch.setattr(
         "backend.services.telegram_service.is_payment_enabled",
         AsyncMock(return_value=False),

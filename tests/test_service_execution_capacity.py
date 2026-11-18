@@ -1,19 +1,20 @@
-"""Real SQL and process evidence for service-wide execution capacity."""
+"""Real SQL and process evidence for independent worker ownership."""
 
 import asyncio
 import importlib
 import multiprocessing
 from contextlib import asynccontextmanager
 from datetime import timedelta
-from queue import Empty
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from backend.core import time_service
-from backend.core.time_service import monotonic, now_utc
+from backend.core.time_service import now_utc
 from backend.models.database import AppConfig, Base
+from backend.services.billing_context import BillingContext, bind_billing_context
 from tests.test_billing_wallet import SQLSession
 
 ASYNC_COMPLETION_TIMEOUT = 20
@@ -21,13 +22,15 @@ ASYNC_COMPLETION_TIMEOUT = 20
 
 def core():
     assert importlib.util.find_spec("backend.services.service_execution_capacity"), (
-        "Workers need a database-backed service capacity limiter"
+        "Workers need database-backed execution ownership"
     )
     return importlib.import_module("backend.services.service_execution_capacity")
 
 
-def test_workers_need_a_database_backed_capacity_limiter():
-    core()
+def bind_test_operation(feature):
+    return bind_billing_context(
+        BillingContext(None, str(uuid4()), feature, {}, "lease_regression_test")
+    )
 
 
 class RealSQLSession(SQLSession):
@@ -79,9 +82,7 @@ def capacity_db(tmp_path):
         instant = system_time.now_utc()
         limiter = module.ServiceExecutionCapacity(
             session_factory=factory,
-            max_concurrency=1,
             lease_seconds=2,
-            poll_seconds=0.005,
             clock=lambda: instant,
         )
 
@@ -106,109 +107,23 @@ def capacity_db(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_database_capacity_waits_across_instances_and_releases_on_exception(
-    capacity_db,
-):
-    module, limiter, engine, _ = capacity_db
-    instant = now_utc()
-    limiter.clock = lambda: instant
-    second = module.ServiceExecutionCapacity(
-        session_factory=RealSQLFactory(engine),
-        max_concurrency=1,
-        lease_seconds=2,
-        poll_seconds=0.005,
-    )
-    second.clock = limiter.clock
-    entered = asyncio.Event()
-
-    async def waiting():
-        async with second.slot("pr_review"):
-            entered.set()
-
-    with pytest.raises(ValueError, match="business failure"):
-        async with limiter.slot("pr_review"):
-            task = asyncio.create_task(waiting())
-            await asyncio.sleep(0.04)
-            assert not entered.is_set()
-            raise ValueError("business failure")
-    await asyncio.wait_for(task, ASYNC_COMPLETION_TIMEOUT)
-    with Session(engine) as session:
-        assert not session.scalars(select(module.ServiceExecutionLease)).all()
-
-
-@pytest.mark.asyncio
-async def test_waiting_cancel_does_not_acquire_or_consume_slot(capacity_db):
-    module, limiter, engine, _ = capacity_db
-    instant = now_utc()
-    limiter.clock = lambda: instant
-    cancel = asyncio.Event()
-    async with limiter.slot("agent"):
-
-        async def waiting():
-            async with limiter.slot("agent", cancel_event=cancel):
-                pytest.fail("cancelled work must never execute")
-
-        task = asyncio.create_task(waiting())
-        await asyncio.sleep(0.02)
-        cancel.set()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, ASYNC_COMPLETION_TIMEOUT)
-        with Session(engine) as session:
-            assert len(session.scalars(select(module.ServiceExecutionLease)).all()) == 1
-
-
-@pytest.mark.asyncio
-async def test_nested_slot_is_reentrant_only_in_the_same_task(capacity_db, monkeypatch):
+async def test_nested_ownership_is_reentrant_only_in_the_same_task(capacity_db):
     _, limiter, _, _ = capacity_db
-    # This checks task identity, not expiry after a slow CI scheduling interval.
-    instant = now_utc()
-    limiter.clock = lambda: instant
-    entered = asyncio.Event()
-    child_attempted = asyncio.Event()
-    real_acquire = limiter.try_acquire
 
-    async def observe_acquisition(feature):
-        lease = await real_acquire(feature)
-        child_attempted.set()
-        return lease
+    async def child():
+        async with limiter.own("issue_analysis") as lease:
+            return lease.token
 
-    task = None
-    try:
-        async with limiter.slot("issue_analysis") as outer:
-            async with limiter.slot("issue_analysis") as nested:
+    with bind_test_operation("issue_analysis"):
+        async with limiter.own("issue_analysis") as outer:
+            async with limiter.own("issue_analysis") as nested:
                 assert nested is outer
-                monkeypatch.setattr(limiter, "try_acquire", observe_acquisition)
-
-                async def child():
-                    async with limiter.slot("issue_analysis"):
-                        entered.set()
-                        # Also wake the assertion if child reentry bypasses SQL.
-                        child_attempted.set()
-
-                task = asyncio.create_task(child())
-                await asyncio.wait_for(child_attempted.wait(), ASYNC_COMPLETION_TIMEOUT)
-                assert not entered.is_set()
-        await asyncio.wait_for(task, ASYNC_COMPLETION_TIMEOUT)
-        assert entered.is_set()
-    finally:
-        if task is not None:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-
-
-@pytest.mark.asyncio
-async def test_expired_owner_cannot_renew_or_release_replacement(capacity_db):
-    _, limiter, _, _ = capacity_db
-    instant = now_utc()
-    limiter.clock = lambda: instant
-    old = await limiter.try_acquire("agent")
-    instant += timedelta(seconds=3)
-    new = await limiter.try_acquire("agent")
-    assert new and old.token != new.token
-    assert not await limiter.renew(old)
-    await limiter.release(old)
-    assert await limiter.try_acquire("agent") is None
-    await limiter.release(new)
+                assert (
+                    await asyncio.wait_for(
+                        asyncio.create_task(child()), ASYNC_COMPLETION_TIMEOUT
+                    )
+                    != outer.token
+                )
 
 
 @pytest.mark.asyncio
@@ -222,7 +137,7 @@ async def test_heartbeat_keeps_running_task_and_loss_stops_owner(
     limiter.heartbeat_seconds = 0.025
     renewed_twice = asyncio.Event()
     renewals = 0
-    real_renew = limiter.renew
+    real_renew = limiter.renew_ownership
 
     async def advance_and_renew(lease):
         nonlocal instant, renewals
@@ -236,48 +151,30 @@ async def test_heartbeat_keeps_running_task_and_loss_stops_owner(
                 renewed_twice.set()
         return renewed
 
-    monkeypatch.setattr(limiter, "renew", advance_and_renew)
-    async with limiter.slot("pr_review") as lease:
-        initial_expiry = instant + timedelta(seconds=lease.duration_seconds)
-        await asyncio.wait_for(renewed_twice.wait(), ASYNC_COMPLETION_TIMEOUT)
-        assert instant >= initial_expiry
-        with Session(engine) as session:
-            assert (
-                session.get(module.ServiceExecutionLease, lease.token).expires_at
-                > instant
-            )
-        assert await limiter.try_acquire("pr_review") is None
+    monkeypatch.setattr(limiter, "renew_ownership", advance_and_renew)
+    with bind_test_operation("pr_review"):
+        async with limiter.own("pr_review") as lease:
+            initial_expiry = instant + timedelta(seconds=lease.duration_seconds)
+            await asyncio.wait_for(renewed_twice.wait(), ASYNC_COMPLETION_TIMEOUT)
+            assert instant >= initial_expiry
+            with Session(engine) as session:
+                assert (
+                    session.get(
+                        module.ServiceExecutionOwnership, lease.token
+                    ).expires_at
+                    > instant
+                )
 
     async def database_failure(_lease):
         raise RuntimeError("database unavailable")
 
-    monkeypatch.setattr(limiter, "renew", database_failure)
-    with pytest.raises(module.ServiceExecutionLeaseLost):
-        async with asyncio.timeout(10), limiter.slot("pr_review"):
+    monkeypatch.setattr(limiter, "renew_ownership", database_failure)
+    with (
+        bind_test_operation("pr_review"),
+        pytest.raises(module.ServiceExecutionLeaseLost),
+    ):
+        async with asyncio.timeout(10), limiter.own("pr_review"):
             await asyncio.Event().wait()
-    assert await limiter.try_acquire("pr_review") is not None
-
-
-@pytest.mark.asyncio
-async def test_database_configuration_limits_each_feature_without_billing(capacity_db):
-    module, _, engine, _ = capacity_db
-    with Session(engine) as session:
-        session.add(AppConfig(key_name="max_concurrent_reviews", key_value="2"))
-        session.add(AppConfig(key_name="agent_team_max_concurrent", key_value="1"))
-        session.commit()
-    limiter = module.ServiceExecutionCapacity(
-        session_factory=RealSQLFactory(engine),
-        lease_seconds=2,
-        poll_seconds=0.005,
-    )
-    instant = now_utc()
-    limiter.clock = lambda: instant
-    leases = [await limiter.try_acquire("pr_review") for _ in range(3)]
-    assert leases[0] and leases[1] and leases[2] is None
-    agent = await limiter.try_acquire("agent")
-    assert agent and await limiter.try_acquire("agent") is None
-    for lease in [*leases[:2], agent]:
-        await limiter.release(lease)
 
 
 def capacity_process(path, queue, ready, release, instant):
@@ -289,19 +186,19 @@ def capacity_process(path, queue, ready, release, instant):
     async def run():
         limiter = module.ServiceExecutionCapacity(
             session_factory=RealSQLFactory(engine),
-            max_concurrency=2,
             lease_seconds=2,
-            poll_seconds=0.005,
         )
         # All processes share one domain instant: this test measures SQL
         # admission, while dedicated tests advance time to verify expiration.
         limiter.clock = lambda: instant
         await asyncio.to_thread(ready.wait, 20)
-        async with limiter.slot("pr_review"):
-            queue.put(("enter", monotonic()))
+        with bind_test_operation("pr_review"):
+            lease = await limiter.acquire_ownership("pr_review", running=True)
+            queue.put(("enter", lease.token))
             if not await asyncio.to_thread(release.wait, 20):
-                raise TimeoutError("Parent did not release the test capacity lease")
-            queue.put(("leave", monotonic()))
+                raise TimeoutError("Parent did not release the test worker")
+            await limiter.release_ownership(lease)
+            queue.put(("leave", lease.token))
 
     try:
         asyncio.run(run())
@@ -311,8 +208,11 @@ def capacity_process(path, queue, ready, release, instant):
         engine.dispose()
 
 
-def test_multiple_processes_share_one_database_capacity(capacity_db):
-    _, _, _, path = capacity_db
+def test_multiple_processes_run_without_a_shared_cap(capacity_db):
+    module, _, engine, path = capacity_db
+    with Session(engine) as session:
+        session.add(AppConfig(key_name="max_concurrent_reviews", key_value="1"))
+        session.commit()
     ctx = multiprocessing.get_context("spawn")
     queue = ctx.Queue()
     ready = ctx.Barrier(6)
@@ -328,20 +228,16 @@ def test_multiple_processes_share_one_database_capacity(capacity_db):
     try:
         for worker in workers:
             worker.start()
-        # Spawn/import latency must not determine the observed concurrency.
-        # Every worker is ready before acquisition, and both admitted workers
-        # retain their SQL leases until the parent has observed them together.
         ready.wait(timeout=20)
-        events = [queue.get(timeout=20) for _ in range(2)]
-        assert all(kind == "enter" for kind, _ in events)
-        try:
-            unexpected = queue.get(timeout=0.1)
-        except Empty:
-            pass
-        else:
-            pytest.fail(
-                f"Worker emitted an event while both slots were held: {unexpected!r}"
-            )
+        events = [queue.get(timeout=20) for _ in workers]
+        assert all(kind == "enter" for kind, _ in events), events
+        with Session(engine) as session:
+            running = session.scalars(
+                select(module.ServiceExecutionOwnership).where(
+                    module.ServiceExecutionOwnership.state == "running"
+                )
+            ).all()
+            assert len(running) == len(workers)
     finally:
         release.set()
         for worker in workers:
@@ -351,15 +247,9 @@ def test_multiple_processes_share_one_database_capacity(capacity_db):
                     worker.terminate()
                     worker.join(5)
     assert all(worker.exitcode == 0 for worker in workers)
-    events.extend(queue.get(timeout=1) for _ in range(8))
+    ended = [queue.get(timeout=1) for _ in workers]
     queue.close()
-    assert all(kind != "error" for kind, _ in events)
-    running = maximum = 0
-    for kind, _ in sorted(events, key=lambda event: event[1]):
-        running += 1 if kind == "enter" else -1
-        maximum = max(maximum, running)
-    assert maximum == 2
-    assert running == 0
+    assert sorted(ended) == sorted(("leave", token) for _, token in events)
 
 
 @pytest.mark.asyncio
@@ -369,53 +259,25 @@ async def test_running_lease_keeps_its_duration_when_runtime_timing_changes(
     _, limiter, _, _ = capacity_db
     instant = now_utc()
     limiter.clock = lambda: instant
-    lease = await limiter.try_acquire("agent")
+    with bind_test_operation("agent"):
+        lease = await limiter.acquire_ownership("agent")
     limiter.lease_seconds = 0.12
-    assert await limiter.renew(lease)
+    assert await limiter.renew_ownership(lease)
     instant += timedelta(seconds=0.2)
-    assert await limiter.renew(lease)
-    await limiter.release(lease)
+    assert await limiter.renew_ownership(lease)
+    await limiter.release_ownership(lease)
 
 
 @pytest.mark.asyncio
 async def test_database_failure_is_not_a_local_capacity_success(capacity_db):
     module, limiter, engine, _ = capacity_db
-    module.ServiceExecutionGate.__table__.drop(engine)
-    with pytest.raises(
-        module.ServiceExecutionCapacityError, match="transaction failed"
+    module.ServiceExecutionOwnership.__table__.drop(engine)
+    with (
+        bind_test_operation("agent"),
+        pytest.raises(module.ServiceExecutionCapacityError, match="transaction failed"),
     ):
-        async with limiter.slot("agent"):
+        async with limiter.own("agent"):
             pytest.fail("database failure must prevent execution")
-
-
-@pytest.mark.asyncio
-async def test_capacity_reduction_drains_existing_leases_before_new_admission(
-    capacity_db,
-):
-    module, _, engine, _ = capacity_db
-    with Session(engine) as session:
-        config = AppConfig(key_name="max_concurrent_reviews", key_value="2")
-        session.add(config)
-        session.commit()
-    limiter = module.ServiceExecutionCapacity(
-        session_factory=RealSQLFactory(engine),
-        lease_seconds=2,
-        poll_seconds=0.005,
-    )
-    instant = now_utc()
-    limiter.clock = lambda: instant
-    first = await limiter.try_acquire("pr_review")
-    second = await limiter.try_acquire("pr_review")
-    with Session(engine) as session:
-        session.scalar(
-            select(AppConfig).where(AppConfig.key_name == "max_concurrent_reviews")
-        ).key_value = "1"
-        session.commit()
-    assert await limiter.try_acquire("pr_review") is None
-    await limiter.release(first)
-    assert await limiter.try_acquire("pr_review") is None
-    await limiter.release(second)
-    assert await limiter.try_acquire("pr_review") is not None
 
 
 @pytest.mark.asyncio
@@ -429,18 +291,19 @@ async def test_completion_joins_inflight_renewal_before_releasing_sql_slot(
     renewal_started = asyncio.Event()
     renewal_proceed = asyncio.Event()
     body_complete = asyncio.Event()
-    real_renew = limiter.renew
+    real_renew = limiter.renew_ownership
 
     async def slow_renew(lease):
         renewal_started.set()
         await renewal_proceed.wait()
         return await real_renew(lease)
 
-    monkeypatch.setattr(limiter, "renew", slow_renew)
+    monkeypatch.setattr(limiter, "renew_ownership", slow_renew)
 
     async def execute():
-        async with limiter.slot("agent"):
-            await body_complete.wait()
+        with bind_test_operation("agent"):
+            async with limiter.own("agent"):
+                await body_complete.wait()
 
     task = asyncio.create_task(execute())
     await asyncio.wait_for(renewal_started.wait(), ASYNC_COMPLETION_TIMEOUT)
@@ -450,7 +313,11 @@ async def test_completion_joins_inflight_renewal_before_releasing_sql_slot(
     renewal_proceed.set()
     await asyncio.wait_for(task, ASYNC_COMPLETION_TIMEOUT)
     with Session(engine) as session:
-        assert not session.scalars(select(module.ServiceExecutionLease)).all()
+        assert not session.scalars(
+            select(module.ServiceExecutionOwnership).where(
+                module.ServiceExecutionOwnership.state == "running"
+            )
+        ).all()
 
 
 @pytest.mark.asyncio
@@ -463,10 +330,13 @@ async def test_owner_can_distinguish_lost_lease_from_user_cancellation(
     async def database_failure(_lease):
         raise RuntimeError("lost coordination")
 
-    monkeypatch.setattr(limiter, "renew", database_failure)
+    monkeypatch.setattr(limiter, "renew_ownership", database_failure)
     observed = []
-    with pytest.raises(module.ServiceExecutionLeaseLost):
-        async with limiter.slot("agent"):
+    with (
+        bind_test_operation("agent"),
+        pytest.raises(module.ServiceExecutionLeaseLost),
+    ):
+        async with limiter.own("agent"):
             try:
                 await asyncio.sleep(0.2)
             except asyncio.CancelledError:

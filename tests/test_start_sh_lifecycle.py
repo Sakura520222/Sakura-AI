@@ -1095,7 +1095,7 @@ def test_start_sh_help_documents_destructive_scope_and_lifecycle_commands():
     assert "$COMPOSE up -d --pull always" not in script
 
 
-def test_source_local_or_disabled_mode_skips_root_owned_sandbox_and_sandbox_requires_root():
+def test_source_local_skips_root_owned_sandbox_and_sandbox_requires_root():
     result = _run_bash(
         """
 set -u
@@ -1105,9 +1105,6 @@ id() { if [[ "$1" == "-u" ]]; then printf '1000\\n'; else command id "$@"; fi; }
 AGENT_TEAM_EXECUTION_BACKEND=local
 if sandbox_lifecycle_enabled false; then exit 1; fi
 AGENT_TEAM_ENABLED=false
-AGENT_TEAM_EXECUTION_BACKEND=sandbox
-if sandbox_lifecycle_enabled false; then exit 1; fi
-unset AGENT_TEAM_ENABLED
 AGENT_TEAM_EXECUTION_BACKEND=sandbox
 if sandbox_lifecycle_enabled false; then
     if sandbox_require_root; then exit 1; fi

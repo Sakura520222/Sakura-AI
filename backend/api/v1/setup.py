@@ -3,15 +3,17 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from loguru import logger
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from backend.api.v1.deps import limiter
 from backend.api.v1.responses import error_response, success_response
+from backend.core.ai_providers import list_provider_catalog
 from backend.core.bootstrap import (
     get_current_step,
     get_missing_fields,
     is_bootstrap_mode,
 )
+from backend.core.setup_ai import SetupAIAccount
 from backend.core.setup_database import (
     DatabaseSetupError,
     check_database,
@@ -33,6 +35,7 @@ async def verify_browser_setup(request: Request):
 
 @router.get("/browser")
 async def browser_setup_state(request: Request):
+    from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
     from backend.core.config import get_settings
 
     if not is_bootstrap_mode():
@@ -43,6 +46,7 @@ async def browser_setup_state(request: Request):
     return {
         "state": "in_progress",
         "missing_fields": await get_missing_fields(),
+        "ai_providers": list_provider_catalog(),
         "configured": {
             key: bool(getattr(settings, key.lower(), None))
             for key in (
@@ -54,7 +58,8 @@ async def browser_setup_state(request: Request):
                 "GITHUB_OAUTH_CLIENT_SECRET",
                 "GITHUB_OAUTH_REDIRECT_URI",
             )
-        },
+        }
+        | {"AI_ACCOUNT": bool(await resolve_role_from_config(ROLE_MAIN))},
     }
 
 
@@ -75,6 +80,25 @@ async def browser_setup_complete(request: Request):
     if not is_bootstrap_mode() or not has_setup_database_token(request):
         return error_response("Setup authorization required", status_code=403)
     return await complete_browser(request)
+
+
+@router.post("/browser/ai-model/{operation}")
+@limiter.limit("10/minute")
+async def browser_ai_model(request: Request, operation: str):
+    if not is_bootstrap_mode() or not has_setup_database_token(request):
+        return error_response("Setup authorization required", status_code=403)
+    if operation not in {"verify", "discover"}:
+        return error_response("Unknown AI model operation", status_code=404)
+    try:
+        account = SetupAIAccount.model_validate(await request.json())
+    except ValueError:
+        return error_response("Invalid AI account details", code="invalid_ai_account")
+    result = await account.probe(verify_model=operation == "verify")
+    return JSONResponse(
+        result,
+        status_code=200 if result["success"] else 400,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 class TestConnectionRequest(BaseModel):
@@ -169,6 +193,7 @@ class CompleteSetupRequest(BaseModel):
     RERANK_BASE_URL: str | None = None
     RERANK_MODEL: str | None = None
     RERANK_PROVIDER: str | None = None
+    AI_ACCOUNT: object = None
 
 
 def _check_bootstrap():
@@ -301,9 +326,21 @@ async def complete_setup(request: Request, body: CompleteSetupRequest):
     if bootstrap_error:
         return bootstrap_error
 
-    all_config = {k: str(v) for k, v in body.model_dump().items() if v is not None}
+    try:
+        ai_account = (
+            SetupAIAccount.model_validate(body.AI_ACCOUNT)
+            if body.AI_ACCOUNT is not None
+            else None
+        )
+    except ValidationError:
+        return error_response("Invalid AI account details", code="invalid_ai_account")
+    all_config = {
+        k: str(v)
+        for k, v in body.model_dump(exclude={"AI_ACCOUNT"}).items()
+        if v is not None
+    }
 
-    result = await setup_service.complete_setup(all_config)
+    result = await setup_service.complete_setup(all_config, ai_account=ai_account)
 
     if result["success"]:
         # 异步触发重启（延迟 2 秒）
@@ -314,4 +351,6 @@ async def complete_setup(request: Request, body: CompleteSetupRequest):
     else:
         if result.get("stage"):
             return _database_response(result)
-        return error_response(result["message"], status_code=400)
+        return error_response(
+            result["message"], code=result.get("code"), status_code=400
+        )

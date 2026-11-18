@@ -255,8 +255,8 @@ async def test_soft_timeout_does_not_cancel_started_execution(monkeypatch):
     worker._save_skip_record = AsyncMock()
     monkeypatch.setattr(
         review_worker,
-        "_get_review_semaphore",
-        lambda: asyncio.sleep(0, result=asyncio.Semaphore(1)),
+        "service_execution_scope",
+        lambda *_a, **_kw: asyncio.Semaphore(1),
     )
     monkeypatch.setattr(
         review_worker,
@@ -335,8 +335,8 @@ async def test_early_cancel_finishes_execution_once(monkeypatch, cancel_check_co
     worker._save_error_record = AsyncMock()
     monkeypatch.setattr(
         review_worker,
-        "_get_review_semaphore",
-        lambda: asyncio.sleep(0, result=asyncio.Semaphore(1)),
+        "service_execution_scope",
+        lambda *_a, **_kw: asyncio.Semaphore(1),
     )
     monkeypatch.setattr(
         review_worker, "get_user_dynamic_config", AsyncMock(return_value=None)
@@ -392,8 +392,8 @@ async def test_skip_path_finishes_execution_as_completed_once(monkeypatch):
     worker._save_skip_record = AsyncMock()
     monkeypatch.setattr(
         review_worker,
-        "_get_review_semaphore",
-        lambda: asyncio.sleep(0, result=asyncio.Semaphore(1)),
+        "service_execution_scope",
+        lambda *_a, **_kw: asyncio.Semaphore(1),
     )
     monkeypatch.setattr(
         review_worker, "get_user_dynamic_config", AsyncMock(return_value=None)
@@ -429,8 +429,8 @@ async def test_cancelled_error_finishes_execution_and_finalizes_check_run(monkey
     worker._unregister_task = lambda _task_key: None
     monkeypatch.setattr(
         review_worker,
-        "_get_review_semaphore",
-        lambda: asyncio.sleep(0, result=asyncio.Semaphore(1)),
+        "service_execution_scope",
+        lambda *_a, **_kw: asyncio.Semaphore(1),
     )
 
     class CancellingAnalyzer:
@@ -509,8 +509,8 @@ async def test_cancel_cleanup_survives_execution_finish_failure_and_retries(
     worker._check_cancelled = check_cancelled
     monkeypatch.setattr(
         review_worker,
-        "_get_review_semaphore",
-        lambda: asyncio.sleep(0, result=asyncio.Semaphore(1)),
+        "service_execution_scope",
+        lambda *_a, **_kw: asyncio.Semaphore(1),
     )
 
     result = await worker.process_review_task(
@@ -600,8 +600,8 @@ async def test_cancelled_cleanup_failure_keeps_cancelled_target(monkeypatch):
     worker._unregister_task = lambda _task_key: None
     monkeypatch.setattr(
         review_worker,
-        "_get_review_semaphore",
-        lambda: asyncio.sleep(0, result=asyncio.Semaphore(1)),
+        "service_execution_scope",
+        lambda *_a, **_kw: asyncio.Semaphore(1),
     )
 
     with pytest.raises(RuntimeError, match="cleanup failed"):
@@ -632,8 +632,8 @@ async def test_cancelled_error_finalize_failure_keeps_cancelled_target(monkeypat
     worker._unregister_task = lambda _task_key: None
     monkeypatch.setattr(
         review_worker,
-        "_get_review_semaphore",
-        lambda: asyncio.sleep(0, result=asyncio.Semaphore(1)),
+        "service_execution_scope",
+        lambda *_a, **_kw: asyncio.Semaphore(1),
     )
 
     class CancellingAnalyzer:
@@ -1652,8 +1652,8 @@ async def test_process_review_runs_optional_relations_and_preserves_outcome(
     worker._check_cancelled = lambda _: called
     monkeypatch.setattr(
         review_worker,
-        "_get_review_semaphore",
-        lambda: asyncio.sleep(0, result=asyncio.Semaphore(1)),
+        "service_execution_scope",
+        lambda *_a, **_kw: asyncio.Semaphore(1),
     )
     monkeypatch.setattr(
         review_worker, "get_user_dynamic_config", AsyncMock(return_value=None)
@@ -1753,8 +1753,8 @@ def pr_relation_runtime_worker(monkeypatch):
     worker._check_cancelled = lambda _: False
     monkeypatch.setattr(
         review_worker,
-        "_get_review_semaphore",
-        lambda: asyncio.sleep(0, result=asyncio.Semaphore(1)),
+        "service_execution_scope",
+        lambda *_a, **_kw: asyncio.Semaphore(1),
     )
     monkeypatch.setattr(
         review_worker, "get_user_dynamic_config", AsyncMock(return_value=None)

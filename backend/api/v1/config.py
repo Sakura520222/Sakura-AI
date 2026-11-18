@@ -302,6 +302,8 @@ async def save_ai_account(
     if "****" in api_key and existing is None:
         return error_response("A masked credential cannot create an account")
     if (not api_key or "****" in api_key) and existing is not None:
+        if existing.credential_unavailable:
+            return error_response("The saved API key cannot be decrypted. Enter a replacement key.", code="credential_unavailable")
         api_key = existing.api_key
 
     from backend.core.log_sanitizer import sensitive_log_scope
@@ -380,12 +382,15 @@ async def test_ai_account(
     account = await account_store.get_account(account_id)
     if account is None:
         return error_response("账号不存在")
+    if account.credential_unavailable:
+        return error_response("The saved API key cannot be decrypted. Enter a replacement key.", code="credential_unavailable")
     result = await probe_account(
         provider_id=account.provider_id,
         protocol=account.protocol,
         api_base=account.api_base,
         api_key=account.api_key,
         model=account.default_model,
+        verify_model=bool(account.default_model),
     )
     return success_response(data=result)
 
@@ -401,6 +406,8 @@ async def discover_ai_account_models(
     account = await account_store.get_account(account_id)
     if account is None:
         return error_response("账号不存在")
+    if account.credential_unavailable:
+        return error_response("The saved API key cannot be decrypted. Enter a replacement key.", code="credential_unavailable")
     result = await probe_account(
         provider_id=account.provider_id,
         protocol=account.protocol,
@@ -679,6 +686,7 @@ async def get_general_config(
     user: dict = Depends(require_api_super_admin),
 ):
     """获取全局配置，兼容未物化默认行的新数据库。"""
+    from backend.core.config import RETIRED_CORE_TASK_CONFIG_KEYS
     from backend.services.config_center_service import serialize_value
 
     deployment = Settings()
@@ -688,7 +696,8 @@ async def get_general_config(
     }
     result = await db.execute(select(AppConfig).order_by(AppConfig.key_name))
     for row in result.scalars().all():
-        configs[row.key_name] = row.key_value
+        if row.key_name not in RETIRED_CORE_TASK_CONFIG_KEYS:
+            configs[row.key_name] = row.key_value
     configs = {key: _mask_sensitive(value, key) for key, value in configs.items()}
 
     return success_response(data={"configs": configs})

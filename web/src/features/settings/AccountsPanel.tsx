@@ -16,6 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, ApiError } from "../../api/client";
+import { useAuth } from "../../app/auth";
 import { useLocale } from "../../app/locale";
 import { useConfirm } from "../../components/ui/ConfirmProvider";
 import { Dialog } from "../../components/ui/Dialog";
@@ -26,6 +27,7 @@ interface SavedAccount extends Account {
   protocol: string;
   api_base: string;
   has_key: boolean;
+  credential_unavailable?: boolean;
   region: string;
   notes: string;
   revision: number;
@@ -94,6 +96,7 @@ export function accountPayload(values: AccountForm, account?: SavedAccount) {
 
 export function AccountsPanel({ store }: { store: SettingsStore }) {
   const { t } = useLocale();
+  const { features } = useAuth();
   const confirm = useConfirm();
   const client = useQueryClient();
   const [editor, setEditor] = useState<SavedAccount | "new" | null>(null);
@@ -121,6 +124,7 @@ export function AccountsPanel({ store }: { store: SettingsStore }) {
         message?: string;
         error?: string;
         status?: string;
+        code?: string;
       }>(`/api/v1/config/ai/accounts/${encodeURIComponent(account.id)}/test`, {
         method: "POST",
       }),
@@ -131,10 +135,15 @@ export function AccountsPanel({ store }: { store: SettingsStore }) {
         text:
           result.ok === true || result.success === true
             ? t("连接成功", "Connection successful")
-            : t(
-                "连接未通过。请检查地址、凭据和默认模型。",
-                "Connection failed. Check the endpoint, credential and default model.",
-              ),
+            : result.code === "model_tool_unsupported"
+              ? t(
+                  "默认模型未返回工具调用。",
+                  "The default model returned no tool call.",
+                )
+              : t(
+                  "连接未通过。请检查地址、凭据和默认模型。",
+                  "Connection failed. Check the endpoint, credential and default model.",
+                ),
       }),
     onError: (_error, account) =>
       setFeedback({
@@ -154,6 +163,7 @@ export function AccountsPanel({ store }: { store: SettingsStore }) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["ai-accounts"] });
       void client.invalidateQueries({ queryKey: ["settings", "ai"] });
+      void client.invalidateQueries({ queryKey: ["bootstrap"] });
     },
     onError: (_error, account) =>
       setFeedback({
@@ -170,7 +180,9 @@ export function AccountsPanel({ store }: { store: SettingsStore }) {
     <section className="settings-accounts-panel">
       <header>
         <div>
-          <h3 tabIndex={-1}>{t("1. 连接 AI 账号", "1. Connect AI accounts")}</h3>
+          <h3 tabIndex={-1}>
+            {t("1. 连接 AI 账号", "1. Connect AI accounts")}
+          </h3>
           <p>
             {t(
               "连接供应商并配置可用模型列表后，在下方为审查、摘要与 Agent 分配主模型和回退链。",
@@ -219,11 +231,19 @@ export function AccountsPanel({ store }: { store: SettingsStore }) {
           </h4>
           <p>
             {t(
-              "支持多供应商、多个账号和有序的备用模型。",
-              "Use multiple providers, accounts and ordered fallback models.",
+              "添加支持工具调用的模型，再将它分配给主模型角色，以启动 PR 审查和 Issue 分析。",
+              "Add a tool-capable model and assign it to the primary role to start PR reviews and Issue analysis.",
             )}
           </p>
         </div>
+      )}
+      {features?.ai_configured === false && rows.length > 0 && (
+        <p className="settings-panel-status" role="status">
+          {t(
+            "主模型尚未就绪。检查账号和凭据，再在任务模型中选择启用的账号与模型。",
+            "The primary model is unavailable. Check accounts and credentials, then select an enabled account and model under task models.",
+          )}
+        </p>
       )}
       {rows.map((account) => (
         <div className="settings-account-row" key={account.id}>
@@ -252,9 +272,11 @@ export function AccountsPanel({ store }: { store: SettingsStore }) {
               </span>
               <span>
                 <KeyRound size={12} />
-                {account.has_key
-                  ? t("已配置凭据", "Credential configured")
-                  : t("未配置凭据", "No credential")}
+                {account.credential_unavailable
+                  ? t("密钥无法解密，请重新填写", "API key needs replacement")
+                  : account.has_key
+                    ? t("已配置凭据", "Credential configured")
+                    : t("未配置凭据", "No credential")}
               </span>
             </div>
             {feedback?.id === account.id && (
@@ -274,7 +296,11 @@ export function AccountsPanel({ store }: { store: SettingsStore }) {
               className="icon-button"
               title={t("测试连接", "Test connection")}
               aria-label={`${t("测试连接", "Test connection")}: ${account.name}`}
-              disabled={probe.isPending || remove.isPending}
+              disabled={
+                probe.isPending ||
+                remove.isPending ||
+                account.credential_unavailable
+              }
               onClick={() => probe.mutate(account)}
             >
               {probe.isPending && probe.variables.id === account.id ? (
@@ -301,7 +327,11 @@ export function AccountsPanel({ store }: { store: SettingsStore }) {
                 if (
                   await confirm({
                     title: t("删除 AI 账号？", "Delete AI account?"),
-                    description: t("将删除“{0}”。仍被任务角色引用的账号无法删除。", "Delete “{0}”? Accounts still assigned to a role cannot be deleted.", [account.name]),
+                    description: t(
+                      "将删除“{0}”。仍被任务角色引用的账号无法删除。",
+                      "Delete “{0}”? Accounts still assigned to a role cannot be deleted.",
+                      [account.name],
+                    ),
                     destructive: true,
                     confirmLabel: t("删除", "Delete"),
                   })
@@ -372,6 +402,7 @@ function AccountEditor({
       form.reset();
       void client.invalidateQueries({ queryKey: ["ai-accounts"] });
       void client.invalidateQueries({ queryKey: ["settings", "ai"] });
+      void client.invalidateQueries({ queryKey: ["bootstrap"] });
       onClose();
     },
     onError: (failure) =>
@@ -381,10 +412,19 @@ function AccountEditor({
               "此账号已被其他人修改。请关闭编辑器并重新加载后再试。",
               "This account changed elsewhere. Close the editor and reload before trying again.",
             )
-          : t(
-              "保存失败。请检查供应商地址、协议、模型与计费配置。",
-              "Could not save. Check the endpoint, protocol, model and billing configuration.",
-            ),
+          : failure instanceof ApiError &&
+              typeof failure.body === "object" &&
+              failure.body !== null &&
+              "code" in failure.body &&
+              failure.body.code === "credential_unavailable"
+            ? t(
+                "保存的密钥无法解密。请输入新的 API 密钥。",
+                "The saved key cannot be decrypted. Enter a replacement API key.",
+              )
+            : t(
+                "保存失败。请检查供应商地址、协议、模型与计费配置。",
+                "Could not save. Check the endpoint, protocol, model and billing configuration.",
+              ),
       ),
   });
   const discovery = useMutation({

@@ -579,6 +579,9 @@ export default function SettingsPage() {
         channel.postMessage({ changed: true });
         channel.close();
       }
+      if (fieldId.startsWith("binding/")) {
+        void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
+      }
       if (fieldId.startsWith("personal/")) {
         void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
         if (fieldId === "personal/theme")
@@ -1089,8 +1092,8 @@ export default function SettingsPage() {
                     <h3>{t("没有找到相关设置", "No matching settings")}</h3>
                     <p>
                       {t(
-                        "尝试输入功能词（如“回退”“并发”“SMTP”“配额”）或配置键名称。",
-                        "Try a task keyword (such as fallback, concurrency, SMTP or quota) or a setting key.",
+                        "尝试搜索“回退”“超时”“SMTP”“配额”或配置键名称。",
+                        "Search for fallback, timeout, SMTP, quota or a setting key.",
                       )}
                     </p>
                   </div>

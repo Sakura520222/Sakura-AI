@@ -23,8 +23,11 @@ class _AsyncSession:
     async def __aexit__(self, *_args):
         return False
 
-    async def get(self, *_args):
+    async def get(self, *_args, **_kwargs):
         return self.scan
+
+    async def commit(self):
+        pass
 
 
 class _Execution:
@@ -263,7 +266,9 @@ async def test_protocol_failure_marks_scan_failed_before_side_effects(
             4,
         )
 
-    monkeypatch.setattr(worker, "_start_threaded_execution", AsyncMock(return_value=execution))
+    monkeypatch.setattr(
+        worker, "_start_threaded_execution", AsyncMock(return_value=execution)
+    )
     monkeypatch.setattr(worker, "_clone_repo", AsyncMock(return_value=str(tmp_path)))
     monkeypatch.setattr(worker, "_get_commit_sha", AsyncMock(return_value="abc"))
     monkeypatch.setattr(
@@ -293,9 +298,7 @@ async def test_protocol_failure_marks_scan_failed_before_side_effects(
         deadline=AITaskDeadline.from_timeout(60),
     )
 
-    assert any(
-        update.get("status") == ScanStatus.FAILED.value for update in updates
-    )
+    assert any(update.get("status") == ScanStatus.FAILED.value for update in updates)
     assert not any(
         update.get("status") in {ScanStatus.REPORTING.value, ScanStatus.COMPLETED.value}
         for update in updates
@@ -344,34 +347,20 @@ async def test_scan_cancellation_finishes_execution_and_propagates(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_process_scan_passes_one_deadline_through_semaphore(monkeypatch):
+async def test_process_scan_passes_one_deadline(monkeypatch):
     worker = ScanWorker.__new__(ScanWorker)
     observed = {}
-
-    class _Semaphore:
-        async def __aenter__(self):
-            observed["entered"] = True
-            return self
-
-        async def __aexit__(self, *_args):
-            return False
-
-    async def _get_semaphore():
-        assert "deadline" not in observed
-        return _Semaphore()
 
     async def _inner(scan_id, *, deadline):
         observed["scan_id"] = scan_id
         observed["deadline"] = deadline
 
-    monkeypatch.setattr(scan_worker_module, "_get_scan_semaphore", _get_semaphore)
     monkeypatch.setattr(worker, "_process_scan_inner", _inner)
 
     await worker.process_scan(11)
 
     assert observed["scan_id"] == 11
     assert isinstance(observed["deadline"], AITaskDeadline)
-    assert observed["entered"] is True
 
 
 @pytest.mark.asyncio
@@ -421,10 +410,13 @@ async def test_scan_tool_calls_returned_after_deadline_are_closed_before_timeout
     final_call = client.calls[1]
     assert final_call["tools"] == []
     assert final_call["tool_choice"] == "none"
-    assert sum(
-        message.get("content") == TIMEOUT_PROMPT
-        for message in final_call["messages"]
-    ) == 1
+    assert (
+        sum(
+            message.get("content") == TIMEOUT_PROMPT
+            for message in final_call["messages"]
+        )
+        == 1
+    )
 
     assistant_turns = [
         message
@@ -548,7 +540,9 @@ async def test_scan_normal_tool_call_path_remains_executable(monkeypatch, tmp_pa
     assert client.calls[0]["tools"]
     assert client.calls[0]["tool_choice"] == "auto"
     assert client.calls[1]["tools"]
-    assert "tool_choice" not in client.calls[1] or client.calls[1]["tool_choice"] == "auto"
+    assert (
+        "tool_choice" not in client.calls[1] or client.calls[1]["tool_choice"] == "auto"
+    )
 
     tool_messages = [
         message
@@ -618,10 +612,14 @@ async def test_scan_deadline_during_multiple_tools_skips_remaining_calls(
         "skipped-call",
     }
     running_message = next(
-        message for message in tool_messages if message["tool_call_id"] == "running-call"
+        message
+        for message in tool_messages
+        if message["tool_call_id"] == "running-call"
     )
     skipped_message = next(
-        message for message in tool_messages if message["tool_call_id"] == "skipped-call"
+        message
+        for message in tool_messages
+        if message["tool_call_id"] == "skipped-call"
     )
     assert json.loads(running_message["content"]) == {"executed": "running-call"}
     assert json.loads(skipped_message["content"])["error"] == (

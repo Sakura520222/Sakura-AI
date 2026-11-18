@@ -998,9 +998,6 @@ async def test_agent_webhook_replay_returns_persisted_task_before_scheduling_or_
     }
     monkeypatch.setattr(webhook, "get_async_session", factory)
     monkeypatch.setattr(
-        webhook, "_check_agent_team_enabled", AsyncMock(return_value=None)
-    )
-    monkeypatch.setattr(
         webhook, "_check_agent_permission", AsyncMock(return_value=None)
     )
 

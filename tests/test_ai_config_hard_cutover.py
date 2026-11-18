@@ -8,7 +8,10 @@ from backend.core.ai_protocol.account_store import (
     RoleAssignment,
     RoleBindingConfig,
 )
-from backend.core.ai_protocol.role_config import resolve_role_from_config
+from backend.core.ai_protocol.role_config import (
+    resolve_role_from_config,
+    resolve_role_from_snapshot,
+)
 from backend.services.ai_reviewer.api_client import AIApiClient
 
 
@@ -74,8 +77,9 @@ async def test_unusable_explicit_summary_binding_does_not_fall_back_to_main(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role", ["summary", "agent_team"])
-async def test_explicit_follow_binding_uses_main_candidates(monkeypatch, role):
-    """仅受支持的角色可通过显式 follow 复用 main 候选。"""
+@pytest.mark.parametrize("explicit", [True, False])
+async def test_follow_main_resolves_the_ordered_chain(monkeypatch, role, explicit):
+    """Missing secondary bindings and explicit follow use the same ordered chain."""
     main_account = ProviderAccount(
         id="main-account",
         name="Main",
@@ -85,10 +89,12 @@ async def test_explicit_follow_binding_uses_main_candidates(monkeypatch, role):
     )
     bindings = {
         "main": RoleBindingConfig(
-            primary=RoleAssignment(account="main-account", model="gpt-5.6-sol")
+            primary=RoleAssignment(account="main-account", model="gpt-5.6-sol"),
+            fallback=[RoleAssignment(account="main-account", model="gpt-5.6-terra")],
         ),
-        role: RoleBindingConfig(primary=RoleAssignment(account="main", model="follow")),
     }
+    if explicit:
+        bindings[role] = RoleBindingConfig(primary=RoleAssignment(account="main", model="follow"))
 
     async def get_bindings():
         return bindings
@@ -102,10 +108,10 @@ async def test_explicit_follow_binding_uses_main_candidates(monkeypatch, role):
     chain = await resolve_role_from_config(role)
 
     assert chain is not None
-    assert [candidate.model.model_id for candidate in chain.candidates] == [
-        "gpt-5.6-sol"
-    ]
-    assert chain.candidates[0].account_id == "main-account"
+    assert chain.role == role
+    assert [candidate.model.model_id for candidate in chain.candidates] == ["gpt-5.6-sol", "gpt-5.6-terra"]
+    assert all(candidate.account_id == "main-account" for candidate in chain.candidates)
+    assert resolve_role_from_snapshot(role, {main_account.id: main_account}, bindings) == chain
 
 
 @pytest.mark.asyncio

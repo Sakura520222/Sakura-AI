@@ -1,39 +1,13 @@
-"""Short database leases for execution capacity shared by all workers."""
+"""Database leases that record the liveness of individual workers."""
 
-from sqlalchemy import BigInteger, Column, Index, Integer, String
+from sqlalchemy import Column, Index, Integer, String
 
 from backend.models.database import Base, utc_now
 from backend.models.time_types import UTCDateTime
 
 
-class ServiceExecutionGate(Base):
-    """A feature row is updated to serialize admission on every SQL dialect."""
-
-    __tablename__ = "service_execution_gates"
-
-    feature = Column(String(32), primary_key=True)
-    revision = Column(BigInteger, nullable=False, default=0)
-
-
-class ServiceExecutionLease(Base):
-    """A running slot, never a billing reservation or a purchased entitlement."""
-
-    __tablename__ = "service_execution_leases"
-    __table_args__ = (
-        Index("ix_service_execution_feature_expiry", "feature", "expires_at"),
-    )
-
-    token = Column(String(32), primary_key=True)
-    feature = Column(String(32), nullable=False)
-    owner_id = Column(String(80), nullable=False)
-    operation_id = Column(String(128), nullable=True)
-    user_id = Column(Integer, nullable=True)
-    acquired_at = Column(UTCDateTime, nullable=False, default=utc_now)
-    expires_at = Column(UTCDateTime, nullable=False)
-
-
 class ServiceExecutionOwnership(Base):
-    """Worker liveness across waiting and running, independent of slot count.
+    """Worker liveness during execution.
 
     Each worker has its own fenced token. Duplicate delivery cannot overwrite
     another worker's owner, and any live owner prevents abandoned-work recovery.

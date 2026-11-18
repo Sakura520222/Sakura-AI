@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from loguru import logger
+from pydantic import ValidationError
 
 from backend.api.v1.deps import limiter
 from backend.core.bootstrap import (
@@ -20,6 +21,7 @@ from backend.core.bootstrap import (
     write_connection_config,
 )
 from backend.core.config import get_settings
+from backend.core.setup_ai import SetupAIAccount
 from backend.core.setup_database import (
     DatabaseSetupError,
     check_database,
@@ -168,6 +170,11 @@ async def inspect_config_backup(request: Request):
                 "counts": counts,
                 "total_count": sum(counts.values()),
                 "setup_values": setup_values,
+                "has_ai_configuration": any(
+                    record.key == "ai_role_bindings"
+                    for records in sections.values()
+                    for record in records
+                ),
                 # 备份是否含连接地址：前端据此决定是否展示"用备份覆盖当前部署"选项。
                 "backup_has_connection": bool(
                     setup_values.get("database_url", "").strip()
@@ -284,6 +291,22 @@ async def complete_setup(request: Request):
         )
 
     backup_sections = None
+    submitted_account = body.pop("AI_ACCOUNT", None)
+    try:
+        ai_account = (
+            SetupAIAccount.model_validate(submitted_account)
+            if submitted_account is not None
+            else None
+        )
+    except ValidationError:
+        return JSONResponse(
+            {
+                "success": False,
+                "code": "invalid_ai_account",
+                "message": "无效的 AI 账号配置",
+            },
+            status_code=400,
+        )
     backup_content = body.pop("CONFIG_BACKUP", None)
     if backup_content is not None:
         if not isinstance(backup_content, str):
@@ -304,6 +327,7 @@ async def complete_setup(request: Request):
     result = await setup_service.complete_setup(
         body,
         backup_sections=backup_sections,
+        **({"ai_account": ai_account} if ai_account is not None else {}),
     )
 
     if result["success"]:

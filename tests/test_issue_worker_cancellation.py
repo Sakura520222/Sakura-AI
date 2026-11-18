@@ -22,9 +22,7 @@ async def test_issue_cancel_registry_is_per_task_and_repeated_cancel_is_safe():
     first = worker._register_task(task_key, "task-1")
     second = worker._register_task(task_key, "task-2")
 
-    assert worker._cancel_events == {
-        task_key: {"task-1": first, "task-2": second}
-    }
+    assert worker._cancel_events == {task_key: {"task-1": first, "task-2": second}}
     assert await worker.cancel_task(task_key) is True
     assert first.is_set() and second.is_set()
     assert await worker.cancel_task(task_key) is False
@@ -282,9 +280,7 @@ async def test_cancel_waits_for_observability_admission_and_finishes_bound_execu
         return execution
 
     integration = SimpleNamespace(
-        admit_issue=AsyncMock(
-            return_value=SimpleNamespace(session_id=1, trigger_id=2)
-        ),
+        admit_issue=AsyncMock(return_value=SimpleNamespace(session_id=1, trigger_id=2)),
         start_execution=AsyncMock(side_effect=_start_execution),
     )
     worker = IssueWorker.__new__(IssueWorker)
@@ -317,12 +313,16 @@ async def test_cancel_waits_for_observability_admission_and_finishes_bound_execu
 
 
 def test_issue_task_key_supports_full_name_or_owner_and_repo():
-    assert IssueWorker._make_task_key(
-        {"repo_full_name": "owner/repo", "issue_number": 7}
-    ) == "owner/repo#7"
-    assert IssueWorker._make_task_key(
-        {"repo_owner": "owner", "repo_name": "repo", "issue_number": 7}
-    ) == "owner/repo#7"
+    assert (
+        IssueWorker._make_task_key({"repo_full_name": "owner/repo", "issue_number": 7})
+        == "owner/repo#7"
+    )
+    assert (
+        IssueWorker._make_task_key(
+            {"repo_owner": "owner", "repo_name": "repo", "issue_number": 7}
+        )
+        == "owner/repo#7"
+    )
 
 
 @pytest.mark.asyncio
@@ -350,8 +350,12 @@ async def test_issue_submission_registers_before_coroutine_runs_and_cleans_own_e
 
     worker._run_issue_analysis = _run_issue_analysis
     monkeypatch.setattr(issue_worker_module, "get_issue_worker", lambda: worker)
-    monkeypatch.setattr(issue_worker_module, "ensure_background_admission", lambda _: None)
-    monkeypatch.setattr(issue_worker_module, "register_background_task", lambda *_: None)
+    monkeypatch.setattr(
+        issue_worker_module, "ensure_background_admission", lambda _: None
+    )
+    monkeypatch.setattr(
+        issue_worker_module, "register_background_task", lambda *_: None
+    )
     monkeypatch.setattr(
         issue_worker_module,
         "get_settings",
@@ -390,9 +394,7 @@ async def test_review_cancelled_error_marks_active_issue_cancelled_and_skips_sav
         observer=None,
     )
     integration = SimpleNamespace(
-        admit_issue=AsyncMock(
-            return_value=SimpleNamespace(session_id=1, trigger_id=2)
-        ),
+        admit_issue=AsyncMock(return_value=SimpleNamespace(session_id=1, trigger_id=2)),
         start_execution=AsyncMock(return_value=execution),
     )
     record = SimpleNamespace(
@@ -446,13 +448,15 @@ async def test_review_cancelled_error_marks_active_issue_cancelled_and_skips_sav
     )
     monkeypatch.setattr(
         issue_worker_module,
-        "_get_issue_semaphore",
-        lambda: _ready_semaphore(),
+        "service_execution_scope",
+        lambda *_a, **_kw: _ready_semaphore(),
     )
     save_result = AsyncMock()
-    monkeypatch.setattr(issue_worker_module.issue_service, "save_analysis_result", save_result)
+    monkeypatch.setattr(
+        issue_worker_module.issue_service, "save_analysis_result", save_result
+    )
 
-    async def _ready_semaphore():
+    def _ready_semaphore():
         return asyncio.Semaphore(1)
 
     task_id = await worker.process_issue_analysis(
@@ -483,9 +487,7 @@ async def test_issue_cancellation_while_waiting_for_semaphore_finishes_execution
         finish=AsyncMock(),
     )
     integration = SimpleNamespace(
-        admit_issue=AsyncMock(
-            return_value=SimpleNamespace(session_id=1, trigger_id=2)
-        ),
+        admit_issue=AsyncMock(return_value=SimpleNamespace(session_id=1, trigger_id=2)),
         start_execution=AsyncMock(return_value=execution),
     )
     worker = IssueWorker.__new__(IssueWorker)
@@ -500,12 +502,12 @@ async def test_issue_cancellation_while_waiting_for_semaphore_finishes_execution
 
     blocked_semaphore = asyncio.Semaphore(0)
 
-    async def _get_blocked_semaphore():
+    def _get_blocked_semaphore(*_a, **_kw):
         return blocked_semaphore
 
     monkeypatch.setattr(
         issue_worker_module,
-        "_get_issue_semaphore",
+        "service_execution_scope",
         _get_blocked_semaphore,
     )
 

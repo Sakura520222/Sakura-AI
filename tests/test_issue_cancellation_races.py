@@ -84,10 +84,12 @@ async def test_cancel_task_cancels_and_awaits_semaphore_wait(monkeypatch):
     worker._background_tasks = set()
     blocked = asyncio.Semaphore(0)
 
-    async def get_blocked_semaphore():
+    def get_blocked_semaphore(*_a, **_kw):
         return blocked
 
-    monkeypatch.setattr(issue_worker_module, "_get_issue_semaphore", get_blocked_semaphore)
+    monkeypatch.setattr(
+        issue_worker_module, "service_execution_scope", get_blocked_semaphore
+    )
     monkeypatch.setattr(
         issue_worker_module,
         "get_settings",
@@ -120,8 +122,12 @@ async def test_admission_rejection_unregisters_pre_registered_issue_task(monkeyp
     def reject_registration(_task, _source):
         raise DatabaseResetRuntimeAdmissionClosed("reset is closing")
 
-    monkeypatch.setattr(issue_worker_module, "ensure_background_admission", lambda _: None)
-    monkeypatch.setattr(issue_worker_module, "register_background_task", reject_registration)
+    monkeypatch.setattr(
+        issue_worker_module, "ensure_background_admission", lambda _: None
+    )
+    monkeypatch.setattr(
+        issue_worker_module, "register_background_task", reject_registration
+    )
     monkeypatch.setattr(issue_worker_module, "get_issue_worker", lambda: worker)
     monkeypatch.setattr(
         issue_worker_module,
@@ -222,16 +228,20 @@ async def test_save_rowcount_zero_converges_worker_to_cancelled(monkeypatch):
             return 0
 
     session = WorkerSession()
-    monkeypatch.setattr(issue_worker_module, "async_session", lambda: _SessionContext(session))
+    monkeypatch.setattr(
+        issue_worker_module, "async_session", lambda: _SessionContext(session)
+    )
     monkeypatch.setattr(
         issue_worker_module,
-        "_get_issue_semaphore",
-        lambda: _ready_semaphore(),
+        "service_execution_scope",
+        lambda *_a, **_kw: _ready_semaphore(),
     )
     save_result = AsyncMock(return_value=None)
-    monkeypatch.setattr(issue_worker_module.issue_service, "save_analysis_result", save_result)
+    monkeypatch.setattr(
+        issue_worker_module.issue_service, "save_analysis_result", save_result
+    )
 
-    async def _ready_semaphore():
+    def _ready_semaphore():
         return asyncio.Semaphore(1)
 
     task_id = await worker.process_issue_analysis(_issue_info())
@@ -295,11 +305,13 @@ async def test_terminal_analysis_does_not_emit_cancelled_or_change_execution(
                 record_holder["record"].status = terminal_status
 
     session = TerminalSession()
-    monkeypatch.setattr(issue_worker_module, "async_session", lambda: _SessionContext(session))
+    monkeypatch.setattr(
+        issue_worker_module, "async_session", lambda: _SessionContext(session)
+    )
     monkeypatch.setattr(
         issue_worker_module,
-        "_get_issue_semaphore",
-        lambda: _ready_semaphore(),
+        "service_execution_scope",
+        lambda *_a, **_kw: _ready_semaphore(),
     )
     monkeypatch.setattr(
         issue_worker_module,
@@ -307,7 +319,7 @@ async def test_terminal_analysis_does_not_emit_cancelled_or_change_execution(
         lambda: SimpleNamespace(review_timeout_seconds=60),
     )
 
-    async def _ready_semaphore():
+    def _ready_semaphore():
         return asyncio.Semaphore(1)
 
     publish_event = AsyncMock()
@@ -392,8 +404,8 @@ async def test_task_cancel_refreshes_terminal_execution_status(
     monkeypatch.setattr(issue_worker_module, "async_session", session_factory)
     monkeypatch.setattr(
         issue_worker_module,
-        "_get_issue_semaphore",
-        lambda: _ready_semaphore(),
+        "service_execution_scope",
+        lambda *_a, **_kw: _ready_semaphore(),
     )
     monkeypatch.setattr(
         issue_worker_module,
@@ -403,7 +415,7 @@ async def test_task_cancel_refreshes_terminal_execution_status(
     publish_event = AsyncMock()
     monkeypatch.setattr("backend.webui.sse.publish_event", publish_event)
 
-    async def _ready_semaphore():
+    def _ready_semaphore():
         return asyncio.Semaphore(1)
 
     task = asyncio.create_task(worker.process_issue_analysis(_issue_info()))
@@ -455,7 +467,9 @@ async def test_active_and_already_cancelled_analysis_emit_cancelled_once(monkeyp
 
     publish_event.reset_mock()
     activity.reset_mock()
-    already_cancelled = SimpleNamespace(id=707, status="cancelled", issue_state="closed")
+    already_cancelled = SimpleNamespace(
+        id=707, status="cancelled", issue_state="closed"
+    )
     cancelled_session = _RecordingSession(already_cancelled)
     await worker._converge_cancelled_analysis(
         cancelled_session,

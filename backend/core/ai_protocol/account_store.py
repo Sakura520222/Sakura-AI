@@ -40,6 +40,7 @@ from backend.core.time_service import now_utc
 _ACCOUNT_PREFIX = "ai_account."
 _ROLE_BINDINGS_KEY = "ai_role_bindings"
 _ACCOUNT_ID_PREFIX = "acc_"
+_ENCRYPTED_KEY_PREFIX = "enc:v1:"
 
 
 # =============================================================================
@@ -61,7 +62,7 @@ class ProviderAccount:
     provider_id: str
     protocol: str = ProtocolFamily.OPENAI_COMPATIBLE.value
     api_base: str = ""
-    api_key: str = ""
+    api_key: str = field(default="", repr=False)
     region: str = ""
     models: list[str] = field(default_factory=list)
     default_model: str = ""
@@ -70,16 +71,23 @@ class ProviderAccount:
     created_at: float = 0.0
     updated_at: float = 0.0
     revision: int = 0
+    credential_unavailable: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """完整序列化（含明文 key，仅内部使用）/ Full serialization (internal)."""
-        return {key: value for key, value in asdict(self).items() if key != "revision"}
+        return {
+            key: value
+            for key, value in asdict(self).items()
+            if key not in {"revision", "credential_unavailable"}
+        }
 
     def to_public_dict(self) -> dict[str, Any]:
         """API/UI 安全视图：api_key 脱敏 / Safe view with masked api_key."""
         data = asdict(self)
-        data["api_key"] = _mask_api_key(self.api_key)
-        data["has_key"] = bool(self.api_key)
+        data["has_key"] = bool(self.api_key) or self.credential_unavailable
+        data["api_key"] = (
+            _mask_api_key(self.api_key) if not self.credential_unavailable else "****"
+        )
         return data
 
 
@@ -118,6 +126,34 @@ def _mask_api_key(key: str) -> str:
     return "****"
 
 
+def protect_account_config(value: str) -> str:
+    """Protect a legacy credential before storing or exporting the account."""
+    from backend.services.secret_crypto_service import encrypt_secret
+
+    data = _safe_json_loads(value)
+    if not isinstance(data, dict):
+        return value
+    key = data.get("api_key")
+    if not isinstance(key, str) or not key or key.startswith(_ENCRYPTED_KEY_PREFIX):
+        return value
+    data["api_key"] = _ENCRYPTED_KEY_PREFIX + encrypt_secret(key)
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _account_credential(value: str) -> str | None:
+    from backend.services.secret_crypto_service import SecretCryptoError, decrypt_secret
+
+    if not value.startswith(_ENCRYPTED_KEY_PREFIX):
+        return value
+    try:
+        return decrypt_secret(value.removeprefix(_ENCRYPTED_KEY_PREFIX))
+    except SecretCryptoError:
+        logger.warning(
+            "AI account credential is unavailable with the current encryption key"
+        )
+        return None
+
+
 def generate_account_id() -> str:
     """生成新账号 ID / Generate a new account id."""
     return _ACCOUNT_ID_PREFIX + secrets.token_hex(6)
@@ -138,6 +174,7 @@ def _safe_json_loads(raw: str | None) -> Any:
 
 def _account_from_dict(data: dict[str, Any]) -> ProviderAccount:
     """从 dict 构造 ProviderAccount（容忍缺字段）/ Build account from dict."""
+    api_key = _account_credential(str(data.get("api_key") or ""))
     return ProviderAccount(
         id=str(data.get("id") or ""),
         name=str(data.get("name") or ""),
@@ -148,7 +185,7 @@ def _account_from_dict(data: dict[str, Any]) -> ProviderAccount:
             or ProtocolFamily.OPENAI_COMPATIBLE.value
         ),
         api_base=str(data.get("api_base") or data.get("base_url") or ""),
-        api_key=str(data.get("api_key") or ""),
+        api_key=api_key or "",
         region=str(data.get("region") or ""),
         models=list(data.get("models") or []),
         default_model=str(data.get("default_model") or ""),
@@ -157,6 +194,7 @@ def _account_from_dict(data: dict[str, Any]) -> ProviderAccount:
         created_at=float(data.get("created_at") or 0.0),
         updated_at=float(data.get("updated_at") or 0.0),
         revision=int(data.get("revision") or 0),
+        credential_unavailable=api_key is None,
     )
 
 
@@ -252,7 +290,7 @@ def validate_role_bindings_payload(
 
 
 async def _load_app_config_map(keys: list[str]) -> dict[str, str]:
-    """从 AppConfig 批量加载明文配置 / Load plaintext values from AppConfig."""
+    """Load persisted account and role configuration from AppConfig."""
     try:
         from sqlalchemy import literal, select
 
@@ -491,7 +529,7 @@ async def save_account(account: ProviderAccount) -> ProviderAccount:
     try:
         account.revision = await _upsert_app_config(
             f"{_ACCOUNT_PREFIX}{account.id}",
-            json.dumps(account.to_dict(), ensure_ascii=False),
+            protect_account_config(json.dumps(account.to_dict(), ensure_ascii=False)),
             description=f"AI provider account {account.name}",
             expected_updated_at=expected_updated_at,
             expected_revision=account.revision,
@@ -500,6 +538,77 @@ async def save_account(account: ProviderAccount) -> ProviderAccount:
         account.updated_at = expected_updated_at
         raise
     return account
+
+
+async def initialize_main_account(account: ProviderAccount) -> None:
+    """Commit Setup's verified model and its main binding in one transaction."""
+    from sqlalchemy import select
+
+    from backend.models.database import AppConfig, async_session
+    from backend.services.billing_configuration_service import (
+        validate_billing_configuration,
+    )
+    from backend.services.config_store import lock_config
+
+    account.created_at = account.updated_at = _now()
+    async with async_session() as session:
+        await lock_config(session, "validation/global")
+        rows = await session.execute(
+            select(AppConfig)
+            .where(AppConfig.key_name == _ROLE_BINDINGS_KEY)
+            .with_for_update()
+        )
+        role_row = rows.scalar_one_or_none()
+        bindings = _safe_json_loads(role_row.key_value) if role_row else None
+        if not isinstance(bindings, dict):
+            bindings = {}
+        main_value = bindings.get("main")
+        previous_main = (
+            _role_binding_from_dict(main_value)
+            if isinstance(main_value, dict)
+            else None
+        )
+        if previous_main and previous_main.primary.model == account.default_model:
+            current = await session.scalar(
+                select(AppConfig.key_value).where(
+                    AppConfig.key_name
+                    == f"{_ACCOUNT_PREFIX}{previous_main.primary.account}"
+                )
+            )
+            stored = _safe_json_loads(current)
+            if isinstance(stored, dict):
+                current_account = _account_from_dict(stored)
+                if (
+                    current_account.enabled
+                    and not current_account.credential_unavailable
+                    and all(
+                        getattr(current_account, field) == getattr(account, field)
+                        for field in ("provider_id", "protocol", "api_base", "api_key")
+                    )
+                ):
+                    return
+        account.id = generate_account_id()
+        bindings["main"] = RoleBindingConfig(
+            primary=RoleAssignment(account=account.id, model=account.default_model),
+            fallback=previous_main.fallback if previous_main else [],
+        ).to_dict()
+        account_key = f"{_ACCOUNT_PREFIX}{account.id}"
+        updates = {
+            account_key: protect_account_config(
+                json.dumps(account.to_dict(), ensure_ascii=False)
+            ),
+            _ROLE_BINDINGS_KEY: json.dumps(bindings, ensure_ascii=False),
+        }
+        await validate_billing_configuration(session, updates)
+        for key in sorted(updates):
+            revision = await lock_config(session, f"app/{key}")
+            revision.revision += 1
+            row = role_row if key == _ROLE_BINDINGS_KEY else None
+            if row is None:
+                session.add(AppConfig(key_name=key, key_value=updates[key]))
+            else:
+                row.key_value = updates[key]
+        await session.commit()
 
 
 async def delete_account(account_id: str) -> bool:

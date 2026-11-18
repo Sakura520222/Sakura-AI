@@ -7,7 +7,7 @@
 from backend.core.config import get_settings
 
 
-def output_text(zh: str, en: str) -> str:
+def output_text(zh: str, en: str, *, language: str | None = None) -> str:
     """根据 output_language 配置返回对应语言的文本
 
     Args:
@@ -17,5 +17,5 @@ def output_text(zh: str, en: str) -> str:
     Returns:
         当 output_language 为 "en" 时返回英文，否则返回中文
     """
-    output_lang = get_settings().output_language
+    output_lang = language or get_settings().output_language
     return en if output_lang == "en" else zh

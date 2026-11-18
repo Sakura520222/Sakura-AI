@@ -79,11 +79,18 @@ class AgentDeliveryClaim:
     owner_token: str
     operation_id: str
     task_id: int
+    resume: bool = False
+    cloud_generation: int | None = None
 
 
 _worker_delivery_claim: ContextVar[AgentDeliveryClaim | None] = ContextVar(
     "sakura_agent_worker_delivery_claim", default=None
 )
+
+
+def current_cloud_delivery_generation() -> int | None:
+    claim = _worker_delivery_claim.get()
+    return claim.cloud_generation if claim is not None else None
 
 
 async def claim_agent_delivery_worker(db, task_id):
@@ -129,6 +136,10 @@ async def claim_agent_delivery_worker(db, task_id):
     if (
         task is None
         or task.billing_operation_id != claim.operation_id
+        or (
+            task.source_type == AgentTeamSourceType.CLOUD.value
+            and task.resume_count != receipt.source.get("cloud_generation", 0)
+        )
         or task.status != "queued"
         or task.repo_full_name != receipt.source.get("repo_full_name")
         or task.source_issue_number != receipt.source.get("issue_number")

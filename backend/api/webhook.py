@@ -10,7 +10,6 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from loguru import logger
 
 from backend.core.config import (
-    get_dynamic_config,
     get_settings,
     get_user_dynamic_config,
 )
@@ -654,14 +653,6 @@ async def handle_pull_request_event(
                 )
         except Exception as e:
             logger.warning(f"[webhook] 维护 head_sha 映射失败（不影响审查）: {e}")
-
-        if not get_settings().enable_auto_review:
-            logger.info(
-                f"自动审查已关闭，跳过PR: {pr_info['repo_full_name']}#{pr_info['pr_number']}"
-            )
-            return JSONResponse(
-                content={"status": "skipped", "reason": "auto review disabled"}
-            )
 
         # 过滤 Bot 自身创建的 PR（如 sakura-memory 系统创建的 PR）
         # 但允许 Agent Team 创建的 PR 进入审查
@@ -1973,13 +1964,6 @@ async def handle_issue_event(payload: dict[str, Any]) -> JSONResponse:
                 }
             )
 
-        # 检查功能是否启用
-        if not await get_dynamic_config("enable_issue_analysis"):
-            logger.info("Issue 分析功能未启用")
-            return JSONResponse(
-                content={"status": "skipped", "reason": "feature disabled"}
-            )
-
         # 用户权限检查
         async with get_async_session() as session:
             service = TelegramService(session)
@@ -2085,12 +2069,6 @@ async def handle_issue_analyze_command(payload: dict[str, Any]) -> JSONResponse:
         if bot_username and commenter == bot_username:
             return JSONResponse(
                 content={"status": "ignored", "reason": "bot self-comment"}
-            )
-
-        # 检查功能是否启用
-        if not await get_dynamic_config("enable_issue_analysis"):
-            return JSONResponse(
-                content={"status": "skipped", "reason": "feature disabled"}
             )
 
         # 权限和配额检查
@@ -2240,15 +2218,6 @@ def _is_bot_self_comment(commenter: str) -> bool:
     """判断是否为 Bot 自身评论（需忽略）。"""
     bot_username = settings.bot_username
     return bool(bot_username and commenter == bot_username)
-
-
-async def _check_agent_team_enabled() -> JSONResponse | None:
-    """检查 Agent 团队功能开关。返回错误响应或 None（通过）。"""
-    if not await get_dynamic_config("agent_team_enabled"):
-        return JSONResponse(
-            content={"status": "skipped", "reason": "agent team feature disabled"}
-        )
-    return None
 
 
 async def _check_agent_permission(
@@ -2552,10 +2521,6 @@ async def handle_agent_command(payload: dict[str, Any]) -> JSONResponse:
             base_branch or "default",
         )
 
-        # 功能开关检查
-        if err := await _check_agent_team_enabled():
-            return err
-
         # 权限检查：仅 admin/write 用户可触发
         github_app = GitHubAppClient()
         if err := await _check_agent_permission(
@@ -2818,7 +2783,7 @@ async def handle_pr_agent_command(payload: dict[str, Any]) -> JSONResponse:
     """处理 PR 评论中的 /agent 命令：基于 PR 审查记录创建 Agent 修复任务。
 
     流程：
-    1. 权限/开关校验
+    1. 权限校验
     2. 通过 GitHub API 获取 PR head_sha
     3. 调用 candidate_service.create_task_from_pr_review()（自带 duplicate guard）
     4. 扣除配额 → 调度后台任务 → 回复确认评论
@@ -2861,10 +2826,6 @@ async def handle_pr_agent_command(payload: dict[str, Any]) -> JSONResponse:
             commenter,
             base_branch or "default",
         )
-
-        # 功能开关检查
-        if err := await _check_agent_team_enabled():
-            return err
 
         # 权限检查
         github_app = GitHubAppClient()

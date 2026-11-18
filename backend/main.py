@@ -34,7 +34,7 @@ from backend.core.bootstrap import (
     read_connection_config,
 )
 from backend.core.build_info import get_build_info
-from backend.core.config import Settings, get_sakura_memory_config, get_settings
+from backend.core.config import Settings, get_settings
 from backend.core.time_service import (
     SystemClock,
     format_rfc3339,
@@ -347,24 +347,6 @@ async def lifespan(app: FastAPI):
                         f"以下配置项未设置: {', '.join(missing)}，部分功能可能不可用"
                     )
 
-                # 知识提取配置自检 / Knowledge extraction config self-check
-                try:
-                    ke_config = get_sakura_memory_config().get(
-                        "knowledge_extraction", {}
-                    )
-                    ke_enabled = ke_config.get("enabled", True)
-                    ke_interval = ke_config.get("min_reflections", 15)
-                    logger.info(
-                        f"知识提取配置: enabled={ke_enabled}, interval={ke_interval}"
-                    )
-                    if ke_enabled and not ke_interval:
-                        logger.warning(
-                            "知识提取已启用但 min_reflections 为 0 或空，"
-                            "请检查 strategy.context_enhancement.sakura_memory 配置"
-                        )
-                except Exception as e:
-                    logger.warning(f"知识提取配置自检失败: {e}")
-
                 # Manual checks remain available in local development even
                 # when the deployment explicitly disables background workers.
                 from backend.api.v1.version import _check_current_channel
@@ -393,6 +375,9 @@ async def lifespan(app: FastAPI):
                     create_registered_background_task(
                         config_runtime_sync.run(), "configuration_sync"
                     )
+                    from backend.services.agent_team.cloud_tasks import (
+                        run_cloud_task_dispatcher,
+                    )
                     from backend.services.webhook_review_dispatch import (
                         resume_queued_deliveries,
                     )
@@ -401,6 +386,9 @@ async def lifespan(app: FastAPI):
                         create_registered_background_task(
                             resume_queued_deliveries(), "webhook.review_recovery"
                         )
+                    )
+                    create_registered_background_task(
+                        run_cloud_task_dispatcher(), "agent.cloud_dispatch"
                     )
                     # Telegram is an optional notification provider.  A missing
                     # token must never prevent GitHub OAuth, Passkey, or the

@@ -120,22 +120,11 @@ class Settings(BaseSettings):
     )
 
     # 基础审查任务配置
-    max_concurrent_reviews: int = Field(
-        5,
-        ge=1,
-        description="PR 服务执行并发；共享同一数据库的实例合计容量，超出排队等待",
-    )
     service_execution_lease_seconds: int = Field(
         300,
         ge=30,
         le=3600,
-        description="服务执行名额租约时长（秒）；执行期间续约，异常退出后到期回收",
-    )
-    service_execution_poll_seconds: float = Field(
-        0.25,
-        ge=0.05,
-        le=60,
-        description="服务执行排队轮询间隔（秒）；等待共享并发名额时使用",
+        description="任务执行租约时长（秒）；用于运行状态检测和异常退出恢复",
     )
     review_timeout_seconds: int = Field(
         600,
@@ -143,10 +132,6 @@ class Settings(BaseSettings):
             "PR 审查、Issue 分析与仓库扫描共用的软超时时间（秒）；"
             "超时后在下一次 AI 调用时提示"
         ),
-    )
-    enable_auto_review: bool = Field(
-        True,
-        description="是否启用 Webhook 自动审查",
     )
     enable_check_runs: bool = Field(
         True,
@@ -664,7 +649,6 @@ class Settings(BaseSettings):
     schedule_update_interval_minutes: int = 60
 
     # ========== Issue 分析配置 ==========
-    enable_issue_analysis: bool = True
     enable_pr_issue_linking: bool = True
 
     issue_auto_assign: bool = True
@@ -687,12 +671,6 @@ class Settings(BaseSettings):
     issue_suggest_milestones: bool = True
     protocol_repair_max_attempts: int = 3
     issue_max_files_per_analysis: int = 500
-    max_concurrent_issues: int = Field(
-        5,
-        ge=1,
-        le=500,
-        description="Issue 服务执行并发；共享同一数据库的实例合计容量，超出排队等待",
-    )
     issue_price_per_1k_prompt: float = 0.0
     issue_price_per_1k_completion: float = 0.0
     # Module A: 向量存储元数据增强
@@ -897,10 +875,9 @@ class Settings(BaseSettings):
     code_index_dependency_files: bool = True
 
     # ========== 仓库扫描配置 ==========
-    enable_repo_scan: bool = False  # 是否启用仓库扫描
+    enable_repo_scan: bool = False  # 是否启用定时扫描，手动扫描独立可用
     scan_interval_minutes: int = 360  # 扫描间隔（分钟，默认6小时）
     scan_cooldown_hours: int = 24  # 同一仓库扫描冷却时间（小时）
-    scan_max_concurrent: int = 1  # 最大并发扫描数
     scan_min_severity_for_issue: str = "major"  # 创建 Issue 的最低严重性
 
     # ========== Agent 模式配置 ==========
@@ -909,7 +886,6 @@ class Settings(BaseSettings):
         "read_only", "workspace_write", "autonomous", "full_access"
     ] = "autonomous"
     agent_team_mcp_io_timeout_seconds: float = Field(300.0, gt=0, allow_inf_nan=False)
-    agent_team_enabled: bool = False  # 是否启用 Agent 模式（super_admin 手动使用）
     agent_team_workspace_root: str = "./workplace"  # Agent 独立工作区根目录
     # Agent command execution backend.  ``sandbox`` is the production-safe
     # value; ``local`` is source-development-only and is rejected for image
@@ -937,11 +913,6 @@ class Settings(BaseSettings):
     agent_team_sandbox_expected_workspace_root: str | None = None
     agent_team_repo_allowlist: str = ""  # 允许使用的仓库列表，逗号分隔 owner/repo
     # 推理参数和单次传输保护由 AI 配置页角色绑定及统一协议层负责。
-    agent_team_max_concurrent: int = Field(
-        1,
-        ge=1,
-        description="Agent 服务执行并发；共享同一数据库的实例合计容量，超出排队等待",
-    )
     agent_team_subagent_concurrency: int = Field(4, ge=1)
     agent_team_min_priority: str = "high"
     agent_team_feasibility_keywords: str = "容易,简单,明确,低风险,可快速修复"
@@ -1226,6 +1197,21 @@ def reload_label_config() -> LabelConfig:
 
 # ========== 动态配置（从数据库读取） ==========
 
+# Historical task controls are ignored even when an older deployment left their rows.
+RETIRED_CORE_TASK_CONFIG_KEYS = frozenset(
+    {
+        "enable_auto_review",
+        "enable_issue_analysis",
+        "agent_team_enabled",
+        "max_concurrent_reviews",
+        "max_concurrent_issues",
+        "agent_team_max_concurrent",
+        "scan_max_concurrent",
+        "service_execution_poll_seconds",
+    }
+)
+
+
 # 可通过 WebUI 动态管理的配置键及其分组信息
 DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
     [
@@ -1235,14 +1221,11 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                 "label": "审查任务基础配置",
                 "icon": "activity",
                 "descriptions": {
-                    "max_concurrent_reviews": "共享同一数据库的 API/Worker 实例合计 PR 执行容量；超出排队等待。套餐另按每用户限制已登记且未结束的业务执行。",
-                    "service_execution_lease_seconds": "共享服务执行名额租约时长（30–3600 秒）；执行期间每隔租约时长的三分之一续约，异常退出后到期回收。不会限制任务总时长。",
-                    "service_execution_poll_seconds": "排队等待共享服务执行名额时的轮询间隔（0.05–60 秒），适用于 PR、Issue 和 Agent。",
+                    "service_execution_lease_seconds": "任务执行租约的有效期（30–3600 秒）。任务运行期间定期续约，租约到期后可以恢复中断的执行。",
                     "review_timeout_seconds": (
                         "PR 审查、Issue 分析与仓库扫描共用的软超时时间（秒）；"
                         "超时后在下一次 AI 调用时提示"
                     ),
-                    "enable_auto_review": "启用后，Webhook 触发的 PR 变更将自动进入审查",
                     "enable_check_runs": "启用 GitHub Check Runs 审查进度可视化",
                     "enable_analysis_check": "启用副 Analysis Check（AI 运行时指标），仅工具模式下出现",
                     "enable_findings_check": "启用副 Findings Check（发现一些问题），仅有可发布 findings 时出现",
@@ -1250,11 +1233,8 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                     "protocol_repair_max_attempts": "协议信封解析失败时的最大修复次数（1-10）",
                 },
                 "keys": [
-                    "max_concurrent_reviews",
                     "service_execution_lease_seconds",
-                    "service_execution_poll_seconds",
                     "review_timeout_seconds",
-                    "enable_auto_review",
                     "enable_check_runs",
                     "enable_analysis_check",
                     "enable_findings_check",
@@ -1397,7 +1377,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                 "label": "Issue 分析配置",
                 "icon": "check-circle",
                 "descriptions": {
-                    "enable_issue_analysis": "启用后，系统将自动分析新创建的 Issue",
                     "issue_auto_assign": "根据 AI 建议自动指派 Issue 负责人",
                     "issue_auto_rewrite_title": "AI 生成规范化标题并自动修改 Issue 标题（默认关闭）",
                     "issue_assignee_confidence_threshold": "指派人置信度阈值（0-1），达到此值才会自动指派",
@@ -1413,7 +1392,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                     "issue_suggest_assignees": "AI 分析时推荐合适的指派人",
                     "issue_suggest_milestones": "AI 分析时推荐合适的里程碑",
                     "issue_max_files_per_analysis": "单次分析最多读取的文件数",
-                    "max_concurrent_issues": "共享同一数据库的 API/Worker 实例合计 Issue 执行容量；超出排队等待。套餐另按每用户限制已登记且未结束的业务执行。",
                     "issue_vector_store_rich_metadata": "启用后向量搜索结果将包含 AI 分类、优先级和可行性评估",
                     "issue_corpus_freshness_seconds": "Issue 语料同步的最小间隔（秒），0 表示每次检索都同步",
                     "issue_corpus_batch_size": "每批同步并嵌入的 Issue 数量",
@@ -1422,7 +1400,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                     "issue_vision_enabled": '启用后 Issue 正文与评论中的图片将安全下载，超过 5 MiB 时压缩后以多模态输入交给 AI（需模型高级配置勾选"支持图片多模态"）',
                 },
                 "keys": [
-                    "enable_issue_analysis",
                     "issue_auto_assign",
                     "issue_auto_rewrite_title",
                     "issue_assignee_confidence_threshold",
@@ -1438,7 +1415,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                     "issue_suggest_assignees",
                     "issue_suggest_milestones",
                     "issue_max_files_per_analysis",
-                    "max_concurrent_issues",
                     "issue_vector_store_rich_metadata",
                     "issue_corpus_freshness_seconds",
                     "issue_corpus_batch_size",
@@ -1454,7 +1430,7 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                 "label": "仓库扫描配置",
                 "icon": "shield-check",
                 "descriptions": {
-                    "enable_repo_scan": "启用后，系统将定期扫描已安装仓库的代码，检测潜在问题",
+                    "enable_repo_scan": "为已安装仓库安排定时扫描。管理员可以随时手动发起扫描。",
                     "scan_interval_minutes": "定时扫描的间隔时间（分钟），默认 360 分钟（6小时）",
                     "scan_cooldown_hours": "同一仓库两次扫描之间的最小间隔（小时）",
                     "scan_min_severity_for_issue": "达到该严重性及以上时才创建 Issue（critical/major/minor/suggestion）",
@@ -1473,7 +1449,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                 "label": "Agent",
                 "icon": "bot",
                 "descriptions": {
-                    "agent_team_enabled": "启用后，超级管理员可手动创建和执行 Agent 任务；当前版本不自动定时执行",
                     "agent_team_workspace_root": "Agent 独立工作区根目录，本地默认 ./workplace，Docker 推荐 /app/workplace",
                     "agent_team_execution_backend": "Agent 命令执行后端；sandbox 通过独立 sandboxd 隔离，local 仅限源码开发且镜像部署拒绝",
                     "agent_team_network_policy": (
@@ -1482,7 +1457,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                     ),
                     "agent_team_repo_allowlist": "允许 Agent 操作的仓库列表，逗号分隔 owner/repo；为空时仅允许候选预览",
                     "agent_team_subagent_concurrency": "新主会话中同时运行的只读子 Agent 槽位；其余排队，不限制累计创建或调用次数，不结束主任务",
-                    "agent_team_max_concurrent": "共享同一数据库的 API/Worker 实例合计 Agent 执行容量；超出排队等待。套餐另按每用户限制已登记且未结束的业务执行。",
                     "agent_team_pr_closed_loop_enabled": "启用后，Agent 创建的 PR 会根据 Sakura PR 审查结果自动判定通过、继续迭代或等待人工处理",
                     "agent_team_pr_review_pass_score": "Agent PR 审查通过分数阈值（1-10），低于该分数会进入迭代",
                     "agent_team_pr_review_blocking_severities": "会阻塞 Agent PR 通过的审查严重级别，多个值用逗号分隔",
@@ -1495,12 +1469,10 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                     "agent_team_candidate_cache_ttl": "候选池内存缓存有效期（秒），0 表示每次实时查询",
                 },
                 "keys": [
-                    "agent_team_enabled",
                     "agent_team_workspace_root",
                     "agent_team_execution_backend",
                     "agent_team_network_policy",
                     "agent_team_repo_allowlist",
-                    "agent_team_max_concurrent",
                     "agent_team_subagent_concurrency",
                     "agent_team_min_priority",
                     "agent_team_feasibility_keywords",
@@ -1792,10 +1764,7 @@ DYNAMIC_CONFIG_SELECT_OPTIONS: dict[str, list[dict]] = {
 # 上界为 None 表示仅约束下界（正整数等），不设硬编码上限
 DYNAMIC_CONFIG_RANGES: dict[str, tuple[float, float | None]] = {
     # 审查任务基础配置
-    "max_concurrent_reviews": (1, None),
     "service_execution_lease_seconds": (30, 3600),
-    "service_execution_poll_seconds": (0.05, 60),
-    "agent_team_max_concurrent": (1, None),
     "review_timeout_seconds": (1, None),
     "analysis_min_interval_sec": (1, None),
     "protocol_repair_max_attempts": (1, 10),
@@ -1832,7 +1801,6 @@ DYNAMIC_CONFIG_RANGES: dict[str, tuple[float, float | None]] = {
     "scan_interval_minutes": (30, 10080),  # 30分钟 ~ 7天
     "scan_cooldown_hours": (1, 168),  # 1小时 ~ 7天
     "agent_team_pr_review_pass_score": (1, 10),
-    "max_concurrent_issues": (1, 500),
     # 初始用户配额
     "init_admin_daily_quota": (1, 999999),
     "init_admin_weekly_quota": (1, 999999),
@@ -1860,11 +1828,8 @@ DYNAMIC_CONFIG_RANGES: dict[str, tuple[float, float | None]] = {
 # 字段中文标签
 DYNAMIC_CONFIG_LABELS: dict[str, str] = {
     # 审查任务基础配置
-    "max_concurrent_reviews": "PR 服务执行并发",
-    "service_execution_lease_seconds": "服务执行名额租约时长（秒）",
-    "service_execution_poll_seconds": "服务执行排队轮询间隔（秒）",
+    "service_execution_lease_seconds": "任务执行租约时长（秒）",
     "review_timeout_seconds": "PR/Issue/仓库扫描软超时（秒）",
-    "enable_auto_review": "启用 Webhook 自动审查",
     "enable_check_runs": "启用 Check Runs 进度可视化",
     "enable_analysis_check": "启用副 Analysis Check",
     "enable_findings_check": "启用副 Findings Check",
@@ -1976,7 +1941,7 @@ DYNAMIC_CONFIG_LABELS: dict[str, str] = {
     "github_oauth_redirect_uri": "GitHub OAuth 回调地址",
     "mobile_oauth_allowed_redirect_uris": "移动端 OAuth 允许回调 URI",
     # 仓库扫描配置标签
-    "enable_repo_scan": "启用仓库扫描",
+    "enable_repo_scan": "定时仓库扫描",
     "scan_interval_minutes": "扫描间隔（分钟）",
     "scan_cooldown_hours": "扫描冷却时间（小时）",
     "scan_min_severity_for_issue": "创建 Issue 最低严重性",
@@ -1995,7 +1960,6 @@ DYNAMIC_CONFIG_LABELS: dict[str, str] = {
     "fetch_url_allowed_content_types": "允许的 Content-Type",
     "fetch_url_max_redirects": "最大重定向次数",
     # Issue 分析配置
-    "enable_issue_analysis": "启用 Issue 分析",
     "issue_auto_assign": "自动指派负责人",
     "issue_auto_rewrite_title": "自动改写 Issue 标题",
     "issue_assignee_confidence_threshold": "指派人置信度阈值",
@@ -2011,7 +1975,6 @@ DYNAMIC_CONFIG_LABELS: dict[str, str] = {
     "issue_suggest_assignees": "推荐指派人",
     "issue_suggest_milestones": "推荐里程碑",
     "issue_max_files_per_analysis": "单次分析最大文件数",
-    "max_concurrent_issues": "Issue 服务执行并发",
     "issue_vector_store_rich_metadata": "向量存储包含 AI 分析元数据",
     "issue_corpus_freshness_seconds": "Issue 语料同步间隔（秒）",
     "issue_corpus_batch_size": "Issue 语料同步批次大小",
@@ -2019,12 +1982,10 @@ DYNAMIC_CONFIG_LABELS: dict[str, str] = {
     "issue_include_comments": "分析时包含评论对话",
     "issue_vision_enabled": "Issue 分析读取图片（需模型支持图片多模态）",
     # Agent
-    "agent_team_enabled": "启用 Agent",
     "agent_team_workspace_root": "工作区根目录",
     "agent_team_execution_backend": "Agent 执行后端",
     "agent_team_network_policy": "Agent 网络策略",
     "agent_team_repo_allowlist": "仓库白名单",
-    "agent_team_max_concurrent": "Agent 服务执行并发",
     "agent_team_subagent_concurrency": "子 Agent 并发运行槽位",
     "agent_team_min_priority": "最低 Issue 优先级",
     "agent_team_feasibility_keywords": "可行性关键词",
@@ -2529,11 +2490,8 @@ CORE_CONFIG_KEYS = frozenset(
 # WebUI 基础配置键（存储在 AppConfig 中，也需要加载到 Settings 单例）
 BASIC_CONFIG_KEYS = frozenset(
     {
-        "max_concurrent_reviews",
         "service_execution_lease_seconds",
-        "service_execution_poll_seconds",
         "review_timeout_seconds",
-        "enable_auto_review",
         "enable_check_runs",
         "enable_analysis_check",
         "enable_findings_check",

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend.api.v1 import setup
 from backend.core import bootstrap
+from backend.core.setup_ai import SetupAIAccount
 from backend.webui.routes import setup as setup_actions
 
 TOKEN = "fixture-setup-credential"
@@ -124,3 +125,28 @@ def test_completed_setup_cannot_be_reopened_with_a_previously_valid_credential(
             json={},
         )
         assert response.status_code == 403
+
+
+def test_model_probe_never_reflects_credentials(client, monkeypatch):
+    model = {
+        "provider_id": "custom",
+        "protocol": "openai-compatible",
+        "api_base": "https://fixture.example/v1",
+        "model": "test",
+        "api_key": "opaque-fixture-secret",
+    }
+    verify = AsyncMock(return_value={"success": True, "code": "model_verified"})
+    monkeypatch.setattr(SetupAIAccount, "probe", verify)
+    path = "/api/v1/setup/browser/ai-model/verify"
+    assert client.post(path, json=model).status_code == 403
+    verify.assert_not_awaited()
+    response = client.post(path, headers={"X-Setup-Token": TOKEN}, json=model)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert model["api_key"] not in response.text
+    verify.assert_awaited_once_with(verify_model=True)
+    malformed = client.post(
+        path, headers={"X-Setup-Token": TOKEN}, json={**model, "provider_id": []}
+    )
+    assert malformed.status_code == 400
+    assert model["api_key"] not in malformed.text

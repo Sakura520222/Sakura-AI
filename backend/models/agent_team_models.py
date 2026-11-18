@@ -38,6 +38,7 @@ class AgentTeamTaskStatus(str, enum.Enum):
     EXTERNAL_REVIEWING = "external_reviewing"
     ITERATING = "iterating"
     WAITING_HUMAN = "waiting_human"
+    PAUSED = "paused"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -52,6 +53,7 @@ class AgentTeamSourceType(str, enum.Enum):
     SCAN_REPORT_ISSUE = "scan_report_issue"
     MANUAL_ISSUE = "manual_issue"
     PR_REVIEW = "pr_review"
+    CLOUD = "cloud"
 
 
 class AgentTeamFeedbackSource(str, enum.Enum):
@@ -156,6 +158,24 @@ class AgentTeamTask(Base):
 
     def __repr__(self):
         return f"<AgentTeamTask(id={self.id}, repo={self.repo_full_name}, status={self.status})>"
+
+
+class AgentCloudSubmission(Base):
+    """A Cloud Tasks request and immutable source scope for an existing task."""
+
+    __tablename__ = "agent_cloud_submissions"
+
+    request_key = Column(String(64), primary_key=True)
+    intent_digest = Column(String(64), nullable=False)
+    task_id = Column(
+        Integer,
+        ForeignKey("agent_team_tasks.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+    actor_user_id = Column(Integer, nullable=False)
+    reference_context = Column(LONGTEXT, nullable=False, default="")
+    created_at = Column(UTCDateTime, default=utc_now, nullable=False)
 
 
 class AgentTeamIteration(Base):

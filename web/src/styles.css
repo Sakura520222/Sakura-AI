@@ -376,6 +376,25 @@ svg {
   border-radius: 0;
   outline: none;
 }
+.ai-readiness-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-bottom: 20px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+}
+.ai-readiness-notice p {
+  margin: 0;
+}
+.ai-readiness-notice a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .mobile-toggle {
   display: none;
 }

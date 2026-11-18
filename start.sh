@@ -2787,18 +2787,10 @@ sandbox_lifecycle_enabled() {
     local prod="${1:-false}"
     # start.sh cannot read the database-backed Agent settings before Web is
     # running.  These optional process/deployment environment overrides are
-    # therefore an explicit host-side lifecycle hint: ``local`` or a disabled
-    # Agent skips the root-owned sidecar, while ``sandbox`` always requires a
+    # therefore an explicit host-side lifecycle hint: ``local`` skips
+    # the root-owned sidecar, while ``sandbox`` always requires a
     # root invocation and fails closed when that privilege is unavailable.
     local backend="${AGENT_TEAM_EXECUTION_BACKEND:-${SAKURA_AGENT_TEAM_EXECUTION_BACKEND:-}}"
-    local enabled="${AGENT_TEAM_ENABLED:-${SAKURA_AGENT_TEAM_ENABLED:-}}"
-    case "${enabled,,}" in
-        0|false|no|off)
-            return 1
-            ;;
-        1|true|yes|on)
-            ;;
-    esac
     case "${backend,,}" in
         local)
             return 1

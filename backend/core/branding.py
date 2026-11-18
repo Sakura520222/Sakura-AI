@@ -16,13 +16,8 @@ SAKURA_AI_REPO_URL = "https://github.com/Sakura520222/Sakura-AI"
 
 
 def review_signature_footer(is_english: bool) -> str:
-    """构建审查评论落款文本（不含分隔线）/ Build the signature line."""
-    if is_english:
-        return (
-            f"*This comment was generated automatically "
-            f"by [Sakura AI]({SAKURA_AI_REPO_URL}).*"
-        )
-    return f"*此评论由 [Sakura AI]({SAKURA_AI_REPO_URL}) 自动生成。*"
+    """Build the localized review signature, without its divider."""
+    return f"*[Sakura AI]({SAKURA_AI_REPO_URL})*"
 
 
 def append_review_signature(body: str, is_english: bool) -> str:
@@ -31,6 +26,16 @@ def append_review_signature(body: str, is_english: bool) -> str:
     重试或降级重发同一评论时可能重复经过此函数，落款不能叠加。
     """
     footer = review_signature_footer(is_english)
-    if footer in body:
+    body = body.rstrip()
+    if body.endswith(footer):
         return body
-    return f"{body.rstrip()}\n\n---\n\n{footer}"
+    for legacy in (
+        f"*This comment was generated automatically by [Sakura AI]({SAKURA_AI_REPO_URL}).*",
+        f"*此评论由 [Sakura AI]({SAKURA_AI_REPO_URL}) 自动生成。*",
+    ):
+        if body.endswith(legacy):
+            body = body.removesuffix(legacy).rstrip()
+            break
+    if body.endswith("\n---") or body == "---":
+        return f"{body}\n\n{footer}"
+    return f"{body}\n\n---\n\n{footer}" if body else footer

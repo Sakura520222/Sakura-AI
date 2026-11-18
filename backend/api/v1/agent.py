@@ -3,6 +3,7 @@
 import json
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,6 +16,11 @@ from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.api.v1.responses import success_response
 from backend.models.agent_team_models import AgentTeamIteration, AgentTeamTask
 from backend.services.agent_team import api_operations as agent
+from backend.services.agent_team.cloud_tasks import (
+    CloudTaskError,
+    create_cloud_task,
+    pause_cloud_task,
+)
 from backend.webui.deps import get_db, paginate, require_csrf_header
 
 router = APIRouter(prefix="/agent", tags=["Agent"], route_class=PrivateAPIRoute)
@@ -138,6 +144,21 @@ class TaskEdits(BaseModel):
 
 class CreateIssueTask(TaskEdits):
     issue_ref: str = Field(min_length=1)
+
+
+class CreateCloudTask(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    request_id: UUID
+    repo_full_name: str = Field(min_length=3, max_length=201)
+    goal: str = Field(min_length=1, max_length=12000)
+    base_branch: str | None = Field(default=None, max_length=255)
+    issue_number: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
+
+
+class CreateCloudTaskResponse(BaseModel):
+    success: Literal[True] = True
+    task_id: int
 
 
 class PreviewIssueTask(BaseModel):
@@ -324,6 +345,24 @@ async def create_issue_task(
     )
 
 
+@router.post(
+    "/cloud-tasks",
+    response_model=CreateCloudTaskResponse,
+    status_code=202,
+    dependencies=[Depends(require_csrf_header)],
+)
+async def submit_cloud_task(
+    body: CreateCloudTask,
+    user: dict = Depends(require_api_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        task_id = await create_cloud_task(db, user, **body.model_dump())
+    except CloudTaskError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    return CreateCloudTaskResponse(task_id=task_id)
+
+
 @router.post("/tasks/from-candidate")
 async def create_candidate_task(
     body: CreateCandidateTask,
@@ -381,6 +420,21 @@ async def cancel_task(
     csrf: str = Depends(require_csrf_header),
 ):
     return await agent.cancel_task(task_id, db=db, user=user, csrf_token=csrf)
+
+
+@router.post(
+    "/cloud-tasks/{task_id}/pause", dependencies=[Depends(require_csrf_header)]
+)
+async def pause_cloud(
+    task_id: int,
+    user: dict = Depends(require_api_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        await pause_cloud_task(db, task_id, user)
+    except CloudTaskError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    return success_response(data={"task_id": task_id})
 
 
 @router.delete("/tasks/{task_id}")

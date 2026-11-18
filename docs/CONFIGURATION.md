@@ -134,7 +134,6 @@ WebUI「配置管理 → 备份」支持按节导出/恢复 `app_config`：
 
 | 位置 | 键名 | 说明 |
 |---|---|---|
-| WebUI 配置管理 | `enable_auto_review` | PR webhook（opened/synchronize/reopened）是否自动入队；关闭后仍可通过 GitHub PR 评论 `/full-review` 手动触发 |
 | WebUI 审查策略 | 四种策略 | 快速 / 标准 / 深度 / 大 PR |
 | WebUI 审查策略 | 文件过滤 | 跳过的文件扩展名和路径 |
 | WebUI 审查策略 | `review_policy` | 审查批准阈值与仓库级覆盖 |
@@ -199,7 +198,6 @@ WebUI「配置管理 → 备份」支持按节导出/恢复 `app_config`：
 | 标签配置·推荐设置（PR 与 Issue 统一） | `label.recommendation.confidence_threshold` | 标签置信度阈值（原 `issue_confidence_threshold` 已并入） |
 | WebUI 配置管理 | `issue_auto_assign` | Issue 自动指派开关 |
 | WebUI 配置管理 | `issue_assignee_confidence_threshold` | 指派置信度阈值 |
-| WebUI 配置管理 | `max_concurrent_issues` | 同时进行的最大 Issue 分析任务数，超出排队 |
 | WebUI 配置管理 | `issue_auto_rewrite_title` | Issue 标题自动改写 |
 | WebUI 配置管理 | `enable_semantic_issue_linking` | 语义 Issue 关联开关 |
 | WebUI 配置管理 | `semantic_issue_similarity_threshold` | PR 召回余弦下限，默认 `0.65`；关系仍由后续重排及验证决定 |
@@ -221,7 +219,6 @@ WebUI「配置管理 → 备份」支持按节导出/恢复 `app_config`：
 
 | 位置 | 键名 | 说明 |
 |---|---|---|
-| 全局配置页「Agent 专家团队」组 | `agent_team_enabled` | 总开关 |
 | 全局配置页「Agent 专家团队」组 | `agent_team_workspace_root` | 工作区根目录 |
 | 全局配置页「Agent 专家团队」组 | `agent_team_repo_allowlist` | 仓库白名单（普通用户仅能操作自己名下且匹配的仓库） |
 | 全局配置页「Agent 专家团队」组 | `agent_team_enable_context_compression` 等 | 上下文压缩 |

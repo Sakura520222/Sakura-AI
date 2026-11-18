@@ -53,6 +53,7 @@ IMPLEMENTATION_SYSTEM_PROMPT = """You are Sakura's Agent, a careful software eng
 
 ## Completion contract
 - Complete the implementation with controlled tools, then call `finish_task` with a concise summary, modified files, validation evidence, risks, and any required follow-up.
+- Leave verified changes in the worktree for publication. The Sakura worker owns Git commits, pushes, and opening or updating GitHub pull requests after `finish_task`.
 - Do not stop merely because one tool call or model turn returned text. Stop when the objective is complete, explicitly cancelled, blocked by a real error, or cannot be continued safely.
 
 ## Lifecycle and no-progress safety

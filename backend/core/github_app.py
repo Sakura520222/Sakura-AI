@@ -941,6 +941,7 @@ class GitHubAppClient:
         enable_idempotency_check: bool = True,
         raise_on_error: bool = False,
         output_language: str | None = None,
+        expected_approval_sha: str | None = None,
     ) -> bool | dict[str, object]:
         """提交审查决定到GitHub（包含行内评论）
 
@@ -960,6 +961,7 @@ class GitHubAppClient:
             是否成功提交
         """
         try:
+            commit_arguments = {}
             client = self.get_repo_client(repo_owner, repo_name)
             if not client:
                 logger.error(f"无法获取 {repo_owner}/{repo_name} 的客户端")
@@ -967,6 +969,11 @@ class GitHubAppClient:
 
             repo = client.get_repo(f"{repo_owner}/{repo_name}")
             pr = repo.get_pull(pr_number)
+            if expected_approval_sha is not None:
+                if pr.head.sha != expected_approval_sha:
+                    logger.warning("PR head changed before approval")
+                    return False
+                commit_arguments["commit"] = repo.get_commit(expected_approval_sha)
 
             # 幂等性检查：避免重复提交相同类型的Review
             if enable_idempotency_check and bot_username:
@@ -1028,6 +1035,7 @@ class GitHubAppClient:
                 event=event,
                 body=body,
                 comments=comments,
+                **commit_arguments,
             )
 
             logger.info(
@@ -1099,6 +1107,7 @@ class GitHubAppClient:
                             event=event,
                             body=body,
                             comments=[],
+                            **commit_arguments,
                         )
                         logger.info(
                             f"降级成功: 已提交无行内评论的 Review "

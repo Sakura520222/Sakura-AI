@@ -113,8 +113,22 @@ def validate_provider_base_url(
         return True, ""
 
     decl = get_builtin_provider(provider_id)
-    parsed = urlparse(api_base)
-    if not parsed.scheme or not parsed.hostname:
+    try:
+        parsed = urlparse(api_base)
+        port = parsed.port
+    except ValueError:
+        return False, "API Base URL 格式无效"
+    if (
+        not parsed.scheme
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or "?" in api_base
+        or "#" in api_base
+        or "\\" in api_base
+        or any(char.isspace() for char in api_base)
+        or port == 0
+    ):
         return False, "API Base URL 格式无效"
 
     scheme = _scheme(api_base)

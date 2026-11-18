@@ -26,6 +26,7 @@ from tests.test_billing_entitlements import db as real_database_fixture
 from tests.test_logging_security import secured_logs as real_log_fixture
 from tests.test_paddle_gateway import paddle_sdk_mock as mock_checkout_sdk_fixture
 from tests.test_review_redeem_concurrency import voucher
+from tests.test_service_execution_capacity import bind_test_operation
 from tests.test_service_execution_capacity import capacity_db as real_capacity_fixture
 
 db = real_database_fixture
@@ -367,10 +368,10 @@ async def test_service_ownership_failure_keeps_safe_traceback_and_structured_ids
     async def fail(_resource):
         raise error
 
-    limiter.renew = fail
-    with log_context(request_id="request-ownership"):
+    limiter.renew_ownership = fail
+    with bind_test_operation("pr_review"), log_context(request_id="request-ownership"):
         with pytest.raises(module.ServiceExecutionLeaseLost):
-            async with asyncio.timeout(10), limiter.slot("pr_review"):
+            async with asyncio.timeout(10), limiter.own("pr_review"):
                 await asyncio.Event().wait()
     failure = next(
         record

@@ -485,12 +485,8 @@ config:
     payment: "付费配额配置"
     registration_quota: "自注册配额配置"
   label:
-    max_concurrent_reviews: "PR 服务执行并发"
-    max_concurrent_issues: "Issue 服务执行并发"
-    service_execution_lease_seconds: "服务执行名额租约时长（秒）"
-    service_execution_poll_seconds: "服务执行排队轮询间隔（秒）"
+    service_execution_lease_seconds: "任务执行租约时长（秒）"
     review_timeout_seconds: "PR/Issue/仓库扫描软超时（秒）"
-    enable_auto_review: "启用 Webhook 自动审查"
     enable_check_runs: "启用 Check Runs 进度可视化"
     enable_analysis_check: "启用副 Analysis Check"
     enable_findings_check: "启用副 Findings Check"
@@ -567,7 +563,7 @@ config:
     tron_enabled: "启用 TRON USDT 直收"
     tron_wallet_address: "TRON 收款钱包地址"
     tron_api_key: "TronGrid API Key（可选）"
-    enable_repo_scan: "启用仓库扫描"
+    enable_repo_scan: "定时仓库扫描"
     scan_interval_minutes: "扫描间隔（分钟）"
     scan_cooldown_hours: "扫描冷却时间（小时）"
     scan_min_severity_for_issue: "创建 Issue 最低严重性"
@@ -587,12 +583,10 @@ config:
     fetch_url_max_redirects: "最大重定向次数"
     issue_auto_rewrite_title: "自动改写 Issue 标题"
     issue_vision_enabled: "Issue 分析读取图片"
-    agent_team_enabled: "启用 Agent"
     agent_team_workspace_root: "工作区根目录"
     agent_team_execution_backend: "Agent 执行后端"
     agent_team_network_policy: "Agent 网络策略"
     agent_team_repo_allowlist: "仓库白名单"
-    agent_team_max_concurrent: "Agent 服务执行并发"
     agent_team_subagent_concurrency: "子 Agent 并发运行槽位"
     agent_team_min_priority: "最低 Issue 优先级"
     agent_team_feasibility_keywords: "可行性关键词"
@@ -634,12 +628,8 @@ config:
     billing_initial_reserve_credits: "每次执行初始预留的 Credits，十进制字符串；不是任务总预算，不保证未知成本的上界。"
     billing_reservation_ttl_seconds: "过期未完成执行由恢复入口标记待核对并释放预留，最小 60 秒。"
     payment_partial_refund_policy: "默认拒绝部分退款。可选按未消费 Credits 比例退款，仅适用于 Credits 单一权益订单，需幂等事件标识。"
-    max_concurrent_reviews: "共享同一数据库的 API/Worker 实例合计 PR 执行容量；超出排队等待。套餐另按每用户限制已登记且未结束的业务执行。"
-    max_concurrent_issues: "共享同一数据库的 API/Worker 实例合计 Issue 执行容量；超出排队等待。套餐另按每用户限制已登记且未结束的业务执行。"
-    service_execution_lease_seconds: "共享服务执行名额租约时长（30–3600 秒）；执行期间每隔租约时长的三分之一续约，异常退出后到期回收。不会限制任务总时长。"
-    service_execution_poll_seconds: "排队等待共享服务执行名额时的轮询间隔（0.05–60 秒），适用于 PR、Issue 和 Agent。"
+    service_execution_lease_seconds: "任务执行租约的有效期（30–3600 秒）。任务运行期间定期续约，租约到期后可以恢复中断的执行。"
     review_timeout_seconds: "PR 审查、Issue 分析与仓库扫描共用的软超时时间（秒）；超时后在下一次 AI 调用时提示"
-    enable_auto_review: "启用后，Webhook 触发的 PR 变更将自动进入审查"
     enable_check_runs: "启用 GitHub Check Runs 审查进度可视化"
     enable_analysis_check: "启用副 Analysis Check（AI 运行时指标），仅工具模式下出现"
     enable_findings_check: "启用副 Findings Check（发现一些问题），仅有可发布 findings 时出现"
@@ -670,7 +660,7 @@ config:
     issue_candidate_pool_multiplier: "排除与余弦过滤前，按目标候选数量的此倍数进行初步召回（1-10，默认 3）；无效配置在语料同步前失败"
     issue_auto_rewrite_title: "开启后，AI 分析 Issue 时会生成规范化标题并自动修改（默认关闭）"
     issue_vision_enabled: "启用后，Issue 正文与评论中的图片将经过安全下载和压缩，并作为多模态输入交给支持图片的 AI 模型"
-    enable_repo_scan: "启用后，系统将定期扫描已安装仓库的代码，检测潜在问题"
+    enable_repo_scan: "为已安装仓库安排定时扫描。管理员可以随时手动发起扫描。"
     scan_interval_minutes: "定时扫描的间隔时间（分钟），默认 360 分钟（6小时）"
     scan_cooldown_hours: "同一仓库两次扫描之间的最小间隔（小时）"
     scan_min_severity_for_issue: "达到该严重性及以上时才创建 Issue（critical/major/minor/suggestion）"
@@ -688,13 +678,11 @@ config:
     fetch_url_force_https: "强制仅允许 HTTPS 协议，拒绝 HTTP 明文传输"
     fetch_url_allowed_content_types: "允许抓取的 Content-Type，多个 MIME 类型用逗号分隔"
     fetch_url_max_redirects: "单次抓取允许跟随的最大重定向次数"
-    agent_team_enabled: "启用后，超级管理员可手动从高价值 Issue/扫描发现中筛选任务，使用 Agent 创建并执行任务"
     agent_team_workspace_root: "Agent 工作区的根目录，每个任务会在其中创建独立目录（默认 ./workplace）"
     agent_team_execution_backend: "Agent 命令执行后端；sandbox 通过独立 sandboxd 隔离，local 仅限源码开发且在宿主进程执行（无网络隔离），镜像部署会拒绝"
     agent_team_network_policy: "Agent 网络策略：offline 禁止所有出口；web_tools（默认）允许受控 Web 工具和临时依赖出口，普通 Shell 仍离线。Dependency 执行隐式申请出口；run_command 可为任意命令显式设置 network_capability=dependency_egress，包含包安装钩子，不设命令或域名白名单。出口仅持续本次执行。full_access 允许所有 runner 出网；local 要求 full_access 且不提供 OS 隔离。"
     agent_team_network_status: "Agent 运行就绪状态"
     agent_team_repo_allowlist: "允许 Agent 操作的仓库列表（逗号分隔 owner/repo），为空表示不限制"
-    agent_team_max_concurrent: "共享同一数据库的 API/Worker 实例合计 Agent 执行容量；超出排队等待。套餐另按每用户限制已登记且未结束的业务执行。"
     agent_team_subagent_concurrency: "新主会话中同时运行的只读子 Agent 槽位；其余任务排队，不限制累计创建或调用次数，不结束主任务"
     agent_team_min_priority: "候选任务的最低 Issue 优先级要求"
     agent_team_feasibility_keywords: "用于判断 Issue 是否可自动修复的关键词（逗号分隔）"
@@ -1795,7 +1783,7 @@ strategy:
   issue_template_variables: "可用模板变量："
   issue_template_layout_hint: "中英文模板均须包含 {summary}（结论与依据）和 {feasibility}（处理建议），其他变量可省略。内置默认模板折叠元信息并隐藏空建议；已有自定义模板保留原布局和回退文案。仅支持列出的变量，字面花括号请写成 {{ 和 }}。"
   save_issue_analysis: "保存 Issue 分析配置"
-  issue_config_hint: "此页面管理分析提示词、分类、优先级和评论模板。Issue 功能开关（启用分析、自动指派、标题重写等）请在「全局配置 → Issue 分析配置」中管理。"
+  issue_config_hint: "此页面管理分析提示词、分类、优先级和评论模板。可在 Issue 设置中配置自动指派、标题重写等行为。"
 
 
 # ========== 仓库互助 / Repository mutual-star-aid ==========
@@ -2263,7 +2251,6 @@ config_center:
     bindings: "AI 角色与回退"
     model: "模型能力与生成参数"
   label:
-    enable_issue_analysis: "启用 Issue 自动分析"
     issue_auto_assign: "自动分配 Issue"
     issue_assignee_confidence_threshold: "自动分配的置信度阈值"
     issue_auto_assign_max: "自动分配人数上限"
@@ -2324,7 +2311,6 @@ config_center:
   help:
     ai_fallback_max_candidates: "包含主模型；0 按配置顺序尝试完整回退链，正数明确限制本次调用的候选数量。"
     ai_fallback_sticky_candidate: "默认关闭，按配置顺序执行。开启后优先使用上次成功候选；修改回退链顺序、账号或模型会清除历史偏好。"
-    enable_issue_analysis: "启用后，系统将自动分析新创建的 Issue。"
     issue_auto_assign: "根据 AI 建议自动指派 Issue 负责人。"
     issue_assignee_confidence_threshold: "指派人置信度阈值（0–1），达到此值才会自动指派。"
     issue_auto_assign_max: "单个 Issue 最多自动指派的人数。"
@@ -2522,7 +2508,6 @@ config_center:
 webui_v2:
   m_0030f688e38f: 绑定个人邮箱、Telegram 或 Webhook 接收渠道，并设置事件通知规则。
   m_0056773352f0: 显示前 80 项（共 {0} 项），请补充关键词缩小范围。
-  m_00f0360d90df: 重排模型供应商
   m_01062ca78304: 跳至内容
   m_010bb9b5b006: Issue 分析次数
   m_013651f206ac: 返回首页
@@ -2532,6 +2517,7 @@ webui_v2:
   m_0185a9b9f0cb: 查看失败记录
   m_018b828c2868: 本页分区目录
   m_020ebe4f8941: 创建任务
+  m_022099c05b4b: 发现 {0} 个模型。
   m_022dd37ccbd1: 公开仓库
   m_02ac11b0cd74: 封禁或停用原因（可选）
   m_02f4bb7a6f3b: 正在重连
@@ -2557,6 +2543,7 @@ webui_v2:
   m_05deaec3f65b: 暂无建议
   m_05e05db487aa: 确认更新
   m_05e9af30b608: 退出失败，请重试。
+  m_060b2b37eea8: 保存的密钥无法解密。请输入新的 API 密钥。
   m_062b16e38dfc: 加载更早记录
   m_0675146ee6a9: 凭据已设
   m_06cf635dfde4: 正在重连，定时刷新仍在运行
@@ -2585,6 +2572,7 @@ webui_v2:
   m_0a5875c4f435: 单位：{0}
   m_0a62899e96f6: 取消任务
   m_0a7afbe10d98: 凭据在应用每次重启后更换，请以最新的 .setup-token 文件为准。
+  m_0a82523abe8e: 主模型尚未就绪。检查账号和凭据，再在任务模型中选择启用的账号与模型。
   m_0b270533d8c7: 配置接收 Webhook 与执行仓库审查操作的主 GitHub App 凭据。
   m_0b3caf95797e: 完整配置
   m_0b3e6f3de1c9: 配置 MCP 工具服务、生命周期钩子与工作区读写权限级别。
@@ -2620,12 +2608,12 @@ webui_v2:
   m_0fea6d61c705: 不支持的历史币种（{0}）
   m_0ffec27b9ccf: 集合
   m_101d422a8332: 已有的身份验证器与通行密钥会保留。被要求启用验证的用户需要先完成安全设置。
-  m_10370a4e8549: 管理 PR 自动审查、并发与超时上限、最小触发间隔及 GitHub Check Runs。
   m_10a3ee0b4078: 放弃此模型的修改
   m_10d2982bb8c0: 版本详情
   m_10ea5f4572d0: 审查意见
   m_10eb4566b20c: 启用
   m_10fbf926b016: 继续查询此任务
+  m_111544ca568e: 任务在后台运行，完成后会在 GitHub 创建草稿 PR。
   m_118b5c4a1f82: 所有 Issue
   m_118ead2a700c: 审查趋势
   m_11ea11729912: 清空
@@ -2639,14 +2627,12 @@ webui_v2:
   m_12d6c2e3a4fc: Pull Request 审查
   m_132395713990: 第
   m_13326276d555: 暂无兑换码
-  m_136f4923a2d0: 尝试输入功能词（如“回退”“并发”“SMTP”“配额”）或配置键名称。
   m_13812da3e3e8: 无法加载插件配置。
   m_139ceffeeca7: 关联 Issue
   m_139e2f691c07: 已验证
   m_13d9fd7c7fcf: 删除工作树 {0}
   m_13e081baf40a: 今日自动互助：{0} / {1}
   m_14237e65600c: 清理已完成记录？
-  m_14265cf2a9b1: 预览
   m_1436694305fd: 从一个 GitHub Issue 创建任务，或调整当前筛选条件。
   m_14391a7271c0: AI 账号与模型
   m_144f72ade7c7: 选择事件
@@ -2718,6 +2704,7 @@ webui_v2:
   m_1dfd94c411a1: 界面语言、外观主题、账号安全与个人通知
   m_1e18fc052cec: 验证通知渠道
   m_1e202de4e83a: 删除兑换码？
+  m_1e2b81834e89: 云端任务
   m_1e75b6db3719: 已选择
   m_1ed12e6163b8: 保存修改 ({0})
   m_1f0917f65eb9: '{0} 个已通过'
@@ -2735,8 +2722,8 @@ webui_v2:
   m_2056f7c8a65d: 请使用指定网络和准确金额转账。
   m_205cbe72daa4: 历史提醒
   m_209fb815f51b: 候选
-  m_20e5dfa442c0: 控制新 Issue 自动分析、相似问题检测、指派建议与并发限制。
   m_2122e3cdadac: 配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。
+  m_2131711c8ec4: 没有匹配的条目。
   m_213511b228a8: 登录验证失败，请重试或重新使用 GitHub 登录。
   m_214b4fc1e896: 任务账单
   m_2170ac16f339: 核实证据
@@ -2752,6 +2739,7 @@ webui_v2:
   m_22d7fb77b527: 输入页面名称或配置关键词…
   m_22dbc9e940d3: 搜索运行活动
   m_22dd9a3fd874: 搜索审查记录，查看结论和具体修改建议。
+  m_234eb57947ca: 厂商拒绝了该凭据。请检查 API Key 和模型权限。
   m_239c6083903d: 所有用户、配置和业务记录都将被删除。请确认你已准备好从首次设置重新开始。
   m_23ebb1a8859b: Redis 连接
   m_2404a3658e82: 编辑兑换码
@@ -2787,6 +2775,7 @@ webui_v2:
   m_27b311a0906c: 批准会触发实际退款。结果未知时将保留待核对状态，请勿重复发起另一笔退款。
   m_27c859260c13: 连接测试使用已保存的部署连接。服务操作会影响当前实例。
   m_27e4cbebb19b: 重新处理
+  m_280f6532c667: 添加支持工具调用的模型，再将它分配给主模型角色，以启动 PR 审查和 Issue 分析。
   m_2814bbcc4de5: 已读
   m_28478e383d3a: 邮件中的验证码
   m_287f8e1cb999: 正在搜索…
@@ -2794,6 +2783,7 @@ webui_v2:
   m_288f9ea8d0ea: 验证并登录
   m_28be8b877799: 暂无用量记录
   m_29665382ccbf: 时间
+  m_29775c3ba4e8: 完成配置时将验证已有的主模型。
   m_29b3c439176b: 重置数据库
   m_29b9e4fc2117: 该任务将重新进入待处理队列。
   m_29c966c15789: 线程
@@ -2807,7 +2797,6 @@ webui_v2:
   m_2a8da15c4d0e: '扫描 #{0}'
   m_2aaf213d985b: 一次性
   m_2abca65396c0: 价格
-  m_2aca617bae75: 检索（可选）
   m_2addf6811119: 常规
   m_2aed7590607e: 配置审查工具限额、文件内容搜索、CI 失败上下文与 .sakura 长期记忆。
   m_2b052830f9a7: 已持久化，后台正在同步运行时状态。
@@ -2826,7 +2815,6 @@ webui_v2:
   m_2de3b7ab0332: 触发并发、批准阻断策略、分级提示词与上下文工具
   m_2e104e31386b: 发送测试
   m_2e25a5c275bc: 搜索任务或仓库
-  m_2e29873f2803: 删除此文件？
   m_2e39fdaa62a0: 无法访问此页面
   m_2f0ffc4388dd: 字节
   m_2f5560045bf7: 发现
@@ -2847,6 +2835,7 @@ webui_v2:
   m_30ac847128e0: 请输入非负数，最多六位小数。
   m_30cdf415a947: 停用用户
   m_30f3c444989e: 自动标签推荐
+  m_313742ee5aa5: 记忆条目
   m_318a310f3e14: 订单 ID
   m_319c413da254: 快速开始
   m_31d5c3a91db5: 最近安全事件
@@ -2879,6 +2868,7 @@ webui_v2:
   m_356d149c4836: 高级：导入或批量编辑 JSON
   m_35715a194715: SMTP 主机
   m_357c24ce1f82: 批准退款
+  m_35856904df16: 设置 Issue 查重、指派建议及分析上下文。
   m_35976c4f72d4: 设置新账号默认获得的日/周/月审查、Issue 与 Agent 初始配额。
   m_35d5bc50aa6b: 离开后，未保存的内容将丢失。
   m_35fd7ff73474: 默认模型
@@ -2886,9 +2876,11 @@ webui_v2:
   m_3634235678e9: 暂时无法加载设置
   m_3647e500ea39: '有效期至 '
   m_36819566b6a9: 无法获取模型列表，请检查已保存的连接信息。
+  m_3733d20142fc: 请先配置并验证 AI 模型。
   m_374de587416d: 兑换成功
   m_375205fe123f: 再完成一步验证，即可继续。
   m_3755868cd3ac: 正在恢复…
+  m_37652e5f8073: AI 协议
   m_37a9a65aff59: 需要管理员权限
   m_37af1c6c9555: 检查完成
   m_37beda4eba1a: 建议标签
@@ -2901,6 +2893,7 @@ webui_v2:
   m_385111cde8ec: 全部线程
   m_38599207e662: 此渠道的待发送通知将被取消。
   m_386e9652a91b: 尝试 {0} 次
+  m_387ca6e85cec: 设置任务超时、执行租约及 GitHub Check Runs。
   m_38a31d01833f: 把 Issue 交给 Agent，跟进计划、修改与审查。
   m_38d57dd614fe: 警告及以上
   m_38ed249e843f: 全部执行
@@ -2920,9 +2913,9 @@ webui_v2:
   m_3b04fa6d2099: 更新敏感配置？
   m_3b110dfdcd8f: 提交中…
   m_3b12ee0be7f4: 收起
+  m_3b1745405d93: 任务提交失败。可以使用相同内容重试。
   m_3b74618ec9dc: 监听地址（默认 127.0.0.1，仅本机访问）
   m_3b7a97b70972: 通知渠道
-  m_3ba7ddfe6e1a: 完成基础连接与管理员配置后即可开始使用。AI 账号可在设置中管理。
   m_3bc63cd8a759: 例如：我的笔记本
   m_3bcc5678b105: 请检查数量和有效时间。
   m_3bce14209e5d: 备份未通过校验。请检查文件类型、版本和连接配置，当前数据未恢复。
@@ -2990,6 +2983,8 @@ webui_v2:
   m_458a1928e92f: 将删除“{0}”。仍被任务角色引用的账号无法删除。
   m_45ac3415f56c: 工作区
   m_45cf4148c1dc: 指定仓库
+  m_45f2b0859b2f: 正在提交
+  m_461bd2e1da58: 暂停
   m_463ebce0e325: 暂时无法刷新链上状态，请稍后查看订单。
   m_4645b7255e43: 内容类型
   m_46540577aa57: Issue 分析
@@ -3007,6 +3002,7 @@ webui_v2:
   m_48b80b7c60ec: 当前面板有未保存的修改。放弃这些修改并继续？
   m_48bc8eabeaca: 规划中
   m_48c7efa3796f: 限定特定资源
+  m_490b40690821: 已删除的记忆
   m_4916a08b4eaa: 配置用于个人仓库授权与互助功能的独立 GitHub App。
   m_491c76ddc9e3: 个技能
   m_494bd33554a7: 连接你的第一个 AI 账号
@@ -3077,8 +3073,8 @@ webui_v2:
   m_51c0be93621b: 尝试次数过多，请稍后再试。
   m_51fc63dc9cc7: 此内容未被记录。
   m_5270b61cd4bf: 测试
-  m_5289bec25b3b: 重排 API Key
   m_52b41daa300e: AI 账号
+  m_52c64f9cf671: 任务自动提取
   m_52eb5ff8bda9: 标签
   m_5307a254d2b4: 需要超级管理员权限
   m_5325c1126d08: 按需要选择通知
@@ -3088,6 +3084,7 @@ webui_v2:
   m_53610b40eae2: 已配置凭据
   m_538252cb92f5: 正在导出…
   m_53a1d7a31d8d: 关闭保存提示
+  m_53c03c675c46: 选择一个记忆条目
   m_53de84160ef9: 永久删除并重启
   m_54189cef33bf: 从 GitHub 安装技能，或上传 SKILL.md / ZIP 文件。
   m_5466a7f14cb5: 通行密钥需要支持的浏览器与 HTTPS 连接。
@@ -3102,10 +3099,12 @@ webui_v2:
   m_55f9292f30c3: 余额
   m_56d7e1634873: 订单
   m_573350868f8c: 通知事件
-  m_573e769b0c42: 嵌入维度
+  m_5750830dd2fc: 使用已有模型
   m_57874b6ea163: 搜索队列仓库
   m_5797d75b9289: 未连接
+  m_579e3db809aa: GitHub 仓库
   m_5825124730d4: 登录方式
+  m_58a4c27fdacf: 已核实
   m_58aecb12e180: 停用仓库展示？
   m_58ed0a978813: 服务已恢复
   m_58eeb1a6e351: 兑换码
@@ -3126,6 +3125,7 @@ webui_v2:
   m_5af584822dc5: 通过
   m_5b302f5893c2: 插件与权限
   m_5b404d0244b7: 拒绝
+  m_5b4505c4826b: 选择厂商和协议，可发现模型或手动输入模型 ID。
   m_5b5b00425e67: 系统
   m_5b794f23b482: 自动或手动更新检查失败，请稍后重试。
   m_5b94bd61997f: 任务
@@ -3138,6 +3138,7 @@ webui_v2:
   m_5c6d4c5689ca: 更新失败，请重试
   m_5c893e919a6e: 请确认对此订单执行该操作。历史交易记录会保留。
   m_5c8bffdf4de8: 验证码已发送，请检查收件箱
+  m_5ca2c8147391: 请确认 GitHub App 已安装，且你有仓库的写入权限。
   m_5ccbf69b4445: 推理能力
   m_5cd757a93d8e: 授权更多仓库
   m_5cddb3352dc1: 查看仓库副本与任务工作树，清理已结束任务的本地文件。
@@ -3162,7 +3163,6 @@ webui_v2:
   m_5fff2dd95dc1: 建议标题
   m_601cd773c0a3: 导出 CSV
   m_603e47cbbcf5: 插件
-  m_6057a9272752: 嵌入 API Key
   m_608276e92a6c: 暂无扫描记录
   m_609eafb10865: 缺陷
   m_60ec8b185805: 最近推送
@@ -3170,6 +3170,7 @@ webui_v2:
   m_6151e3f7cff0: 审查意见
   m_61666353f5ba: 请先添加身份验证器或通行密钥，再继续使用工作空间。
   m_61a301f4d3ae: 稳定版
+  m_6201b9d0ece4: 保存修订
   m_62cb80d713f7: 将使用已保存的证据和现有幂等规则重新处理。
   m_63326f579ee3: 没有匹配的 Issue
   m_634696b07317: 等待付款
@@ -3202,6 +3203,7 @@ webui_v2:
   m_6728f850b2b1: 调整自注册新用户相对基础额度的初始倍率。
   m_674b6d2db8fc: 删除全部应用数据与用户，重新进入首次设置。此操作无法撤销。
   m_674cfed0f773: 尚未检查
+  m_6799a01a299b: 连接 GitHub，设置管理员，并验证用于审查和分析的 AI 模型。
   m_67b43e8352c6: 更改角色
   m_67e2b26d9ce3: 展示仓库管理
   m_68043f88235c: 尚未添加外部渠道
@@ -3213,7 +3215,7 @@ webui_v2:
   m_68c1ce795077: 正数增加，负数扣减。
   m_69111a804bd0: 测试数据库与 Redis 连通性、查找 GitHub App Slug、重启当前实例或清空重置数据库。
   m_6939a2ad1767: 次要
-  m_69508886259c: 文件内容
+  m_693b796f43d7: 此条记忆已被修改。加载最新版本后可继续编辑。
   m_695e6de8da1d: 仓库扫描
   m_6963be794989: 可以更换通道、清除搜索或刷新列表。
   m_696f801f328d: 配置步骤
@@ -3225,6 +3227,7 @@ webui_v2:
   m_6a4c688b7d1c: 收起说明
   m_6aae064d8519: 服务恢复后刷新此页面。重置数据库后将进入首次设置。
   m_6ace4f550995: 向量存储
+  m_6aedc40ccc1c: 更早条目
   m_6af81ae0148f: 没有符合筛选条件的记录
   m_6b41d2de3ec0: 关联 Issue 识别
   m_6bbbd92b5627: 任务
@@ -3277,6 +3280,7 @@ webui_v2:
   m_7292c852ecc7: 正在确认任务状态…
   m_72d59c5ebbaf: 价格版本
   m_72d6956497fc: 设置
+  m_7302976e3d0b: 删除此条记忆？
   m_7341ed10a607: 当前阶段
   m_7362dd47ed49: 实际模型用量
   m_73c98e4d9e2a: 删除偏好 {0}
@@ -3294,7 +3298,7 @@ webui_v2:
   m_759e95c19db7: 导出与恢复备份
   m_75b1416a35ea: 调整用户余额？
   m_76056378570e: Telegram ID（留空解绑）
-  m_76178e327d7f: 提取知识
+  m_76293f5bce7b: 配置 Agent 仓库授权、沙箱与网络策略、依赖安装、测试运行及 Draft PR 审查闭环。
   m_7657a18c40b9: 通知与绑定
   m_765ef60e13e4: 离开设置？
   m_767dbfd7363f: 活跃
@@ -3331,9 +3335,11 @@ webui_v2:
   m_7d3903f51e0f: 无法完成连接测试，请稍后重试。
   m_7d6d123fc944: 例如：团队的主账号
   m_7d7a701a1c9b: 保存失败。请检查供应商地址、协议、模型与计费配置。
+  m_7d8db142e8d1: AI 厂商
   m_7d8f6ff6d8ef: 继续
   m_7dad0bc8578e: 暂无公告
   m_7db93b761c14: 此页面需要超级管理员权限
+  m_7e4dab0aa5ed: 模型未返回工具调用，请选择支持工具调用的模型。
   m_7e4e168279ba: 扫描设置
   m_7e4fa4ed7839: 自动标签推荐、GitHub 标签定义、互斥规则与仓库扫描
   m_7e61a885a65e: 退款申请
@@ -3344,6 +3350,7 @@ webui_v2:
   m_7f0c6bb8bc3b: 生成兑换码
   m_7f5d15fe637d: 放弃修改
   m_7f822d632a45: 退出并撤销 Star
+  m_7f86e671bebe: API 接口地址
   m_7fae07ec6a68: 概览
   m_7fcec164a7f4: 等待反馈
   m_7fe4322b5725: 系统设置
@@ -3382,6 +3389,7 @@ webui_v2:
   m_836ae5716d11: 缓存读取 / 百万 Token（可选）
   m_83dd274bceb9: 设置 TOTP 身份验证器、恢复码或设备指纹/安全密钥登录。
   m_83e0b025008a: 请输入以下确认文字：
+  m_8430ece8ee51: 搜索内容
   m_84782e1984b7: 查看当前版本、项目文档与服务协议
   m_84799702ecf5: 代码文件
   m_849822ed75b1: 测试通知已进入发送队列
@@ -3390,11 +3398,14 @@ webui_v2:
   m_85b4b7eed2d6: 等待核对
   m_85fd3a9a67d8: 运行活动
   m_8627635af1a1: 初始化 Sakura AI
+  m_862844040a3b: 需要配置可用的主 AI 模型，才能启动审查和分析。
   m_86328ff6d7c2: 该仓库可能不在当前 GitHub App 的授权范围内。
   m_86393d4ce477: 严重程度
   m_8648fe228267: 全部角色
   m_864c0ca42797: 降序
+  m_8674d1dfb5cd: 默认模型未返回工具调用。
   m_867c99fbb0b8: 调整原因
+  m_86828715f74d: 修订记录
   m_86a0d29c5798: 删除任务
   m_86a0f15d04a8: 查看 {0} 个仓库
   m_86b3a2290396: PR、Issue、Agent 和仓库扫描共享此上限。排队和运行均计入，任务结束后释放。留空表示不限制。
@@ -3403,12 +3414,13 @@ webui_v2:
   m_86fc17f5ceb8: 进度
   m_86fe4b67ae6f: 模型已更新
   m_8727bc13f0e1: 无法删除工作区。请确认相关任务已经结束。
+  m_876d28328acb: 基准分支
   m_87936ade9a32: 无法确认恢复结果。请先刷新并核对当前设置，再决定是否重试。
   m_87b5b1cc8349: 已保存 {0} 项修改并生效
   m_87bd696d4277: 配额已更新
-  m_87e3bf867d2b: 配置 Agent 启用范围、沙箱与网络策略、依赖安装、测试运行及 Draft PR 审查闭环。
   m_87e6d28d183a: 接收渠道
   m_87ec7884ad93: 检查更新失败，请重试。
+  m_87f380eaf37e: 来源证据
   m_880dfdedd8eb: 镜像摘要
   m_8822cda1e4ae: 已持久化，重启应用后生效。
   m_885a77c73324: 角色
@@ -3432,6 +3444,7 @@ webui_v2:
   m_8a1fcd8561e6: 兑换码
   m_8a975cab6608: 社区项目
   m_8aa728c443fe: 工具调用
+  m_8aab9f95a7ed: 当前账号的 Agent 配额已用完。
   m_8ace5496a9d8: 准备仓库
   m_8b3f64a6ec24: 重新运行
   m_8b5b2861739e: 筛选流水
@@ -3439,6 +3452,7 @@ webui_v2:
   m_8b9e64bcf412: 任务开始后将在这里显示迭代记录。
   m_8bb07eeba880: 最近更新
   m_8c22f5114895: 快速查找
+  m_8c382501b0ce: 执行与状态检查
   m_8c5a7ff78f63: 全部标签
   m_8c790c2611b6: 删除队列记录 {0}
   m_8c88512d8335: 正在处理
@@ -3448,7 +3462,6 @@ webui_v2:
   m_8d0ff5c7a749: 授权后，可以查看你有权访问的 GitHub App 安装与仓库。
   m_8d463b5728cd: 每结算货币单位的 Credits
   m_8d5bb76cc554: 身份验证器
-  m_8d8c535b9227: 嵌入接口地址
   m_8dcb633ca982: 所有仓库
   m_8de7072edbc7: 列表（{0} 项）
   m_8e6611ce7dc0: 默认语言与全局输出
@@ -3486,7 +3499,6 @@ webui_v2:
   m_936ef0edb262: 更换签名密钥（留空保留）
   m_93742227be67: OAuth 回调地址
   m_93909bce4d60: 修改需重启
-  m_93935476e49c: 重排模型
   m_94688a3a4cec: 从订单列表隐藏
   m_9471013d85b2: 任务对话
   m_94c671b11191: 上一页
@@ -3509,12 +3521,15 @@ webui_v2:
   m_96e8551e6ac4: 没有匹配的用户
   m_97450793e2bc: 实现
   m_976c8ba94741: 账号不可用
+  m_9774139c585a: 暂停任务
   m_979c39a688a5: JSON 格式不完整，请修正后保存。
   m_97a1d546d0bf: 上下文工具与仓库记忆
   m_97b40f6249ca: 正在处理
   m_97d44bc52c21: 导出配置备份与导入恢复
   m_97f334dd9041: 你没有查看此内容的权限。
   m_97fba9d228a3: GitHub 标签定义
+  m_97ffe22da2d3: 启动云端任务
+  m_98339735049d: 配置主模型
   m_983e15563fba: 文件过滤规则
   m_9855e963248b: 仅严重
   m_9857aabae342: 下载备份
@@ -3522,6 +3537,7 @@ webui_v2:
   m_9869e722767d: 有效天数
   m_987cf24bb210: 工作树 · {0}
   m_989269d3823e: 控制是否自动生成 Pull Request 变更总结。
+  m_98b325005736: 加载最新版本
   m_98d4f497ae0a: 新增 {0} · 更新 {1} · 删除 {2} · 未变 {3}
   m_99023d6c6c4a: PR 变更摘要
   m_997a12bf5a9a: 当前配额权益
@@ -3548,7 +3564,6 @@ webui_v2:
   m_9bbdf408962e: 变更会记入财务流水。请确认用户和金额。
   m_9be9eec92be1: 仓库记忆
   m_9c04cd0b41a2: 应用正在准备登录入口。
-  m_9c28c9767633: 合并反思
   m_9c37abdaf571: 请输入 Issue 地址或引用。
   m_9c41abc4700c: 价格配置（金额使用字符串）
   m_9c4dbf86047f: 缓存读取
@@ -3561,6 +3576,7 @@ webui_v2:
   m_9cccc493b7fc: 编辑通知渠道
   m_9ce7aa45351c: 已处理 {0} 项，{1} 项未处理。
   m_9d46dcc9294e: 事件
+  m_9d785e70be4a: AI 模型
   m_9dd73765260b: 添加用户
   m_9ded9ebaff6f: 取消
   m_9e2d9d273b5e: 安全事件
@@ -3597,6 +3613,7 @@ webui_v2:
   m_a129259c0ea5: 推理 Token
   m_a14e3d816416: 管理 MCP 服务、生命周期钩子和工具权限。已保存的请求头凭据保持隐藏；修改服务地址后必须重新填写对应凭据。
   m_a191dbc2216d: 选择支付方式
+  m_a1f30a4d3ba1: '管理员 #{0}'
   m_a25f5c52cd93: 已有订单和已购买权益将保留。
   m_a26c047b8dea: 兑换
   m_a290d5147baf: 将删除没有活跃任务使用的本地工作树，包括其中未提交的文件。
@@ -3604,6 +3621,7 @@ webui_v2:
   m_a2e626bae524: 主模型 {0}/{1} · 回退 [{2}]
   m_a33b2db3c941: 此操作会改变该账号的登录验证方式，并写入安全审计记录。
   m_a344d59dfba9: 任务编号
+  m_a3677e5375e6: 待核实
   m_a368773302f4: 上下文更新
   m_a36b8ce26adf: 用户与安全信息
   m_a38f8a6b1074: 需重启
@@ -3617,6 +3635,7 @@ webui_v2:
   m_a4680af1e270: 已保存 {0} 项（{1} 项等待后台同步生效）
   m_a4817887f916: 工具结果
   m_a4d1179d3d59: 预留 Credits
+  m_a4d92183aee2: 已提交的云端任务会显示在这里。
   m_a5272ab60378: 按分类下载 JSON 备份文件，或上传备份文件恢复配置与用户数据。
   m_a52747668624: 检索增强（RAG）
   m_a53cd7e87214: 选择配置备份。当前部署的连接设置会保留。
@@ -3637,6 +3656,7 @@ webui_v2:
   m_a7fcc561364b: 暂无符合条件的候选任务
   m_a81a63c3a078: 版本冲突
   m_a81b58b245d5: 已压缩的历史记录
+  m_a82b607f14bd: 模型验证通过。
   m_a82fed991f69: 账号名称
   m_a83515106e98: 锁定
   m_a86575877bb7: 所有扫描
@@ -3647,7 +3667,6 @@ webui_v2:
   m_a8a9fe034a79: 将移除集合 {0} 中的索引内容。
   m_a8b198e0e8a3: 可能重复于
   m_a8d7ea10882f: 代码切片索引
-  m_a927cea4e134: 重排接口地址
   m_a94a1384d44a: 刷新摘要
   m_a951fafd38e4: 通行密钥已添加
   m_a955f5d2bac3: 安装
@@ -3689,10 +3708,12 @@ webui_v2:
   m_afa508a8dde5: 移除文件
   m_afe2f4d4b4a3: 留空保留已保存的密钥
   m_b006836bd854: 任务开始运行后，活动会显示在这里。
+  m_b0299ce1e0c4: 关联 Issue（可选）
   m_b02e574438ca: 升序
   m_b03a2481cbc8: 源码部署可检查版本；更新请使用现有源码部署流程。
   m_b0945602bd1d: 在所有设置中搜索
   m_b09513d63a09: 触发来源
+  m_b0acd684cf5e: 密钥无法解密，请重新填写
   m_b0b6963ec1b0: 两步验证
   m_b0f2efb4b14c: 检查结果
   m_b0f5cc0b4c9f: MCP 服务、钩子与 Agent 运行权限
@@ -3702,6 +3723,7 @@ webui_v2:
   m_b18559b80a89: 秒
   m_b19bba8a86eb: 设置当前账号的界面语言、主题模式、列表每页条数与审查回复语言。
   m_b19e8572b94b: 切换模型？
+  m_b21d73900268: 暂时没有仓库记忆
   m_b2239eb15dbf: 完整访问
   m_b248fc2d6f93: 发布后会开始向符合条件的订阅者投递通知。
   m_b256ce517707: 流水
@@ -3724,6 +3746,7 @@ webui_v2:
   m_b4ed2ae2aaae: 有可用更新
   m_b514bf896866: 对选中的 {0} 项执行「{1}」？
   m_b53efee332c8: 通过指纹、面容或设备密码登录。
+  m_b543bb3afb22: 核实并启用
   m_b546f066cd11: 小于 {0}
   m_b580f9cc9924: 仓库
   m_b5879e7f5b62: 搜索页面或设置
@@ -3754,7 +3777,6 @@ webui_v2:
   m_b98693a362d0: Agent 任务次数
   m_b9b0d48a7bfe: 创建失败，请检查 Issue 权限与配置。
   m_b9e540e269ef: 每单位价格
-  m_b9f7e39d9894: 保存到仓库？
   m_b9ffb1b01b6d: 查看由部署配置管理的数据库与 Redis 连接；连接测试位于底部系统维护区。
   m_ba0916a9ac4b: 版本更新
   m_ba340104a257: 开始
@@ -3810,6 +3832,7 @@ webui_v2:
   m_c3273b243bb4: 重试
   m_c34821f521b5: 编辑 AI 账号
   m_c353cb7c161c: 选择一种方式继续
+  m_c364c9a2fa7e: 尝试搜索“回退”“超时”“SMTP”“配额”或配置键名称。
   m_c36afb3403e2: 运行详情
   m_c37483f04163: 未运行
   m_c39688cc15ff: 此内容当前无法读取。
@@ -3829,6 +3852,7 @@ webui_v2:
   m_c67d82626c17: 重新加载服务器上保存的插件与权限配置。
   m_c68dbd98c8e2: 用户
   m_c6aea3fc9d28: 请填写账号名称，并检查凭据格式。
+  m_c6e557f952e0: 发现模型
   m_c6ff1383e89b: 添加、测试、编辑或停用 OpenAI、Anthropic、Gemini 及自定义兼容接口账号。
   m_c710125c157b: GitHub OAuth 登录
   m_c72a3f0261b5: 标签互斥规则
@@ -3842,9 +3866,9 @@ webui_v2:
   m_c8361792477e: 本地文件
   m_c850e6a7acc6: 仅恢复备份包含的分类；用户备份按现有规则合并。
   m_c8639fe40d48: 计量单位
-  m_c8682d297c0b: 嵌入模型
   m_c87b2c1b30ce: 拒绝退款申请？
   m_c8acb2838639: 搜索所有设置
+  m_c8bc456d9abc: 最新条目
   m_c93a3445e827: 你仍然可以查看钱包、账单和已有订单。
   m_c96ae7e1ed87: 审查总数
   m_c97680a03660: 使用说明与文件
@@ -3854,6 +3878,7 @@ webui_v2:
   m_cb267ed2509a: 大于 {0}
   m_cb31737a72c9: 历史余额提醒
   m_cb55478c491e: 语言、外观和通知偏好
+  m_cb6d5dea5383: 任务产生有证据的候选记忆后会显示在这里。
   m_cb71de60ba3c: 技能已安装
   m_cb853c74bdc4: 版本发布
   m_cb92596fc839: 发送记录
@@ -3861,7 +3886,6 @@ webui_v2:
   m_cba8e2c35e66: 更新记录
   m_cbeace414302: 可以使用邮件、Telegram 或 Webhook 接收通知。
   m_cbebe3e491dd: 退款币种
-  m_cc0908198ab7: 嵌入模型供应商
   m_cc265c36f69b: 开始
   m_cc7e766a0063: 缺少 GitHub PR 信息
   m_ccb69047a545: 全部分类
@@ -3910,7 +3934,6 @@ webui_v2:
   m_d1ec1f4841c8: 退出计划
   m_d1ee2c87dd8d: 查看模型调用、工具执行和任务对话。
   m_d221dcc0a573: 修改中
-  m_d22e33e20bee: 修改尚未保存。
   m_d24789b0643b: 审查与反馈
   m_d2de8275a18b: 用户 ID
   m_d314cc991966: 已结算 Credits
@@ -3934,6 +3957,7 @@ webui_v2:
   m_d4bed40854a6: 解除封禁？
   m_d4c7df05c5fe: 已连接 GitHub
   m_d4d9fc7072ff: 从备份恢复
+  m_d4fa15125c4f: 核实任务提炼的候选记忆。已核实的条目可用于同一仓库的后续任务。
   m_d4ffd45302c5: 删除选中
   m_d501d8c27412: 放弃全部未保存的设置修改？
   m_d50f636d1dc0: 应用监听、GitHub 接入、通知渠道、计费配额与实例维护
@@ -3941,7 +3965,6 @@ webui_v2:
   m_d573d023e310: 从检查点继续
   m_d5abd6db3e8c: 未配置凭据 → 将写入新凭据（不显示内容）
   m_d611074485e1: 每月 Issue 分析次数
-  m_d6142dbcc032: 先选择要管理的仓库。
   m_d68736a683b6: 没有匹配的仓库
   m_d6e45500970e: 暂无流水
   m_d6fd2605966b: 为主审查、变更摘要与 Agent 指定主模型和按优先级排列的备用模型。
@@ -3977,15 +4000,19 @@ webui_v2:
   m_db60fe9bb890: 网页链接抓取
   m_db62bee76c63: 打开导航
   m_db76a849ed60: 移除通知渠道？
+  m_db7c3110d04f: 请联系实例管理员。
   m_dbba1b5b86fc: AI 筛选要求（可选）
   m_dbd3b643d8a8: 已批准
+  m_dbdda04fc0e6: 已删除
   m_dc005b28cc43: 部署与运行版本均已验证
   m_dc0f3c59e59b: 套餐
   m_dc3d6b006e07: 文件超过上传限制。
+  m_dc5d8c222290: 发布结果需要核对，请检查 GitHub 上的任务分支和草稿 PR。
   m_dc7421919aaf: 通行密钥操作已取消或超时。
   m_dc7b48736136: 设置分类
   m_dc9805e6ec26: 公开
   m_dca8c3930eff: Star 互助
+  m_dcddc07b6550: 无法连接或验证模型。请检查协议、接口地址和模型 ID。
   m_dce63ce1a2da: 取消任务
   m_dcf3abd2d14c: 余额不足
   m_dd1b11e69186: 等待生效 {0}
@@ -4008,6 +4035,7 @@ webui_v2:
   m_df4bc97e3b1e: 配置生成代码切片与文档向量所使用的嵌入模型与接口。
   m_df859a7d97fa: 系统将保存配置、创建管理员并重启应用。
   m_df87b28e3cd7: 重新查询
+  m_df8b25bdbd59: 使用新模型
   m_dfa6b16b199a: 查看报价
   m_dfaaf950a641: 分钟
   m_dfe2123ed0ac: 关闭搜索提示
@@ -4056,6 +4084,7 @@ webui_v2:
   m_e6490a452d3b: 当前无法通过界面更新。请检查 Host Updater 连接、版本与部署配置。
   m_e65435abb67c: 搜索已授权仓库
   m_e68aac42562f: 超级管理员
+  m_e6bce7b711a3: 验证模型
   m_e6f268f8488d: 无法完成操作，请检查地址、验证码或渠道状态后重试。
   m_e70a7e5814ec: 上一页
   m_e75a2c760a48: 差异
@@ -4079,26 +4108,31 @@ webui_v2:
   m_eb943af0cd67: 文档数
   m_ebb0eb8bd427: 订单已创建
   m_ebc686aeede4: 更新失败或已回滚
+  m_ec2d6ecf64c4: 后续任务将无法使用此条记忆。修订记录仍可供审计。
   m_ec6dab1e9b4e: 镜像标签
   m_ec79ea0b6bf5: 外部审查中
   m_ecb4c5328992: 身份验证器
   m_ecf94c7f2810: 任务
   m_ed00e50f61cb: 调整
   m_ed0eda77ad62: 新建 Agent 任务
+  m_ed20c96d86c5: 自定义
   m_ed5cb81212de: 工具调用 · {0}
   m_ed734e0c04b7: 关闭
   m_ed907a61fb1c: 查看转账信息
   m_eda40f0e4ea3: 相似点
   m_ede289c3c3f2: 正在筛选…
+  m_ee25f3af9264: 记忆内容
   m_ee34ddf1ca4b: 已评论
   m_ee52bb3f989a: 撤回
   m_ee560dd61f3f: 指定仓库（可选）
   m_eeabc92e4fd8: 搜索结果
+  m_eeb154b39866: 后台执行已中断。可以从现有检查点继续。
   m_eecf453445e6: 构建时间
-  m_eef7c38e34f9: 查看与维护 .sakura 中的反思、知识和仓库规则。
   m_ef1195d46d5b: 查看详情
+  m_ef403320985d: 分支
   m_efc016afbf49: 发放套餐？
   m_efcab8534ad5: 实际用量字段
+  m_f0370fafb527: 请检查仓库、分支和 Issue 是否有效。
   m_f058f39b0f9c: 需 ≤ 最长互助间隔
   m_f07cfbf0dd72: 计划
   m_f0844827ffa2: 管理 Sakura AI 可以访问的账号和仓库。
@@ -4132,10 +4166,13 @@ webui_v2:
   m_f4bafe36d89a: 当前没有未保存的设置修改。
   m_f4d509b48cb8: 连接 GitHub
   m_f4e28a6a12a3: 退款政策
+  m_f52a759476c4: 默认分支
   m_f538dce8806c: 没有符合条件的队列记录
   m_f574ead78d39: 编辑公告
   m_f57aca2e721c: 此版本没有发布说明。
+  m_f587e342638d: 保留为待核实
   m_f5f623e77c67: 成员排序方向
+  m_f6307f445889: 模型 ID
   m_f65f6e1e6009: 金额与 ID 必须是正整数。
   m_f6684186983a: 筛选
   m_f68f1c3a1eb2: 此设置不可用
@@ -4170,7 +4207,6 @@ webui_v2:
   m_fa4ca64ecee2: 排序方向
   m_fa548f96fdbe: 管理用户、计费规则和操作记录。
   m_fa8cc4910248: 短暂中断服务，以应用需要重启的设置
-  m_faa5b37a0615: 支持多供应商、多个账号和有序的备用模型。
   m_fad9d8279690: 完善账户安全
   m_faf42acc16ab: 分页
   m_fb3e52a2364e: 放弃本地草稿并读取当前服务端值？
@@ -4182,7 +4218,6 @@ webui_v2:
   m_fcc5f1bdeee7: 变更行数
   m_fced7be4bc2a: 开始验证
   m_fd32702a490a: 获取候选任务
-  m_fd4ca7c358a8: 触发、并发与状态检查
   m_fd560b7e2a76: 高级 JSON 编辑
   m_fd583de610b9: 取消
   m_fd78d0dc9a94: 用量与账单
@@ -4190,7 +4225,6 @@ webui_v2:
   m_fde32be91e77: 保存为候选任务
   m_fe6f9d7d35d1: 创建 Agent 任务
   m_fe8b12cb211d: 推理 / 百万 Token（可选）
-  m_fea12df825b4: 选择一个记忆文件
   m_feb20f545078: 放弃修改？
   m_fef4e2eb8600: 管理员
   m_ff03d84fe261: 停用

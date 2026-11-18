@@ -137,7 +137,7 @@ class ScanReportService:
         Returns:
             {"issue_number": int|None, "issue_url": str|None}
         """
-        from sqlalchemy import desc, select
+        from sqlalchemy import desc, func, select
 
         from backend.models.database import async_session
         from backend.models.scan_models import RepoScan, ScanFinding, ScanStatus
@@ -161,15 +161,27 @@ class ScanReportService:
             prev_result = await session.execute(
                 select(RepoScan)
                 .where(
-                    RepoScan.repo_name == scan.repo_name,
+                    func.lower(RepoScan.repo_name) == scan.repo_name.casefold(),
                     RepoScan.status == ScanStatus.COMPLETED.value,
                     RepoScan.id != scan.id,
                 )
-                .order_by(desc(RepoScan.completed_at))
+                .order_by(
+                    RepoScan.started_at.is_(None),
+                    desc(RepoScan.started_at),
+                    desc(RepoScan.id),
+                )
                 .limit(1)
             )
             previous_scan = prev_result.scalar_one_or_none()
             if previous_scan is not None:
+                if (
+                    previous_scan.started_at is not None
+                    and scan.started_at is not None
+                    and (previous_scan.started_at, previous_scan.id)
+                    > (scan.started_at, scan.id)
+                ):
+                    logger.info("扫描 {} 已有更新的结果，跳过发布旧报告", scan_id)
+                    return {}
                 prev_findings_result = await session.execute(
                     select(ScanFinding).where(ScanFinding.scan_id == previous_scan.id)
                 )

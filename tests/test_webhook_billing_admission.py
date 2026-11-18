@@ -29,7 +29,6 @@ sql_runtime = runtime_fixture
 def webhook_runtime(sql_runtime, monkeypatch):
     factory, _, _ = sql_runtime
     monkeypatch.setattr(webhook, "get_async_session", factory)
-    monkeypatch.setattr(webhook.settings, "enable_auto_review", True)
     monkeypatch.setattr(webhook.settings, "bot_username", "sakura-bot[bot]")
     submitted, quota, lifecycle = [], [], []
 
@@ -65,13 +64,9 @@ def webhook_runtime(sql_runtime, monkeypatch):
     async def marked(info):
         lifecycle.append(dict(info))
 
-    async def config(name, **kwargs):
-        return name == "enable_issue_analysis"
-
     monkeypatch.setattr(webhook, "TelegramService", Users)
     monkeypatch.setattr(webhook, "submit_review_task", submit)
     monkeypatch.setattr(webhook, "_mark_agent_task_external_reviewing", marked)
-    monkeypatch.setattr(webhook, "get_dynamic_config", config)
     monkeypatch.setattr(
         "backend.workers.issue_worker.submit_issue_analysis_task", submit
     )

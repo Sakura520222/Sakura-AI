@@ -26,6 +26,7 @@ const bootstrap = (id: number): Bootstrap => ({
     payment_enabled: false,
     agent_enabled: false,
     github_app_configured: true,
+    ai_configured: true,
   },
   csrf: "csrf",
   version: "dev",

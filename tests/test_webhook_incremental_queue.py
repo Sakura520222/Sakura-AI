@@ -75,12 +75,10 @@ def _payload(action="synchronize"):
     }
 
 
-def _enable_auto_review(settings):
-    old_auto_review = settings.enable_auto_review
+def _set_bot_identity(settings):
     old_bot_username = settings.bot_username
-    settings.enable_auto_review = True
     settings.bot_username = "sakura-bot[bot]"
-    return old_auto_review, old_bot_username
+    return old_bot_username
 
 
 def _patch_common(monkeypatch):
@@ -95,7 +93,7 @@ async def test_synchronize_active_review_queues_incremental_without_submitting(
     sql_runtime,
 ):
     settings = get_settings()
-    old_auto_review, old_bot_username = _enable_auto_review(settings)
+    old_bot_username = _set_bot_identity(settings)
     submitted = []
     queued = []
     marked = []
@@ -172,14 +170,13 @@ async def test_synchronize_active_review_queues_incremental_without_submitting(
         assert submitted == []
         assert marked == []
     finally:
-        settings.enable_auto_review = old_auto_review
         settings.bot_username = old_bot_username
 
 
 @pytest.mark.asyncio
 async def test_synchronize_without_active_review_submits_new_task(monkeypatch):
     settings = get_settings()
-    old_auto_review, old_bot_username = _enable_auto_review(settings)
+    old_bot_username = _set_bot_identity(settings)
     submitted = []
     queued = []
 
@@ -218,7 +215,6 @@ async def test_synchronize_without_active_review_submits_new_task(monkeypatch):
         assert len(submitted) == 1
         assert submitted[0]["head_sha"] == "head2"
     finally:
-        settings.enable_auto_review = old_auto_review
         settings.bot_username = old_bot_username
 
 
@@ -226,7 +222,7 @@ async def test_synchronize_without_active_review_submits_new_task(monkeypatch):
 async def test_closed_event_cancels_pending_incremental_queue(monkeypatch, sql_runtime):
     """PR closed 事件应清理该 PR 的 pending 增量队列，避免永久残留 / 重开污染。"""
     settings = get_settings()
-    old_auto_review, old_bot_username = _enable_auto_review(settings)
+    old_bot_username = _set_bot_identity(settings)
     cancelled_tasks = []
     cancelled_queue = []
 
@@ -269,5 +265,4 @@ async def test_closed_event_cancels_pending_incremental_queue(monkeypatch, sql_r
         assert cancelled_tasks == ["owner/repo#7"]
         assert cancelled_queue == [("owner/repo", 7)]
     finally:
-        settings.enable_auto_review = old_auto_review
         settings.bot_username = old_bot_username

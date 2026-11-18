@@ -167,9 +167,6 @@ async def test_scan_failure_is_retrievable_and_parallel_sessions_are_isolated(
     _, _, records = output
     barrier = asyncio.Barrier(2)
     monkeypatch.setattr(
-        scan_module, "_get_scan_semaphore", AsyncMock(return_value=asyncio.Semaphore(2))
-    )
-    monkeypatch.setattr(
         database_module,
         "async_session",
         lambda: _AsyncSession(
@@ -381,9 +378,6 @@ async def test_scan_without_activity_keeps_degraded_failure_behavior_and_resets_
     import backend.models.database as database_module
 
     _, _, records = output
-    monkeypatch.setattr(
-        scan_module, "_get_scan_semaphore", AsyncMock(return_value=asyncio.Semaphore(1))
-    )
     monkeypatch.setattr(
         database_module,
         "async_session",

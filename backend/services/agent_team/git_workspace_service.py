@@ -84,7 +84,6 @@ async def _get_repo_lock(repo_full_name: str) -> asyncio.Lock:
         return lock
 
 
-
 def _pyproject_is_installable(pyproject_path: Path) -> bool:
     """Check whether a pyproject.toml describes an installable Python package.
 
@@ -105,7 +104,7 @@ def _pyproject_is_installable(pyproject_path: Path) -> bool:
     try:
         with open(pyproject_path, "rb") as fh:
             data = tomllib.load(fh)
-    except (OSError, tomllib.TOMLDecodeError):
+    except OSError, tomllib.TOMLDecodeError:
         return False
 
     # [tool.uv] package = false → virtual project, never installable
@@ -167,6 +166,7 @@ class AgentTeamGitWorkspaceService(DependencyVenvLifecycleMixin):
         workspace_repo_name: str | None = None,
         source_branch: str | None = None,
         source_commit_sha: str | None = None,
+        pinned_base_sha: str | None = None,
     ) -> GitWorkspaceInfo:
         """准备仓库 checkout，并为当前 task 创建独立 worktree。
 
@@ -190,6 +190,10 @@ class AgentTeamGitWorkspaceService(DependencyVenvLifecycleMixin):
         )
         if source_checkout and (not source_branch or not source_commit_sha):
             raise RuntimeError("PR head checkout 缺少 branch 或 commit SHA")
+        if pinned_base_sha is not None and (
+            source_checkout or not re.fullmatch(r"[0-9a-fA-F]{40}", pinned_base_sha)
+        ):
+            raise RuntimeError("Invalid cloud task base commit")
 
         workspace_repo_owner = workspace_repo_owner or repo_owner
         workspace_repo_name = workspace_repo_name or repo_name
@@ -322,10 +326,23 @@ class AgentTeamGitWorkspaceService(DependencyVenvLifecycleMixin):
                 )
             worktree.parent.mkdir(parents=True, exist_ok=True)
             worktree_start = (
-                source_commit_sha
-                if source_checkout
-                else f"origin/{resolved_branch}"
+                source_commit_sha if source_checkout else f"origin/{resolved_branch}"
             )
+            if pinned_base_sha is not None:
+                # GitHub proved the SHA at admission. A branch advance can
+                # retain it; a rebase or deletion cannot silently retarget it.
+                await self._run_checked_args(
+                    base_executor,
+                    [
+                        "git",
+                        "merge-base",
+                        "--is-ancestor",
+                        pinned_base_sha,
+                        worktree_start,
+                    ],
+                    "verify cloud task base commit",
+                )
+                worktree_start = pinned_base_sha
             await self._run_checked_args(
                 repo_executor,
                 [
@@ -895,8 +912,7 @@ class AgentTeamGitWorkspaceService(DependencyVenvLifecycleMixin):
             ).stdout.strip()
             if remote_sha.lower() != expected_remote_sha.lower():
                 raise StalePRHeadError(
-                    "原 PR head 已在 Agent 执行期间被其他提交推进，"
-                    "请重新触发 /agent"
+                    "原 PR head 已在 Agent 执行期间被其他提交推进，请重新触发 /agent"
                 )
 
         if base_commit_sha:

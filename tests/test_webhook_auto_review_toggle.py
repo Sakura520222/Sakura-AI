@@ -1,4 +1,4 @@
-"""Webhook automatic review toggle coverage."""
+"""Webhook review admission coverage."""
 
 import json
 from types import SimpleNamespace
@@ -79,58 +79,16 @@ def _agent_pr_payload(action="opened", draft=False, head_sha="sha-test"):
     }
 
 
-def _enable_auto_review_for_agent_pr(settings):
-    old_auto_review = settings.enable_auto_review
+def _set_bot_identity(settings):
     old_bot_username = settings.bot_username
-    settings.enable_auto_review = True
     settings.bot_username = "sakura-bot[bot]"
-    return old_auto_review, old_bot_username
-
-
-@pytest.mark.asyncio
-async def test_pull_request_event_skips_when_auto_review_disabled():
-    settings = get_settings()
-    old_value = settings.enable_auto_review
-    try:
-        settings.enable_auto_review = False
-        payload = {
-            "action": "opened",
-            "pull_request": {
-                "id": 1001,
-                "number": 1,
-                "title": "Test PR",
-                "body": "",
-                "user": {"login": "alice"},
-                "head": {"ref": "feature/test"},
-                "base": {"ref": "main"},
-                "diff_url": "https://example.invalid/diff",
-                "patch_url": "https://example.invalid/patch",
-                "html_url": "https://example.invalid/owner/repo/pull/1",
-                "state": "open",
-                "draft": False,
-                "merged": False,
-            },
-            "repository": {
-                "name": "repo",
-                "full_name": "owner/repo",
-                "owner": {"login": "owner"},
-            },
-            "installation": {"id": 123},
-            "sender": {"login": "alice"},
-        }
-
-        response = await webhook.handle_pull_request_event(payload)
-
-        assert response.status_code == 200
-        assert response.body == b'{"status":"skipped","reason":"auto review disabled"}'
-    finally:
-        settings.enable_auto_review = old_value
+    return old_bot_username
 
 
 @pytest.mark.asyncio
 async def test_agent_draft_opened_is_skipped_without_review(monkeypatch):
     settings = get_settings()
-    old_auto_review, old_bot_username = _enable_auto_review_for_agent_pr(settings)
+    old_bot_username = _set_bot_identity(settings)
     submitted = []
     fake_worker = _FakeWorker()
 
@@ -152,7 +110,6 @@ async def test_agent_draft_opened_is_skipped_without_review(monkeypatch):
         assert json.loads(response.body) == {"status": "skipped", "reason": "draft PR"}
         assert submitted == []
     finally:
-        settings.enable_auto_review = old_auto_review
         settings.bot_username = old_bot_username
 
 
@@ -161,7 +118,7 @@ async def test_agent_ready_for_review_auto_submits_review_and_marks_external_rev
     monkeypatch,
 ):
     settings = get_settings()
-    old_auto_review, old_bot_username = _enable_auto_review_for_agent_pr(settings)
+    old_bot_username = _set_bot_identity(settings)
     submitted = []
     marked = []
     fake_worker = _FakeWorker()
@@ -202,7 +159,6 @@ async def test_agent_ready_for_review_auto_submits_review_and_marks_external_rev
         assert len(marked) == 1
         assert marked[0]["head_sha"] == "sha-ready"
     finally:
-        settings.enable_auto_review = old_auto_review
         settings.bot_username = old_bot_username
 
 
@@ -210,7 +166,7 @@ async def test_agent_ready_for_review_auto_submits_review_and_marks_external_rev
 async def test_original_pr_head_agent_sync_is_not_filtered_as_bot_pr(monkeypatch):
     """原 PR head 上的 Agent 提交也必须进入自动审查流程。"""
     settings = get_settings()
-    old_auto_review, old_bot_username = _enable_auto_review_for_agent_pr(settings)
+    old_bot_username = _set_bot_identity(settings)
     submitted = []
     marked = []
     fake_worker = _FakeWorker()
@@ -274,7 +230,6 @@ async def test_original_pr_head_agent_sync_is_not_filtered_as_bot_pr(monkeypatch
         assert submitted[0]["branch"] == "feature/original"
         assert len(marked) == 1
     finally:
-        settings.enable_auto_review = old_auto_review
         settings.bot_username = old_bot_username
 
 

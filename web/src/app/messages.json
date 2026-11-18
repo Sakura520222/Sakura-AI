@@ -7,10 +7,6 @@
     "显示前 80 项（共 {0} 项），请补充关键词缩小范围。",
     "Showing the first 80 of {0} results. Add another keyword to narrow down."
   ],
-  "[\"重排模型供应商\",\"Rerank provider\"]": [
-    "重排模型供应商",
-    "Rerank provider"
-  ],
   "[\"跳至内容\",\"Skip to content\"]": [
     "跳至内容",
     "Skip to content"
@@ -46,6 +42,10 @@
   "[\"创建任务\",\"Create task\"]": [
     "创建任务",
     "Create task"
+  ],
+  "[\"发现 {0} 个模型。\",\"Discovered {0} models.\"]": [
+    "发现 {0} 个模型。",
+    "Discovered {0} models."
   ],
   "[\"公开仓库\",\"Public repository\"]": [
     "公开仓库",
@@ -146,6 +146,10 @@
   "[\"退出失败，请重试。\",\"Sign out failed. Please try again.\"]": [
     "退出失败，请重试。",
     "Sign out failed. Please try again."
+  ],
+  "[\"保存的密钥无法解密。请输入新的 API 密钥。\",\"The saved key cannot be decrypted. Enter a replacement API key.\"]": [
+    "保存的密钥无法解密。请输入新的 API 密钥。",
+    "The saved key cannot be decrypted. Enter a replacement API key."
   ],
   "[\"加载更早记录\",\"Load earlier entries\"]": [
     "加载更早记录",
@@ -258,6 +262,10 @@
   "[\"凭据在应用每次重启后更换，请以最新的 .setup-token 文件为准。\",\"The credential rotates on every restart. Use the latest .setup-token file.\"]": [
     "凭据在应用每次重启后更换，请以最新的 .setup-token 文件为准。",
     "The credential rotates on every restart. Use the latest .setup-token file."
+  ],
+  "[\"主模型尚未就绪。检查账号和凭据，再在任务模型中选择启用的账号与模型。\",\"The primary model is unavailable. Check accounts and credentials, then select an enabled account and model under task models.\"]": [
+    "主模型尚未就绪。检查账号和凭据，再在任务模型中选择启用的账号与模型。",
+    "The primary model is unavailable. Check accounts and credentials, then select an enabled account and model under task models."
   ],
   "[\"配置接收 Webhook 与执行仓库审查操作的主 GitHub App 凭据。\",\"Configure the primary GitHub App ID, private key and webhook secret.\"]": [
     "配置接收 Webhook 与执行仓库审查操作的主 GitHub App 凭据。",
@@ -399,10 +407,6 @@
     "已有的身份验证器与通行密钥会保留。被要求启用验证的用户需要先完成安全设置。",
     "Existing authenticators and passkeys are retained. Users required to enroll must complete security setup first."
   ],
-  "[\"管理 PR 自动审查、并发与超时上限、最小触发间隔及 GitHub Check Runs。\",\"Control automatic PR review, concurrency, timeouts and GitHub Check Runs.\"]": [
-    "管理 PR 自动审查、并发与超时上限、最小触发间隔及 GitHub Check Runs。",
-    "Control automatic PR review, concurrency, timeouts and GitHub Check Runs."
-  ],
   "[\"放弃此模型的修改\",\"Discard model changes\"]": [
     "放弃此模型的修改",
     "Discard model changes"
@@ -422,6 +426,10 @@
   "[\"继续查询此任务\",\"Continue checking this job\"]": [
     "继续查询此任务",
     "Continue checking this job"
+  ],
+  "[\"任务在后台运行，完成后会在 GitHub 创建草稿 PR。\",\"The task runs in the background and opens a draft PR on GitHub when complete.\"]": [
+    "任务在后台运行，完成后会在 GitHub 创建草稿 PR。",
+    "The task runs in the background and opens a draft PR on GitHub when complete."
   ],
   "[\"所有 Issue\",\"All issues\"]": [
     "所有 Issue",
@@ -475,10 +483,6 @@
     "暂无兑换码",
     "No codes yet"
   ],
-  "[\"尝试输入功能词（如“回退”“并发”“SMTP”“配额”）或配置键名称。\",\"Try a task keyword (such as fallback, concurrency, SMTP or quota) or a setting key.\"]": [
-    "尝试输入功能词（如“回退”“并发”“SMTP”“配额”）或配置键名称。",
-    "Try a task keyword (such as fallback, concurrency, SMTP or quota) or a setting key."
-  ],
   "[\"无法加载插件配置。\",\"Could not load plugin configuration.\"]": [
     "无法加载插件配置。",
     "Could not load plugin configuration."
@@ -502,10 +506,6 @@
   "[\"清理已完成记录？\",\"Clear completed records?\"]": [
     "清理已完成记录？",
     "Clear completed records?"
-  ],
-  "[\"预览\",\"Preview\"]": [
-    "预览",
-    "Preview"
   ],
   "[\"从一个 GitHub Issue 创建任务，或调整当前筛选条件。\",\"Create a task from a GitHub issue, or adjust your filters.\"]": [
     "从一个 GitHub Issue 创建任务，或调整当前筛选条件。",
@@ -791,6 +791,10 @@
     "删除兑换码？",
     "Delete this code?"
   ],
+  "[\"云端任务\",\"Cloud tasks\"]": [
+    "云端任务",
+    "Cloud tasks"
+  ],
   "[\"已选择\",\"Selected\"]": [
     "已选择",
     "Selected"
@@ -859,13 +863,13 @@
     "候选",
     "Candidate"
   ],
-  "[\"控制新 Issue 自动分析、相似问题检测、指派建议与并发限制。\",\"Control Issue analysis, duplicate detection, assignee suggestions and concurrency.\"]": [
-    "控制新 Issue 自动分析、相似问题检测、指派建议与并发限制。",
-    "Control Issue analysis, duplicate detection, assignee suggestions and concurrency."
-  ],
   "[\"配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。\",\"Specify skipped paths, ignored extensions and recognized source code extensions.\"]": [
     "配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。",
     "Specify skipped paths, ignored extensions and recognized source code extensions."
+  ],
+  "[\"没有匹配的条目。\",\"No matching entries.\"]": [
+    "没有匹配的条目。",
+    "No matching entries."
   ],
   "[\"登录验证失败，请重试或重新使用 GitHub 登录。\",\"Verification failed. Try again or sign in with GitHub again.\"]": [
     "登录验证失败，请重试或重新使用 GitHub 登录。",
@@ -926,6 +930,10 @@
   "[\"搜索审查记录，查看结论和具体修改建议。\",\"Find reviews, understand decisions and explore suggested changes.\"]": [
     "搜索审查记录，查看结论和具体修改建议。",
     "Find reviews, understand decisions and explore suggested changes."
+  ],
+  "[\"厂商拒绝了该凭据。请检查 API Key 和模型权限。\",\"The provider rejected the credentials. Check the API key and model access.\"]": [
+    "厂商拒绝了该凭据。请检查 API Key 和模型权限。",
+    "The provider rejected the credentials. Check the API key and model access."
   ],
   "[\"所有用户、配置和业务记录都将被删除。请确认你已准备好从首次设置重新开始。\",\"All users, settings and business records will be deleted. Confirm that you are ready to start again from initial setup.\"]": [
     "所有用户、配置和业务记录都将被删除。请确认你已准备好从首次设置重新开始。",
@@ -1067,6 +1075,10 @@
     "重新处理",
     "Replay event"
   ],
+  "[\"添加支持工具调用的模型，再将它分配给主模型角色，以启动 PR 审查和 Issue 分析。\",\"Add a tool-capable model and assign it to the primary role to start PR reviews and Issue analysis.\"]": [
+    "添加支持工具调用的模型，再将它分配给主模型角色，以启动 PR 审查和 Issue 分析。",
+    "Add a tool-capable model and assign it to the primary role to start PR reviews and Issue analysis."
+  ],
   "[\"已读\",\"Read\"]": [
     "已读",
     "Read"
@@ -1094,6 +1106,10 @@
   "[\"时间\",\"Time\"]": [
     "时间",
     "Time"
+  ],
+  "[\"完成配置时将验证已有的主模型。\",\"Setup will verify your existing primary model before finishing.\"]": [
+    "完成配置时将验证已有的主模型。",
+    "Setup will verify your existing primary model before finishing."
   ],
   "[\"重置数据库\",\"Reset database\"]": [
     "重置数据库",
@@ -1146,10 +1162,6 @@
   "[\"价格\",\"Price\"]": [
     "价格",
     "Price"
-  ],
-  "[\"检索（可选）\",\"Retrieval (optional)\"]": [
-    "检索（可选）",
-    "Retrieval (optional)"
   ],
   "[\"常规\",\"General\"]": [
     "常规",
@@ -1222,10 +1234,6 @@
   "[\"搜索任务或仓库\",\"Search tasks or repositories\"]": [
     "搜索任务或仓库",
     "Search tasks or repositories"
-  ],
-  "[\"删除此文件？\",\"Delete this file?\"]": [
-    "删除此文件？",
-    "Delete this file?"
   ],
   "[\"无法访问此页面\",\"Access denied\"]": [
     "无法访问此页面",
@@ -1306,6 +1314,10 @@
   "[\"自动标签推荐\",\"Automatic label recommendation\"]": [
     "自动标签推荐",
     "Automatic label recommendation"
+  ],
+  "[\"记忆条目\",\"Memory entries\"]": [
+    "记忆条目",
+    "Memory entries"
   ],
   "[\"订单 ID\",\"Order ID\"]": [
     "订单 ID",
@@ -1435,6 +1447,10 @@
     "批准退款",
     "Approve refund"
   ],
+  "[\"设置 Issue 查重、指派建议及分析上下文。\",\"Configure Issue duplicate detection, assignee suggestions and analysis context.\"]": [
+    "设置 Issue 查重、指派建议及分析上下文。",
+    "Configure Issue duplicate detection, assignee suggestions and analysis context."
+  ],
   "[\"设置新账号默认获得的日/周/月审查、Issue 与 Agent 初始配额。\",\"Set initial daily, weekly and monthly quotas for new users and admins.\"]": [
     "设置新账号默认获得的日/周/月审查、Issue 与 Agent 初始配额。",
     "Set initial daily, weekly and monthly quotas for new users and admins."
@@ -1463,6 +1479,10 @@
     "无法获取模型列表，请检查已保存的连接信息。",
     "Could not discover models. Check the saved connection settings."
   ],
+  "[\"请先配置并验证 AI 模型。\",\"Configure and verify an AI model first.\"]": [
+    "请先配置并验证 AI 模型。",
+    "Configure and verify an AI model first."
+  ],
   "[\"兑换成功\",\"Code redeemed\"]": [
     "兑换成功",
     "Code redeemed"
@@ -1474,6 +1494,10 @@
   "[\"正在恢复…\",\"Restoring…\"]": [
     "正在恢复…",
     "Restoring…"
+  ],
+  "[\"AI 协议\",\"AI protocol\"]": [
+    "AI 协议",
+    "AI protocol"
   ],
   "[\"需要管理员权限\",\"Administrator access required\"]": [
     "需要管理员权限",
@@ -1522,6 +1546,10 @@
   "[\"尝试 {0} 次\",\"{0} attempts\"]": [
     "尝试 {0} 次",
     "{0} attempts"
+  ],
+  "[\"设置任务超时、执行租约及 GitHub Check Runs。\",\"Configure task timeouts, execution leases and GitHub Check Runs.\"]": [
+    "设置任务超时、执行租约及 GitHub Check Runs。",
+    "Configure task timeouts, execution leases and GitHub Check Runs."
   ],
   "[\"把 Issue 交给 Agent，跟进计划、修改与审查。\",\"Delegate an issue and follow its plan, changes, and reviews.\"]": [
     "把 Issue 交给 Agent，跟进计划、修改与审查。",
@@ -1599,6 +1627,10 @@
     "收起",
     "Collapse"
   ],
+  "[\"任务提交失败。可以使用相同内容重试。\",\"Submission failed. You can retry with the same details.\"]": [
+    "任务提交失败。可以使用相同内容重试。",
+    "Submission failed. You can retry with the same details."
+  ],
   "[\"监听地址（默认 127.0.0.1，仅本机访问）\",\"Bind address (defaults to 127.0.0.1, loopback only)\"]": [
     "监听地址（默认 127.0.0.1，仅本机访问）",
     "Bind address (defaults to 127.0.0.1, loopback only)"
@@ -1606,10 +1638,6 @@
   "[\"通知渠道\",\"Delivery channels\"]": [
     "通知渠道",
     "Delivery channels"
-  ],
-  "[\"完成基础连接与管理员配置后即可开始使用。AI 账号可在设置中管理。\",\"Configure connections and your administrator to get started. Manage AI accounts in Settings.\"]": [
-    "完成基础连接与管理员配置后即可开始使用。AI 账号可在设置中管理。",
-    "Configure connections and your administrator to get started. Manage AI accounts in Settings."
   ],
   "[\"例如：我的笔记本\",\"For example: My laptop\"]": [
     "例如：我的笔记本",
@@ -1879,6 +1907,14 @@
     "指定仓库",
     "Selected repositories"
   ],
+  "[\"正在提交\",\"Submitting\"]": [
+    "正在提交",
+    "Submitting"
+  ],
+  "[\"暂停\",\"Pause\"]": [
+    "暂停",
+    "Pause"
+  ],
   "[\"暂时无法刷新链上状态，请稍后查看订单。\",\"Unable to refresh network status. Check your order again shortly.\"]": [
     "暂时无法刷新链上状态，请稍后查看订单。",
     "Unable to refresh network status. Check your order again shortly."
@@ -1946,6 +1982,10 @@
   "[\"限定特定资源\",\"Limit to a specific resource\"]": [
     "限定特定资源",
     "Limit to a specific resource"
+  ],
+  "[\"已删除的记忆\",\"Deleted memory\"]": [
+    "已删除的记忆",
+    "Deleted memory"
   ],
   "[\"配置用于个人仓库授权与互助功能的独立 GitHub App。\",\"Configure the user-scoped GitHub App used for repository authorization.\"]": [
     "配置用于个人仓库授权与互助功能的独立 GitHub App。",
@@ -2227,13 +2267,13 @@
     "测试",
     "Test"
   ],
-  "[\"重排 API Key\",\"Rerank API key\"]": [
-    "重排 API Key",
-    "Rerank API key"
-  ],
   "[\"AI 账号\",\"AI account\"]": [
     "AI 账号",
     "AI account"
+  ],
+  "[\"任务自动提取\",\"Extracted from task\"]": [
+    "任务自动提取",
+    "Extracted from task"
   ],
   "[\"标签\",\"Labels\"]": [
     "标签",
@@ -2270,6 +2310,10 @@
   "[\"关闭保存提示\",\"Dismiss save notice\"]": [
     "关闭保存提示",
     "Dismiss save notice"
+  ],
+  "[\"选择一个记忆条目\",\"Select a memory entry\"]": [
+    "选择一个记忆条目",
+    "Select a memory entry"
   ],
   "[\"永久删除并重启\",\"Erase and restart\"]": [
     "永久删除并重启",
@@ -2327,9 +2371,9 @@
     "通知事件",
     "Event"
   ],
-  "[\"嵌入维度\",\"Embedding dimensions\"]": [
-    "嵌入维度",
-    "Embedding dimensions"
+  "[\"使用已有模型\",\"Use existing model\"]": [
+    "使用已有模型",
+    "Use existing model"
   ],
   "[\"搜索队列仓库\",\"Search queued repositories\"]": [
     "搜索队列仓库",
@@ -2339,9 +2383,17 @@
     "未连接",
     "Not connected"
   ],
+  "[\"GitHub 仓库\",\"GitHub repository\"]": [
+    "GitHub 仓库",
+    "GitHub repository"
+  ],
   "[\"登录方式\",\"Sign-in options\"]": [
     "登录方式",
     "Sign-in options"
+  ],
+  "[\"已核实\",\"Verified\"]": [
+    "已核实",
+    "Verified"
   ],
   "[\"停用仓库展示？\",\"Disable repository display?\"]": [
     "停用仓库展示？",
@@ -2423,6 +2475,10 @@
     "拒绝",
     "Rejected"
   ],
+  "[\"选择厂商和协议，可发现模型或手动输入模型 ID。\",\"Choose a provider and protocol. Discover models or enter a model ID manually.\"]": [
+    "选择厂商和协议，可发现模型或手动输入模型 ID。",
+    "Choose a provider and protocol. Discover models or enter a model ID manually."
+  ],
   "[\"系统\",\"System\"]": [
     "系统",
     "System"
@@ -2470,6 +2526,10 @@
   "[\"验证码已发送，请检查收件箱\",\"Verification code sent. Check your inbox\"]": [
     "验证码已发送，请检查收件箱",
     "Verification code sent. Check your inbox"
+  ],
+  "[\"请确认 GitHub App 已安装，且你有仓库的写入权限。\",\"Check the GitHub App installation and your repository write access.\"]": [
+    "请确认 GitHub App 已安装，且你有仓库的写入权限。",
+    "Check the GitHub App installation and your repository write access."
   ],
   "[\"推理能力\",\"Reasoning support\"]": [
     "推理能力",
@@ -2567,10 +2627,6 @@
     "插件",
     "Plugins"
   ],
-  "[\"嵌入 API Key\",\"Embedding API key\"]": [
-    "嵌入 API Key",
-    "Embedding API key"
-  ],
   "[\"暂无扫描记录\",\"No scans yet\"]": [
     "暂无扫描记录",
     "No scans yet"
@@ -2598,6 +2654,10 @@
   "[\"稳定版\",\"Stable\"]": [
     "稳定版",
     "Stable"
+  ],
+  "[\"保存修订\",\"Save revision\"]": [
+    "保存修订",
+    "Save revision"
   ],
   "[\"将使用已保存的证据和现有幂等规则重新处理。\",\"The saved evidence will be processed using the existing idempotency rules.\"]": [
     "将使用已保存的证据和现有幂等规则重新处理。",
@@ -2727,6 +2787,10 @@
     "尚未检查",
     "Not checked yet"
   ],
+  "[\"连接 GitHub，设置管理员，并验证用于审查和分析的 AI 模型。\",\"Connect GitHub, set up your administrator, and verify the AI model for reviews and analysis.\"]": [
+    "连接 GitHub，设置管理员，并验证用于审查和分析的 AI 模型。",
+    "Connect GitHub, set up your administrator, and verify the AI model for reviews and analysis."
+  ],
   "[\"更改角色\",\"Change role\"]": [
     "更改角色",
     "Change role"
@@ -2771,9 +2835,9 @@
     "次要",
     "Minor"
   ],
-  "[\"文件内容\",\"File content\"]": [
-    "文件内容",
-    "File content"
+  "[\"此条记忆已被修改。加载最新版本后可继续编辑。\",\"This memory has changed. Load the latest version to continue editing.\"]": [
+    "此条记忆已被修改。加载最新版本后可继续编辑。",
+    "This memory has changed. Load the latest version to continue editing."
   ],
   "[\"仓库扫描\",\"Repository scan\"]": [
     "仓库扫描",
@@ -2818,6 +2882,10 @@
   "[\"向量存储\",\"Vector storage\"]": [
     "向量存储",
     "Vector storage"
+  ],
+  "[\"更早条目\",\"Older entries\"]": [
+    "更早条目",
+    "Older entries"
   ],
   "[\"没有符合筛选条件的记录\",\"No entries match these filters\"]": [
     "没有符合筛选条件的记录",
@@ -3027,6 +3095,10 @@
     "设置",
     "Settings"
   ],
+  "[\"删除此条记忆？\",\"Delete this memory?\"]": [
+    "删除此条记忆？",
+    "Delete this memory?"
+  ],
   "[\"当前阶段\",\"Current phase\"]": [
     "当前阶段",
     "Current phase"
@@ -3095,9 +3167,9 @@
     "Telegram ID（留空解绑）",
     "Telegram ID (blank to unbind)"
   ],
-  "[\"提取知识\",\"Extract knowledge\"]": [
-    "提取知识",
-    "Extract knowledge"
+  "[\"配置 Agent 仓库授权、沙箱与网络策略、依赖安装、测试运行及 Draft PR 审查闭环。\",\"Configure Agent allowlists, sandbox/network policy, test execution and Draft PR review.\"]": [
+    "配置 Agent 仓库授权、沙箱与网络策略、依赖安装、测试运行及 Draft PR 审查闭环。",
+    "Configure Agent allowlists, sandbox/network policy, test execution and Draft PR review."
   ],
   "[\"通知与绑定\",\"Notifications\"]": [
     "通知与绑定",
@@ -3243,6 +3315,10 @@
     "保存失败。请检查供应商地址、协议、模型与计费配置。",
     "Could not save. Check the endpoint, protocol, model and billing configuration."
   ],
+  "[\"AI 厂商\",\"AI provider\"]": [
+    "AI 厂商",
+    "AI provider"
+  ],
   "[\"继续\",\"Continue\"]": [
     "继续",
     "Continue"
@@ -3254,6 +3330,10 @@
   "[\"此页面需要超级管理员权限\",\"Super administrator access required\"]": [
     "此页面需要超级管理员权限",
     "Super administrator access required"
+  ],
+  "[\"模型未返回工具调用，请选择支持工具调用的模型。\",\"The model returned no tool call. Choose a model that supports tool calling.\"]": [
+    "模型未返回工具调用，请选择支持工具调用的模型。",
+    "The model returned no tool call. Choose a model that supports tool calling."
   ],
   "[\"扫描设置\",\"Scan settings\"]": [
     "扫描设置",
@@ -3294,6 +3374,10 @@
   "[\"退出并撤销 Star\",\"Leave and remove stars\"]": [
     "退出并撤销 Star",
     "Leave and remove stars"
+  ],
+  "[\"API 接口地址\",\"API Base URL\"]": [
+    "API 接口地址",
+    "API Base URL"
   ],
   "[\"概览\",\"Overview\"]": [
     "概览",
@@ -3447,6 +3531,10 @@
     "请输入以下确认文字：",
     "Type the following confirmation:"
   ],
+  "[\"搜索内容\",\"Search contents\"]": [
+    "搜索内容",
+    "Search contents"
+  ],
   "[\"查看当前版本、项目文档与服务协议\",\"Inspect running version, documentation and legal terms\"]": [
     "查看当前版本、项目文档与服务协议",
     "Inspect running version, documentation and legal terms"
@@ -3479,6 +3567,10 @@
     "初始化 Sakura AI",
     "Set up Sakura AI"
   ],
+  "[\"需要配置可用的主 AI 模型，才能启动审查和分析。\",\"Configure a primary AI model before starting reviews or analysis.\"]": [
+    "需要配置可用的主 AI 模型，才能启动审查和分析。",
+    "Configure a primary AI model before starting reviews or analysis."
+  ],
   "[\"该仓库可能不在当前 GitHub App 的授权范围内。\",\"This repository may no longer be included in your GitHub App installation.\"]": [
     "该仓库可能不在当前 GitHub App 的授权范围内。",
     "This repository may no longer be included in your GitHub App installation."
@@ -3495,9 +3587,17 @@
     "降序",
     "Descending"
   ],
+  "[\"默认模型未返回工具调用。\",\"The default model returned no tool call.\"]": [
+    "默认模型未返回工具调用。",
+    "The default model returned no tool call."
+  ],
   "[\"调整原因\",\"Reason\"]": [
     "调整原因",
     "Reason"
+  ],
+  "[\"修订记录\",\"Revision history\"]": [
+    "修订记录",
+    "Revision history"
   ],
   "[\"删除任务\",\"Delete task\"]": [
     "删除任务",
@@ -3531,6 +3631,10 @@
     "无法删除工作区。请确认相关任务已经结束。",
     "Could not delete the workspace. Check that its tasks have finished."
   ],
+  "[\"基准分支\",\"Base branch\"]": [
+    "基准分支",
+    "Base branch"
+  ],
   "[\"无法确认恢复结果。请先刷新并核对当前设置，再决定是否重试。\",\"Could not confirm the restore outcome. Refresh and inspect current settings before retrying.\"]": [
     "无法确认恢复结果。请先刷新并核对当前设置，再决定是否重试。",
     "Could not confirm the restore outcome. Refresh and inspect current settings before retrying."
@@ -3543,10 +3647,6 @@
     "配额已更新",
     "Quota updated"
   ],
-  "[\"配置 Agent 启用范围、沙箱与网络策略、依赖安装、测试运行及 Draft PR 审查闭环。\",\"Configure Agent allowlists, sandbox/network policy, test execution and Draft PR review.\"]": [
-    "配置 Agent 启用范围、沙箱与网络策略、依赖安装、测试运行及 Draft PR 审查闭环。",
-    "Configure Agent allowlists, sandbox/network policy, test execution and Draft PR review."
-  ],
   "[\"接收渠道\",\"Destination\"]": [
     "接收渠道",
     "Destination"
@@ -3554,6 +3654,10 @@
   "[\"检查更新失败，请重试。\",\"Could not check for updates. Please try again.\"]": [
     "检查更新失败，请重试。",
     "Could not check for updates. Please try again."
+  ],
+  "[\"来源证据\",\"Supporting evidence\"]": [
+    "来源证据",
+    "Supporting evidence"
   ],
   "[\"镜像摘要\",\"Image digest\"]": [
     "镜像摘要",
@@ -3647,6 +3751,10 @@
     "工具调用",
     "Tool call"
   ],
+  "[\"当前账号的 Agent 配额已用完。\",\"Your Agent quota has been used.\"]": [
+    "当前账号的 Agent 配额已用完。",
+    "Your Agent quota has been used."
+  ],
   "[\"准备仓库\",\"Preparing repository\"]": [
     "准备仓库",
     "Preparing repository"
@@ -3674,6 +3782,10 @@
   "[\"快速查找\",\"Quick find\"]": [
     "快速查找",
     "Quick find"
+  ],
+  "[\"执行与状态检查\",\"Execution & Check Runs\"]": [
+    "执行与状态检查",
+    "Execution & Check Runs"
   ],
   "[\"全部标签\",\"All tags\"]": [
     "全部标签",
@@ -3710,10 +3822,6 @@
   "[\"身份验证器\",\"Authenticator\"]": [
     "身份验证器",
     "Authenticator"
-  ],
-  "[\"嵌入接口地址\",\"Embedding endpoint\"]": [
-    "嵌入接口地址",
-    "Embedding endpoint"
   ],
   "[\"所有仓库\",\"All repositories\"]": [
     "所有仓库",
@@ -3863,10 +3971,6 @@
     "修改需重启",
     "Restart required"
   ],
-  "[\"重排模型\",\"Rerank model\"]": [
-    "重排模型",
-    "Rerank model"
-  ],
   "[\"从订单列表隐藏\",\"Hide from order list\"]": [
     "从订单列表隐藏",
     "Hide from order list"
@@ -3955,6 +4059,10 @@
     "账号不可用",
     "Account unavailable"
   ],
+  "[\"暂停任务\",\"Pause task\"]": [
+    "暂停任务",
+    "Pause task"
+  ],
   "[\"JSON 格式不完整，请修正后保存。\",\"JSON is incomplete. Correct it before saving.\"]": [
     "JSON 格式不完整，请修正后保存。",
     "JSON is incomplete. Correct it before saving."
@@ -3978,6 +4086,14 @@
   "[\"GitHub 标签定义\",\"GitHub label definitions\"]": [
     "GitHub 标签定义",
     "GitHub label definitions"
+  ],
+  "[\"启动云端任务\",\"Start cloud task\"]": [
+    "启动云端任务",
+    "Start cloud task"
+  ],
+  "[\"配置主模型\",\"Configure primary model\"]": [
+    "配置主模型",
+    "Configure primary model"
   ],
   "[\"文件过滤规则\",\"File filter rules\"]": [
     "文件过滤规则",
@@ -4006,6 +4122,10 @@
   "[\"控制是否自动生成 Pull Request 变更总结。\",\"Control automatic Pull Request summary generation.\"]": [
     "控制是否自动生成 Pull Request 变更总结。",
     "Control automatic Pull Request summary generation."
+  ],
+  "[\"加载最新版本\",\"Load latest version\"]": [
+    "加载最新版本",
+    "Load latest version"
   ],
   "[\"新增 {0} · 更新 {1} · 删除 {2} · 未变 {3}\",\"Created {0} · Updated {1} · Removed {2} · Unchanged {3}\"]": [
     "新增 {0} · 更新 {1} · 删除 {2} · 未变 {3}",
@@ -4111,10 +4231,6 @@
     "应用正在准备登录入口。",
     "The application is preparing the sign-in page."
   ],
-  "[\"合并反思\",\"Consolidate reflections\"]": [
-    "合并反思",
-    "Consolidate reflections"
-  ],
   "[\"请输入 Issue 地址或引用。\",\"Enter an issue URL or reference.\"]": [
     "请输入 Issue 地址或引用。",
     "Enter an issue URL or reference."
@@ -4162,6 +4278,10 @@
   "[\"事件\",\"Event\"]": [
     "事件",
     "Event"
+  ],
+  "[\"AI 模型\",\"AI model\"]": [
+    "AI 模型",
+    "AI model"
   ],
   "[\"添加用户\",\"Add user\"]": [
     "添加用户",
@@ -4307,6 +4427,10 @@
     "选择支付方式",
     "Choose a payment method"
   ],
+  "[\"管理员 #{0}\",\"Administrator #{0}\"]": [
+    "管理员 #{0}",
+    "Administrator #{0}"
+  ],
   "[\"已有订单和已购买权益将保留。\",\"Existing orders and purchased benefits will be retained.\"]": [
     "已有订单和已购买权益将保留。",
     "Existing orders and purchased benefits will be retained."
@@ -4334,6 +4458,10 @@
   "[\"任务编号\",\"Operation ID\"]": [
     "任务编号",
     "Operation ID"
+  ],
+  "[\"待核实\",\"Needs verification\"]": [
+    "待核实",
+    "Needs verification"
   ],
   "[\"上下文更新\",\"Context update\"]": [
     "上下文更新",
@@ -4386,6 +4514,10 @@
   "[\"预留 Credits\",\"Reserved Credits\"]": [
     "预留 Credits",
     "Reserved Credits"
+  ],
+  "[\"已提交的云端任务会显示在这里。\",\"Submitted cloud tasks appear here.\"]": [
+    "已提交的云端任务会显示在这里。",
+    "Submitted cloud tasks appear here."
   ],
   "[\"按分类下载 JSON 备份文件，或上传备份文件恢复配置与用户数据。\",\"Download scoped JSON backups or upload a backup file to restore configuration and users.\"]": [
     "按分类下载 JSON 备份文件，或上传备份文件恢复配置与用户数据。",
@@ -4467,6 +4599,10 @@
     "已压缩的历史记录",
     "Compacted history"
   ],
+  "[\"模型验证通过。\",\"Model verified.\"]": [
+    "模型验证通过。",
+    "Model verified."
+  ],
   "[\"账号名称\",\"Account name\"]": [
     "账号名称",
     "Account name"
@@ -4506,10 +4642,6 @@
   "[\"代码切片索引\",\"Code chunk indexing\"]": [
     "代码切片索引",
     "Code chunk indexing"
-  ],
-  "[\"重排接口地址\",\"Rerank endpoint\"]": [
-    "重排接口地址",
-    "Rerank endpoint"
   ],
   "[\"刷新摘要\",\"Refresh summary\"]": [
     "刷新摘要",
@@ -4675,6 +4807,10 @@
     "任务开始运行后，活动会显示在这里。",
     "Activity appears here when tasks start running."
   ],
+  "[\"关联 Issue（可选）\",\"Related issue (optional)\"]": [
+    "关联 Issue（可选）",
+    "Related issue (optional)"
+  ],
   "[\"升序\",\"Ascending\"]": [
     "升序",
     "Ascending"
@@ -4690,6 +4826,10 @@
   "[\"触发来源\",\"Triggered by\"]": [
     "触发来源",
     "Triggered by"
+  ],
+  "[\"密钥无法解密，请重新填写\",\"API key needs replacement\"]": [
+    "密钥无法解密，请重新填写",
+    "API key needs replacement"
   ],
   "[\"两步验证\",\"Two-step verification\"]": [
     "两步验证",
@@ -4726,6 +4866,10 @@
   "[\"切换模型？\",\"Switch model?\"]": [
     "切换模型？",
     "Switch model?"
+  ],
+  "[\"暂时没有仓库记忆\",\"No repository memories yet\"]": [
+    "暂时没有仓库记忆",
+    "No repository memories yet"
   ],
   "[\"完整访问\",\"Full access\"]": [
     "完整访问",
@@ -4814,6 +4958,10 @@
   "[\"通过指纹、面容或设备密码登录。\",\"Sign in with your fingerprint, face or device PIN.\"]": [
     "通过指纹、面容或设备密码登录。",
     "Sign in with your fingerprint, face or device PIN."
+  ],
+  "[\"核实并启用\",\"Verify and use\"]": [
+    "核实并启用",
+    "Verify and use"
   ],
   "[\"小于 {0}\",\"< {0}\"]": [
     "小于 {0}",
@@ -4934,10 +5082,6 @@
   "[\"每单位价格\",\"Price per unit\"]": [
     "每单位价格",
     "Price per unit"
-  ],
-  "[\"保存到仓库？\",\"Save to repository?\"]": [
-    "保存到仓库？",
-    "Save to repository?"
   ],
   "[\"查看由部署配置管理的数据库与 Redis 连接；连接测试位于底部系统维护区。\",\"View deployment-owned database and Redis connections; probe them in System maintenance below.\"]": [
     "查看由部署配置管理的数据库与 Redis 连接；连接测试位于底部系统维护区。",
@@ -5159,6 +5303,10 @@
     "选择一种方式继续",
     "Choose how to continue"
   ],
+  "[\"尝试搜索“回退”“超时”“SMTP”“配额”或配置键名称。\",\"Search for fallback, timeout, SMTP, quota or a setting key.\"]": [
+    "尝试搜索“回退”“超时”“SMTP”“配额”或配置键名称。",
+    "Search for fallback, timeout, SMTP, quota or a setting key."
+  ],
   "[\"运行详情\",\"Diagnostics\"]": [
     "运行详情",
     "Diagnostics"
@@ -5235,6 +5383,10 @@
     "请填写账号名称，并检查凭据格式。",
     "Enter an account name and check the credential format."
   ],
+  "[\"发现模型\",\"Discover models\"]": [
+    "发现模型",
+    "Discover models"
+  ],
   "[\"添加、测试、编辑或停用 OpenAI、Anthropic、Gemini 及自定义兼容接口账号。\",\"Add, test, edit or disable OpenAI, Anthropic, Gemini and custom AI accounts.\"]": [
     "添加、测试、编辑或停用 OpenAI、Anthropic、Gemini 及自定义兼容接口账号。",
     "Add, test, edit or disable OpenAI, Anthropic, Gemini and custom AI accounts."
@@ -5287,10 +5439,6 @@
     "计量单位",
     "Usage unit"
   ],
-  "[\"嵌入模型\",\"Embedding model\"]": [
-    "嵌入模型",
-    "Embedding model"
-  ],
   "[\"拒绝退款申请？\",\"Reject refund request?\"]": [
     "拒绝退款申请？",
     "Reject refund request?"
@@ -5298,6 +5446,10 @@
   "[\"搜索所有设置\",\"Search all settings\"]": [
     "搜索所有设置",
     "Search all settings"
+  ],
+  "[\"最新条目\",\"Newest entries\"]": [
+    "最新条目",
+    "Newest entries"
   ],
   "[\"你仍然可以查看钱包、账单和已有订单。\",\"Your wallet, charges and existing orders remain available.\"]": [
     "你仍然可以查看钱包、账单和已有订单。",
@@ -5335,6 +5487,10 @@
     "语言、外观和通知偏好",
     "Language, appearance and notifications"
   ],
+  "[\"任务产生有证据的候选记忆后会显示在这里。\",\"Candidates with supporting evidence appear here after a task.\"]": [
+    "任务产生有证据的候选记忆后会显示在这里。",
+    "Candidates with supporting evidence appear here after a task."
+  ],
   "[\"技能已安装\",\"Skill installed\"]": [
     "技能已安装",
     "Skill installed"
@@ -5362,10 +5518,6 @@
   "[\"退款币种\",\"Refund currency\"]": [
     "退款币种",
     "Refund currency"
-  ],
-  "[\"嵌入模型供应商\",\"Embedding provider\"]": [
-    "嵌入模型供应商",
-    "Embedding provider"
   ],
   "[\"开始\",\"Started\"]": [
     "开始",
@@ -5559,10 +5711,6 @@
     "修改中",
     "Editing"
   ],
-  "[\"修改尚未保存。\",\"Your changes have not been saved.\"]": [
-    "修改尚未保存。",
-    "Your changes have not been saved."
-  ],
   "[\"审查与反馈\",\"Reviews and feedback\"]": [
     "审查与反馈",
     "Reviews and feedback"
@@ -5655,6 +5803,10 @@
     "从备份恢复",
     "Restore from backup"
   ],
+  "[\"核实任务提炼的候选记忆。已核实的条目可用于同一仓库的后续任务。\",\"Verify notes extracted from tasks. Verified entries can inform future tasks in the same repository.\"]": [
+    "核实任务提炼的候选记忆。已核实的条目可用于同一仓库的后续任务。",
+    "Verify notes extracted from tasks. Verified entries can inform future tasks in the same repository."
+  ],
   "[\"删除选中\",\"Delete selected\"]": [
     "删除选中",
     "Delete selected"
@@ -5682,10 +5834,6 @@
   "[\"每月 Issue 分析次数\",\"Issue analyses per month\"]": [
     "每月 Issue 分析次数",
     "Issue analyses per month"
-  ],
-  "[\"先选择要管理的仓库。\",\"Choose the repository to manage.\"]": [
-    "先选择要管理的仓库。",
-    "Choose the repository to manage."
   ],
   "[\"没有匹配的仓库\",\"No matching repositories\"]": [
     "没有匹配的仓库",
@@ -5827,6 +5975,10 @@
     "移除通知渠道？",
     "Remove delivery channel?"
   ],
+  "[\"请联系实例管理员。\",\"Contact your instance administrator.\"]": [
+    "请联系实例管理员。",
+    "Contact your instance administrator."
+  ],
   "[\"AI 筛选要求（可选）\",\"AI selection criteria (optional)\"]": [
     "AI 筛选要求（可选）",
     "AI selection criteria (optional)"
@@ -5834,6 +5986,10 @@
   "[\"已批准\",\"Approved\"]": [
     "已批准",
     "Approved"
+  ],
+  "[\"已删除\",\"Deleted\"]": [
+    "已删除",
+    "Deleted"
   ],
   "[\"部署与运行版本均已验证\",\"Deployment and running version verified\"]": [
     "部署与运行版本均已验证",
@@ -5846,6 +6002,10 @@
   "[\"文件超过上传限制。\",\"The file exceeds the upload limit.\"]": [
     "文件超过上传限制。",
     "The file exceeds the upload limit."
+  ],
+  "[\"发布结果需要核对，请检查 GitHub 上的任务分支和草稿 PR。\",\"Check the task branch and draft PR on GitHub to reconcile publication.\"]": [
+    "发布结果需要核对，请检查 GitHub 上的任务分支和草稿 PR。",
+    "Check the task branch and draft PR on GitHub to reconcile publication."
   ],
   "[\"通行密钥操作已取消或超时。\",\"The passkey request was cancelled or timed out.\"]": [
     "通行密钥操作已取消或超时。",
@@ -5862,6 +6022,10 @@
   "[\"Star 互助\",\"Star community\"]": [
     "Star 互助",
     "Star community"
+  ],
+  "[\"无法连接或验证模型。请检查协议、接口地址和模型 ID。\",\"The model could not be verified. Check the protocol, endpoint, and model ID.\"]": [
+    "无法连接或验证模型。请检查协议、接口地址和模型 ID。",
+    "The model could not be verified. Check the protocol, endpoint, and model ID."
   ],
   "[\"取消任务\",\"Cancel\"]": [
     "取消任务",
@@ -5950,6 +6114,10 @@
   "[\"重新查询\",\"Check again\"]": [
     "重新查询",
     "Check again"
+  ],
+  "[\"使用新模型\",\"Use a new model\"]": [
+    "使用新模型",
+    "Use a new model"
   ],
   "[\"查看报价\",\"View pricing\"]": [
     "查看报价",
@@ -6143,6 +6311,10 @@
     "超级管理员",
     "Super administrator"
   ],
+  "[\"验证模型\",\"Verify model\"]": [
+    "验证模型",
+    "Verify model"
+  ],
   "[\"无法完成操作，请检查地址、验证码或渠道状态后重试。\",\"Check the address, verification code, or channel status and try again.\"]": [
     "无法完成操作，请检查地址、验证码或渠道状态后重试。",
     "Check the address, verification code, or channel status and try again."
@@ -6235,6 +6407,10 @@
     "更新失败或已回滚",
     "Update failed or rolled back"
   ],
+  "[\"后续任务将无法使用此条记忆。修订记录仍可供审计。\",\"Future tasks will stop using this memory. Revisions remain available for audit.\"]": [
+    "后续任务将无法使用此条记忆。修订记录仍可供审计。",
+    "Future tasks will stop using this memory. Revisions remain available for audit."
+  ],
   "[\"镜像标签\",\"Image tag\"]": [
     "镜像标签",
     "Image tag"
@@ -6259,6 +6435,10 @@
     "新建 Agent 任务",
     "New Agent task"
   ],
+  "[\"自定义\",\"Custom\"]": [
+    "自定义",
+    "Custom"
+  ],
   "[\"工具调用 · {0}\",\"Tool calls · {0}\"]": [
     "工具调用 · {0}",
     "Tool calls · {0}"
@@ -6279,6 +6459,10 @@
     "正在筛选…",
     "Selecting…"
   ],
+  "[\"记忆内容\",\"Memory content\"]": [
+    "记忆内容",
+    "Memory content"
+  ],
   "[\"已评论\",\"Commented\"]": [
     "已评论",
     "Commented"
@@ -6295,17 +6479,21 @@
     "搜索结果",
     "Search results"
   ],
+  "[\"后台执行已中断。可以从现有检查点继续。\",\"Execution was interrupted. Continue from the available checkpoint.\"]": [
+    "后台执行已中断。可以从现有检查点继续。",
+    "Execution was interrupted. Continue from the available checkpoint."
+  ],
   "[\"构建时间\",\"Build time\"]": [
     "构建时间",
     "Build time"
   ],
-  "[\"查看与维护 .sakura 中的反思、知识和仓库规则。\",\"Browse and maintain reflections, knowledge and repository instructions in .sakura.\"]": [
-    "查看与维护 .sakura 中的反思、知识和仓库规则。",
-    "Browse and maintain reflections, knowledge and repository instructions in .sakura."
-  ],
   "[\"查看详情\",\"Details\"]": [
     "查看详情",
     "Details"
+  ],
+  "[\"分支\",\"Branch\"]": [
+    "分支",
+    "Branch"
   ],
   "[\"发放套餐？\",\"Grant this plan?\"]": [
     "发放套餐？",
@@ -6314,6 +6502,10 @@
   "[\"实际用量字段\",\"Reported usage meter\"]": [
     "实际用量字段",
     "Reported usage meter"
+  ],
+  "[\"请检查仓库、分支和 Issue 是否有效。\",\"Check the repository, branch, and issue.\"]": [
+    "请检查仓库、分支和 Issue 是否有效。",
+    "Check the repository, branch, and issue."
   ],
   "[\"需 ≤ 最长互助间隔\",\"Must be ≤ max interval\"]": [
     "需 ≤ 最长互助间隔",
@@ -6447,6 +6639,10 @@
     "退款政策",
     "Refund policy"
   ],
+  "[\"默认分支\",\"Default branch\"]": [
+    "默认分支",
+    "Default branch"
+  ],
   "[\"没有符合条件的队列记录\",\"No matching queue records\"]": [
     "没有符合条件的队列记录",
     "No matching queue records"
@@ -6459,9 +6655,17 @@
     "此版本没有发布说明。",
     "This release has no notes."
   ],
+  "[\"保留为待核实\",\"Keep pending verification\"]": [
+    "保留为待核实",
+    "Keep pending verification"
+  ],
   "[\"成员排序方向\",\"Member sort order\"]": [
     "成员排序方向",
     "Member sort order"
+  ],
+  "[\"模型 ID\",\"Model ID\"]": [
+    "模型 ID",
+    "Model ID"
   ],
   "[\"金额与 ID 必须是正整数。\",\"Amounts and IDs must be positive integers.\"]": [
     "金额与 ID 必须是正整数。",
@@ -6599,10 +6803,6 @@
     "短暂中断服务，以应用需要重启的设置",
     "Briefly interrupt service to apply settings that require a restart"
   ],
-  "[\"支持多供应商、多个账号和有序的备用模型。\",\"Use multiple providers, accounts and ordered fallback models.\"]": [
-    "支持多供应商、多个账号和有序的备用模型。",
-    "Use multiple providers, accounts and ordered fallback models."
-  ],
   "[\"完善账户安全\",\"Secure your account\"]": [
     "完善账户安全",
     "Secure your account"
@@ -6647,10 +6847,6 @@
     "获取候选任务",
     "Find candidates"
   ],
-  "[\"触发、并发与状态检查\",\"Triggers, concurrency & Check Runs\"]": [
-    "触发、并发与状态检查",
-    "Triggers, concurrency & Check Runs"
-  ],
   "[\"高级 JSON 编辑\",\"Advanced JSON editor\"]": [
     "高级 JSON 编辑",
     "Advanced JSON editor"
@@ -6678,10 +6874,6 @@
   "[\"推理 / 百万 Token（可选）\",\"Reasoning / million tokens (optional)\"]": [
     "推理 / 百万 Token（可选）",
     "Reasoning / million tokens (optional)"
-  ],
-  "[\"选择一个记忆文件\",\"Select a memory file\"]": [
-    "选择一个记忆文件",
-    "Select a memory file"
   ],
   "[\"放弃修改？\",\"Discard changes?\"]": [
     "放弃修改？",

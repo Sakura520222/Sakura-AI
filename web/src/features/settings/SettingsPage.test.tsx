@@ -283,12 +283,12 @@ it("preserves drafts across categories and global search while guarding leaving 
     searchText: "ai_api_max_retries Max API retries fallback retries",
   };
   const reviewField: ConfigField = {
-    ...field("global/max_concurrent_reviews", "review"),
-    key: "max_concurrent_reviews",
+    ...field("global/review_timeout_seconds", "review"),
+    key: "review_timeout_seconds",
     category: "review",
-    label: "Max concurrent reviews",
-    description: "Number of pull requests reviewed simultaneously.",
-    searchText: "max_concurrent_reviews Max concurrent reviews concurrency",
+    label: "Review timeout",
+    description: "Soft deadline for review tasks.",
+    searchText: "review_timeout_seconds Review timeout deadline",
   };
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === "/api/v1/config/ai/accounts") return { data: { accounts } };
@@ -316,7 +316,7 @@ it("preserves drafts across categories and global search while guarding leaving 
   // Navigate to Review category inside Settings: no confirmation prompt, draft preserved!
   fireEvent.click(screen.getByRole("link", { name: "Code review" }));
   const reviewInput = await screen.findByRole("spinbutton", {
-    name: "Max concurrent reviews",
+    name: "Review timeout",
   });
   expect(confirm).not.toHaveBeenCalled();
   expect(screen.getByText(/1 unsaved/)).toBeVisible();
@@ -355,11 +355,11 @@ it("preserves drafts across categories and global search while guarding leaving 
 
 it("reviews pending diffs, masks secret drafts without storage leaks, reverts single items, and confirms sensitive batch saves", async () => {
   const normalField: ConfigField = {
-    ...field("global/max_concurrent_reviews", "review"),
-    key: "max_concurrent_reviews",
+    ...field("global/review_timeout_seconds", "review"),
+    key: "review_timeout_seconds",
     category: "review",
-    label: "Max concurrent reviews",
-    description: "Concurrent PR review workers.",
+    label: "Review timeout",
+    description: "Soft deadline for review tasks.",
     requiresRestart: true,
     effect: "restart_required",
   };
@@ -408,7 +408,7 @@ it("reviews pending diffs, masks secret drafts without storage leaks, reverts si
 
   mount("/settings/review");
   const numInput = await screen.findByRole("spinbutton", {
-    name: "Max concurrent reviews",
+    name: "Review timeout",
   });
   const secretInput = screen.getByLabelText("Webhook signing secret", {
     selector: "input",
@@ -438,7 +438,7 @@ it("reviews pending diffs, masks secret drafts without storage leaks, reverts si
 
   // Revert normalField from inside ChangesDialog, leaving only secretField dirty
   fireEvent.click(
-    screen.getByRole("button", { name: "Revert: Max concurrent reviews" }),
+    screen.getByRole("button", { name: "Revert: Review timeout" }),
   );
   expect(numInput).toHaveValue(2);
 

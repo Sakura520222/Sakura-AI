@@ -18,7 +18,7 @@ vi.mock("../../app/theme", () => ({
   useTheme: () => ({ theme: "light", setTheme: vi.fn() }),
 }));
 
-function mount(superAdmin = true) {
+function mount(superAdmin = true, path = "/", aiConfigured = true) {
   vi.mocked(useAuth).mockReturnValue({
     user: {
       id: 1,
@@ -28,7 +28,12 @@ function mount(superAdmin = true) {
       role: superAdmin ? "super_admin" : "user",
     },
     version: "3.2.5",
-    permissions: { super_admin: superAdmin, admin: superAdmin },
+    permissions: {
+      super_admin: superAdmin,
+      admin: superAdmin,
+      manage_settings: superAdmin,
+    },
+    features: { ai_configured: aiConfigured },
     links: { logout: "/logout", login: "/login" },
   } as ReturnType<typeof useAuth>);
   return render(
@@ -37,7 +42,7 @@ function mount(superAdmin = true) {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <LocaleProvider initial="en">
           <ConfirmProvider>
             <AppShell />
@@ -104,6 +109,25 @@ it("keeps the version visible without privileged management actions for ordinary
     screen.queryByRole("button", { name: "Restart application" }),
   ).not.toBeInTheDocument();
 });
+
+it.each([true, false])(
+  "describes the missing primary model on AI task routes (super admin: %s)",
+  (admin) => {
+    mount(admin, "/reviews", false);
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent(
+      "Configure a primary AI model before starting reviews or analysis.",
+    );
+    if (admin) {
+      expect(
+        within(notice).getByRole("link", { name: "Configure primary model" }),
+      ).toHaveAttribute("href", "/settings/ai#bindings");
+    } else {
+      expect(notice).toHaveTextContent("Contact your instance administrator.");
+      expect(within(notice).queryByRole("link")).not.toBeInTheDocument();
+    }
+  },
+);
 
 it("requires confirmation before using the existing restart endpoint", async () => {
   const user = userEvent.setup();

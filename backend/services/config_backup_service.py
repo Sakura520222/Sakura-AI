@@ -125,7 +125,6 @@ def _normalize_imported_smtp_security(value: str) -> str:
 
 
 _POSITIVE_INTEGER_KEYS = {
-    "max_concurrent_reviews",
     "review_timeout_seconds",
     "analysis_min_interval_sec",
 }
@@ -277,6 +276,8 @@ async def export_config_backup(
     scope: str,
 ) -> dict[str, Any]:
     """从 AppConfig 导出指定范围的配置。"""
+    from backend.core.ai_protocol.account_store import protect_account_config
+
     selected_sections = _sections_for_scope(scope)
     conditions = []
     if GLOBAL_SECTION in selected_sections:
@@ -305,7 +306,11 @@ async def export_config_backup(
     records = [
         BackupRecord(
             key=row.key_name,
-            value=row.key_value,
+            value=(
+                protect_account_config(row.key_value)
+                if row.key_name.startswith("ai_account.") and row.key_value
+                else row.key_value
+            ),
             description=row.description,
         )
         for row in rows
@@ -915,12 +920,3 @@ def refresh_imported_runtime_config(result: ConfigImportResult) -> None:
             and value is not None
         ):
             update_settings_field(key, value)
-
-    if "max_concurrent_issues" in affected_keys:
-        from backend.workers.issue_worker import reset_issue_semaphore
-
-        reset_issue_semaphore()
-    if "max_concurrent_reviews" in affected_keys:
-        from backend.workers.review_worker import reset_review_semaphore
-
-        reset_review_semaphore()

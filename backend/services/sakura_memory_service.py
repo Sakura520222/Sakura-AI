@@ -25,6 +25,7 @@ from backend.core.time_service import (
 from backend.models.database import SakuraMemoryState, async_session
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.github_write_service import get_github_write_service
+from backend.services.repository_memory_service import RepositoryMemoryService
 
 # Reflection prompt template / 反思 Prompt 模板
 # 反思 prompt 默认包含的最大评论条数 / Default max comments in reflection prompt
@@ -1458,13 +1459,8 @@ class SakuraMemoryService:
         return content
 
 
-# Singleton / 单例
-_sakura_memory_service: SakuraMemoryService | None = None
+_repository_memory = RepositoryMemoryService()
 
 
-def get_sakura_memory_service() -> SakuraMemoryService:
-    """获取 Sakura 记忆服务单例 / Get Sakura memory service singleton"""
-    global _sakura_memory_service
-    if _sakura_memory_service is None:
-        _sakura_memory_service = SakuraMemoryService()
-    return _sakura_memory_service
+def get_sakura_memory_service() -> RepositoryMemoryService:
+    return _repository_memory

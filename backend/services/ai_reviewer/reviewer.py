@@ -863,7 +863,7 @@ class AIReviewer:
                 logger.warning("没有文件 diff 数据可用")
 
             try:
-                return await self._run_tool_loop(
+                result = await self._run_tool_loop(
                     messages=messages,
                     system_prompt=system_prompt,
                     strategy=strategy,
@@ -881,6 +881,34 @@ class AIReviewer:
                     observer=observer,
                     deadline=task_deadline,
                 )
+                analysis = context.get("analysis")
+                files = context.get("files") or []
+                expected = getattr(analysis, "total_files", 0)
+                complete = (
+                    bool(expected)
+                    and expected == len(files) == len(diff_tool.delivered_patch_paths)
+                    and not task_deadline.is_expired()
+                )
+                if complete:
+                    from backend.services.issues.unified_diff import parse_file_patch
+
+                    try:
+                        for file in files:
+                            parse_file_patch(
+                                file.get("patch") or "",
+                                additions=file.get("additions"),
+                                deletions=file.get("deletions"),
+                            )
+                    except ValueError:
+                        complete = False
+                result["approval_evidence"] = {
+                    "expected_files": expected,
+                    "delivered_patches": len(diff_tool.delivered_patch_paths),
+                    "complete": complete,
+                    "external_ci_failure": bool(context.get("external_ci_failures")),
+                    "head_sha": getattr(getattr(pr, "head", None), "sha", None),
+                }
+                return result
 
             finally:
                 diff_tool.clear()

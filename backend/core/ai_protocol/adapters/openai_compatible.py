@@ -13,7 +13,7 @@ Ollama, vLLM, LM Studio, and custom endpoints).
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import httpx
@@ -515,8 +515,7 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
                     operation="OpenAI 兼容 stream 请求",
                 )
                 async for line in resp.aiter_lines():
-                    event = self._parse_sse_line(line)
-                    if event is not None:
+                    for event in self._parse_sse_line(line):
                         yield event
         except httpx.HTTPError as exc:
             raise self.raise_error(
@@ -528,30 +527,48 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
             )
 
     @staticmethod
-    def _parse_sse_line(line: str) -> UnifiedStreamEvent | None:
+    def _parse_sse_line(line: str) -> Iterator[UnifiedStreamEvent]:
         if not line or not line.startswith("data:"):
-            return None
+            return
         data = line[5:].strip()
         if data == "[DONE]":
-            return UnifiedStreamEvent(type="done")
+            yield UnifiedStreamEvent(type="done")
+            return
         try:
             chunk = json.loads(data)
         except json.JSONDecodeError:
-            return None
+            return
+        if not isinstance(chunk, dict):
+            return
+        usage = chunk.get("usage")
+        if chunk.get("error"):
+            raise ProtocolAdapter.raise_error(
+                AIErrorCategory.SERVER_ERROR,
+                "OpenAI 兼容端点报告流式请求失败",
+                usage=OpenAICompatibleAdapter._parse_usage(usage)
+                if isinstance(usage, dict)
+                else None,
+                usage_complete=False,
+            )
+        if isinstance(usage, dict) and usage:
+            yield UnifiedStreamEvent(
+                type="usage",
+                usage=OpenAICompatibleAdapter._parse_usage(usage),
+                provider_event_metadata=safe_provider_event_metadata(
+                    {"event": "usage", "usage_fields": list(usage)}
+                ),
+            )
         choices = chunk.get("choices") or []
-        if not choices:
-            usage = chunk.get("usage")
-            if usage:
-                return UnifiedStreamEvent(
-                    type="usage",
-                    usage=OpenAICompatibleAdapter._parse_usage(usage),
-                    provider_event_metadata=safe_provider_event_metadata(
-                        {"event": "usage", "usage_fields": usage.keys()}
-                    ),
-                )
-            return None
+        if (
+            not isinstance(choices, list)
+            or not choices
+            or not isinstance(choices[0], dict)
+        ):
+            return
         choice = choices[0]
         delta = choice.get("delta") or {}
+        if not isinstance(delta, dict):
+            return
         finish_reason = (
             _OPENAI_STOP_MAP.get(
                 str(choice.get("finish_reason")),
@@ -564,7 +581,7 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
         if reasoning is None:
             reasoning = delta.get("reasoning")
         if isinstance(reasoning, str) and reasoning:
-            return UnifiedStreamEvent(
+            yield UnifiedStreamEvent(
                 type="reasoning_delta",
                 text=reasoning,
                 stop_reason=finish_reason,
@@ -573,8 +590,8 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
                     {"event": "chat.completion.chunk", "delta_type": "reasoning"}
                 ),
             )
-        if any(key in delta for key in ("reasoning_content", "reasoning")):
-            return UnifiedStreamEvent(
+        elif any(key in delta for key in ("reasoning_content", "reasoning")):
+            yield UnifiedStreamEvent(
                 type="reasoning_start",
                 text=None,
                 stop_reason=finish_reason,
@@ -583,28 +600,34 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
                     {"event": "chat.completion.chunk", "delta_type": "reasoning"}
                 ),
             )
-        if delta.get("content"):
-            return UnifiedStreamEvent(
+        if isinstance(delta.get("content"), str) and delta["content"]:
+            yield UnifiedStreamEvent(
                 type="text_delta",
                 text=delta["content"],
                 stop_reason=finish_reason,
             )
         tool_calls = delta.get("tool_calls")
-        if tool_calls:
-            first = tool_calls[0]
-            function = first.get("function") or {}
-            return UnifiedStreamEvent(
-                type="tool_call_delta",
-                stop_reason=finish_reason,
-                tool_call=UnifiedToolCall(
-                    id=first.get("id") or "",
-                    name=function.get("name") or "",
-                    arguments=function.get("arguments") or "",
-                ),
-            )
+        if isinstance(tool_calls, list):
+            for call in tool_calls:
+                if not isinstance(call, dict) or not isinstance(
+                    call.get("function"), dict
+                ):
+                    continue
+                function = call["function"]
+                yield UnifiedStreamEvent(
+                    type="tool_call_delta",
+                    stop_reason=finish_reason,
+                    tool_call=UnifiedToolCall(
+                        id=call.get("id") or "",
+                        name=function.get("name") or "",
+                        arguments=function.get("arguments") or "",
+                    ),
+                    provider_event_metadata=safe_provider_event_metadata(
+                        {"event": "chat.completion.chunk", "index": call.get("index")}
+                    ),
+                )
         if finish_reason is not None:
-            return UnifiedStreamEvent(type="done", stop_reason=finish_reason)
-        return None
+            yield UnifiedStreamEvent(type="done", stop_reason=finish_reason)
 
     def supports_capability(self, capability: ModelCapabilitySet) -> bool:
         # OpenAI 兼容协议族基础能力齐备 / base capabilities are widely supported

@@ -460,66 +460,55 @@ class LabelService:
 
         return result
 
-    def format_label_results(self, results: dict[str, Any]) -> str:
-        """格式化标签应用结果（用于评论展示）
+    def format_label_results(
+        self, results: dict[str, Any], *, output_language: str | None = None
+    ) -> str:
+        """Render the editable review label checklist."""
+        english = output_language == "en"
+        sections = []
+        for key, checked, title in (
+            ("applied", "x", "Applied" if english else "已应用"),
+            ("suggested", " ", "Proposed" if english else "待确认"),
+        ):
+            entries = results.get(key) or []
+            if not entries:
+                continue
+            lines = [f"**{title}**"]
+            for item in entries:
+                reason = (item.get("reason") or "").strip()
+                line = f"- [{checked}] **{item['name']}**"
+                lines.append(f"{line} — {reason}" if reason else line)
+            sections.append("\n".join(lines))
 
-        Args:
-            results: apply_labels_to_pr 的返回结果
-
-        Returns:
-            格式化的Markdown文本
-        """
-        # Hidden marker to identify Sakura review label sections for checkbox toggle
-        lines = ["<!-- sakura-label-section -->", "## 🏷️ 标签建议\n"]
-
-        # 已应用的标签
-        if results["applied"]:
-            lines.append("### ✅ 已自动应用的标签\n")
-            for item in results["applied"]:
-                conf_pct = int(item["confidence"] * 100)
-                reason = item.get("reason", "")
-                lines.append(
-                    f"- [x] **{item['name']}** ({conf_pct}%)"
-                    + (f" - {reason}" if reason else "")
-                )
-            lines.append("")
-
-        # 建议的标签
-        if results["suggested"]:
-            lines.append("### 💡 建议的标签（需确认）\n")
-            for item in results["suggested"]:
-                conf_pct = int(item["confidence"] * 100)
-                reason = item.get("reason", "")
-                lines.append(
-                    f"- [ ] **{item['name']}** ({conf_pct}%)"
-                    + (f" - {reason}" if reason else "")
-                )
-            lines.append("")
-            lines.append(
-                "*注：勾选复选框即可应用标签，取消勾选即可移除标签"
-                "（仅 PR 作者或仓库管理员/协作者可操作）*\n"
+        if sections:
+            sections.append(
+                "PR authors and repository collaborators with write access can check a box to apply a label or clear it to remove the label."
+                if english
+                else "PR 作者及具有写权限的仓库协作者可以勾选标签来应用，取消勾选来移除。"
             )
 
-        # 新创建的标签
-        if results["created"]:
-            lines.append(f"📝 自动创建了 {len(results['created'])} 个新标签")
-
-        # 因冲突被阻止的标签
-        if results.get("conflict_blocked"):
-            lines.append("### 🚫 因冲突未应用的标签\n")
-            for item in results["conflict_blocked"]:
-                conf_pct = int(item["confidence"] * 100)
-                conflict_with = item.get("conflict_with", "")
+        if conflicts := results.get("conflict_blocked"):
+            lines = ["**Label conflicts**" if english else "**标签冲突**"]
+            for item in conflicts:
+                existing = item.get("conflict_with") or ""
+                name = item["name"]
                 lines.append(
-                    f"- ~~**{item['name']}**~~ ({conf_pct}%) - "
-                    f"与已有标签 `{conflict_with}` 冲突"
+                    f"- **{name}** conflicts with `{existing}`."
+                    if english
+                    else f"- **{name}** 与 `{existing}` 冲突。"
                 )
-            lines.append(
-                "\n*注：这些标签与 PR 已有标签存在语义冲突，已自动跳过。"
-                "如需添加，请手动操作。*\n"
+            sections.append("\n".join(lines))
+
+        if failed := results.get("failed"):
+            names = ", ".join(f"`{name}`" for name in failed)
+            sections.append(
+                f"Could not apply: {names}." if english else f"未能应用 {names}。"
             )
 
-        return "\n".join(lines)
+        if not sections:
+            return ""
+        heading = "## Labels" if english else "## 标签"
+        return "\n\n".join(["<!-- sakura-label-section -->", heading, *sections])
 
     # ------------------------------------------------------------------
     # Checkbox toggle helpers (interactive label apply/remove)

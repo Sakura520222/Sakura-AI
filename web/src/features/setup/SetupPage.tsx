@@ -21,13 +21,47 @@ type Meta = {
   state: string;
   configured?: Record<string, boolean>;
   missing_fields?: unknown;
+  ai_providers?: Provider[];
 };
 type Result = {
   success: boolean;
   message?: string;
   setup_values?: Record<string, string>;
   total_count?: number;
+  has_ai_configuration?: boolean;
 };
+type Provider = {
+  id: string;
+  label: string;
+  family: string;
+  base_url: string;
+  endpoints: Record<string, string>;
+  default_models: string[];
+  supported_families: string[];
+};
+const initialAccount = {
+  provider_id: "custom",
+  protocol: "openai-compatible",
+  api_base: "",
+  api_key: "",
+  model: "",
+};
+const modelErrorCodes = new Set([
+  "missing_api_key",
+  "missing_model",
+  "unsupported_protocol",
+  "invalid_base_url",
+  "invalid_ai_account",
+  "empty_response",
+  "network",
+  "probe_failed",
+  "unknown",
+  "bad_request",
+  "model_not_found",
+  "rate_limited",
+  "quota_exceeded",
+  "server_error",
+]);
 type Field = [
   string,
   string,
@@ -127,19 +161,9 @@ const groups: { id: string; label: [string, string]; fields: Field[] }[] = [
     ],
   },
   {
-    id: "rag",
-    label: ["检索（可选）", "Retrieval (optional)"],
-    fields: [
-      ["EMBEDDING_PROVIDER", "嵌入模型供应商", "Embedding provider"],
-      ["EMBEDDING_MODEL", "嵌入模型", "Embedding model"],
-      ["EMBEDDING_API_KEY", "嵌入 API Key", "Embedding API key", "secret"],
-      ["EMBEDDING_BASE_URL", "嵌入接口地址", "Embedding endpoint"],
-      ["EMBEDDING_DIMENSION", "嵌入维度", "Embedding dimensions"],
-      ["RERANK_PROVIDER", "重排模型供应商", "Rerank provider"],
-      ["RERANK_MODEL", "重排模型", "Rerank model"],
-      ["RERANK_API_KEY", "重排 API Key", "Rerank API key", "secret"],
-      ["RERANK_BASE_URL", "重排接口地址", "Rerank endpoint"],
-    ],
+    id: "models",
+    label: ["AI 模型", "AI model"],
+    fields: [],
   },
 ];
 
@@ -241,11 +265,16 @@ function SetupWizard() {
   const [token, setToken] = useState("");
   const [authorized, setAuthorized] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
-  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>(
-    {},
-  );
+  const [revealedSecrets, setRevealedSecrets] = useState<
+    Record<string, boolean>
+  >({});
   const [group, setGroup] = useState(0);
   const [backup, setBackup] = useState<string | null>(null);
+  const [backupHasAI, setBackupHasAI] = useState(false);
+  const [account, setAccount] = useState(initialAccount);
+  const [changeAccount, setChangeAccount] = useState(false);
+  const [modelVerified, setModelVerified] = useState(false);
+  const [models, setModels] = useState<string[]>([]);
   const [importCount, setImportCount] = useState(0);
   const [complete, setComplete] = useState(false);
   const [message, setMessage] = useState("");
@@ -266,7 +295,16 @@ function SetupWizard() {
     mutationFn: (operation: () => Promise<void>) => operation(),
     gcTime: 0,
   });
-  async function run(operation: () => Promise<void>) {
+  const hasSavedAccount = backupHasAI || !!state.data?.configured?.AI_ACCOUNT;
+  const useSavedAccount = hasSavedAccount && !changeAccount;
+  const providers = state.data?.ai_providers ?? [];
+  const provider = providers.find((item) => item.id === account.provider_id);
+  function updateAccount(values: Partial<typeof account>) {
+    setModelVerified(false);
+    if (Object.keys(values).some((key) => key !== "model")) setModels([]);
+    setAccount((previous) => ({ ...previous, ...values }));
+  }
+  async function run(operation: () => Promise<void>, isModelProbe = false) {
     setMessage("");
     try {
       await mutation.mutateAsync(operation);
@@ -277,15 +315,37 @@ function SetupWizard() {
         typeof error.body === "object"
           ? (error.body as Record<string, unknown>)
           : {};
+      const code = body.code;
       setMessage(
-        typeof body.message === "string"
-          ? body.message
-          : typeof body.error === "string"
-            ? body.error
-            : t(
-                "操作未完成，请检查输入后重试。",
-                "The action did not complete. Check the values and try again.",
-              ),
+        code === "missing_ai_account"
+          ? t(
+              "请先配置并验证 AI 模型。",
+              "Configure and verify an AI model first.",
+            )
+          : code === "model_tool_unsupported"
+            ? t(
+                "模型未返回工具调用，请选择支持工具调用的模型。",
+                "The model returned no tool call. Choose a model that supports tool calling.",
+              )
+            : code === "auth_invalid"
+              ? t(
+                  "厂商拒绝了该凭据。请检查 API Key 和模型权限。",
+                  "The provider rejected the credentials. Check the API key and model access.",
+                )
+              : isModelProbe ||
+                  (typeof code === "string" && modelErrorCodes.has(code))
+                ? t(
+                    "无法连接或验证模型。请检查协议、接口地址和模型 ID。",
+                    "The model could not be verified. Check the protocol, endpoint, and model ID.",
+                  )
+                : typeof body.message === "string"
+                  ? body.message
+                  : typeof body.error === "string"
+                    ? body.error
+                    : t(
+                        "操作未完成，请检查输入后重试。",
+                        "The action did not complete. Check the values and try again.",
+                      ),
       );
     } finally {
       mutation.reset();
@@ -338,6 +398,7 @@ function SetupWizard() {
       });
       if (!result.success) throw new Error("invalid_backup");
       setBackup(content);
+      setBackupHasAI(Boolean(result.has_ai_configuration));
       setImportCount(result.total_count ?? 0);
       setValues((current) => {
         const next = { ...current };
@@ -349,6 +410,24 @@ function SetupWizard() {
         return next;
       });
     });
+  }
+  async function probeModel(operation: "discover" | "verify") {
+    setModelVerified(false);
+    await run(async () => {
+      const result = await api<{ models?: string[] }>(
+        `/api/v1/setup/browser/ai-model/${operation}`,
+        { method: "POST", headers: headers(), body: JSON.stringify(account) },
+      );
+      if (operation === "verify") {
+        setModelVerified(true);
+      } else {
+        const available = result.models ?? [];
+        setModels(available);
+        if (!account.model && available.length === 1) {
+          setAccount((previous) => ({ ...previous, model: available[0] }));
+        }
+      }
+    }, true);
   }
   async function finish() {
     if (
@@ -373,6 +452,7 @@ function SetupWizard() {
           body: JSON.stringify({
             ...values,
             ...(backup ? { CONFIG_BACKUP: backup } : {}),
+            ...(!useSavedAccount ? { AI_ACCOUNT: account } : {}),
           }),
         });
         if (!result.success) {
@@ -383,6 +463,7 @@ function SetupWizard() {
         }
         credential.current = "";
         setValues({});
+        setAccount(initialAccount);
         setBackup(null);
         setComplete(true);
       });
@@ -513,12 +594,15 @@ function SetupWizard() {
             <h1>{t("配置工作空间", "Configure your workspace")}</h1>
             <p className="login-description">
               {t(
-                "完成基础连接与管理员配置后即可开始使用。AI 账号可在设置中管理。",
-                "Configure connections and your administrator to get started. Manage AI accounts in Settings.",
+                "连接 GitHub，设置管理员，并验证用于审查和分析的 AI 模型。",
+                "Connect GitHub, set up your administrator, and verify the AI model for reviews and analysis.",
               )}
             </p>
           </header>
-          <nav className="setup-steps" aria-label={t("配置步骤", "Setup steps")}>
+          <nav
+            className="setup-steps"
+            aria-label={t("配置步骤", "Setup steps")}
+          >
             {groups.map((item, index) => (
               <button
                 key={item.id}
@@ -531,62 +615,233 @@ function SetupWizard() {
             ))}
           </nav>
           <h2>{t(...selected.label)}</h2>
-          <div className="setup-fields">
-            {selected.fields.map(([key, zh, en, kind]) => (
-              <label
-                key={key}
-                className={kind === "multiline" ? "setup-field-full" : undefined}
-              >
-                {t(zh, en)}
-                {kind === "secret-multiline" ? (
-                  <SecretMultilineField
-                    value={values[key] || ""}
-                    revealed={!!revealedSecrets[key]}
-                    placeholder={
-                      state.data?.configured?.[key]
-                        ? t(
-                            "已配置，留空沿用",
-                            "Configured; leave blank to keep",
-                          )
-                        : ""
-                    }
-                    onValue={(next) => setValues({ ...values, [key]: next })}
-                    onToggle={() =>
-                      setRevealedSecrets({
-                        ...revealedSecrets,
-                        [key]: !revealedSecrets[key],
-                      })
-                    }
-                  />
-                ) : kind === "multiline" ? (
-                  <textarea
-                    rows={7}
-                    value={values[key] || ""}
-                    onChange={(event) =>
-                      setValues({ ...values, [key]: event.target.value })
-                    }
-                  />
-                ) : (
-                  <input
-                    type={kind === "secret" ? "password" : "text"}
-                    autoComplete="off"
-                    value={values[key] || ""}
-                    placeholder={
-                      state.data?.configured?.[key]
-                        ? t(
-                            "已配置，留空沿用",
-                            "Configured; leave blank to keep",
-                          )
-                        : ""
-                    }
-                    onChange={(event) =>
-                      setValues({ ...values, [key]: event.target.value })
-                    }
-                  />
-                )}
-              </label>
+          {selected.fields.length > 0 && (
+            <div className="setup-fields">
+              {selected.fields.map(([key, zh, en, kind]) => (
+                <label
+                  key={key}
+                  className={
+                    kind === "multiline" ? "setup-field-full" : undefined
+                  }
+                >
+                  {t(zh, en)}
+                  {kind === "secret-multiline" ? (
+                    <SecretMultilineField
+                      value={values[key] || ""}
+                      revealed={!!revealedSecrets[key]}
+                      placeholder={
+                        state.data?.configured?.[key]
+                          ? t(
+                              "已配置，留空沿用",
+                              "Configured; leave blank to keep",
+                            )
+                          : ""
+                      }
+                      onValue={(next) => setValues({ ...values, [key]: next })}
+                      onToggle={() =>
+                        setRevealedSecrets({
+                          ...revealedSecrets,
+                          [key]: !revealedSecrets[key],
+                        })
+                      }
+                    />
+                  ) : kind === "multiline" ? (
+                    <textarea
+                      rows={7}
+                      value={values[key] || ""}
+                      onChange={(event) =>
+                        setValues({ ...values, [key]: event.target.value })
+                      }
+                    />
+                  ) : (
+                    <input
+                      type={kind === "secret" ? "password" : "text"}
+                      autoComplete="off"
+                      value={values[key] || ""}
+                      placeholder={
+                        state.data?.configured?.[key]
+                          ? t(
+                              "已配置，留空沿用",
+                              "Configured; leave blank to keep",
+                            )
+                          : ""
+                      }
+                      onChange={(event) =>
+                        setValues({ ...values, [key]: event.target.value })
+                      }
+                    />
+                  )}
+                </label>
+              ))}
+            </div>
+          )}
+          {selected.id === "models" &&
+            (useSavedAccount ? (
+              <div className="setup-diagnostics">
+                <p>
+                  {t(
+                    "完成配置时将验证已有的主模型。",
+                    "Setup will verify your existing primary model before finishing.",
+                  )}
+                </p>
+                <button
+                  type="button"
+                  className="login-button login-button-secondary"
+                  onClick={() => setChangeAccount(true)}
+                >
+                  {t("使用新模型", "Use a new model")}
+                </button>
+              </div>
+            ) : (
+              <>
+                <p className="login-description">
+                  {t(
+                    "选择厂商和协议，可发现模型或手动输入模型 ID。",
+                    "Choose a provider and protocol. Discover models or enter a model ID manually.",
+                  )}
+                </p>
+                <fieldset
+                  className="setup-fields setup-ai-fields"
+                  disabled={mutation.isPending}
+                >
+                  <label>
+                    {t("AI 厂商", "AI provider")}
+                    <select
+                      value={account.provider_id}
+                      onChange={(event) => {
+                        const selected = providers.find(
+                          (item) => item.id === event.target.value,
+                        );
+                        if (!selected) return;
+                        updateAccount({
+                          provider_id: selected.id,
+                          protocol: selected.family,
+                          api_base: "",
+                          api_key: "",
+                          model: selected.default_models[0] ?? "",
+                        });
+                      }}
+                    >
+                      {providers.length === 0 && (
+                        <option value="custom">{t("自定义", "Custom")}</option>
+                      )}
+                      {providers.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    {t("AI 协议", "AI protocol")}
+                    <select
+                      value={account.protocol}
+                      onChange={(event) =>
+                        updateAccount({
+                          protocol: event.target.value,
+                          api_base: "",
+                          api_key: "",
+                        })
+                      }
+                    >
+                      {(
+                        provider?.supported_families ?? [
+                          initialAccount.protocol,
+                        ]
+                      ).map((protocol) => (
+                        <option key={protocol}>{protocol}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    {t("API 接口地址", "API Base URL")}
+                    <input
+                      type="url"
+                      autoComplete="off"
+                      placeholder={
+                        provider?.endpoints[account.protocol] ||
+                        provider?.base_url ||
+                        "https://api.example.com/v1"
+                      }
+                      value={account.api_base}
+                      onChange={(event) =>
+                        updateAccount({ api_base: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    {t("API 密钥", "API key")}
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={account.api_key}
+                      onChange={(event) =>
+                        updateAccount({ api_key: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label className="setup-field-full">
+                    {t("模型 ID", "Model ID")}
+                    <input
+                      list="setup-model-list"
+                      autoComplete="off"
+                      value={account.model}
+                      onChange={(event) =>
+                        updateAccount({ model: event.target.value })
+                      }
+                    />
+                    <datalist id="setup-model-list">
+                      {(models.length
+                        ? models
+                        : (provider?.default_models ?? [])
+                      ).map((model) => (
+                        <option key={model} value={model} />
+                      ))}
+                    </datalist>
+                  </label>
+                </fieldset>
+                <div className="setup-diagnostics">
+                  <button
+                    type="button"
+                    className="login-button login-button-secondary"
+                    disabled={mutation.isPending}
+                    onClick={() => void probeModel("discover")}
+                  >
+                    {t("发现模型", "Discover models")}
+                  </button>
+                  <button
+                    type="button"
+                    className="login-button login-button-secondary"
+                    disabled={mutation.isPending || !account.model.trim()}
+                    onClick={() => void probeModel("verify")}
+                  >
+                    {t("验证模型", "Verify model")}
+                  </button>
+                  {modelVerified ? (
+                    <p role="status">
+                      {t("模型验证通过。", "Model verified.")}
+                    </p>
+                  ) : (
+                    models.length > 0 && (
+                      <p role="status">
+                        {t("发现 {0} 个模型。", "Discovered {0} models.", [
+                          models.length,
+                        ])}
+                      </p>
+                    )
+                  )}
+                  {hasSavedAccount && (
+                    <button
+                      type="button"
+                      className="login-button login-button-secondary"
+                      onClick={() => setChangeAccount(false)}
+                    >
+                      {t("使用已有模型", "Use existing model")}
+                    </button>
+                  )}
+                </div>
+              </>
             ))}
-          </div>
           {selected.id === "database" && (
             <div className="setup-diagnostics">
               <button
@@ -628,7 +883,9 @@ function SetupWizard() {
             {group === groups.length - 1 && (
               <button
                 className="login-button login-button-main"
-                disabled={mutation.isPending}
+                disabled={
+                  mutation.isPending || (!useSavedAccount && !modelVerified)
+                }
                 onClick={() => void finish()}
               >
                 {finishing
@@ -660,9 +917,11 @@ function SetupWizard() {
               />
               {backup && (
                 <p>
-                  {t("已载入 {0} 项配置。", "Loaded {0} configuration entries.", [
-                    importCount,
-                  ])}
+                  {t(
+                    "已载入 {0} 项配置。",
+                    "Loaded {0} configuration entries.",
+                    [importCount],
+                  )}
                 </p>
               )}
             </Disclosure>

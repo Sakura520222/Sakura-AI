@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup/browser/ai-model/{operation}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Browser Ai Model */
+        post: operations["browser_ai_model_api_v1_setup_browser_ai_model__operation__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/setup/database-preflight": {
         parameters: {
             query?: never;
@@ -1669,17 +1686,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/console/memory/files": {
+    "/api/v1/console/memory/entries": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Memory Files */
-        get: operations["memory_files_api_v1_console_memory_files_get"];
+        /** List Memory */
+        get: operations["list_memory_api_v1_console_memory_entries_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/memory/entries/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Memory Entry */
+        get: operations["memory_entry_api_v1_console_memory_entries__memory_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Memory */
+        patch: operations["update_memory_api_v1_console_memory_entries__memory_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/console/memory/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retired File Memory */
+        post: operations["retired_file_memory_api_v1_console_memory__action__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1694,27 +1746,27 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Write Memory */
-        put: operations["write_memory_api_v1_console_memory_file_put"];
+        /** Retired File Memory */
+        put: operations["retired_file_memory_api_v1_console_memory_file_put"];
         post?: never;
-        /** Delete Memory */
-        delete: operations["delete_memory_api_v1_console_memory_file_delete"];
+        /** Retired File Memory */
+        delete: operations["retired_file_memory_api_v1_console_memory_file_delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/console/memory/{action}": {
+    "/api/v1/console/memory/files": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Retired File Memory */
+        get: operations["retired_file_memory_api_v1_console_memory_files_get"];
         put?: never;
-        /** Memory Operation */
-        post: operations["memory_operation_api_v1_console_memory__action__post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3408,6 +3460,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/cloud-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Cloud Task */
+        post: operations["submit_cloud_task_api_v1_agent_cloud_tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/tasks/from-candidate": {
         parameters: {
             query?: never;
@@ -3470,6 +3539,23 @@ export interface paths {
         put?: never;
         /** Cancel Task */
         post: operations["cancel_task_api_v1_agent_tasks__task_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/cloud-tasks/{task_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause Cloud */
+        post: operations["pause_cloud_api_v1_agent_cloud_tasks__task_id__pause_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4946,6 +5032,8 @@ export interface components {
             RERANK_MODEL?: string | null;
             /** Rerank Provider */
             RERANK_PROVIDER?: string | null;
+            /** Ai Account */
+            AI_ACCOUNT?: unknown;
         };
         /**
          * ConfigGeneralUpdateRequest
@@ -5048,6 +5136,33 @@ export interface components {
              * @default
              */
             ai_filter_requirement: string;
+        };
+        /** CreateCloudTask */
+        CreateCloudTask: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Repo Full Name */
+            repo_full_name: string;
+            /** Goal */
+            goal: string;
+            /** Base Branch */
+            base_branch?: string | null;
+            /** Issue Number */
+            issue_number?: number | null;
+        };
+        /** CreateCloudTaskResponse */
+        CreateCloudTaskResponse: {
+            /**
+             * Success
+             * @default true
+             * @constant
+             */
+            success: true;
+            /** Task Id */
+            task_id: number;
         };
         /** CreateIssueTask */
         CreateIssueTask: {
@@ -5304,15 +5419,6 @@ export interface components {
              * @default false
              */
             unstar_created: boolean;
-        };
-        /** MemoryWrite */
-        MemoryWrite: {
-            /** Repo */
-            repo: string;
-            /** File */
-            file: string;
-            /** Content */
-            content: string;
         };
         /** MfaRequirement */
         MfaRequirement: {
@@ -5676,6 +5782,18 @@ export interface components {
              */
             review_note: string;
         };
+        /** ReviseMemory */
+        ReviseMemory: {
+            /** Version */
+            version: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "candidate" | "verified" | "deleted";
+            /** Content */
+            content?: string | null;
+        };
         /**
          * RoleBindingSaveRequest
          * @description 角色绑定保存请求 / Role-binding save request.
@@ -5999,6 +6117,8 @@ export interface components {
             agent_enabled: boolean;
             /** Github App Configured */
             github_app_configured: boolean;
+            /** Ai Configured */
+            ai_configured: boolean;
         };
         /** WebUILinks */
         WebUILinks: {
@@ -6140,6 +6260,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    browser_ai_model_api_v1_setup_browser_ai_model__operation__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8929,11 +9080,13 @@ export interface operations {
             };
         };
     };
-    memory_files_api_v1_console_memory_files_get: {
+    list_memory_api_v1_console_memory_entries_get: {
         parameters: {
             query: {
-                repo: string;
-                file?: string | null;
+                repository_id: number;
+                q?: string;
+                status?: "all" | "candidate" | "verified" | "expired" | "deleted";
+                before?: number | null;
             };
             header?: never;
             path?: never;
@@ -8961,7 +9114,75 @@ export interface operations {
             };
         };
     };
-    write_memory_api_v1_console_memory_file_put: {
+    memory_entry_api_v1_console_memory_entries__memory_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_memory_api_v1_console_memory_entries__memory_id__patch: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviseMemory"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retired_file_memory_api_v1_console_memory__action__post: {
         parameters: {
             query?: never;
             header: {
@@ -8970,11 +9191,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemoryWrite"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -8996,12 +9213,9 @@ export interface operations {
             };
         };
     };
-    delete_memory_api_v1_console_memory_file_delete: {
+    retired_file_memory_api_v1_console_memory_file_put: {
         parameters: {
-            query: {
-                repo: string;
-                file: string;
-            };
+            query?: never;
             header: {
                 "X-CSRF-Token": string;
             };
@@ -9030,17 +9244,13 @@ export interface operations {
             };
         };
     };
-    memory_operation_api_v1_console_memory__action__post: {
+    retired_file_memory_api_v1_console_memory_file_delete: {
         parameters: {
-            query: {
-                repo: string;
-            };
+            query?: never;
             header: {
                 "X-CSRF-Token": string;
             };
-            path: {
-                action: "consolidate" | "extract";
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -9061,6 +9271,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retired_file_memory_api_v1_console_memory_files_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
@@ -12198,6 +12428,41 @@ export interface operations {
             };
         };
     };
+    submit_cloud_task_api_v1_agent_cloud_tasks_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCloudTask"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateCloudTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_candidate_task_api_v1_agent_tasks_from_candidate_post: {
         parameters: {
             query?: never;
@@ -12300,6 +12565,39 @@ export interface operations {
         };
     };
     cancel_task_api_v1_agent_tasks__task_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pause_cloud_api_v1_agent_cloud_tasks__task_id__pause_post: {
         parameters: {
             query?: never;
             header: {

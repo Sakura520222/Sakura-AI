@@ -23,90 +23,42 @@ sql_runtime = runtime_fixture
 pricing_app = pricing_fixture
 
 
-@pytest.mark.parametrize(
-    "key",
-    ["max_concurrent_reviews", "max_concurrent_issues", "agent_team_max_concurrent"],
-)
-@pytest.mark.parametrize("value", [0, -1])
-def test_service_capacity_rejects_nonpositive_settings_and_form_values(key, value):
-    with pytest.raises(ValidationError):
-        Settings(**{key: value})
-    with pytest.raises(ConfigError):
-        validate_field(field_catalog()["global/" + key], str(value), strict=False)
-
-
-@pytest.mark.parametrize(
-    "key,expected_type,invalid",
-    [
-        ("service_execution_lease_seconds", int, 29),
-        ("service_execution_lease_seconds", int, 3601),
-        ("service_execution_poll_seconds", float, 0.01),
-        ("service_execution_poll_seconds", float, 61),
-    ],
-)
-def test_shared_capacity_infrastructure_settings_have_matching_form_bounds(
-    key, expected_type, invalid
-):
+@pytest.mark.parametrize("invalid", [29, 3601])
+def test_execution_lease_setting_has_matching_form_bounds(invalid):
+    key = "service_execution_lease_seconds"
     with pytest.raises(ValidationError):
         Settings(**{key: invalid})
     with pytest.raises(ConfigError):
         validate_field(field_catalog()["global/" + key], str(invalid), strict=False)
 
 
-def test_shared_capacity_settings_registered_once_without_agent_budget():
-    keys = get_all_dynamic_config_keys()
-    defaults = Settings()
-    assert defaults.service_execution_lease_seconds == 300
-    assert defaults.service_execution_poll_seconds == 0.25
-    for key in ("service_execution_lease_seconds", "service_execution_poll_seconds"):
-        assert keys.count(key) == 1
-        assert key in DYNAMIC_CONFIG_GROUPS["review_basic"]["keys"]
-    assert "agent_team_max_iterations" not in keys
+def test_execution_lease_is_registered_once():
+    key = "service_execution_lease_seconds"
+    assert Settings().service_execution_lease_seconds == 300
+    assert get_all_dynamic_config_keys().count(key) == 1
+    assert key in DYNAMIC_CONFIG_GROUPS["review_basic"]["keys"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "lang,labels,scope,queued",
+    "lang,label",
     [
-        (
-            "zh-CN",
-            ["PR 服务执行并发", "Issue 服务执行并发", "Agent 服务执行并发"],
-            "共享同一数据库的 API/Worker 实例合计",
-            "超出排队等待",
-        ),
-        (
-            "en",
-            [
-                "PR service execution concurrency",
-                "Issue service execution concurrency",
-                "Agent service execution concurrency",
-            ],
-            "API/Worker instances sharing the same database",
-            "excess tasks queue",
-        ),
+        ("zh-CN", "任务执行租约时长（秒）"),
+        ("en", "Task execution lease duration (seconds)"),
     ],
 )
-async def test_config_page_renders_service_scope_in_user_language(
-    pricing_app, lang, labels, scope, queued
-):
+async def test_config_page_renders_lease_in_user_language(pricing_app, lang, label):
     _app, factory, _token = pricing_app
     async with factory() as db:
+        from backend.core.config import RETIRED_CORE_TASK_CONFIG_KEYS
         from backend.services.config_center_service import ConfigCenterService
 
         fields = await ConfigCenterService().describe(
             db, {"sub": "owner1", "role": "super_admin", "user_id": 1}, lang=lang
         )
-    html = "\n".join(field["label"] + " " + field["description"] for field in fields)
-    for label in labels:
-        assert label in html
-    assert html.count(scope) >= 3
-    assert html.count(queued) >= 3
-    keys = {field["key"] for field in fields}
-    assert {
-        "agent_team_max_concurrent",
-        "service_execution_lease_seconds",
-        "service_execution_poll_seconds",
-    } <= keys
+    by_key = {field["key"]: field for field in fields}
+    assert by_key["service_execution_lease_seconds"]["label"] == label
+    assert RETIRED_CORE_TASK_CONFIG_KEYS.isdisjoint(by_key)
 
 
 @pytest.mark.asyncio

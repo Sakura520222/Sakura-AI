@@ -34,6 +34,7 @@ ROLE_MAIN = "main"
 ROLE_SUMMARY = "summary"
 ROLE_AGENT_TEAM = "agent_team"
 ALL_ROLES = (ROLE_MAIN, ROLE_SUMMARY, ROLE_AGENT_TEAM)
+FOLLOW_MAIN_BY_DEFAULT = frozenset({ROLE_SUMMARY, ROLE_AGENT_TEAM})
 
 
 def _safe_json(value: Any) -> Any:
@@ -207,8 +208,9 @@ async def _resolve_from_accounts(
     bindings = await account_store.get_role_bindings()
     if not bindings:
         return None
-    binding = bindings.get(role)
-    if binding is None:
+    if role not in bindings and (
+        role not in FOLLOW_MAIN_BY_DEFAULT or ROLE_MAIN not in bindings
+    ):
         return None
 
     accounts = {a.id: a for a in await account_store.list_accounts()}
@@ -249,6 +251,12 @@ def resolve_role_from_snapshot(
     """Resolve a proposed route with the same rules as persisted AI bindings."""
     binding = bindings.get(role)
     if binding is None:
+        if role in FOLLOW_MAIN_BY_DEFAULT and role not in bindings:
+            candidates = _resolve_from_accounts_sync_cached(
+                ROLE_MAIN, accounts, bindings, overrides
+            )
+            if candidates:
+                return ResolvedChain(role=role, candidates=candidates)
         return None
     overrides = overrides or {}
 
@@ -260,7 +268,7 @@ def resolve_role_from_snapshot(
             return
         # 跟随上游角色 / follow upstream role
         if account_id == "main" or model_id == "follow":
-            if role in (ROLE_SUMMARY, ROLE_AGENT_TEAM):
+            if role in FOLLOW_MAIN_BY_DEFAULT:
                 upstream = _resolve_from_accounts_sync_cached(
                     ROLE_MAIN, accounts, bindings, overrides
                 )
@@ -333,6 +341,8 @@ def _build_candidate_from_account(
     metadata_override 优先于内置目录；用于「AI 配置」页的单模型高级覆盖
     （ai_model_override.<provider>.<model>）。
     """
+    if getattr(account, "credential_unavailable", False):
+        return None
     decl = get_builtin_provider(account.provider_id)
     family = (
         _parse_protocol_family(account.protocol) if account.protocol else decl.family
@@ -381,6 +391,7 @@ async def resolve_role_from_config(role: str) -> ResolvedChain | None:
 
 __all__ = [
     "ALL_ROLES",
+    "FOLLOW_MAIN_BY_DEFAULT",
     "ROLE_AGENT_TEAM",
     "ROLE_MAIN",
     "ROLE_SUMMARY",

@@ -17,10 +17,7 @@ from backend.core.github_app import GitHubAppClient
 from backend.models.database import ReviewDecision
 from backend.services.decision_engine import DecisionEngine
 
-SIGNATURE_ZH = f"*此评论由 [Sakura AI]({SAKURA_AI_REPO_URL}) 自动生成。*"
-SIGNATURE_EN = (
-    f"*This comment was generated automatically by [Sakura AI]({SAKURA_AI_REPO_URL}).*"
-)
+SIGNATURE_ZH = SIGNATURE_EN = f"*[Sakura AI]({SAKURA_AI_REPO_URL})*"
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +229,7 @@ async def test_create_batch_inline_comments_signs_each_body():
     )
 
     posted = pr.create_review.call_args.kwargs["comments"]
-    assert posted[0]["body"] == f"🔴 描述\n\n---\n\n{SIGNATURE_ZH}"
+    assert posted[0]["body"] == f"`critical`\n\n描述\n\n---\n\n{SIGNATURE_ZH}"
 
 
 @pytest.mark.asyncio
@@ -256,7 +253,7 @@ async def test_create_batch_inline_comments_english_signature():
     )
 
     posted = pr.create_review.call_args.kwargs["comments"]
-    assert posted[0]["body"] == f"🟡 Finding\n\n---\n\n{SIGNATURE_EN}"
+    assert posted[0]["body"] == f"`major`\n\nFinding\n\n---\n\n{SIGNATURE_EN}"
 
 
 # ---------------------------------------------------------------------------
@@ -316,3 +313,26 @@ def test_scan_report_footer_brand_links_to_repo():
     body = ScanReportService.__new__(ScanReportService).generate_issue_body(scan, [])
 
     assert f"*此报告由 [Sakura AI]({SAKURA_AI_REPO_URL}) 自动生成*" in body
+
+
+@pytest.mark.parametrize("head_matches", [True, False])
+def test_approval_publication_binds_reviewed_commit(monkeypatch, head_matches):
+    client, pull = _make_client_with_pull(monkeypatch)
+    pull.head.sha = "reviewed" if head_matches else "new-head"
+
+    result = client.submit_review_with_inline_comments(
+        "owner",
+        "repo",
+        42,
+        "APPROVE",
+        "body",
+        enable_idempotency_check=False,
+        expected_approval_sha="reviewed",
+    )
+
+    if head_matches:
+        assert result["success"]
+        assert pull.create_review.call_args.kwargs["commit"] is not None
+    else:
+        assert result is False
+        pull.create_review.assert_not_called()

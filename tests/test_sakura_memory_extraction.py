@@ -1,73 +1,17 @@
 from types import SimpleNamespace
-from urllib.parse import urlencode
 
 import pytest
-from fastapi.responses import RedirectResponse
+from fastapi import HTTPException
 
 from backend.api.v1 import console_data as route_module
 from backend.services import sakura_memory_service as service_module
 
 
 @pytest.mark.asyncio
-async def test_trigger_extract_uses_public_service_without_private_state_lookup(
-    monkeypatch,
-):
-    class Service:
-        def __init__(self):
-            self.calls = []
-
-        async def _get_or_create_state(self, repo_full_name):
-            raise AssertionError("route must not call private state lookup")
-
-        async def extract_and_save_knowledge(
-            self, repo, repo_full_name, reflection_count=None
-        ):
-            self.calls.append((repo, repo_full_name, reflection_count))
-            return True
-
-    service = Service()
-    repo = object()
-    db = object()
-    admin_actions = []
-
-    monkeypatch.setattr(route_module, "_get_repo", lambda repo_full_name: repo)
-    monkeypatch.setattr(
-        "backend.services.sakura_memory_service.get_sakura_memory_service",
-        lambda: service,
-    )
-
-    async def fake_log_admin_action(db, user_id, category, action, target):
-        admin_actions.append((db, user_id, category, action, target))
-
-    def fake_toast_redirect(
-        url,
-        message="toast.success",
-        toast_type="success",
-        status_code=302,
-        lang="",
-        **kwargs,
-    ):
-        query = urlencode({"_toast": message, "_toast_type": toast_type})
-        return RedirectResponse(f"{url}?{query}", status_code=status_code)
-
-    monkeypatch.setattr(route_module, "log_admin_action", fake_log_admin_action)
-    monkeypatch.setattr(route_module, "toast_redirect", fake_toast_redirect)
-
-    response = await route_module.memory_operation(
-        "extract",
-        request=object(),
-        repo="owner/repo",
-        db=db,
-        user={"user_id": 7},
-        csrf="csrf",
-    )
-
-    assert service.calls == [(repo, "owner/repo", None)]
-    assert admin_actions == [(db, 7, "sakura_trigger", "extract", "owner/repo")]
-    assert response == {
-        "success": True,
-        "message": "toast.sakura_extract_triggered",
-    }
+async def test_legacy_memory_mutations_are_retired():
+    with pytest.raises(HTTPException) as error:
+        await route_module.retired_file_memory(user={"user_id": 7})
+    assert error.value.status_code == 410
 
 
 @pytest.mark.asyncio

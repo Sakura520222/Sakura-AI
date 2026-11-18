@@ -2829,9 +2829,7 @@ WebUI `/config/save-all` 保留 `ok/toast/results` 契约，并在失败分区�
 
 `concurrency_limit` 是每用户跨 PR/Issue/Agent/Repo Scan 的业务执行入场上限：
 已登记并排队/运行的 outcome=null 执行占用，已记录终态结果即释放，账单是否
-结算不影响此口径。新登记及已结束执行的恢复都会检查上限。服务侧的
-max_concurrent_reviews/max_concurrent_issues/agent_team_max_concurrent 使用共享
-数据库协调所有 API/Worker 实例的执行容量，满额排队，不代表用户购买的余额。
+结算不影响此口径。新登记及已结束执行的恢复都会检查上限。每个业务执行使用独立的数据库租约保存 Worker 存活状态。
 
 `price_cents`/`amount_cents`/`refunded_amount_cents` 保持整数契约，表示所选币种的最小单位（JPY 0 位、USD/CNY 2 位、USDT 6 位）。新增 `formatted_price`/`formatted_amount`/`formatted_refunded_amount` 精确字符串用于显示，客户端不能统一除以 100。
 历史未知币种保留原整数/code，格式化金额为 `null` 并返回 `currency_supported=false`，禁止猜测小数位。Alipay 国内 page.pay 结账仅支持 CNY。

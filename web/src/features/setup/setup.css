@@ -80,6 +80,7 @@
   grid-column: 1 / -1;
 }
 .setup-fields input,
+.setup-fields select,
 .setup-fields textarea {
   width: 100%;
   min-height: 48px;
@@ -91,6 +92,11 @@
 }
 .setup-fields textarea {
   resize: vertical;
+}
+.setup-ai-fields {
+  min-width: 0;
+  border: 0;
+  padding: 0;
 }
 .setup-fields input::placeholder,
 .setup-fields textarea::placeholder {

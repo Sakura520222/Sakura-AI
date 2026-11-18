@@ -341,6 +341,10 @@ async def test_complete_setup_restores_backup_before_explicit_setup_values(monke
     monkeypatch.setattr(service, "save_configs_to_db", save_configs)
     monkeypatch.setattr(service, "create_admin_user", create_admin)
     monkeypatch.setattr(
+        "backend.core.setup_service.verify_restored_ai",
+        AsyncMock(return_value={"success": True}),
+    )
+    monkeypatch.setattr(
         "backend.core.setup_service.mark_setup_completed",
         lambda value: events.append(f"complete:{value}"),
     )
@@ -504,6 +508,10 @@ async def test_complete_setup_accepts_persisted_runtime_oauth_values(monkeypatch
     monkeypatch.setattr(service, "init_database", AsyncMock())
     monkeypatch.setattr(service, "save_configs_to_db", save_configs)
     monkeypatch.setattr(service, "create_admin_user", AsyncMock())
+    monkeypatch.setattr(
+        "backend.core.setup_service.verify_restored_ai",
+        AsyncMock(return_value={"success": True}),
+    )
     monkeypatch.setattr(
         "backend.core.setup_service.mark_setup_completed", lambda *_: None
     )

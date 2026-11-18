@@ -614,9 +614,7 @@ class IssueAnalyzer:
             logger.warning("Issue relation prephase admission failed: {}", failure)
         self._raise_if_cancelled(cancel_event)
 
-        # 注入 .sakura/ 记忆上下文（先获取，再放入用户消息的 untrusted 边界内）
-        # / Inject .sakura/ memory context first so it lands inside the untrusted
-        # evidence boundary of the user message (defense against writable repo docs).
+        # Put project memory inside the untrusted evidence boundary.
         sakura_section = ""
         try:
             from backend.services.sakura_memory_service import get_sakura_memory_service
@@ -625,13 +623,14 @@ class IssueAnalyzer:
             sakura_context = await sakura_memory_service.get_sakura_context(
                 repo=repo,
                 repo_full_name=repo_full_name,
+                query=issue_info.get("title") or "",
             )
             if sakura_context:
                 sakura_md = sakura_context.get("sakura_md", "")
                 memory_md = sakura_context.get("memory_md", "")
                 if sakura_md or memory_md:
                     sakura_section = (
-                        "\n\n## 项目知识（来自 .sakura/ 目录，请主动参考）\n\n"
+                        "\n\n## 项目记忆（辅助证据，以当前代码与任务为准）\n\n"
                         "以下是该项目积累的审查经验和知识，请在分析中参考：\n"
                         "- 如果项目有已知的审查规则，按照规则检查代码\n"
                         "- 如果项目记忆中记录了常见问题，重点排查类似问题是否重现\n"
@@ -644,7 +643,7 @@ class IssueAnalyzer:
         except ReviewCancelledError:
             raise
         except Exception as e:
-            logger.warning(".sakura/ 记忆上下文注入失败（不影响分析）: {}", e)
+            logger.warning("项目记忆检索失败（不影响分析）: {}", e)
 
         # 解析角色候选链：vision 判定须看整条链（fallback 候选也可能支持
         # vision），上下文窗口预算沿用 primary 候选 / Resolve the role chain

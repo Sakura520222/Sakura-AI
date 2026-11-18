@@ -27,10 +27,13 @@ Use the [hosted service](https://ai.firefly520.top/) with free trial credits aft
 - Reviews PRs with change summaries, categorized findings and inline comments. New commits receive incremental reviews, with progress shown through Check Runs.
 - Analyzes Issue feasibility and priority, recommends labels, investigates code and screenshots, and identifies duplicate reports and related PRs.
 - Accepts Agent tasks from Issues or PRs. Each task gets an isolated workspace to edit code, install dependencies, run tests and create a Draft PR. It never auto-merges.
+- Use Cloud tasks to submit a goal and a GitHub repository, with an optional branch or issue. Tasks pin the base commit, support pause, continue, and cancel, and publish changes to a draft PR on a dedicated branch.
 - Scans repositories periodically and publishes code quality and security findings as report Issues.
 - Provides a WebUI for repositories, models and tasks, with AI conversations, tool calls, usage tracking and optional Email, Telegram or Webhook subscriptions.
 
 You can use multiple AI providers or custom compatible endpoints, choose separate models for reviews, summaries and Agent tasks, and reorder fallback chains by dragging. By default, calls try the complete chain in configured order; saved changes apply to the next call. Model capabilities are selected from configured accounts and models. Agents support repository instructions, Skills, MCP and Hooks. Production deployments run commands in a separate Linux container sandbox.
+
+After you install the GitHub App and configure models, Sakura AI handles eligible PR and Issue events automatically. Authorized users can start Agent fixes, and administrators can run repository scans. Tasks run independently with any per-user limit set by the user's plan.
 
 See the [feature guide](https://sakura-ai.pyabunny.com/features#english-summary) for details and limitations.
 
@@ -70,6 +73,8 @@ curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.s
 ```
 
 This installs the stable channel with Web, MySQL, Redis, Host Updater and the Agent sandbox. When installation finishes, follow the script's instructions to open `/setup` and initialize the instance using the verification token from its private local file. The token is never written to application logs.
+
+During Setup, select an AI provider and verify a model that supports tool calling. Manage accounts, the primary model, and fallback chains in **Settings → AI**. AI account backups use the instance's encryption key material. Restore that key material when moving an existing configuration, or verify a new model during Setup.
 
 See the [deployment guide](https://sakura-ai.pyabunny.com/DEPLOYMENT) for other installation options, the development channel, upgrades and uninstalling. For source development on Windows/macOS, use the [development guide](https://sakura-ai.pyabunny.com/development#english-summary). A Web-only container does not include the Linux Agent sandbox or Host Updater.
 

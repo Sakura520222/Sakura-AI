@@ -92,6 +92,7 @@ class AgentTeamPRService:
         target_repo_name: str | None = None,
         target_branch_name: str | None = None,
         expected_head_sha: str | None = None,
+        new_branch_base_sha: str | None = None,
     ) -> str:
         """将工作区变更通过 GitHub API 提交到远端分支，返回 commit SHA。
 
@@ -117,6 +118,12 @@ class AgentTeamPRService:
         # return 之前验证本地 HEAD，否则 stale workspace 会被误认为成功。
         base_sha_result = await executor.run_args(["git", "rev-parse", "HEAD"])
         base_sha = base_sha_result.stdout.strip()
+        if new_branch_base_sha and (
+            expected_head_sha or base_sha.lower() != new_branch_base_sha.lower()
+        ):
+            raise RuntimeError(
+                "Cloud task workspace no longer matches the admitted base"
+            )
         if expected_head_sha and base_sha.lower() != expected_head_sha.lower():
             raise RuntimeError(
                 "PR head 在 Agent 工作区中已不是触发时版本，请重新触发 /agent"
@@ -146,18 +153,34 @@ class AgentTeamPRService:
                     expected_head_sha,
                 )
             return base_sha
+        if new_branch_base_sha and any(
+            change.path.casefold().startswith((".github/", ".git/"))
+            or change.path.casefold() == ".gitmodules"
+            for change in changes
+        ):
+            raise RuntimeError(
+                "Cloud task changed a protected Git or GitHub automation path"
+            )
 
         github_app = GitHubAppClient()
-        client = github_app.get_repo_client(push_repo_owner, push_repo_name)
+        client = await asyncio.to_thread(
+            github_app.get_repo_client, push_repo_owner, push_repo_name
+        )
         if not client:
             raise RuntimeError(
                 f"无法获取 GitHub 客户端: {push_repo_owner}/{push_repo_name}"
             )
-        repo = client.get_repo(f"{push_repo_owner}/{push_repo_name}")
+        repo = await asyncio.to_thread(
+            client.get_repo, f"{push_repo_owner}/{push_repo_name}"
+        )
 
         last_error: str | None = None
-        for attempt in range(max_push_retries):
+        attempts = 1 if new_branch_base_sha else max_push_retries
+        for attempt in range(attempts):
             try:
+                new_branch_options = (
+                    {"new_branch_only": True} if new_branch_base_sha else {}
+                )
                 sha = await self._commit_changes_via_api(
                     repo,
                     changes,
@@ -165,6 +188,7 @@ class AgentTeamPRService:
                     commit_message,
                     base_sha,
                     expected_head_sha=expected_head_sha,
+                    **new_branch_options,
                 )
                 break
             except Exception as exc:
@@ -172,12 +196,12 @@ class AgentTeamPRService:
                 logger.warning(
                     "GitHub API 提交失败 (attempt {}/{}): {}",
                     attempt + 1,
-                    max_push_retries,
+                    attempts,
                     last_error[:300],
                 )
-                if attempt >= max_push_retries - 1:
+                if attempt >= attempts - 1:
                     raise RuntimeError(
-                        f"GitHub API 提交失败（已重试 {max_push_retries} 次）: "
+                        f"GitHub API 提交失败（已重试 {attempts} 次）: "
                         f"{last_error[:500] if last_error else 'unknown'}"
                     ) from exc
                 await asyncio.sleep(1)
@@ -186,8 +210,11 @@ class AgentTeamPRService:
             executor,
             push_branch_name,
             sha,
-            credential_token=self._get_installation_token(
-                github_app, push_repo_owner, push_repo_name
+            credential_token=await asyncio.to_thread(
+                self._get_installation_token,
+                github_app,
+                push_repo_owner,
+                push_repo_name,
             ),
             trusted_expected_remote=_strip_git_credentials(repo.clone_url),
         )
@@ -210,10 +237,12 @@ class AgentTeamPRService:
         from github import GithubException
 
         github_app = GitHubAppClient()
-        client = github_app.get_repo_client(repo_owner, repo_name)
+        client = await asyncio.to_thread(
+            github_app.get_repo_client, repo_owner, repo_name
+        )
         if not client:
             raise RuntimeError(f"无法获取 GitHub 客户端: {repo_owner}/{repo_name}")
-        repo = client.get_repo(f"{repo_owner}/{repo_name}")
+        repo = await asyncio.to_thread(client.get_repo, f"{repo_owner}/{repo_name}")
 
         def _verify() -> None:
             try:
@@ -236,7 +265,9 @@ class AgentTeamPRService:
         executor: TrustedGitRunner,
     ) -> list[_ApiCommitChange]:
         """收集工作区中可通过 GitHub API 提交的文件变更。"""
-        status_result = await executor.run_args(["git", "status", "--porcelain"])
+        status_result = await executor.run_args(
+            ["git", "status", "--porcelain", "--untracked-files=all"]
+        )
         changes: list[_ApiCommitChange] = []
         for line in status_result.stdout.splitlines():
             if len(line) < 4:
@@ -291,33 +322,38 @@ class AgentTeamPRService:
         commit_message: str,
         base_sha: str,
         expected_head_sha: str | None = None,
+        *,
+        new_branch_only: bool = False,
     ) -> str:
         """使用 GitHub Git Data API 创建提交，身份由 installation token 决定。"""
         from github import GithubException
         from github.InputGitTreeElement import InputGitTreeElement
 
         def _sync() -> str:
-            try:
-                ref = repo.get_git_ref(f"heads/{branch_name}")
-            except GithubException as exc:
-                if exc.status != 404:
-                    raise
-                if expected_head_sha:
-                    raise RuntimeError("PR head 分支不存在，拒绝创建新的替代分支")
-                ref = repo.create_git_ref(
-                    ref=f"refs/heads/{branch_name}",
-                    sha=base_sha,
-                )
+            if new_branch_only:
+                parent_sha = base_sha
+            else:
+                try:
+                    ref = repo.get_git_ref(f"heads/{branch_name}")
+                except GithubException as exc:
+                    if exc.status != 404:
+                        raise
+                    if expected_head_sha:
+                        raise RuntimeError("PR head 分支不存在，拒绝创建新的替代分支")
+                    ref = repo.create_git_ref(
+                        ref=f"refs/heads/{branch_name}",
+                        sha=base_sha,
+                    )
+                parent_sha = ref.object.sha
+                if (
+                    expected_head_sha
+                    and parent_sha.lower() != expected_head_sha.lower()
+                ):
+                    raise RuntimeError(
+                        "PR head 分支已在 Agent 执行期间发生变化，拒绝覆盖其他提交"
+                    )
 
-            if (
-                expected_head_sha
-                and ref.object.sha.lower() != expected_head_sha.lower()
-            ):
-                raise RuntimeError(
-                    "PR head 分支已在 Agent 执行期间发生变化，拒绝覆盖其他提交"
-                )
-
-            parent = repo.get_git_commit(ref.object.sha)
+            parent = repo.get_git_commit(parent_sha)
             tree_elements = []
             for change in changes:
                 if change.delete:
@@ -345,7 +381,12 @@ class AgentTeamPRService:
 
             tree = repo.create_git_tree(tree_elements, parent.tree)
             commit = repo.create_git_commit(commit_message, tree, [parent])
-            ref.edit(commit.sha)
+            if new_branch_only:
+                # One atomic ref creation. An existing branch is never
+                # adopted or advanced, including after acknowledgement loss.
+                repo.create_git_ref(ref=f"refs/heads/{branch_name}", sha=commit.sha)
+            else:
+                ref.edit(commit.sha)
             return commit.sha
 
         return await asyncio.to_thread(_sync)
@@ -430,23 +471,27 @@ class AgentTeamPRService:
         base_branch: str,
         draft: bool = False,
         max_retries: int = 3,
+        *,
+        expected_head_sha: str | None = None,
     ) -> PRCreationResult:
-        """通过 GitHub API 创建 Pull Request，422 时自动重试。"""
+        """Create a PR with an optional exact, already-published head."""
         from github import GithubException
 
         github_app = GitHubAppClient()
-        client = github_app.get_repo_client(repo_owner, repo_name)
+        client = await asyncio.to_thread(
+            github_app.get_repo_client, repo_owner, repo_name
+        )
         if not client:
             raise RuntimeError(f"无法获取 GitHub 客户端: {repo_owner}/{repo_name}")
 
-        repo = client.get_repo(f"{repo_owner}/{repo_name}")
+        repo = await asyncio.to_thread(client.get_repo, f"{repo_owner}/{repo_name}")
 
         last_error: Exception | None = None
         for attempt in range(max_retries):
             try:
                 # 验证 head 分支存在
                 try:
-                    repo.get_branch(head_branch)
+                    head_ref = await asyncio.to_thread(repo.get_branch, head_branch)
                 except GithubException as branch_err:
                     if branch_err.status == 404:
                         logger.warning(
@@ -461,14 +506,30 @@ class AgentTeamPRService:
                             f"head 分支在 GitHub 上不存在: {head_branch}"
                         ) from branch_err
                     raise
+                if (
+                    expected_head_sha
+                    and head_ref.commit.sha.lower() != expected_head_sha.lower()
+                ):
+                    raise RuntimeError(
+                        "Draft PR head changed after the cloud task published its commit"
+                    )
 
-                pr = repo.create_pull(
+                pr = await asyncio.to_thread(
+                    repo.create_pull,
                     title=title,
                     body=body,
                     head=head_branch,
                     base=base_branch,
                     draft=draft,
                 )
+                actual_head = getattr(getattr(pr, "head", None), "sha", "") or ""
+                if (
+                    expected_head_sha
+                    and actual_head.lower() != expected_head_sha.lower()
+                ):
+                    raise RuntimeError(
+                        "Draft PR was created with an unexpected head; manual review required"
+                    )
                 logger.info(
                     "Agent PR 创建成功: #{} {} -> {}",
                     pr.number,
@@ -480,11 +541,15 @@ class AgentTeamPRService:
                     pr_url=pr.html_url,
                     commit_sha="",
                     branch_name=head_branch,
-                    head_sha=getattr(getattr(pr, "head", None), "sha", "") or "",
+                    head_sha=actual_head,
                 )
             except GithubException as e:
                 last_error = e
-                if e.status == 422 and attempt < max_retries - 1:
+                if (
+                    e.status == 422
+                    and not expected_head_sha
+                    and attempt < max_retries - 1
+                ):
                     logger.warning(
                         "PR 创建 422 (attempt {}/{}): head={}, base={}, errors={}",
                         attempt + 1,

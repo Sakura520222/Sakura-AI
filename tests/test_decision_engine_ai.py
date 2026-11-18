@@ -38,6 +38,7 @@ def _review_result(
     return {
         "overall_score": score,
         "ai_decision": ai_decision,
+        "approval_evidence": {"complete": True},
         "ai_decision_reason": ai_decision_reason,
         "issues": {
             "critical": [f"critical-{i}" for i in range(critical_count)],
@@ -163,9 +164,9 @@ class TestReviewBodyFormatting:
             output_language="zh-CN",
         )
 
-        assert "### 🔵 次要问题 (1个)" in body
+        assert "### 次要问题" in body
         assert "- minor-0" in body
-        assert "### 💡 优化建议 (1条)" in body
+        assert "### 优化建议" in body
         assert "- suggestion-0" in body
 
     def test_empty_issue_values_do_not_create_blank_sections(self, engine):
@@ -195,7 +196,7 @@ class TestReviewBodyFormatting:
             output_language="en",
         )
 
-        assert "### 💡 Suggestions (4 suggestions)" in body
+        assert "### Suggestions" in body
         assert "- suggestion-0" in body
         assert "- suggestion-3" in body
 
@@ -220,12 +221,12 @@ class TestReviewBodyFormatting:
         )
 
         assert "### 📍 行内评论" not in body
-        assert "#### 🔵 `backend/example.py:10-12` · `minor`" in body
+        assert "#### `backend/example.py:10-12` · `minor`" in body
         assert "**边界错误**" in body
         assert "循环会多执行一次。" in body
 
-    def test_inline_comment_entry_prefixed_with_severity_emoji(self, engine):
-        """Each inline comment heading is prefixed with its severity emoji."""
+    def test_inline_comment_shows_severity_as_text(self, engine):
+        """Each inline comment heading includes its severity."""
         engine.policy["review_templates"] = {"approve": "{summary}"}
         result = _review_result(score=9)
         result["inline_comments"] = [
@@ -244,15 +245,12 @@ class TestReviewBodyFormatting:
             output_language="zh-CN",
         )
 
-        # 每条行内评论标题前缀对应 severity 的 emoji / Each inline
-        # comment heading is prefixed with its severity emoji.
-        assert "#### 🔵 `backend/example.py:10` · `minor`" in body
+        assert "#### `backend/example.py:10` · `minor`" in body
 
     def test_severity_emoji_constant_unified(self):
         """权威 severity→emoji 映射值统一 / Canonical severity→emoji mapping.
 
-        所有模块（comment_service / scan_report_service / decision_engine）
-        都从此常量取 emoji，值变更会波及全局，需锁定。
+        仓库扫描报告仍使用同一映射。
         """
         from backend.services.ai_reviewer.constants import SEVERITY_EMOJI
 
@@ -285,9 +283,9 @@ class TestReviewBodyFormatting:
         )
 
         assert "### 📍 行内评论" not in body
-        assert "#### 🟡 `backend/example.py:59` · `major`" in body
+        assert "#### `backend/example.py:59` · `major`" in body
         assert "Avoid blocking the executor." in body
-        assert "### 🟡 重要问题 (1个)" in body
+        assert "### 重要问题" in body
         assert "- Executor join blocks heartbeat" in body
 
     def test_inline_comments_rendered_inside_details_block(self, engine):
@@ -347,7 +345,7 @@ class TestReviewBodyFormatting:
         # 模板未渲染 {summary}，但行内评论仍必须镜像到 body /
         # Even without {summary}, inline comments must still be mirrored.
         assert "### 📍 行内评论" not in body
-        assert "#### 💡 `backend/example.py:42` · `suggestion`" in body
+        assert "#### `backend/example.py:42` · `suggestion`" in body
 
     def test_unvalidated_summary_score_is_not_displayed(self, engine):
         engine.policy["review_templates"] = {"comment": "{summary}\n评分: {score}/10"}
@@ -377,7 +375,53 @@ class TestReviewBodyFormatting:
             output_language="zh-CN",
         )
 
-        assert "**AI审查决策**: approve" in body
+        assert "## 审查通过" in body
         assert "### 📍 行内评论" not in body
-        assert "#### 💡 `unknown` · `suggestion`" in body
+        assert "#### `unknown` · `suggestion`" in body
         assert "raw malformed comment" in body
+
+
+@pytest.mark.parametrize(
+    ("evidence", "reason"),
+    [
+        ({}, "coverage is incomplete"),
+        ({"complete": True, "external_ci_failure": True}, "CI checks failed"),
+    ],
+)
+@pytest.mark.parametrize("model_decision", [None, "approve"])
+def test_approval_requires_complete_evidence(engine, evidence, reason, model_decision):
+    result = _review_result(score=10, ai_decision=model_decision)
+    result["approval_evidence"] = evidence
+    decision, message = engine.make_decision(result, "owner/repo", output_language="en")
+    assert decision == ReviewDecision.COMMENT
+    assert reason in message
+
+
+@pytest.mark.parametrize(
+    ("language", "key", "heading"),
+    [
+        ("zh-CN", "review_templates", "## 审查通过"),
+        ("en", "review_templates_en", "## Approved"),
+    ],
+)
+def test_shipped_legacy_templates_use_current_default(engine, language, key, heading):
+    from backend.core.config_section_defaults import LEGACY_REVIEW_TEMPLATES
+
+    legacy = LEGACY_REVIEW_TEMPLATES[key]["approve"]
+    engine.policy[key] = {"approve": legacy}
+    result = _review_result(score=9)
+    result["summary"] = "Tested the new behavior."
+    body = engine.format_review_body(
+        ReviewDecision.APPROVE, result, "", output_language=language
+    )
+    assert body.startswith(heading)
+    assert "9/10" not in body
+    assert "🌸" not in body
+    assert "<details>" not in body
+
+    engine.policy[key]["approve"] = "Custom review wording\n\n{summary} ({score}/10)"
+    body = engine.format_review_body(
+        ReviewDecision.APPROVE, result, "", output_language=language
+    )
+    assert body.startswith("Custom review wording")
+    assert "9/10" in body

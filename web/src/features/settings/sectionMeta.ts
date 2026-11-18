@@ -220,10 +220,10 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       id: "review_basic",
       kind: "group",
       group: "review_basic",
-      title: ["触发、并发与状态检查", "Triggers, concurrency & Check Runs"],
+      title: ["执行与状态检查", "Execution & Check Runs"],
       summary: [
-        "管理 PR 自动审查、并发与超时上限、最小触发间隔及 GitHub Check Runs。",
-        "Control automatic PR review, concurrency, timeouts and GitHub Check Runs.",
+        "设置任务超时、执行租约及 GitHub Check Runs。",
+        "Configure task timeouts, execution leases and GitHub Check Runs.",
       ],
     },
     {
@@ -344,8 +344,8 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       group: "issue_analysis",
       title: ["自动分析、指派与查重", "Automatic analysis, assignment & deduplication"],
       summary: [
-        "控制新 Issue 自动分析、相似问题检测、指派建议与并发限制。",
-        "Control Issue analysis, duplicate detection, assignee suggestions and concurrency.",
+        "设置 Issue 查重、指派建议及分析上下文。",
+        "Configure Issue duplicate detection, assignee suggestions and analysis context.",
       ],
     },
     {
@@ -366,7 +366,7 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       group: "agent_team",
       title: ["任务执行、隔离沙箱与闭环验证", "Execution, sandbox & PR closed loop"],
       summary: [
-        "配置 Agent 启用范围、沙箱与网络策略、依赖安装、测试运行及 Draft PR 审查闭环。",
+        "配置 Agent 仓库授权、沙箱与网络策略、依赖安装、测试运行及 Draft PR 审查闭环。",
         "Configure Agent allowlists, sandbox/network policy, test execution and Draft PR review.",
       ],
     },

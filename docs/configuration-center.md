@@ -5,6 +5,16 @@ The React application is the default WebUI. Settings live at
 contract. Previous settings URLs redirect to the matching category. See
 [WebUI 2.0](webui-2.md) for build and development instructions.
 
+Eligible PR and Issue events start their workflows automatically. Manual review,
+Agent fixes and repository scans use their existing authorization checks.
+Each worker holds its own lease. Plans can limit how many tasks each user can
+have in progress at a time.
+
+Deployment-wide PR, Issue, Agent and scan concurrency fields and the old
+feature switches have been retired. The application ignores their existing
+`app_config` rows and drops those keys when restoring an older configuration
+backup. The repository scan scheduler remains opt-in for periodic scans.
+
 ## Entry points and ownership
 
 | Previous URL | New category | Ownership and storage |
@@ -227,7 +237,7 @@ settings. Account and model storage formats remain compatible.
 
 **review_basic** — `app`
 
-`max_concurrent_reviews`, `review_timeout_seconds`, `enable_auto_review`, `enable_check_runs`, `enable_analysis_check`, `enable_findings_check`, `analysis_min_interval_sec`, `protocol_repair_max_attempts`。
+`review_timeout_seconds`, `service_execution_lease_seconds`, `enable_check_runs`, `enable_analysis_check`, `enable_findings_check`, `analysis_min_interval_sec`, `protocol_repair_max_attempts`。
 
 **code_index** — `app`
 
@@ -282,7 +292,7 @@ settings. Account and model storage formats remain compatible.
 
 **agent_team** — `app`
 
-`agent_team_enabled`, `agent_team_workspace_root`, `agent_team_execution_backend`, `agent_team_network_policy`, `agent_team_repo_allowlist`, `agent_team_max_concurrent`, `agent_team_subagent_concurrency`, `agent_team_min_priority`, `agent_team_feasibility_keywords`, `agent_team_draft_pr`, `agent_team_pr_closed_loop_enabled`, `agent_team_pr_review_pass_score`, `agent_team_pr_review_blocking_severities`, `agent_team_run_tests`, `agent_team_auto_install_deps`, `agent_team_dependency_install_attempts`, `agent_team_dependency_retry_delay_seconds`, `agent_team_skills_enabled`, `agent_team_skills_root`, `agent_team_candidate_cache_ttl`。
+`agent_team_workspace_root`, `agent_team_execution_backend`, `agent_team_network_policy`, `agent_team_repo_allowlist`, `agent_team_subagent_concurrency`, `agent_team_min_priority`, `agent_team_feasibility_keywords`, `agent_team_draft_pr`, `agent_team_pr_closed_loop_enabled`, `agent_team_pr_review_pass_score`, `agent_team_pr_review_blocking_severities`, `agent_team_run_tests`, `agent_team_auto_install_deps`, `agent_team_dependency_install_attempts`, `agent_team_dependency_retry_delay_seconds`, `agent_team_skills_enabled`, `agent_team_skills_root`, `agent_team_candidate_cache_ttl`。
 
 **fetch_url** — `app`
 
@@ -316,7 +326,7 @@ settings. Account and model storage formats remain compatible.
 
 **issue_analysis** — `app`
 
-`enable_issue_analysis`, `issue_auto_assign`, `issue_auto_rewrite_title`, `issue_assignee_confidence_threshold`, `issue_auto_assign_max`, `issue_detect_duplicates`, `issue_relation_max_candidates`, `issue_relation_max_input_tokens`, `issue_relation_candidate_max_comments`, `issue_relation_candidate_comment_max_chars`, `issue_relation_similarity_threshold`, `issue_relation_confidence_threshold`, `issue_duplicate_confidence_threshold`, `issue_suggest_assignees`, `issue_suggest_milestones`, `issue_max_files_per_analysis`, `max_concurrent_issues`, `issue_vector_store_rich_metadata`, `issue_corpus_freshness_seconds`, `issue_corpus_batch_size`, `issue_candidate_pool_multiplier`, `issue_include_comments`, `issue_vision_enabled`。
+`issue_auto_assign`, `issue_auto_rewrite_title`, `issue_assignee_confidence_threshold`, `issue_auto_assign_max`, `issue_detect_duplicates`, `issue_relation_max_candidates`, `issue_relation_max_input_tokens`, `issue_relation_candidate_max_comments`, `issue_relation_candidate_comment_max_chars`, `issue_relation_similarity_threshold`, `issue_relation_confidence_threshold`, `issue_duplicate_confidence_threshold`, `issue_suggest_assignees`, `issue_suggest_milestones`, `issue_max_files_per_analysis`, `issue_vector_store_rich_metadata`, `issue_corpus_freshness_seconds`, `issue_corpus_batch_size`, `issue_candidate_pool_multiplier`, `issue_include_comments`, `issue_vision_enabled`。
 
 **strategy.issue_analysis** — `section`
 

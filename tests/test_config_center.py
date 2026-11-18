@@ -85,15 +85,11 @@ async def config_db(tmp_path):
         AdminActionLog.__table__,
     ]
     from backend.models.service_execution_models import (
-        ServiceExecutionGate,
-        ServiceExecutionLease,
         ServiceExecutionOwnership,
     )
 
     tables.extend(
         [
-            ServiceExecutionGate.__table__,
-            ServiceExecutionLease.__table__,
             ServiceExecutionOwnership.__table__,
         ]
     )
@@ -141,91 +137,30 @@ async def field(service, db, field_id, user=ADMIN):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("family", ["review", "issue"])
-@pytest.mark.parametrize("writer", ["field", "legacy"])
-async def test_local_commit_poll_preserves_the_active_semaphore(
-    config_db, monkeypatch, family, writer
-):
-    from importlib import import_module
-    from unittest.mock import AsyncMock
-
-    from backend.models import database
-    from backend.services import config_runtime
-
-    module = import_module(f"backend.workers.{family}_worker")
-    monkeypatch.setattr(database, "async_session", config_db)
-    from backend.models.service_execution_models import ServiceExecutionLease
-    from backend.services.service_execution_capacity import ServiceExecutionLimiter
-
-    limiter = ServiceExecutionLimiter(
-        "pr_review" if family == "review" else "issue_analysis"
-    )
-    monkeypatch.setattr(module, f"_{family}_semaphore", limiter)
-    key = f"max_concurrent_{family}s"
-    setattr(get_settings(), key, 3)
+async def test_unconfigured_secondary_model_roles_show_their_effective_defaults(config_db):
     service = ConfigCenterService()
     async with config_db() as db:
-        if writer == "field":
-            current = await field(service, db, "global/" + key)
-            await service.mutate(
-                db, ADMIN, current["id"], version=current["version"], value=1
-            )
-        else:
-            await service.save_app_updates(db, {key: 1})
-        semaphore = await getattr(module, f"_get_{family}_semaphore")()
-        async with semaphore.slot() as lease:
-            apply = AsyncMock(wraps=config_runtime.apply_config_values)
-            monkeypatch.setattr(config_runtime, "apply_config_values", apply)
-            await config_runtime.config_runtime_sync.refresh(db)
-            apply.assert_not_awaited()
-            assert await getattr(module, f"_get_{family}_semaphore")() is semaphore
-            async with config_db() as lease_db:
-                assert (
-                    await lease_db.get(ServiceExecutionLease, lease.token) is not None
-                )
-            assert config_runtime.config_runtime_sync.seen["app/" + key] == 1
+        assert (await field(service, db, "binding/main"))["value"] == {}
+        for role in ("summary", "agent_team"):
+            binding = await field(service, db, f"binding/{role}")
+            assert binding["value"] == {
+                "primary": {"account": "main", "model": "follow"}, "fallback": [],
+            }
+            assert binding["source"] == "builtin"
 
 
 @pytest.mark.asyncio
-async def test_partial_runtime_retry_does_not_reset_an_already_applied_limit(
-    config_db, monkeypatch
-):
-    from backend.models import database
-    from backend.services import config_center_service, config_runtime
-    from backend.workers import review_worker
+async def test_retired_task_config_is_not_editable(config_db):
+    from backend.core.config import RETIRED_CORE_TASK_CONFIG_KEYS, Settings
 
-    monkeypatch.setattr(database, "async_session", config_db)
-    from backend.models.service_execution_models import ServiceExecutionLease
-    from backend.services.service_execution_capacity import ServiceExecutionLimiter
-
-    monkeypatch.setattr(
-        review_worker, "_review_semaphore", ServiceExecutionLimiter("pr_review")
-    )
-    get_settings().max_concurrent_reviews = 3
-    original_apply = config_center_service.apply_config_values
-
-    async def apply_then_fail(values):
-        await original_apply(values)
-        raise RuntimeError("later runtime effect failed")
-
-    monkeypatch.setattr(config_center_service, "apply_config_values", apply_then_fail)
+    assert RETIRED_CORE_TASK_CONFIG_KEYS.isdisjoint(Settings.model_fields)
+    service = ConfigCenterService()
     async with config_db() as db:
-        changes = await ConfigCenterService().save_app_updates(
-            db, {"max_concurrent_reviews": 1}
-        )
-        assert changes.status()["effect"] == "pending"
-        assert (
-            "app/max_concurrent_reviews" not in config_runtime.config_runtime_sync.seen
-        )
-        semaphore = await review_worker._get_review_semaphore()
-        async with semaphore.slot() as lease:
-            await config_runtime.config_runtime_sync.refresh(db)
-            assert await review_worker._get_review_semaphore() is semaphore
-            async with config_db() as lease_db:
-                assert (
-                    await lease_db.get(ServiceExecutionLease, lease.token) is not None
-                )
-            assert not config_runtime.config_runtime_sync.pending
+        visible = {item["id"] for item in await service.describe(db, ADMIN)}
+        for key in RETIRED_CORE_TASK_CONFIG_KEYS:
+            assert f"global/{key}" not in visible
+        with pytest.raises(ConfigError, match="unknown_field"):
+            await service.save_app_updates(db, {"enable_auto_review": False})
 
 
 @pytest_asyncio.fixture
@@ -276,20 +211,20 @@ async def test_legacy_api_returns_committed_pending_and_retries_unchanged_value(
         "apply_config_values",
         AsyncMock(side_effect=RuntimeError("private-runtime-failure")),
     )
-    payload = {"configs": {"max_concurrent_reviews": "2"}}
+    payload = {"configs": {"analysis_min_interval_sec": "2"}}
     response = await config_http.patch("/api/v1/config/general", json=payload)
     assert response.status_code == 200 and response.json()["success"]
     assert response.json()["data"] == {
         "persisted": True,
         "effect": "pending",
-        "pending_fields": ["max_concurrent_reviews"],
+        "pending_fields": ["analysis_min_interval_sec"],
     }
     assert "private-runtime-failure" not in response.text
     async with config_db() as db:
         row = (await db.execute(select(AppConfig))).scalar_one()
         assert row.key_value == "2"
         current = await field(
-            ConfigCenterService(), db, "global/max_concurrent_reviews"
+            ConfigCenterService(), db, "global/analysis_min_interval_sec"
         )
         assert current["effect"] == "pending"
     monkeypatch.setattr(config_center_service, "apply_config_values", original_apply)
@@ -300,10 +235,10 @@ async def test_legacy_api_returns_committed_pending_and_retries_unchanged_value(
         "pending_fields": [],
     }
     assert not config_runtime.config_runtime_sync.pending
-    assert config_runtime.config_runtime_sync.seen["app/max_concurrent_reviews"] == 1
+    assert config_runtime.config_runtime_sync.seen["app/analysis_min_interval_sec"] == 1
     async with config_db() as db:
         assert (
-            await field(ConfigCenterService(), db, "global/max_concurrent_reviews")
+            await field(ConfigCenterService(), db, "global/analysis_min_interval_sec")
         )["version"] == current["version"]
 
 
@@ -516,7 +451,7 @@ async def test_legacy_general_projects_inheritance_without_materializing_rows(
     configs = response.json()["data"]["configs"]
     assert set(get_all_dynamic_config_keys()) <= configs.keys()
     assert configs["review_timeout_seconds"] == "321"
-    assert configs["enable_auto_review"] == "true"
+    assert configs["enable_check_runs"] == "true"
     assert configs["output_language"] == "en"
     assert configs["embedding_api_key"] == "****"
     assert "opaque-environment-credential" not in response.text
@@ -525,6 +460,7 @@ async def test_legacy_general_projects_inheritance_without_materializing_rows(
         db.add_all(
             [
                 AppConfig(key_name="review_timeout_seconds", key_value="123"),
+                AppConfig(key_name="enable_check_runs", key_value="false"),
                 AppConfig(key_name="enable_auto_review", key_value="false"),
                 AppConfig(key_name="output_language", key_value=""),
                 AppConfig(
@@ -537,7 +473,8 @@ async def test_legacy_general_projects_inheritance_without_materializing_rows(
     response = await config_http.get("/api/v1/config/general")
     configs = response.json()["data"]["configs"]
     assert configs["review_timeout_seconds"] == "123"
-    assert configs["enable_auto_review"] == "false"
+    assert configs["enable_check_runs"] == "false"
+    assert "enable_auto_review" not in configs
     assert configs["output_language"] == ""
     assert configs["historical_extension"] == "retained"
     assert configs["embedding_api_key"] == "****"
@@ -686,7 +623,7 @@ async def test_save_reset_inheritance_and_unsubmitted_booleans(config_db, monkey
             db, ADMIN, initial["id"], value=123, version=initial["version"]
         )
         assert saved["value"] == 123 and get_settings().review_timeout_seconds == 123
-        assert get_settings().enable_auto_review is True
+        assert get_settings().enable_check_runs is True
         reset = await service.mutate(
             db, ADMIN, initial["id"], version=saved["version"], reset=True
         )
@@ -726,7 +663,7 @@ async def test_nested_reset_preserves_siblings_and_conflicts(config_db):
 async def test_two_sessions_and_aba_reset_keep_durable_versions(config_db):
     a, b = ConfigCenterService(), ConfigCenterService()
     async with config_db() as one, config_db() as two:
-        first = await field(a, one, "global/enable_auto_review")
+        first = await field(a, one, "global/enable_check_runs")
         second = await field(b, two, first["id"])
         await two.rollback()
         saved = await a.mutate(
@@ -742,9 +679,9 @@ async def test_two_sessions_and_aba_reset_keep_durable_versions(config_db):
 @pytest.mark.parametrize(
     ("field_id", "value"),
     [
-        ("global/enable_auto_review", "false"),
-        ("global/max_concurrent_reviews", True),
-        ("global/max_concurrent_reviews", 0),
+        ("global/enable_check_runs", "false"),
+        ("global/analysis_min_interval_sec", True),
+        ("global/analysis_min_interval_sec", 0),
         ("global/web_search_provider", "invalid"),
         ("global/review_timeout_seconds", float("inf")),
         ("section/strategy.file_filters/skip_extensions", [1]),
@@ -866,7 +803,7 @@ async def test_http_csrf_validation_conflict_and_secret_errors(config_db):
         initial = next(
             item
             for item in data.json()["fields"]
-            if item["id"] == "global/enable_auto_review"
+            if item["id"] == "global/enable_check_runs"
         )
         payload = {
             "field": initial["id"],
@@ -1045,7 +982,7 @@ async def test_invalid_batch_rolls_back_and_deployment_connection_is_protected(
     async with config_db() as db:
         with pytest.raises(ConfigError):
             await service.save_app_updates(
-                db, {"enable_auto_review": False, "max_concurrent_reviews": 0}
+                db, {"enable_check_runs": False, "analysis_min_interval_sec": 0}
             )
         assert not (await db.execute(select(AppConfig))).scalars().all()
         current = await field(service, db, "global/database_url")
@@ -1073,7 +1010,7 @@ def _process_write(url, version, queue):
                     await ConfigCenterService().mutate(
                         db,
                         ADMIN,
-                        "global/enable_auto_review",
+                        "global/enable_check_runs",
                         version=version,
                         value=False,
                     )
@@ -1092,7 +1029,7 @@ async def test_independent_processes_cannot_overwrite_same_version(config_db):
     import multiprocessing
 
     async with config_db() as db:
-        current = await field(ConfigCenterService(), db, "global/enable_auto_review")
+        current = await field(ConfigCenterService(), db, "global/enable_check_runs")
         url = db.bind.url.render_as_string(hide_password=False)
     context = multiprocessing.get_context("spawn")
     queue = context.Queue()
@@ -1358,7 +1295,7 @@ async def test_config_center_descriptions_disambiguated_labels_and_value_free_se
             db,
             {
                 "github_webhook_secret": "do-not-index-webhook-secret",
-                "max_concurrent_reviews": 17,
+                "analysis_min_interval_sec": 17,
             },
         )
         for lang in ("zh-CN", "en"):
@@ -1384,13 +1321,12 @@ async def test_config_center_descriptions_disambiguated_labels_and_value_free_se
                 if not str(item.get("description") or "").strip()
             ] == []
 
-            search_fields = await service.describe(
-                db, ADMIN, search=True, lang=lang
-            )
+            search_fields = await service.describe(db, ADMIN, search=True, lang=lang)
             by_id = {item["id"]: item for item in search_fields}
-            assert "冲突规则" not in by_id[
-                "section/label.definitions/documentation/color"
-            ]["label"]
+            assert (
+                "冲突规则"
+                not in by_id["section/label.definitions/documentation/color"]["label"]
+            )
             assert (
                 "conflict rule"
                 not in by_id["section/label.definitions/documentation/color"][
@@ -1399,14 +1335,13 @@ async def test_config_center_descriptions_disambiguated_labels_and_value_free_se
             )
             assert any(
                 token
-                in by_id["section/label.conflict_rules/documentation"][
-                    "label"
-                ].lower()
+                in by_id["section/label.conflict_rules/documentation"]["label"].lower()
                 for token in ("互斥", "冲突", "exclusive", "conflict")
             )
-            assert "fallback" in by_id["global/ai_fallback_max_candidates"][
-                "searchText"
-            ].lower()
+            assert (
+                "fallback"
+                in by_id["global/ai_fallback_max_candidates"]["searchText"].lower()
+            )
             assert "回退" in by_id["global/ai_fallback_max_candidates"]["searchText"]
 
             for item in search_fields:
@@ -1415,5 +1350,5 @@ async def test_config_center_descriptions_disambiguated_labels_and_value_free_se
                     item.get("searchText") or ""
                 )
                 assert "17" not in (
-                    by_id["global/max_concurrent_reviews"].get("searchText") or ""
+                    by_id["global/analysis_min_interval_sec"].get("searchText") or ""
                 )

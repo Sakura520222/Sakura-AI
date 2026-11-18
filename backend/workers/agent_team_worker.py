@@ -21,6 +21,7 @@ from loguru import logger
 
 from backend.core.config import get_dynamic_config_fresh, get_settings
 from backend.core.log_context import task_logging
+from backend.core.log_sanitizer import sanitize_exception_text, sanitize_text
 from backend.models import database as db_module
 from backend.models.agent_team_models import (
     AgentTeamFeedback,
@@ -33,6 +34,9 @@ from backend.models.agent_team_models import (
     AgentTeamUserPrompt,
 )
 from backend.models.database import utc_now as _utc_now
+from backend.services.agent_team.billing_admission import (
+    current_cloud_delivery_generation,
+)
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
 )
@@ -50,8 +54,8 @@ from backend.services.agent_team.submission_context import (
     load_sakura_memory,
     load_skills_context,
 )
-from backend.services.billing_context import billable_record
-from backend.services.service_execution_capacity import service_execution_slot
+from backend.services.billing_context import billable_record, get_billing_context
+from backend.services.service_execution_capacity import service_execution_scope
 
 
 def _agent_execution_capacity(function):
@@ -62,7 +66,7 @@ def _agent_execution_capacity(function):
         cancel_event = _cancel_events.setdefault(task_id, asyncio.Event())
         admitted = False
         try:
-            async with service_execution_slot("agent", cancel_event=cancel_event):
+            async with service_execution_scope("agent", cancel_event=cancel_event):
                 admitted = True
                 return await function(self, task_id, *args, **kwargs)
         except asyncio.CancelledError:
@@ -331,8 +335,22 @@ class AgentTeamWorker:
             cancel_event = asyncio.Event()
             _cancel_events[task_id] = cancel_event
 
+        control_watch = None
+        cloud_publishing = False
         try:
             task = await self._load_task(task_id)
+            is_cloud = task.source_type == AgentTeamSourceType.CLOUD.value
+            cloud_reference = None
+            if is_cloud:
+                from backend.services.agent_team.cloud_tasks import (
+                    require_cloud_task_scope,
+                    watch_cloud_task_control,
+                )
+
+                control_watch = asyncio.create_task(
+                    watch_cloud_task_control(task, cancel_event)
+                )
+                cloud_reference = await require_cloud_task_scope(task)
             (
                 skills_summary,
                 skills_context,
@@ -395,6 +413,8 @@ class AgentTeamWorker:
                         "source_branch": head_branch,
                         "source_commit_sha": head_sha,
                     }
+                elif is_cloud:
+                    prepare_kwargs["pinned_base_sha"] = task.base_commit_sha
                 workspace_info = await git_service.prepare_workspace(
                     task.repo_owner,
                     task.repo_name,
@@ -405,6 +425,12 @@ class AgentTeamWorker:
                     task.source_type,
                     **prepare_kwargs,
                 )
+            if is_cloud and (
+                not task.base_commit_sha
+                or workspace_info.commit_sha.casefold()
+                != task.base_commit_sha.casefold()
+            ):
+                raise RuntimeError("Cloud workspace differs from the admitted commit")
 
             # 取消检查点
             if cancel_event.is_set():
@@ -453,7 +479,11 @@ class AgentTeamWorker:
 
             sakura_info = await load_sakura_memory(repo_owner, repo_name)
             task_context = build_agent_task_summary(task.summary or "")
-            reference_context = await self._load_task_reference_context(task)
+            reference_context = (
+                cloud_reference
+                if cloud_reference is not None
+                else await self._load_task_reference_context(task)
+            )
 
             checkpoint = ConversationCheckpointService(task_id)
             resume_cursor = await checkpoint.get_resume_cursor() if resume else None
@@ -592,12 +622,24 @@ class AgentTeamWorker:
                             "expected_head_sha": head_sha,
                         }
                     )
+                elif is_cloud:
+                    if not task.base_commit_sha:
+                        raise RuntimeError("Cloud task has no verified base commit")
+                    await require_cloud_task_scope(task, before_publication=True)
+                    push_kwargs["new_branch_base_sha"] = task.base_commit_sha
                 await self._require_control_capability(
                     task_id, "git", ("git.write", "git.push")
                 )
+                cloud_publishing = is_cloud
                 commit_sha = await pr_service.commit_and_push(
                     **push_kwargs,
                 )
+                if (
+                    is_cloud
+                    and commit_sha.casefold() == task.base_commit_sha.casefold()
+                ):
+                    cloud_publishing = False
+                    raise RuntimeError("Cloud task produced no publishable changes")
 
                 if direct_pr:
                     if commit_sha.lower() == head_sha.lower():
@@ -627,7 +669,7 @@ class AgentTeamWorker:
                     current_phase="creating_pr",
                 )
 
-                is_draft = await self._resolve_bool_config(
+                is_draft = is_cloud or await self._resolve_bool_config(
                     "agent_team_draft_pr",
                     get_settings().agent_team_draft_pr,
                 )
@@ -696,6 +738,28 @@ class AgentTeamWorker:
                     issue_number=task.source_issue_number,
                 )
 
+                publication_options = {}
+                if is_cloud:
+                    # Use persisted execution data to identify the evidence.
+                    # The model's summary is a report, not a verified CI result.
+                    report = sanitize_text(
+                        getattr(outcome.fullstack_result, "test_result", "") or ""
+                    ).strip()
+                    pr_body += (
+                        "\n\n### Validation\n"
+                        + (
+                            f"Agent-reported tests: {report[:2000]}"
+                            if report
+                            else "No test result was reported."
+                        )
+                        + f"\n\nCloud task #{task_id} · base `{task.base_commit_sha}`."
+                    )
+                    if task.source_issue_number:
+                        pr_body += f"\n\nRefs #{task.source_issue_number}"
+                    pr_body = sanitize_text(pr_body)
+                    pr_title = sanitize_text(pr_title)
+                    await require_cloud_task_scope(task, before_publication=True)
+                    publication_options["expected_head_sha"] = commit_sha
                 await self._require_control_capability(
                     task_id, "github", ("github.write",)
                 )
@@ -707,10 +771,11 @@ class AgentTeamWorker:
                     head_branch=workspace_info.branch_name,
                     base_branch=workspace_info.default_branch,
                     draft=is_draft,
+                    **publication_options,
                 )
 
                 # ── Phase 6: PR_OPENED / COMPLETED ──
-                closed_loop_enabled = await self._resolve_bool_config(
+                closed_loop_enabled = not is_cloud and await self._resolve_bool_config(
                     "agent_team_pr_closed_loop_enabled",
                     get_settings().agent_team_pr_closed_loop_enabled,
                 )
@@ -782,9 +847,16 @@ class AgentTeamWorker:
             cancel_event.set()
             await self._update_task(
                 task_id,
-                status=AgentTeamTaskStatus.CANCELLED.value,
-                current_phase="cancelled",
-                error_message="cancelled",
+                status=AgentTeamTaskStatus.FAILED.value
+                if cloud_publishing
+                else AgentTeamTaskStatus.CANCELLED.value,
+                current_phase="publication_unknown"
+                if cloud_publishing
+                else "cancelled",
+                failed_phase="publication_unknown" if cloud_publishing else None,
+                error_message="publication_unknown"
+                if cloud_publishing
+                else "cancelled",
             )
             raise
         except Exception as e:
@@ -794,12 +866,19 @@ class AgentTeamWorker:
             await self._update_task(
                 task_id,
                 status=AgentTeamTaskStatus.FAILED.value,
-                current_phase="unrecoverable_error",
-                error_message=f"{type(e).__name__}: {e}",
-                failed_phase="unrecoverable_error",
+                current_phase="publication_unknown"
+                if cloud_publishing
+                else "unrecoverable_error",
+                error_message=f"{type(e).__name__}: {sanitize_exception_text(e)[:2000]}",
+                failed_phase="publication_unknown"
+                if cloud_publishing
+                else "unrecoverable_error",
                 rate_limit_reset_at=_parse_rate_limit_reset_at(str(e)),
             )
         finally:
+            if control_watch is not None:
+                control_watch.cancel()
+                await asyncio.gather(control_watch, return_exceptions=True)
             _cancel_events.pop(task_id, None)
             await self._expire_pending_prompts_if_terminal(task_id)
 
@@ -1678,11 +1757,30 @@ class AgentTeamWorker:
             from sqlalchemy import select
 
             result = await session.execute(
-                select(AgentTeamTask).where(AgentTeamTask.id == task_id)
+                select(AgentTeamTask)
+                .where(AgentTeamTask.id == task_id)
+                .with_for_update()
             )
             task = result.scalar_one_or_none()
             if not task:
                 return
+            if task.source_type == AgentTeamSourceType.CLOUD.value:
+                billing = get_billing_context()
+                generation = current_cloud_delivery_generation()
+                if (
+                    billing is not None
+                    and billing.operation_id != task.billing_operation_id
+                ) or (generation is not None and generation != task.resume_count):
+                    if kwargs.get("status") in {"cancelled", "failed"}:
+                        return  # The next attempt owns this task carrier.
+                    raise asyncio.CancelledError
+                if task.status in {"paused", "cancelled"} or task.failed_phase in {
+                    "worker_interrupted",
+                    "publication_unknown",
+                }:
+                    if kwargs.get("status") not in {"cancelled", "failed"}:
+                        raise asyncio.CancelledError
+                    return  # Keep the committed control or reconciliation state.
             for key, value in kwargs.items():
                 if hasattr(task, key):
                     setattr(task, key, value)
@@ -1858,12 +1956,13 @@ async def submit_agent_team_human_followup(task_id: int) -> int:
     return await get_worker().process_human_followup_iteration(task_id)
 
 
-def request_task_cancel(task_id: int) -> None:
+def request_task_cancel(task_id: int, *, create: bool = True) -> None:
     """请求取消指定任务。Worker 在关键阶段会检查此信号。"""
     event = _cancel_events.get(task_id)
     if event is None:
-        _cancel_events[task_id] = asyncio.Event()
-        _cancel_events[task_id].set()
+        if create:
+            _cancel_events[task_id] = asyncio.Event()
+            _cancel_events[task_id].set()
     else:
         event.set()
 

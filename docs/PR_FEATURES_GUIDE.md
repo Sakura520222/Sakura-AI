@@ -20,14 +20,17 @@
 - 维护者希望在进入代码细节前先了解变更重点。
 - 大型 PR 需要快速概览改动模块和影响面。
 
-### PR 自动审查开关
+### PR 审查触发
 
-`enable_auto_review` 控制 GitHub PR webhook 是否在 `opened`、`synchronize`、`reopened` 等事件中自动创建审查任务。关闭后，系统不会自动入队新 PR 审查，但仍保留以下触发方式：
+GitHub App 接收到 `opened`、`synchronize`、`reopened` 等 PR 事件后，会为符合仓库授权、配额和草稿状态等条件的 PR 提交审查。可通过评论命令 `/full-review` 重新发起全量审查。操作步骤见 [手动审查功能](MANUAL_REVIEW_FEATURE.md)。
 
-- GitHub PR 评论命令 `/full-review`；权限和操作步骤见 [手动审查功能](MANUAL_REVIEW_FEATURE.md)。
-- 其他显式调用审查服务的内部流程。
+### 审查评论与批准条件
 
-该开关适合在成本控制、灰度发布、只希望人工挑选 PR 审查时使用。
+默认评论显示结论、摘要和具体问题。文件位置、问题等级和修复建议可以在详情或行内评论中查看。PR 作者与有写权限的协作者可以勾选或取消勾选来应用或移除标签。
+
+自动批准仍由仓库审查策略授权。批准前，Sakura AI 检查是否向模型提供了所有变更文件的完整 diff，以及该提交是否已有失败 CI 记录。覆盖不足、达到软超时或证据无法与 PR 当前提交匹配时，结果交由人工复核。GitHub 批准提交绑定已审查的 SHA。
+
+升级后，内容与历史内置模板一致的配置会使用当前内置模板。自定义模板可以继续使用原占位符，包括 `{score}`。默认模板不显示评分或标签置信度。
 
 ### PR 依赖图
 
@@ -78,7 +81,6 @@ GitHub Checks 的主 Check 按五个阶段展示进度，`Analysis` 和 `Finding
 | 配置项 | 默认/示例 | 说明 |
 | --- | --- | --- |
 | `enable_pr_summary` | `false` | 是否启用 PR 变更总结 |
-| `enable_auto_review` | `true` | 是否让 PR webhook 自动触发审查任务 |
 | `enable_pr_dependency_graph` | `false` | 是否启用 PR 依赖图 |
 | `pr_dependency_graph_mode` | `static` | 依赖图生成模式，可选 `ai` 或 `static` |
 | `pr_dependency_graph_max_nodes` | `25` | 依赖图最大节点数，避免图过大影响阅读 |
@@ -95,7 +97,6 @@ GitHub Checks 的主 Check 按五个阶段展示进度，`Analysis` 和 `Finding
 - 如果 PR 涉及动态导入、框架约定、跨语言关系或需要更高层语义理解，可使用 `ai` 模式。
 - 对大型 PR，适当降低 `pr_dependency_graph_max_nodes` 和 `pr_dependency_graph_max_files`，避免 PR 描述过长。
 - 对大型 PR，保持 compact diff 和上下文压缩开启，避免初始 diff 或多轮工具调用占满上下文。
-- 在成本敏感环境中，可关闭 `enable_auto_review`，改为人工选择重要 PR 审查。
 - 如果模型服务偶发慢响应，可先调整 `ai_api_total_timeout_seconds`，避免重试循环过早终止。
 - PR 变更总结和依赖图都会修改 PR 描述，建议避免手动删除 Sakura marker 块；如需移除功能，请在 WebUI 中关闭对应开关。
 
@@ -122,7 +123,6 @@ GitHub Checks 的主 Check 按五个阶段展示进度，`Analysis` 和 `Finding
 
 可能原因：
 
-- `enable_auto_review` 已关闭。
 - PR 事件不是系统监听的自动触发事件。
 - 队列、配额或权限检查阻止了任务创建。
 - GitHub App webhook 或安装权限异常。
@@ -151,7 +151,6 @@ GitHub Checks 的主 Check 按五个阶段展示进度，`Analysis` 和 `Finding
 - `backend/services/ai_reviewer/compact_diff.py`：大型 PR compact diff 判断、工具扩展与 diff 工具处理。
 - `backend/services/ai_reviewer/prompt_builder.py`：普通 prompt 与 compact prompt 构建。
 - `backend/services/ai_reviewer/api_client.py`：AI API 请求、重试与超时控制。
-- `backend/api/webhook.py`：PR webhook 自动审查触发与 `enable_auto_review` 检查。
 - `backend/core/config.py`：定义 PR 功能、上下文和超时相关动态配置项。
 
 ---

@@ -13,16 +13,23 @@ from loguru import logger
 
 from backend.core.ai_protocol.endpoint_security import validate_provider_base_url
 from backend.core.ai_protocol.errors import AIError
-from backend.core.ai_protocol.models import ProtocolFamily
+from backend.core.ai_protocol.models import (
+    ProtocolFamily,
+    UnifiedMessage,
+    UnifiedRequest,
+    UnifiedTool,
+)
 from backend.core.ai_protocol.registry import get_adapter, resolve_account_endpoint
 from backend.core.ai_providers import get_builtin_provider, provider_declaration_to_dict
+from backend.core.log_sanitizer import sensitive_log_scope
+
+_KEY_OPTIONAL_PROVIDERS = frozenset(
+    {"ollama", "vllm", "lmstudio", "custom", "custom-anthropic"}
+)
 
 
-def _parse_family(value: str) -> ProtocolFamily:
-    try:
-        return ProtocolFamily(value)
-    except ValueError:
-        return ProtocolFamily.OPENAI_COMPATIBLE
+def requires_api_key(provider_id: str) -> bool:
+    return provider_id not in _KEY_OPTIONAL_PROVIDERS
 
 
 async def probe_account(
@@ -33,6 +40,7 @@ async def probe_account(
     api_key: str,
     model: str = "",
     timeout: float = 20.0,
+    verify_model: bool = False,
 ) -> dict[str, Any]:
     """测试账号连接并返回可用模型 / Probe an account and return models.
 
@@ -41,35 +49,102 @@ async def probe_account(
     """
     # 去除首尾空白或换行
     api_key = api_key.strip()
+    model = model.strip()
 
-    if not api_key and provider_id not in (
-        "ollama",
-        "vllm",
-        "lmstudio",
-        "custom",
-        "custom-anthropic",
-    ):
-        return {"success": False, "message": "API Key 不能为空"}
+    if not api_key and requires_api_key(provider_id):
+        return {
+            "success": False,
+            "code": "missing_api_key",
+            "message": "API Key 不能为空",
+        }
 
     decl = get_builtin_provider(provider_id)
+    try:
+        family = ProtocolFamily(protocol) if protocol else decl.family
+    except ValueError:
+        return {
+            "success": False,
+            "code": "unsupported_protocol",
+            "message": "不支持的 AI 协议",
+        }
+    if decl.id != provider_id or family not in decl.supported_families():
+        return {
+            "success": False,
+            "code": "unsupported_protocol",
+            "message": "厂商不支持所选 AI 协议",
+        }
     ok, message = validate_provider_base_url(
         decl.id,
         api_base,
         protocol=protocol,
     )
     if not ok:
-        return {"success": False, "message": message}
+        return {"success": False, "code": "invalid_base_url", "message": message}
 
-    family = _parse_family(protocol) if protocol else decl.family
     endpoint = resolve_account_endpoint(decl, family=family, base_url=api_base)
+    if not endpoint.base_url:
+        return {
+            "success": False,
+            "code": "invalid_base_url",
+            "message": "请填写 API Base URL",
+        }
     adapter = get_adapter(family)
 
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout, connect=10.0),
-            follow_redirects=False,
-        ) as client:
-            discovered = await adapter.list_models(client, endpoint, api_key)
+        with sensitive_log_scope(api_key):
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)),
+                follow_redirects=False,
+            ) as client:
+                if verify_model:
+                    if not model:
+                        return {
+                            "success": False,
+                            "code": "missing_model",
+                            "message": "请填写模型 ID",
+                        }
+                    response = await adapter.chat(
+                        client,
+                        endpoint,
+                        api_key,
+                        UnifiedRequest(
+                            model=model,
+                            messages=[
+                                UnifiedMessage(
+                                    role="user",
+                                    content="Call sakura_verify with an empty object to confirm this connection.",
+                                )
+                            ],
+                            max_tokens=256,
+                            tools=[
+                                UnifiedTool(
+                                    name="sakura_verify",
+                                    description="Confirm that the model can call an agent tool.",
+                                    parameters={
+                                        "type": "object",
+                                        "properties": {},
+                                        "additionalProperties": False,
+                                    },
+                                )
+                            ],
+                            tool_choice="sakura_verify",
+                        ),
+                        timeout=timeout,
+                    )
+                    if not any(
+                        call.name == "sakura_verify" for call in response.tool_calls
+                    ):
+                        return {
+                            "success": False,
+                            "code": "model_tool_unsupported",
+                            "message": "模型未按要求返回工具调用",
+                        }
+                    return {
+                        "success": True,
+                        "code": "model_verified",
+                        "message": "模型验证通过",
+                    }
+                discovered = await adapter.list_models(client, endpoint, api_key)
         model_ids = sorted({d.model_id for d in discovered})
         context_window_k: int | None = None
         selected = model or (decl.default_models[0] if decl.default_models else "")
@@ -91,6 +166,7 @@ async def probe_account(
         if exc.category.value == "auth_invalid":
             return {
                 "success": False,
+                "code": "auth_invalid",
                 "message": (
                     "API 鉴权失败：上游拒绝了当前凭证，请检查 API Key 是否过期、"
                     "令牌权限/渠道是否可用，以及 API Base URL 是否正确"
@@ -99,12 +175,26 @@ async def probe_account(
         if exc.category.value == "network":
             return {
                 "success": False,
+                "code": "network",
                 "message": "无法连接到 API 服务，请检查 API Base URL",
             }
-        return {"success": False, "message": f"验证失败: {exc}"}
+        logger.bind(
+            provider=decl.id, protocol=family.value, upstream_status=exc.status_code
+        ).debug("AI provider probe failed: category={}", exc.category.value)
+        return {
+            "success": False,
+            "code": exc.category.value,
+            "message": "AI 请求失败，请检查模型与接口配置",
+        }
     except Exception as exc:
-        logger.debug("账号探测异常 / account probe error: {}", exc)
-        return {"success": False, "message": f"验证异常: {exc}"}
+        logger.bind(provider=decl.id, protocol=family.value).debug(
+            "AI provider probe failed: type={}", type(exc).__name__
+        )
+        return {
+            "success": False,
+            "code": "probe_failed",
+            "message": "AI 请求失败，请检查接口配置",
+        }
 
 
 __all__ = ["probe_account"]

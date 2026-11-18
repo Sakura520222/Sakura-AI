@@ -1,35 +1,44 @@
 import { useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "../../api/client";
 import { useLocale } from "../../app/locale";
 import { PermissionGuard } from "../../components/common/PermissionGuard";
+import { useUnsavedChanges } from "../../components/common/useUnsavedChanges";
 import { useConfirm } from "../../components/ui/ConfirmProvider";
 import {
   EmptyState,
   ErrorState,
   LoadingState,
-  Markdown,
   PageHeader,
   Timestamp,
 } from "../../components/workflow/Workflow";
 import { MutationError } from "../billing/BillingCommon";
 import "./memory.css";
-import { useUnsavedChanges } from "../../components/common/useUnsavedChanges";
 
-interface Repository {
-  repo: string;
-  reflections: number;
-  updated_at: string;
-  extraction: { status: string; detail: string };
+type Status = "candidate" | "verified" | "expired" | "deleted";
+type Decision = Exclude<Status, "expired">;
+interface Memory {
+  id: number;
+  repository: string;
+  source_kind: "pull_request" | "issue";
+  source_number: number;
+  source_revision: string | null;
+  content: string;
+  evidence: string;
+  status: Status;
+  version: number;
+  expires_at: string | null;
 }
-interface FileEntry {
-  path: string;
-  name: string;
-  type: string;
-  size?: number;
+interface Revision {
+  version: number;
+  status: Decision;
+  content: string;
+  created_at: string;
+  actor_user_id: number | null;
 }
 const base = "/api/v1/console/memory";
+
 export default function MemoryPage() {
   return (
     <PermissionGuard permission="super_admin">
@@ -38,152 +47,200 @@ export default function MemoryPage() {
   );
 }
 
+function useStatusLabels() {
+  const { t } = useLocale();
+  return {
+    all: t("全部状态", "All statuses"),
+    candidate: t("待核实", "Needs verification"),
+    verified: t("已核实", "Verified"),
+    expired: t("已过期", "Expired"),
+    deleted: t("已删除", "Deleted"),
+  };
+}
+
 function MemoryWorkspace() {
   const { t } = useLocale();
+  const labels = useStatusLabels();
   const [params, setParams] = useSearchParams();
-  const repo = params.get("repo") || "",
-    file = params.get("file") || "";
-  const confirm = useConfirm();
+  const repo = params.get("repo") ?? "";
+  const selected = params.get("entry") ?? "";
+  const query = params.get("q") ?? "";
+  const status = params.get("status") ?? "all";
+  const before = params.get("before") ?? "";
   const repositories = useQuery({
     queryKey: ["memory-repositories"],
-    queryFn: ({ signal }) => api<{ items: Repository[] }>(base, { signal }),
-  });
-  const files = useQuery({
-    queryKey: ["memory-files", repo],
     queryFn: ({ signal }) =>
-      api<{ files: FileEntry[] }>(
-        `${base}/files?repo=${encodeURIComponent(repo)}`,
+      api<{ items: { id: string; repo: string }[] }>(base, { signal }),
+  });
+  const repoId = repositories.data?.items.find(
+    (item) => item.id === repo || item.repo === repo,
+  )?.id;
+  const entries = useQuery({
+    queryKey: ["memory-entries", repoId, query, status, before],
+    queryFn: ({ signal }) => {
+      const filters = new URLSearchParams({
+        repository_id: repoId ?? "",
+        q: query,
+        status,
+      });
+      if (before) filters.set("before", before);
+      return api<{ items: Memory[]; next: number | null }>(
+        `${base}/entries?${filters}`,
         { signal },
-      ),
-    enabled: !!repo,
-  });
-  const operation = useMutation({
-    mutationFn: (action: string) =>
-      api(`${base}/${action}?repo=${encodeURIComponent(repo)}`, {
-        method: "POST",
-      }),
-    onSuccess: () => {
-      void files.refetch();
-      void repositories.refetch();
+      );
     },
+    enabled: !!repoId,
   });
+  function change(updates: Record<string, string>, resetPage = false) {
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      if (resetPage) {
+        next.delete("entry");
+        next.delete("before");
+        next.delete("file");
+      }
+      for (const [key, value] of Object.entries(updates)) {
+        if (value) next.set(key, value);
+        else next.delete(key);
+      }
+      return next;
+    });
+  }
   return (
     <div>
       <PageHeader
         title={t("仓库记忆", "Repository memory")}
         description={t(
-          "查看与维护 .sakura 中的反思、知识和仓库规则。",
-          "Browse and maintain reflections, knowledge and repository instructions in .sakura.",
+          "核实任务提炼的候选记忆。已核实的条目可用于同一仓库的后续任务。",
+          "Verify notes extracted from tasks. Verified entries can inform future tasks in the same repository.",
         )}
       />
       {repositories.isPending ? (
         <LoadingState />
       ) : repositories.isError ? (
         <ErrorState retry={() => void repositories.refetch()} />
+      ) : repositories.data.items.length === 0 ? (
+        <EmptyState
+          title={t("暂时没有仓库记忆", "No repository memories yet")}
+          description={t(
+            "任务产生有证据的候选记忆后会显示在这里。",
+            "Candidates with supporting evidence appear here after a task.",
+          )}
+        />
       ) : (
         <div className="memory-layout">
           <aside>
             <label>
               {t("仓库", "Repository")}
               <select
-                value={repo}
-                onChange={(event) =>
-                  setParams(
-                    event.target.value ? { repo: event.target.value } : {},
-                  )
-                }
+                value={repoId ?? ""}
+                onChange={(event) => change({ repo: event.target.value }, true)}
               >
                 <option value="">{t("选择仓库", "Choose repository")}</option>
                 {repositories.data.items.map((item) => (
-                  <option value={item.repo} key={item.repo}>
+                  <option key={item.id} value={item.id}>
                     {item.repo}
                   </option>
                 ))}
               </select>
             </label>
-            {repo && (
+            {repoId && (
               <>
-                <div className="memory-actions">
-                  {[
-                    {
-                      id: "consolidate",
-                      label: t("合并反思", "Consolidate reflections"),
-                    },
-                    {
-                      id: "extract",
-                      label: t("提取知识", "Extract knowledge"),
-                    },
-                  ].map((action) => (
-                    <button
-                      className="button"
-                      key={action.id}
-                      disabled={operation.isPending}
-                      onClick={async () => {
-                        if (
-                          await confirm({
-                            title: action.label,
-                            description: repo,
-                          })
-                        )
-                          operation.mutate(action.id);
-                      }}
-                    >
-                      {action.label}
-                    </button>
-                  ))}
-                </div>
-                <MutationError error={operation.error} />
-                {files.isPending ? (
+                <label>
+                  {t("搜索内容", "Search contents")}
+                  <input
+                    type="search"
+                    value={query}
+                    maxLength={200}
+                    onChange={(event) =>
+                      change({ q: event.target.value }, true)
+                    }
+                  />
+                </label>
+                <label>
+                  {t("状态", "Status")}
+                  <select
+                    value={status}
+                    onChange={(event) =>
+                      change({ status: event.target.value }, true)
+                    }
+                  >
+                    {Object.entries(labels).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {entries.isPending ? (
                   <LoadingState />
-                ) : files.isError ? (
-                  <ErrorState retry={() => void files.refetch()} />
+                ) : entries.isError ? (
+                  <ErrorState retry={() => void entries.refetch()} />
                 ) : (
-                  <nav>
-                    {files.data?.files
-                      .filter((item) => item.type === "file")
-                      .map((item) => (
+                  <>
+                    {entries.data.items.length === 0 && (
+                      <p className="muted">
+                        {t("没有匹配的条目。", "No matching entries.")}
+                      </p>
+                    )}
+                    <nav aria-label={t("记忆条目", "Memory entries")}>
+                      {entries.data.items.map((entry) => (
                         <button
-                          key={item.path}
-                          className={file === item.path ? "active" : ""}
-                          onClick={() => setParams({ repo, file: item.path })}
+                          key={entry.id}
+                          type="button"
+                          aria-current={selected === String(entry.id)}
+                          className={
+                            selected === String(entry.id) ? "active" : ""
+                          }
+                          onClick={() => change({ entry: String(entry.id) })}
                         >
-                          {item.path}
+                          <span className="memory-item-text">
+                            {entry.content ||
+                              t("已删除的记忆", "Deleted memory")}
+                          </span>
+                          <small>{labels[entry.status]}</small>
                         </button>
                       ))}
-                  </nav>
+                    </nav>
+                    <div className="memory-actions">
+                      {before && (
+                        <button
+                          className="button"
+                          onClick={() => change({}, true)}
+                        >
+                          {t("最新条目", "Newest entries")}
+                        </button>
+                      )}
+                      {entries.data.next && (
+                        <button
+                          className="button"
+                          onClick={() =>
+                            change({
+                              before: String(entries.data.next),
+                              entry: "",
+                            })
+                          }
+                        >
+                          {t("更早条目", "Older entries")}
+                        </button>
+                      )}
+                    </div>
+                  </>
                 )}
               </>
             )}
           </aside>
           <section>
-            {repo && file ? (
-              <MemoryEditor
-                key={`${repo}/${file}`}
-                repo={repo}
-                file={file}
-                onDeleted={() => {
-                  setParams({ repo });
-                  void files.refetch();
-                }}
-              />
+            {repoId && selected ? (
+              <MemoryEditor key={selected} id={selected} />
             ) : (
               <EmptyState
-                title={t("选择一个记忆文件", "Select a memory file")}
-                description={
-                  repo ||
-                  t("先选择要管理的仓库。", "Choose the repository to manage.")
+                title={
+                  repoId
+                    ? t("选择一个记忆条目", "Select a memory entry")
+                    : t("选择仓库", "Choose repository")
                 }
               />
-            )}
-            {repo && (
-              <p className="muted">
-                <Timestamp
-                  value={
-                    repositories.data.items.find((item) => item.repo === repo)
-                      ?.updated_at
-                  }
-                />
-              </p>
             )}
           </section>
         </div>
@@ -192,119 +249,189 @@ function MemoryWorkspace() {
   );
 }
 
-function MemoryEditor({
-  repo,
-  file,
-  onDeleted,
-}: {
-  repo: string;
-  file: string;
-  onDeleted: () => void;
-}) {
+function MemoryEditor({ id }: { id: string }) {
   const { t } = useLocale();
+  const labels = useStatusLabels();
+  const client = useQueryClient();
   const confirm = useConfirm();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [preview, setPreview] = useState(false);
-  const saved = useRef(false);
-  useUnsavedChanges(draft !== null, saved);
-  const query = useQuery({
-    queryKey: ["memory-content", repo, file],
+  const [draft, setDraft] = useState<{
+    content: string;
+    version: number;
+  } | null>(null);
+  const bypass = useRef(false);
+  useUnsavedChanges(draft !== null, bypass);
+  const entryUrl = `${base}/entries/${encodeURIComponent(id)}`;
+  const detail = useQuery({
+    queryKey: ["memory-entry", id],
     queryFn: ({ signal }) =>
-      api<{ content: string }>(
-        `${base}/files?repo=${encodeURIComponent(repo)}&file=${encodeURIComponent(file)}`,
-        { signal },
-      ),
+      api<Memory & { history: Revision[] }>(entryUrl, {
+        signal,
+      }),
   });
-  const mutation = useMutation({
-    mutationFn: (remove: boolean) =>
-      api(
-        remove
-          ? `${base}/file?repo=${encodeURIComponent(repo)}&file=${encodeURIComponent(file)}`
-          : `${base}/file`,
-        {
-          method: remove ? "DELETE" : "PUT",
-          ...(remove
-            ? {}
-            : {
-                body: JSON.stringify({
-                  repo,
-                  file,
-                  content: draft ?? query.data?.content ?? "",
-                }),
-              }),
-        },
-      ),
-    onSuccess: (_, removed) => {
-      if (removed) {
-        saved.current = true;
-        onDeleted();
-      } else {
-        setDraft(null);
-        void query.refetch();
-      }
+  const mutate = useMutation({
+    mutationFn: (body: {
+      version: number;
+      status: Decision;
+      content?: string;
+    }) =>
+      api(entryUrl, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    onSuccess: async () => {
+      setDraft(null);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["memory-entries"] }),
+        client.invalidateQueries({ queryKey: ["memory-entry", id] }),
+      ]);
     },
   });
-  if (query.isPending) return <LoadingState />;
-  if (query.isError) return <ErrorState retry={() => void query.refetch()} />;
+  if (detail.isPending) return <LoadingState />;
+  if (detail.isError) return <ErrorState retry={() => void detail.refetch()} />;
+  const entry = detail.data;
+  const content = draft?.content ?? entry.content;
+  const sourcePath = entry.source_kind === "pull_request" ? "pull" : "issues";
+  const source = `https://github.com/${entry.repository.split("/").map(encodeURIComponent).join("/")}/${sourcePath}/${entry.source_number}`;
+  const stale = draft !== null && draft.version !== entry.version;
+  const canSave = !mutate.isPending && !stale && content.trim().length > 0;
+  const version = draft?.version ?? entry.version;
   return (
     <>
-      <div className="wf-section-heading">
-        <h2>{file}</h2>
-        <div className="wf-actions">
-          <button className="button" onClick={() => setPreview(!preview)}>
-            {preview ? t("编辑", "Edit") : t("预览", "Preview")}
-          </button>
-          <button
-            className="button primary"
-            disabled={mutation.isPending || draft === null}
-            onClick={async () => {
-              if (
-                await confirm({
-                  title: t("保存到仓库？", "Save to repository?"),
-                  description: `${repo}/.sakura/${file}`,
-                })
-              )
-                mutation.mutate(false);
-            }}
-          >
-            {t("保存", "Save")}
-          </button>
-          <button
-            className="button danger-text"
-            disabled={mutation.isPending}
-            onClick={async () => {
-              if (
-                await confirm({
-                  title: t("删除此文件？", "Delete this file?"),
-                  description: `${repo}/.sakura/${file}`,
-                  destructive: true,
-                })
-              )
-                mutation.mutate(true);
-            }}
-          >
-            {t("删除", "Delete")}
-          </button>
-        </div>
-      </div>
-      <MutationError error={mutation.error} />
-      {preview ? (
-        <Markdown>{draft ?? query.data.content}</Markdown>
-      ) : (
-        <textarea
-          className="memory-editor"
-          aria-label={t("文件内容", "File content")}
-          value={draft ?? query.data.content}
-          disabled={mutation.isPending}
-          maxLength={50000}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-      )}
-      {draft !== null && (
+      <h2>{labels[entry.status]}</h2>
+      <p className="muted">
+        <a href={source} target="_blank" rel="noreferrer">
+          {entry.repository} #{entry.source_number}
+        </a>
+        {entry.source_revision && (
+          <>
+            {" "}
+            · <code>{entry.source_revision.slice(0, 12)}</code>
+          </>
+        )}
+      </p>
+      {entry.expires_at && (
         <p className="muted">
-          {t("修改尚未保存。", "Your changes have not been saved.")}
+          {t("到期时间", "Expires")} <Timestamp value={entry.expires_at} />
         </p>
       )}
+      <details open>
+        <summary>{t("来源证据", "Supporting evidence")}</summary>
+        <blockquote className="memory-evidence">{entry.evidence}</blockquote>
+      </details>
+      {entry.status !== "deleted" && (
+        <>
+          <label className="memory-field">
+            {t("记忆内容", "Memory content")}
+            <textarea
+              className="memory-editor"
+              value={content}
+              maxLength={2000}
+              disabled={mutate.isPending}
+              onChange={(event) =>
+                setDraft({ content: event.target.value, version })
+              }
+            />
+          </label>
+          <div className="memory-actions">
+            {entry.status !== "verified" ? (
+              <button
+                className="button primary"
+                disabled={!canSave}
+                onClick={() =>
+                  mutate.mutate({ version, status: "verified", content })
+                }
+              >
+                {t("核实并启用", "Verify and use")}
+              </button>
+            ) : (
+              <button
+                className="button primary"
+                disabled={!canSave || draft === null}
+                onClick={() =>
+                  mutate.mutate({ version, status: "verified", content })
+                }
+              >
+                {t("保存修订", "Save revision")}
+              </button>
+            )}
+            <button
+              className="button"
+              disabled={!canSave || (entry.status === "candidate" && !draft)}
+              onClick={() =>
+                mutate.mutate({ version, status: "candidate", content })
+              }
+            >
+              {t("保留为待核实", "Keep pending verification")}
+            </button>
+            <button
+              className="button danger-text"
+              disabled={mutate.isPending || stale}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: t("删除此条记忆？", "Delete this memory?"),
+                    description: t(
+                      "后续任务将无法使用此条记忆。修订记录仍可供审计。",
+                      "Future tasks will stop using this memory. Revisions remain available for audit.",
+                    ),
+                    destructive: true,
+                  })
+                ) {
+                  mutate.mutate({ version, status: "deleted" });
+                }
+              }}
+            >
+              {t("删除", "Delete")}
+            </button>
+          </div>
+        </>
+      )}
+      {stale ||
+      (mutate.error instanceof ApiError && mutate.error.status === 409) ? (
+        <div role="alert">
+          <p>
+            {t(
+              "此条记忆已被修改。加载最新版本后可继续编辑。",
+              "This memory has changed. Load the latest version to continue editing.",
+            )}
+          </p>
+          <button
+            className="button"
+            onClick={() => {
+              setDraft(null);
+              mutate.reset();
+              void detail.refetch();
+            }}
+          >
+            {t("加载最新版本", "Load latest version")}
+          </button>
+        </div>
+      ) : (
+        <MutationError error={mutate.error} />
+      )}
+      <details>
+        <summary>{t("修订记录", "Revision history")}</summary>
+        <ol className="memory-history">
+          {entry.history.map((item) => (
+            <li key={item.version}>
+              <p>
+                <strong>{labels[item.status]}</strong> ·{" "}
+                <Timestamp value={item.created_at} />
+              </p>
+              <p className="muted">
+                {item.actor_user_id === null
+                  ? t("任务自动提取", "Extracted from task")
+                  : t("管理员 #{0}", "Administrator #{0}", [
+                      item.actor_user_id,
+                    ])}
+              </p>
+              {item.content && (
+                <p className="memory-evidence">{item.content}</p>
+              )}
+            </li>
+          ))}
+        </ol>
+      </details>
     </>
   );
 }

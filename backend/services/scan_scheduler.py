@@ -18,7 +18,7 @@ class ScanScheduler:
         settings = get_settings()
 
         if not settings.enable_repo_scan:
-            logger.info("仓库扫描未启用（enable_repo_scan=False）")
+            logger.info("定时仓库扫描未安排")
             return
 
         if not settings.enable_scheduler:

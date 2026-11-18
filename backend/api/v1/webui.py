@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import __version__
 from backend.api.v1.deps import require_api_auth
+from backend.core.ai_protocol.account_probe import requires_api_key
+from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
 from backend.core.config import get_settings
 from backend.core.time_service import get_time_service
 from backend.models.database import WebUIConfig
@@ -44,6 +46,7 @@ class WebUIFeatures(BaseModel):
     payment_enabled: bool
     agent_enabled: bool
     github_app_configured: bool
+    ai_configured: bool
 
 
 class WebUILinks(BaseModel):
@@ -85,6 +88,7 @@ async def bootstrap(
     }
     settings = get_settings()
     role = user["role"]
+    main = await resolve_role_from_config(ROLE_MAIN)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Vary"] = "Cookie, Authorization"
     return WebUIBootstrap(
@@ -103,8 +107,15 @@ async def bootstrap(
         ),
         features=WebUIFeatures(
             payment_enabled=settings.payment_enabled,
-            agent_enabled=settings.agent_team_enabled,
+            agent_enabled=True,
             github_app_configured=bool(settings.github_app_id),
+            ai_configured=bool(
+                main
+                and any(
+                    model.credential or not requires_api_key(model.provider.id)
+                    for model in main.candidates
+                )
+            ),
         ),
         csrf=generate_csrf_token(),
         version=__version__,

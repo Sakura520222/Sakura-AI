@@ -150,8 +150,8 @@ insufficient_credits，并发超限返回 429 concurrency_limit；失败不排�
 `origin=issue_reanalysis` 的执行回执，提交前固定 task_id、付款者和分析行。
 回执只保存来源标识及输入摘要，正文继续保存在既有分析表，不复制到对账回执。
 Worker 先以数据库条件更新领取回执，验证令牌、付款者、来源及分析输入，再
-复用已保存的分析行；重复交接不创建第二份结果或重新占用预留。等待执行容量
-时取消、早期失败以及正常完成都会收敛载体、账务与回执。已知 runtime gate
+复用已保存的分析行；重复交接不创建第二份结果或重新占用预留。入场时取消、
+早期失败以及正常完成都会收敛载体、账务与回执。已知 runtime gate
 未提交会终结无调用执行并释放预留；
 交接结果未知返回 503，保留入场待恢复，不用缺 Usage 推断未发生。该不确定性
 记录为交接确认状态，不伪造金融 Usage 或阻止后来实际启动的原 Worker。
@@ -326,8 +326,7 @@ uv run python scripts/billing_maintenance.py recover-increments --apply --actor-
 | billing_initial_reserve_credits | "0"；入场预留可配置，收费启用后可用余额须为正 |
 | billing_reservation_ttl_seconds | 3600；调用更新有效期，恢复入口处理过期执行 |
 | payment_partial_refund_policy | reject；可选 proportional_unused_credits，只用于 Credits-only 套餐 |
-| service_execution_lease_seconds | 300；共享执行名额与 Worker 所有权的租约时长，30–3600 秒；独立于任务总时长和 AI 调用次数 |
-| service_execution_poll_seconds | 0.25；等待共享服务名额的检查间隔，0.05–60 秒 |
+| service_execution_lease_seconds | 300；Worker 任务租约时长，30–3600 秒 |
 
 次数及并发限流独立于收费，重复执行的限流入场也有数据库幂等事件。套餐并发
 采用有效来源的最高值；repo_scan_daily 按应用
@@ -335,43 +334,17 @@ uv run python scripts/billing_maintenance.py recover-increments --apply --actor-
 多个一次性来源并存时，先消耗最早到期的有效来源，永久来源排在最后；
 到期日相同时按来源 ID 排序。
 
-### 服务执行容量与每用户执行上限
+### 每用户执行上限
 
-| 限制 | 范围与到达上限后的行为 |
-| --- | --- |
-| max_concurrent_reviews | 所有共享同一数据库的 API/Worker 实例合计 PR 执行容量，默认 5，超出等待 |
-| max_concurrent_issues | 同样范围的 Issue 执行容量，默认 5，超出等待 |
-| agent_team_max_concurrent | 同样范围的 Agent 执行容量，默认 1；初始执行、恢复、自动审查续轮、人类 follow-up 共用名额 |
-| Plan.concurrency_limit | 每用户 PR/Issue/Agent/Repo Scan 已登记、未记录终态结果的业务执行总上限，到达上限拒绝新登记 |
-
-用户执行先登记再等待服务名额，所以排队也计入套餐上限。统计依据是
-BillingOperation.outcome IS NULL；已经记录 completed/failed/cancelled 的业务
-不再占用用户名额，即使账单仍待定价/待核对。恢复已经结束的执行重新检查用户
-上限，沿用原 operation_id，不重算同次执行的每日限额。用户上限为 3、Agent
-服务容量为 1、PR 容量尚有余量时，可同时执行 1 个 Agent 和 2 个 PR；登记
-3 个 Agent 时最多运行 1 个，另外 2 个等待，用户的 3 个入场名额已占满。
+`Plan.concurrency_limit` 约束每位用户跨 PR 审查、Issue 分析、Agent 和仓库扫描的已登记执行总量。排队或运行中的执行均计入上限，达到上限会拒绝新的登记。统计依据是 `BillingOperation.outcome IS NULL`。记录 completed、failed 或 cancelled 后释放用户名额，账单可以继续等待定价或核对。恢复已结束的执行时重新检查每用户上限，沿用原 operation_id 和同次执行的每日限额记录。
 
 用户套餐卡片仅展示价格、Credits、同时任务上限、期限及实际填写的套餐描述。
 描述为空不插入占位说明；关于登记、终态和账务恢复的详细帮助保留在管理端
 创建/编辑表单，不作为套餐介绍向购买用户展示。
 
-共享服务容量通过 service_execution_gates 行写锁和 service_execution_leases
-在短事务中申请/续约/释放，SQLite 也依靠数据库写入序列化，业务与 AI 请求期间
-不持有事务或行锁。没有数据库不能降级为每进程私有名额。容量降低时已运行
-任务正常结束，新任务等待合计数量低于新上限；修改容量、TTL、轮询的新值从
-app_config 读取，已取得的租约保持自身时长，心跳按其时长的三分之一续约。
+`service_execution_ownerships` 独立记录每个 Worker 的所有权。Worker 运行期间按租约时长的三分之一续约，修改租约配置对新任务生效。恢复入口通过当前锁定读识别仍有效的任务租约，避免把运行中的工作标记为失联。任务退出时在独立事务中保护账务交接窗口，再释放租约。重复取消会等待这一清理完成。
 
-service_execution_ownerships 独立记录 Worker 的排队与运行所有权，不占服务
-执行槽。恢复入口排除有效所有权，以当前锁定读重查，防止长排队/工具任务的
-账务预留超时后被误判失联。结束时在独立短事务中保护账务结算的交接有效期，
-不改余额、金额或历史流水。续约失效停止对应 Worker 并报告失败；取消期间
-等待全部心跳/SQL 清理完成后释放，重复取消不会跳过释放。进程崩溃后不能续期
-旧 token，过期名额可重用，旧 Worker 不得释放新持有者的名额。
-
-各节点必须保持时钟同步。租约控制的是应用 Worker 执行容量；进程暂停、网络
-分区或外部 API 已发出的未知窗口不能保证上游请求随 Worker 一起立刻停止，
-真实 Usage 仍须对账，不宣称外部 exactly-once 或绝对无瞬时在途重叠。
-数据库连接与事务失败必须处理其可观察错误；没有新增 Agent 固定轮数/调用数。
+租约过期或续约失败时，Worker 停止执行并记录失败。进程暂停、网络分区或外部请求已发出时，真实 Usage 仍需对账。各节点需保持时钟同步。部署中历史 `service_execution_gates` 和 `service_execution_leases` 表保留供回滚使用，升级后的 Worker 使用 `service_execution_ownerships`。
 
 部署前停止或排空旧 Worker，再统一切换 API 与 Worker，不能混跑旧进程内
 信号量和新共享池。正常模型注册/迁移会创建上述三个运行时表和索引，需要

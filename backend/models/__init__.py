@@ -114,8 +114,6 @@ from backend.models.scan_models import (
 )
 from backend.models.security_models import SecurityEventLog
 from backend.models.service_execution_models import (
-    ServiceExecutionGate,
-    ServiceExecutionLease,
     ServiceExecutionOwnership,
 )
 from backend.models.star_aid_models import (
@@ -218,8 +216,6 @@ __all__ = [
     "ScanFinding",
     "ScanStatus",
     "SecurityEventLog",
-    "ServiceExecutionGate",
-    "ServiceExecutionLease",
     "ServiceExecutionOwnership",
     "StarAidActionLog",
     "StarAidCredential",

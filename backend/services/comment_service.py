@@ -6,10 +6,10 @@ from typing import Any
 
 from loguru import logger
 
-from backend.core.branding import append_review_signature, review_signature_footer
+from backend.core.branding import append_review_signature
 from backend.core.config import get_settings, get_strategy_config
-from backend.services.ai_reviewer.constants import SEVERITY_EMOJI
-from backend.services.label_service import label_service
+from backend.models.database import ReviewDecision
+from backend.services.decision_engine import get_decision_engine
 
 
 class CommentService:
@@ -43,29 +43,10 @@ class CommentService:
             GitHub Issue Comment 对象，用于后续删除
         """
         try:
-            # 获取策略名称
-            strategy_info = get_strategy_config().get_strategy(strategy)
-            strategy_name = strategy_info.get("name", "代码审查")
-
-            # 构建占位消息（多语言）
-            if self._is_english(output_language):
-                placeholder_body = f"""# 🔄 Reviewing...
-
-**Sakura AI** is analyzing this PR using **{strategy_name}** strategy, please wait...
-
----
-
-*⏳ Sakura is thinking... This may take from a few seconds to minutes depending on code complexity.*
-"""
-            else:
-                placeholder_body = f"""# 🔄 正在审查中...
-
-**Sakura AI** 正在使用 **{strategy_name}** 策略分析此 PR，请稍候...
-
----
-
-*⏳ Sakura 正在思考中，这可能需要几十秒到几分钟，取决于代码量和复杂度*
-"""
+            is_english = self._is_english(output_language)
+            placeholder_body = (
+                "Review in progress." if is_english else "正在审查此 PR。"
+            )
 
             # 使用 Issue Comment（可编辑、可删除）
             comment = await asyncio.to_thread(pr.create_issue_comment, placeholder_body)
@@ -230,37 +211,11 @@ class CommentService:
             pr: GitHub PR 对象
         """
         try:
-            footer = review_signature_footer(self._is_english(output_language))
-            if self._is_english(output_language):
-                error_body = f"""# ❌ Review Failed
-
-Sorry, Sakura encountered an error during review:
-
-```
-{error_message}
-```
-
-Please check system logs or contact the administrator.
-
----
-
-{footer}
-"""
-            else:
-                error_body = f"""# ❌ 审查失败
-
-抱歉，Sakura 在审查过程中出现错误：
-
-```
-{error_message}
-```
-
-请检查系统日志或联系管理员。
-
----
-
-{footer}
-"""
+            is_english = self._is_english(output_language)
+            title = "Review could not finish" if is_english else "审查未完成"
+            error_body = append_review_signature(
+                f"## {title}\n\n{error_message.strip()}", is_english
+            )
 
             if pr:
                 try:
@@ -328,44 +283,15 @@ Please check system logs or contact the administrator.
         output_language: str | None = None,
     ) -> str:
         """格式化评论内容"""
-        lines = []
-        is_en = self._is_english(output_language)
-
-        # 添加标题
         strategy_info = get_strategy_config().get_strategy(strategy)
-        strategy_name = strategy_info.get(
-            "name", "Code Review" if is_en else "代码审查"
+        return get_decision_engine().format_review_body(
+            ReviewDecision.COMMENT,
+            review_result,
+            "",
+            label_results,
+            strategy_name=strategy_info.get("name", strategy),
+            output_language=output_language,
         )
-        report_title = (
-            "🌸 Sakura AI Review Report" if is_en else "🌸 Sakura AI 审查报告"
-        )
-        lines.append(f"# {report_title} - {strategy_name}\n")
-
-        # 添加评分（如果有）
-        overall_score = review_result.get("overall_score")
-        if overall_score:
-            score_label = "Overall Score" if is_en else "整体评分"
-            lines.append(f"## 📊 {score_label}: {overall_score}/10\n")
-
-        # 添加 AI 生成的完整审查内容
-        summary = review_result.get("summary", "")
-        if summary:
-            view_detail = "View detailed review report" if is_en else "查看详细审查报告"
-            lines.append(f"<details><summary>📋 {view_detail}</summary>\n\n")
-            lines.append(summary)
-            lines.append("\n\n</details>")
-            lines.append("")
-
-        # 添加标签建议（如果有）
-        if label_results:
-            label_section = label_service.format_label_results(label_results)
-            lines.append(label_section)
-
-        # 添加页脚
-        lines.append("\n---\n")
-        lines.append(review_signature_footer(is_en))
-
-        return "\n".join(lines)
 
     async def create_review_comment(self, pr: Any, body: str, event: str = "COMMENT"):
         """创建PR审查评论"""
@@ -443,11 +369,8 @@ Please check system logs or contact the administrator.
                     body = comment_data["body"]
                     severity = comment_data.get("severity", "suggestion")
 
-                    # 添加严重程度标记与统一落款
-                    severity_emoji = SEVERITY_EMOJI.get(severity, "💡")
-
                     formatted_body = append_review_signature(
-                        f"{severity_emoji} {body}", is_en
+                        f"`{severity}`\n\n{body}", is_en
                     )
 
                     # 构建评论字典
@@ -476,7 +399,7 @@ Please check system logs or contact the administrator.
             # 使用 create_review 一次性创建所有评论
             review = await asyncio.to_thread(
                 pr.create_review,
-                body=overall_body or "🌸 Sakura AI 代码审查",
+                body=overall_body or ("Code review" if is_en else "代码审查"),
                 event="COMMENT",
                 comments=comments,
             )
@@ -696,7 +619,7 @@ Please check system logs or contact the administrator.
         self, file_path: str, review_text: str, line_number: int | None = None
     ) -> str:
         """格式化文件审查评论"""
-        comment = f"## 📄 {file_path}\n\n"
+        comment = f"## `{file_path}`\n\n"
         if line_number:
             comment += f"**行号**: {line_number}\n\n"
         comment += review_text

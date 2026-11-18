@@ -60,6 +60,52 @@ async def test_commit_changes_via_api_deletes_files_with_null_sha():
 
 
 @pytest.mark.asyncio
+async def test_cloud_commit_only_creates_a_ref_for_the_final_commit():
+    service = AgentTeamPRService(workspace_service=object())
+    repo = FakeRepo(branch_exists=False)
+
+    sha = await service._commit_changes_via_api(
+        repo,
+        [_ApiCommitChange(path="main.py", mode="100644", content=b"print(1)\n")],
+        "sakura-agent/test",
+        "fix: cloud task",
+        "base-sha",
+        new_branch_only=True,
+    )
+
+    assert sha == "commit-sha"
+    assert repo.created_commits[0]["parents"] == ["base-sha"]
+    assert repo.created_ref == ("refs/heads/sakura-agent/test", "commit-sha")
+    assert repo.edited_sha is None
+
+
+@pytest.mark.asyncio
+async def test_api_commit_collects_new_files_inside_untracked_directories(tmp_path):
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    docs = workspace / "docs"
+    docs.mkdir()
+    (docs / "new.md").write_bytes(b"# Published file\n")
+
+    class WorkspaceGit:
+        def __init__(self):
+            self.workspace = workspace
+
+        async def run_args(self, argv):
+            if argv[1] == "status":
+                # Git's default status reports only the directory for this change.
+                path = "docs/new.md" if "--untracked-files=all" in argv else "docs/"
+                return SimpleNamespace(stdout=f"?? {path}\n")
+            assert argv == ["git", "ls-files", "-s", "--", "docs/new.md"]
+            return SimpleNamespace(stdout="")
+
+    publisher = AgentTeamPRService(AgentTeamWorkspaceService(tmp_path))
+    assert await publisher._collect_changes_for_api_commit(WorkspaceGit()) == [
+        _ApiCommitChange(path="docs/new.md", mode="100644", content=b"# Published file\n")
+    ]
+
+
+@pytest.mark.asyncio
 async def test_commit_changes_via_api_continues_original_pr_head():
     service = AgentTeamPRService(workspace_service=object())
     repo = FakeRepo(
@@ -98,9 +144,7 @@ async def test_commit_changes_via_api_rejects_changed_original_pr_head():
         await service._commit_changes_via_api(
             repo=repo,
             changes=[
-                _ApiCommitChange(
-                    path="main.py", mode="100644", content=b"print(2)\n"
-                )
+                _ApiCommitChange(path="main.py", mode="100644", content=b"print(2)\n")
             ],
             branch_name="feature/pr",
             commit_message="fix: apply review feedback",
@@ -133,7 +177,9 @@ class FakeRepo:
     ):
         self.branch_exists = branch_exists
         self.branch_name = branch_name
-        self.remote_sha = remote_sha or ("remote-head-sha" if branch_exists else "base-sha")
+        self.remote_sha = remote_sha or (
+            "remote-head-sha" if branch_exists else "base-sha"
+        )
         self.ref = FakeRef(self.remote_sha, self)
         self.created_ref = None
         self.created_blobs = []

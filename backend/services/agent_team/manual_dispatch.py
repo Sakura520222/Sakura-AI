@@ -19,18 +19,22 @@ class ManualAgentDispatchPending(BillingError):
         )
 
 
-def manual_dispatch_receipt_id(operation_id: str) -> str:
-    return hashlib.sha256(f"webui-agent:{operation_id}".encode()).hexdigest()
+def manual_dispatch_receipt_id(operation_id: str, generation: int = 0) -> str:
+    suffix = f":{generation}" if generation else ""
+    return hashlib.sha256(f"webui-agent:{operation_id}{suffix}".encode()).hexdigest()
 
 
 async def stage_manual_agent_dispatch(
-    db, task: AgentTeamTask, *, unknown_handoff=False
+    db, task: AgentTeamTask, *, unknown_handoff=False, resume=False
 ) -> str:
     """Stage task, admission and receipt in the caller's single transaction."""
     operation_id = task.billing_operation_id
     if not operation_id or task.status != "queued":
         raise ManualAgentDispatchPending()
-    receipt_id = manual_dispatch_receipt_id(operation_id)
+    generation = (
+        task.resume_count if task.source_type == AgentTeamSourceType.CLOUD.value else 0
+    )
+    receipt_id = manual_dispatch_receipt_id(operation_id, generation)
     source = {
         "origin": "webui",
         "task_id": task.id,
@@ -39,6 +43,10 @@ async def stage_manual_agent_dispatch(
         "is_pr": task.source_type == AgentTeamSourceType.PR_REVIEW.value,
         "started_by": task.started_by,
     }
+    if resume:
+        source["resume"] = True
+    if generation:
+        source["cloud_generation"] = generation
     receipt = await db.get(
         WebhookExecutionReceipt,
         receipt_id,
@@ -75,7 +83,9 @@ async def stage_manual_agent_dispatch(
             WebhookExecutionReceipt(
                 receipt_id=receipt_id,
                 feature="agent",
-                delivery_id=f"webui:{operation_id}",
+                delivery_id=f"webui:{operation_id}:{generation}"
+                if generation
+                else f"webui:{operation_id}",
                 operation_id=operation_id,
                 source=source,
                 payload_digest=hashlib.sha256(
@@ -100,22 +110,37 @@ async def claim_manual_agent_dispatch(db, receipt_id: str, task_id: int):
         return None
     token = str(uuid4())
     operation_id = receipt.operation_id
+    task_filters = [
+        AgentTeamTask.id == task_id,
+        AgentTeamTask.billing_operation_id == operation_id,
+        AgentTeamTask.status == "queued",
+    ]
+    if receipt.source.get("cloud_generation") is not None:
+        task_filters.append(
+            AgentTeamTask.resume_count == receipt.source["cloud_generation"]
+        )
+    else:
+        task_filters.append(
+            (AgentTeamTask.source_type != AgentTeamSourceType.CLOUD.value)
+            | (AgentTeamTask.resume_count == 0)
+        )
     result = await db.execute(
         update(WebhookExecutionReceipt)
         .where(
             WebhookExecutionReceipt.receipt_id == receipt_id,
             WebhookExecutionReceipt.status == "retryable",
-            exists(
-                select(AgentTeamTask.id).where(
-                    AgentTeamTask.id == task_id,
-                    AgentTeamTask.billing_operation_id == operation_id,
-                    AgentTeamTask.status == "queued",
-                )
-            ),
+            exists(select(AgentTeamTask.id).where(*task_filters)),
         )
         .values(status="pending_reconciliation", owner_token=token)
     )
     await db.commit()  # Release locks before the worker or any external action.
     if result.rowcount != 1:
         return None
-    return AgentDeliveryClaim(receipt_id, token, operation_id, task_id)
+    return AgentDeliveryClaim(
+        receipt_id,
+        token,
+        operation_id,
+        task_id,
+        resume=receipt.source.get("resume") is True,
+        cloud_generation=receipt.source.get("cloud_generation", 0),
+    )

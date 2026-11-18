@@ -412,18 +412,23 @@ async def test_reopened_syncs_short_name_row_when_semantic_linking_disabled(
         row.issue_state = "open"
         return {"state_updated": 1}
 
-    async def disabled(_name):
-        return False
-
     monkeypatch.setattr(issue_service, "mark_issue_reopened", mark_reopened)
-    monkeypatch.setattr(webhook, "get_dynamic_config", disabled)
+
+    class UnregisteredOwner:
+        def __init__(self, _session):
+            pass
+
+        async def get_user_by_github_username(self, _name):
+            return None
+
+    monkeypatch.setattr(webhook, "TelegramService", UnregisteredOwner)
 
     response = await webhook.handle_issue_event(_issue_payload("reopened"))
 
     assert response.status_code == 200
     assert json.loads(response.body.decode()) == {
         "status": "skipped",
-        "reason": "feature disabled",
+        "reason": "unregistered repo owner",
     }
     assert row.issue_state == "open"
     assert row.status == "cancelled"
@@ -457,16 +462,21 @@ async def test_reopened_syncs_db_after_semantic_vector_reopen(
                 row_states[identity] = "open"
         return {"state_updated": 2}
 
-    async def disabled(_name):
-        return False
-
     from backend.services import issue_embedding_service
 
     monkeypatch.setattr(
         issue_embedding_service, "IssueEmbeddingService", FakeEmbeddingService
     )
     monkeypatch.setattr(issue_service, "mark_issue_reopened", mark_reopened)
-    monkeypatch.setattr(webhook, "get_dynamic_config", disabled)
+
+    class UnregisteredOwner:
+        def __init__(self, _session):
+            pass
+
+        async def get_user_by_github_username(self, _name):
+            return None
+
+    monkeypatch.setattr(webhook, "TelegramService", UnregisteredOwner)
 
     response = await webhook.handle_issue_event(_issue_payload("reopened"))
 

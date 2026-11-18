@@ -203,7 +203,7 @@ class TestFormatLabelResults:
             "conflict_blocked": [],
         }
         output = svc.format_label_results(results)
-        assert "勾选复选框即可应用标签" in output
+        assert "勾选标签来应用" in output
 
     def test_applied_labels_have_checked_checkboxes(self):
         svc = _make_label_service()
@@ -215,7 +215,9 @@ class TestFormatLabelResults:
             "conflict_blocked": [],
         }
         output = svc.format_label_results(results)
-        assert "- [x] **bug**" in output
+        assert "- [x] **bug** — fix" in output
+        assert "90%" not in output
+        assert svc.parse_label_checkboxes(output) == {"bug": True}
 
     def test_suggested_labels_have_unchecked_checkboxes(self):
         svc = _make_label_service()

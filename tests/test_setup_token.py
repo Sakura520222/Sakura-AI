@@ -188,6 +188,10 @@ async def test_setup_completion_with_locked_token_still_schedules_restart(
     service.create_admin_user = AsyncMock()
     service.trigger_restart = Mock()
     monkeypatch.setattr(setup, "setup_service", service)
+    monkeypatch.setattr(
+        "backend.core.setup_service.verify_restored_ai",
+        AsyncMock(return_value={"success": True}),
+    )
     values = {
         "DATABASE_URL": "mysql+aiomysql://test:test@localhost/setup_test",
         "ADMIN_GITHUB_USERNAME": "setup-test-admin",

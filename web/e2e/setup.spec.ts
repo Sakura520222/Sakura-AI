@@ -2,6 +2,13 @@ import { expect, test } from "@playwright/test";
 
 const setupToken = "isolated-setup-browser-token";
 const databaseUrl = "mysql+asyncmy://runtime:fixture@db.invalid/sakura";
+const modelAccount = {
+  provider_id: "custom",
+  protocol: "openai-compatible",
+  api_base: "https://provider.invalid/v1",
+  api_key: "fixture-model-key",
+  model: "test-model",
+};
 
 // Mirrors check_database's real connection-failure report: the outer except
 // builds a fresh report with dialect "unknown" and connected=false, which
@@ -33,6 +40,11 @@ const localizedCopy = {
     confirm: "Confirm",
     next: "Next",
     finish: "Finish setup",
+    endpoint: "API Base URL",
+    apiKey: "API key",
+    model: "Model ID",
+    verifyModel: "Verify model",
+    modelVerified: "Model verified.",
     complete: "Setup complete",
   },
   "zh-CN": {
@@ -45,6 +57,11 @@ const localizedCopy = {
     confirm: "确认",
     next: "下一步",
     finish: "完成配置",
+    endpoint: "API 接口地址",
+    apiKey: "API 密钥",
+    model: "模型 ID",
+    verifyModel: "验证模型",
+    modelVerified: "模型验证通过。",
     complete: "配置已完成",
   },
 } as const;
@@ -145,7 +162,10 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(request.method()).toBe("POST");
         const body = request.postDataJSON() as Record<string, unknown>;
         completionBodies.push(body);
-        expect(body).toEqual({ DATABASE_URL: databaseUrl });
+        expect(body).toEqual({
+          DATABASE_URL: databaseUrl,
+          AI_ACCOUNT: modelAccount,
+        });
         expect(body).not.toHaveProperty("username");
         expect(body).not.toHaveProperty("password");
         // The browser Setup endpoint returns the service result directly.
@@ -154,36 +174,71 @@ for (const language of ["en", "zh-CN"] as const) {
         });
       }
 
-      throw new Error(`Unexpected Setup API request: ${request.method()} ${path}`);
+      if (path === "/api/v1/setup/browser/ai-model/verify") {
+        expect(request.postDataJSON()).toEqual(modelAccount);
+        return route.fulfill({
+          json: { success: true, code: "model_verified" },
+        });
+      }
+
+      throw new Error(
+        `Unexpected Setup API request: ${request.method()} ${path}`,
+      );
     });
 
     await page.goto("/app/setup");
-    await expect(page.getByRole("heading", { name: copy.setupHeading })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: copy.setupHeading }),
+    ).toBeVisible();
     await page.getByLabel(copy.credential).fill(setupToken);
-    await page.getByRole("button", { name: copy.continue, exact: true }).click();
-    await expect(page.getByRole("heading", { name: copy.workspaceHeading })).toBeVisible();
+    await page
+      .getByRole("button", { name: copy.continue, exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: copy.workspaceHeading }),
+    ).toBeVisible();
     await expect(page.getByLabel(copy.credential)).toHaveCount(0);
 
     await page.getByLabel(copy.databaseUrl).fill(databaseUrl);
-    await page.getByRole("button", { name: copy.preflight, exact: true }).click();
+    await page
+      .getByRole("button", { name: copy.preflight, exact: true })
+      .click();
     await expect(page.getByRole("status")).toHaveText(
       "database_preflight_failed",
     );
 
     // A failed preflight stays recoverable: retrying reports success without
     // any administrator credential form.
-    await page.getByRole("button", { name: copy.preflight, exact: true }).click();
-    await expect(page.getByRole("status")).toHaveText("database_preflight_ready");
+    await page
+      .getByRole("button", { name: copy.preflight, exact: true })
+      .click();
+    await expect(page.getByRole("status")).toHaveText(
+      "database_preflight_ready",
+    );
 
-    // “完成配置”只在最后一步出现：逐页前进到检索步骤。
-    for (const _step of ["github", "admin", "notifications", "rag"]) {
-      await page
-        .getByRole("button", { name: copy.next, exact: true })
-        .click();
+    for (const _step of ["github", "admin", "notifications", "models"]) {
+      await page.getByRole("button", { name: copy.next, exact: true }).click();
     }
+    await expect(
+      page.getByRole("button", { name: copy.finish, exact: true }),
+    ).toBeDisabled();
+    await page.getByLabel(copy.endpoint).fill(modelAccount.api_base);
+    await page
+      .getByLabel(copy.apiKey, { exact: true })
+      .fill(modelAccount.api_key);
+    await page.getByLabel(copy.model, { exact: true }).fill(modelAccount.model);
+    await page
+      .getByRole("button", { name: copy.verifyModel, exact: true })
+      .click();
+    await expect(page.getByRole("status")).toHaveText(copy.modelVerified);
     await page.getByRole("button", { name: copy.finish, exact: true }).click();
-    await page.getByRole("dialog").getByRole("button", { name: copy.confirm, exact: true }).click();
-    await expect(page.getByRole("heading", { name: copy.complete, exact: true })).toBeVisible();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: copy.confirm, exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: copy.complete, exact: true }),
+    ).toBeVisible();
 
     expect(preflightCount).toBe(2);
     expect(completionBodies).toHaveLength(1);

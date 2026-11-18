@@ -18,6 +18,7 @@ class DiffToolHandler:
     def __init__(self):
         """初始化，存储 PR 文件 diff 数据"""
         self._files_data: dict[str, dict[str, Any]] = {}
+        self.delivered_patch_paths: set[str] = set()
 
     def set_files_data(self, files: list[dict[str, Any]]) -> None:
         """设置当前 PR 的文件 diff 数据
@@ -28,6 +29,7 @@ class DiffToolHandler:
             files: 文件信息列表，每个元素包含 path、status、patch 等字段
         """
         self._files_data = {}
+        self.delivered_patch_paths.clear()
         for file_info in files:
             path = file_info.get("path", "")
             if path:
@@ -37,6 +39,7 @@ class DiffToolHandler:
     def clear(self) -> None:
         """清除缓存的文件数据"""
         self._files_data.clear()
+        self.delivered_patch_paths.clear()
 
     @property
     def has_data(self) -> bool:
@@ -83,6 +86,7 @@ class DiffToolHandler:
                 "info": "该文件没有 diff 内容（可能是二进制文件或仅有元数据变更）",
             }
 
+        self.delivered_patch_paths.add(file_path)
         return {
             "file_path": file_path,
             "status": file_info.get("status", "unknown"),

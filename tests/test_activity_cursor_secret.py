@@ -92,6 +92,10 @@ async def test_complete_setup_autogenerates_activity_cursor_secret():
             SetupService, "save_configs_to_db", autospec=True, side_effect=fake_save
         ),
         patch.object(SetupService, "create_admin_user", new_callable=AsyncMock),
+        patch(
+            "backend.core.setup_service.verify_restored_ai",
+            new=AsyncMock(return_value={"success": True}),
+        ),
         patch("backend.core.setup_service.mark_setup_completed"),
     ):
         result = await service.complete_setup(dict(_BASE_COMPLETE_SETUP_CONFIG))
@@ -124,6 +128,10 @@ async def test_complete_setup_respects_user_provided_activity_cursor_secret():
             SetupService, "save_configs_to_db", autospec=True, side_effect=fake_save
         ),
         patch.object(SetupService, "create_admin_user", new_callable=AsyncMock),
+        patch(
+            "backend.core.setup_service.verify_restored_ai",
+            new=AsyncMock(return_value={"success": True}),
+        ),
         patch("backend.core.setup_service.mark_setup_completed"),
     ):
         result = await service.complete_setup(config)

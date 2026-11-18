@@ -9,6 +9,7 @@ import {
   Check,
   ChevronDown,
   CircleDot,
+  Cloud,
   CreditCard,
   FolderGit2,
   GitPullRequest,
@@ -73,6 +74,7 @@ export default function AppShell() {
     { to: "/reviews", label: t("代码审查", "Reviews"), icon: GitPullRequest },
     { to: "/issues", label: "Issues", icon: CircleDot },
     { to: "/agent", label: "Agent", icon: Bot },
+    { to: "/cloud-tasks", label: t("云端任务", "Cloud tasks"), icon: Cloud },
     { to: "/activity", label: t("运行活动", "Activity"), icon: Activity },
     {
       to: "/github-app",
@@ -317,6 +319,31 @@ export default function AppShell() {
           </div>
         </header>
         <main id="main-content" className="main-content" tabIndex={-1}>
+          {auth.features?.ai_configured === false &&
+            /^\/(?:repositories|reviews|issues|scans|chat|cloud-tasks|agent)(?:\/|$)/.test(
+              location.pathname,
+            ) && (
+              <div className="ai-readiness-notice" role="status">
+                <p>
+                  {t(
+                    "需要配置可用的主 AI 模型，才能启动审查和分析。",
+                    "Configure a primary AI model before starting reviews or analysis.",
+                  )}
+                </p>
+                {auth.permissions.manage_settings ? (
+                  <NavLink to="/settings/ai#bindings">
+                    {t("配置主模型", "Configure primary model")}
+                  </NavLink>
+                ) : (
+                  <p>
+                    {t(
+                      "请联系实例管理员。",
+                      "Contact your instance administrator.",
+                    )}
+                  </p>
+                )}
+              </div>
+            )}
           <Suspense fallback={<LoadingState />}>
             <Outlet />
           </Suspense>
