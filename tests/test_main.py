@@ -293,21 +293,10 @@ async def test_lifespan_resolves_persisted_timezone_after_database_load(monkeypa
     async def no_op_load_section_configs(_session):
         return None
 
-    async def no_op_migrate_yaml_files(_db):
-        return []
-
     monkeypatch.setattr("backend.models.database.async_session", lambda: _NullSession())
     monkeypatch.setattr(
         "backend.core.config_sections.load_section_configs",
         no_op_load_section_configs,
-    )
-    monkeypatch.setattr(
-        "backend.services.retrieval_model_migration.migrate_retrieval_model_config",
-        AsyncMock(),
-    )
-    monkeypatch.setattr(
-        "backend.core.config_sections.migrate_yaml_files_to_db",
-        no_op_migrate_yaml_files,
     )
     app = FastAPI()
 
@@ -342,7 +331,6 @@ async def test_lifespan_loads_section_configs_after_dynamic_settings(monkeypatch
     )
 
     loaded_with = []
-    migrated_with = []
 
     class _NullSession:
         commit = AsyncMock()
@@ -356,21 +344,10 @@ async def test_lifespan_loads_section_configs_after_dynamic_settings(monkeypatch
     async def record_load_section_configs(session):
         loaded_with.append(session)
 
-    async def record_migrate_yaml_files(db):
-        migrated_with.append(db)
-
     monkeypatch.setattr("backend.models.database.async_session", lambda: _NullSession())
     monkeypatch.setattr(
         "backend.core.config_sections.load_section_configs",
         record_load_section_configs,
-    )
-    monkeypatch.setattr(
-        "backend.services.retrieval_model_migration.migrate_retrieval_model_config",
-        AsyncMock(),
-    )
-    monkeypatch.setattr(
-        "backend.core.config_sections.migrate_yaml_files_to_db",
-        record_migrate_yaml_files,
     )
     label_reload = Mock()
     monkeypatch.setattr(
@@ -381,9 +358,7 @@ async def test_lifespan_loads_section_configs_after_dynamic_settings(monkeypatch
     app = FastAPI()
     async with main.lifespan(app):
         # 一次性迁移在节存储加载之前执行，两者共用同一 session
-        assert len(migrated_with) == 1
         assert len(loaded_with) == 1
-        assert migrated_with[0] is loaded_with[0]
     label_reload.assert_called_once_with()
 
 
@@ -609,13 +584,6 @@ async def test_lifespan_installs_shared_manual_checker_before_background_skip(
     monkeypatch.setattr("backend.models.database.async_session", NullSession)
     monkeypatch.setattr(
         "backend.core.config_sections.load_section_configs", AsyncMock()
-    )
-    monkeypatch.setattr(
-        "backend.services.retrieval_model_migration.migrate_retrieval_model_config",
-        AsyncMock(),
-    )
-    monkeypatch.setattr(
-        "backend.core.config_sections.migrate_yaml_files_to_db", AsyncMock()
     )
     monkeypatch.setattr("backend.core.webui_distribution.get_distribution", AsyncMock())
     monkeypatch.setattr(

@@ -129,7 +129,7 @@ def _backup_document(
         json.dumps(
             {
                 "format": "sakura-ai-user-backup",
-                "version": 2,
+                "version": 3,
                 "scope": "users",
                 "user_count": 1,
                 "users": [

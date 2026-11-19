@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from loguru import logger
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,7 +40,6 @@ from backend.core.time_service import (
     resolve_timezone,
 )
 from backend.models.database import AppConfig
-from backend.services.retrieval_model_migration import LEGACY_RETRIEVAL_KEYS
 from backend.services.section_config_service import (
     SECTION_VALIDATORS,
     validate_section_config,
@@ -54,9 +52,7 @@ from backend.services.system_config_service import (
 )
 
 BACKUP_FORMAT = "sakura-ai-config-backup"
-BACKUP_VERSION = 3
-LEGACY_BACKUP_VERSION = 1
-SUPPORTED_BACKUP_VERSIONS = frozenset({LEGACY_BACKUP_VERSION, 2, BACKUP_VERSION})
+BACKUP_VERSION = 4
 BACKUP_MAX_BYTES = 5 * 1024 * 1024
 BACKUP_MAX_ENTRIES = 5000
 
@@ -91,40 +87,6 @@ _SYSTEM_BACKUP_SENSITIVE_KEYS = frozenset(SYSTEM_SENSITIVE_KEYS) | {
     "redis_url",
 }
 _ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
-# A handful of deployments used the pre-unified names in exported JSON.  Keep
-# these aliases import-only: newly exported backups always use the canonical
-# Settings field names and no legacy row is deleted during restore.
-LEGACY_CONFIG_KEY_ALIASES = {
-    "telegram_token": "telegram_bot_token",
-    "telegram_enabled_flag": "telegram_enabled",
-    "github_client_id": "github_oauth_client_id",
-    "github_client_secret": "github_oauth_client_secret",
-    "github_redirect_uri": "github_oauth_redirect_uri",
-    "oauth_client_id": "github_oauth_client_id",
-    "oauth_client_secret": "github_oauth_client_secret",
-    "oauth_redirect_uri": "github_oauth_redirect_uri",
-    "smtp_server": "smtp_host",
-    "smtp_user": "smtp_username",
-    "smtp_pass": "smtp_password",
-    "smtp_sender": "smtp_from",
-    "smtp_tls": "smtp_security",
-}
-# 旧备份的 smtp_tls 是布尔字符串；导入时映射为 smtp_security 安全模式。
-_SMTP_SECURITY_TRUE = frozenset({"true", "1", "yes"})
-_SMTP_SECURITY_FALSE = frozenset({"false", "0", "no"})
-
-
-def _normalize_imported_smtp_security(value: str) -> str:
-    lowered = value.strip().lower()
-    if lowered in _SMTP_SECURITY_TRUE:
-        return "starttls"
-    if lowered in _SMTP_SECURITY_FALSE:
-        return "none"
-    if lowered in ("ssl", "starttls", "none"):
-        return lowered
-    raise ConfigBackupError("配置项 smtp_security 的值无效")
-
-
 _POSITIVE_INTEGER_KEYS = {
     "analysis_min_interval_sec",
 }
@@ -171,7 +133,7 @@ class ConfigImportResult:
 
 def config_section_for_key(key: str) -> str | None:
     """返回配置键所属的可备份分类。"""
-    if key in GLOBAL_CONFIG_KEYS or key in LEGACY_RETRIEVAL_KEYS:
+    if key in GLOBAL_CONFIG_KEYS:
         return GLOBAL_SECTION
     if key in AI_CONFIG_KEYS or key.startswith(AI_CONFIG_PREFIXES):
         return AI_SECTION
@@ -184,21 +146,8 @@ def config_section_for_key(key: str) -> str | None:
     return None
 
 
-def _sections_for_scope(
-    scope: str,
-    *,
-    version: int = BACKUP_VERSION,
-) -> tuple[str, ...]:
-    """按备份范围与备份版本返回节集合。
-
-    版本演进：v1 无 system 节；v2 增加 system；v3（当前）增加 strategy/label
-    两节（仅在 all 范围内整体导出，不提供单独节范围）。
-    """
+def _sections_for_scope(scope: str) -> tuple[str, ...]:
     if scope == ALL_SCOPE:
-        if version == LEGACY_BACKUP_VERSION:
-            return (GLOBAL_SECTION, AI_SECTION)
-        if version == 2:
-            return (GLOBAL_SECTION, AI_SECTION, SYSTEM_SECTION)
         return (
             GLOBAL_SECTION,
             AI_SECTION,
@@ -206,9 +155,7 @@ def _sections_for_scope(
             STRATEGY_SECTION,
             LABEL_SECTION,
         )
-    if scope in (GLOBAL_SECTION, AI_SECTION):
-        return (scope,)
-    if scope == SYSTEM_SECTION and version >= 2:
+    if scope in (GLOBAL_SECTION, AI_SECTION, SYSTEM_SECTION):
         return (scope,)
     raise ConfigBackupError("不支持的备份范围")
 
@@ -627,19 +574,17 @@ def parse_config_backup(content: bytes) -> dict[str, list[BackupRecord]]:
     if payload.get("format") != BACKUP_FORMAT:
         raise ConfigBackupError("备份文件格式标识不匹配")
     version = payload.get("version")
-    if version not in SUPPORTED_BACKUP_VERSIONS:
-        raise ConfigBackupError("不支持此备份版本")
-    if version >= 2:
-        exported_at = payload.get("exported_at")
-        if not isinstance(exported_at, str):
-            raise ConfigBackupError("v2 备份缺少有效 exported_at")
-        try:
-            parse_rfc3339(exported_at)
-        except ValueError as exc:
-            raise ConfigBackupError("v2 备份 exported_at 必须是 RFC3339 时间") from exc
+    if type(version) is not int or version != BACKUP_VERSION:
+        raise ConfigBackupError("本次架构升级仅支持当前版本的配置备份")
+    exported_at = payload.get("exported_at")
+    if not isinstance(exported_at, str):
+        raise ConfigBackupError("配置备份缺少有效 exported_at")
+    try:
+        parse_rfc3339(exported_at)
+    except ValueError as exc:
+        raise ConfigBackupError("配置备份 exported_at 必须是 RFC3339 时间") from exc
 
-    scope = payload.get("scope")
-    selected_sections = _sections_for_scope(scope, version=version)
+    selected_sections = _sections_for_scope(payload.get("scope"))
     raw_sections = payload.get("sections")
     if not isinstance(raw_sections, dict):
         raise ConfigBackupError("备份文件缺少配置分类")
@@ -663,31 +608,23 @@ def parse_config_backup(content: bytes) -> dict[str, list[BackupRecord]]:
         for raw_record in raw_configs:
             if not isinstance(raw_record, dict):
                 raise ConfigBackupError(f"配置分类 {section} 包含无效记录")
-            raw_key = raw_record.get("key")
+            key = raw_record.get("key")
             value = raw_record.get("value")
             description = raw_record.get("description")
-            if not isinstance(raw_key, str) or not raw_key or len(raw_key) > 100:
+            if not isinstance(key, str) or not key or len(key) > 100:
                 raise ConfigBackupError("备份包含无效配置键")
-            key = LEGACY_CONFIG_KEY_ALIASES.get(raw_key, raw_key)
             if value is not None and not isinstance(value, str):
                 raise ConfigBackupError(f"配置项 {key} 的值必须是字符串或 null")
             if value is not None and len(value) > 1024 * 1024:
                 raise ConfigBackupError(f"配置项 {key} 的值过大")
-            if key == "smtp_security" and value is not None:
-                value = _normalize_imported_smtp_security(value)
             if description is not None and (
                 not isinstance(description, str) or len(description) > 255
             ):
                 raise ConfigBackupError(f"配置项 {key} 的描述无效")
             if key in seen_keys:
                 raise ConfigBackupError(f"配置项 {key} 重复")
-            if key != raw_key:
-                logger.info("备份配置键已从旧字段迁移: {} -> {}", raw_key, key)
-            # 宽容恢复：未知键（历史版本备份中已移除的配置）跳过并告警，
-            # 不阻断整个备份导入；键已知但节归属不符仍视为数据损坏，报错。
             if config_section_for_key(key) is None:
-                logger.warning("备份包含未知配置键（已移除的历史配置），跳过: {}", key)
-                continue
+                raise ConfigBackupError("备份包含当前版本不支持的配置项")
             if config_section_for_key(key) != section:
                 raise ConfigBackupError(f"配置项 {key} 不属于 {section} 分类")
 
@@ -800,15 +737,10 @@ async def restore_config_backup(
         protected_restore_keys = set(protected_keys or ())
         if not allow_database_url:
             protected_restore_keys.update({"database_url", "redis_url"})
-        legacy_input = {
-            key: record.value
-            for key, record in imported.items()
-            if key in LEGACY_RETRIEVAL_KEYS and not allow_database_url
-        }
         applied_imported = {
             key: record
             for key, record in imported.items()
-            if key not in protected_restore_keys and key not in legacy_input
+            if key not in protected_restore_keys
         }
         for key in sorted(
             (set(existing) | set(applied_imported)) - protected_restore_keys
@@ -846,13 +778,6 @@ async def restore_config_backup(
             else:
                 unchanged += 1
 
-        if legacy_input:
-            from backend.services.retrieval_model_migration import (
-                migrate_retrieval_model_config,
-            )
-
-            await db.flush()
-            await migrate_retrieval_model_config(db, legacy_input=legacy_input)
         await db.commit()
     except Exception:
         await db.rollback()

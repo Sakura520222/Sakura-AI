@@ -55,6 +55,7 @@ from backend.services.identity_service import (
 )
 from backend.services.user_backup_service import (
     USER_BACKUP_FORMAT,
+    USER_BACKUP_VERSION,
     UserBackupError,
     parse_user_backup,
     restore_user_backup,
@@ -352,7 +353,7 @@ def test_github_email_selection_allows_login_without_an_email():
     assert verified is False
 
 
-def _user_backup_payload(users, *, version=1):
+def _user_backup_payload(users, *, version=USER_BACKUP_VERSION):
     return json.dumps(
         {
             "format": USER_BACKUP_FORMAT,
@@ -364,28 +365,13 @@ def _user_backup_payload(users, *, version=1):
     ).encode()
 
 
-def test_user_backup_v1_fields_are_migrated_to_v2_shape():
-    parsed = parse_user_backup(
-        _user_backup_payload(
-            [
-                {
-                    "telegram_id": 1001,
-                    "github_username": "Alice",
-                    "profile": {"role": "user", "is_active": True},
-                }
-            ]
-        )
-    )
-    assert parsed["version"] == 2
-    assert parsed["users"][0]["identity"] == {
-        "telegram_id": 1001,
-        "github_username": "Alice",
-        "email": None,
-        "email_verified": False,
-    }
+@pytest.mark.parametrize("version", [1, 2])
+def test_previous_user_backup_versions_are_rejected(version):
+    with pytest.raises(UserBackupError, match="仅支持当前版本"):
+        parse_user_backup(_user_backup_payload([], version=version))
 
 
-def test_user_backup_v2_supports_external_only_users_and_detects_endpoint_conflicts():
+def test_current_user_backup_supports_external_only_users_and_detects_endpoint_conflicts():
     users = [
         {
             "identity": {},
@@ -409,9 +395,9 @@ def test_user_backup_v2_supports_external_only_users_and_detects_endpoint_confli
     with pytest.raises(
         UserBackupError, match="通知端点 email:same@example.invalid 重复"
     ):
-        parse_user_backup(_user_backup_payload(users, version=2))
+        parse_user_backup(_user_backup_payload(users))
 
-    parsed = parse_user_backup(_user_backup_payload([users[0]], version=2))
+    parsed = parse_user_backup(_user_backup_payload([users[0]]))
     assert parsed["users"][0]["identity"]["telegram_id"] is None
     assert parsed["users"][0]["identities"][0]["provider"] == "passkey"
 
@@ -500,7 +486,7 @@ async def test_restore_external_identity_only_user_creates_internal_user_and_ide
                 ],
             }
         ],
-        version=2,
+        version=USER_BACKUP_VERSION,
     )
     session = _ExternalRestoreSession()
 
@@ -514,7 +500,7 @@ async def test_restore_external_identity_only_user_creates_internal_user_and_ide
     assert session.identities[0].provider == "passkey"
 
 
-def test_config_backup_maps_legacy_smtp_alias_without_exposing_new_secret_name():
+def test_config_backup_rejects_legacy_smtp_password_alias():
     payload = {
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
@@ -529,9 +515,9 @@ def test_config_backup_maps_legacy_smtp_alias_without_exposing_new_secret_name()
             }
         },
     }
-    parsed = parse_config_backup(json.dumps(payload).encode())
-    assert parsed[SYSTEM_SECTION][0].key == "smtp_password"
-    assert parsed[SYSTEM_SECTION][0].value == "secret"
+    with pytest.raises(ConfigBackupError, match="当前版本不支持的配置项") as error:
+        parse_config_backup(json.dumps(payload).encode())
+    assert "secret" not in str(error.value)
 
 
 class _NotificationSession:
@@ -1117,7 +1103,7 @@ async def test_setup_state_uses_shared_required_fields_without_telegram_requirem
     assert "TELEGRAM_BOT_TOKEN" not in payload["data"]["missing_fields"]
 
 
-def test_config_backup_maps_legacy_smtp_tls_alias_to_security_mode():
+def test_config_backup_rejects_legacy_smtp_tls_alias():
     def _payload(value):
         return {
             "format": BACKUP_FORMAT,
@@ -1134,18 +1120,8 @@ def test_config_backup_maps_legacy_smtp_tls_alias_to_security_mode():
             },
         }
 
-    parsed = parse_config_backup(json.dumps(_payload("True")).encode())
-    assert parsed[SYSTEM_SECTION][0].key == "smtp_security"
-    assert parsed[SYSTEM_SECTION][0].value == "starttls"
-
-    parsed = parse_config_backup(json.dumps(_payload("false")).encode())
-    assert parsed[SYSTEM_SECTION][0].value == "none"
-
-    parsed = parse_config_backup(json.dumps(_payload("SSL")).encode())
-    assert parsed[SYSTEM_SECTION][0].value == "ssl"
-
-    with pytest.raises(ConfigBackupError):
-        parse_config_backup(json.dumps(_payload("maybe")).encode())
+    with pytest.raises(ConfigBackupError, match="当前版本不支持的配置项"):
+        parse_config_backup(json.dumps(_payload("True")).encode())
 
 
 _STARTTLS_NOT_CALLED = object()

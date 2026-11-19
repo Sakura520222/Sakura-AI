@@ -308,21 +308,11 @@ async def lifespan(app: FastAPI):
                         reload_label_config,
                         reload_strategy_config,
                     )
-                    from backend.core.config_sections import (
-                        load_section_configs,
-                        migrate_yaml_files_to_db,
-                    )
+                    from backend.core.config_sections import load_section_configs
                     from backend.models.database import async_session
                     from backend.services.label_service import label_service
-                    from backend.services.retrieval_model_migration import (
-                        migrate_retrieval_model_config,
-                    )
 
                     async with async_session() as session:
-                        # 一次性迁移旧 YAML 差异节（DB 无节键时才执行，幂等）
-                        await migrate_yaml_files_to_db(session)
-                        await migrate_retrieval_model_config(session)
-                        await session.commit()
                         await load_section_configs(session)
                     # 清除可能已构建的 lru_cache facade 单例，后续读取走新 store
                     reload_strategy_config()
