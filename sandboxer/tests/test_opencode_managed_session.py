@@ -48,10 +48,15 @@ _REPLY = {
 
 
 @asynccontextmanager
-async def _fixture(config, *, enabled=True):
+async def _fixture(config, *, enabled=True, codex_enrolled=False):
     runtime = FakeBackend()
     runtime.opencode_image_reference = _IMAGE if enabled else None
-    app = create_app(config, runtime=runtime)
+    app = create_app(
+        config,
+        runtime=runtime,
+        managed_models=frozenset({"codex-fixture"}) if codex_enrolled else frozenset(),
+        enrollment_image_digest="sha256:" + "e" * 64 if codex_enrolled else None,
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://fixture"
     ) as client:
@@ -129,14 +134,21 @@ async def test_opencode_probe_uses_managed_lease_and_returns_only_handshake(work
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("codex_enrolled", [False, True])
 async def test_opencode_daemon_admits_one_exact_handshake_and_owns_its_workspace(
     workspace,
+    codex_enrolled,
 ):
     _, config = workspace
-    async with _fixture(config, enabled=False) as (runtime, client):
+    async with _fixture(config, enabled=False, codex_enrolled=codex_enrolled) as (
+        runtime,
+        client,
+    ):
         refused = await client.post(_API, json=_START)
         assert refused.status_code == 503 and runtime.launches == []
-    async with _fixture(config) as (runtime, client):
+    async with _fixture(config, codex_enrolled=codex_enrolled) as (runtime, client):
+        if codex_enrolled:
+            assert (await client.post(_API, json=admission())).status_code == 403
         opened = await client.post(_API, json=_START)
         assert opened.status_code == 201
         token = opened.json()["data"]["session_token"]

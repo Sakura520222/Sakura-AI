@@ -39,10 +39,13 @@ def _digest(scope: dict) -> bytes:
 class CodexRegistrationAuthority:
     """Only the App can issue a commitment after verifying its own task lease."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, admit_scope: Callable[[dict], bool] | None = None) -> None:
         self._grants: dict[str, _Grant] = {}
+        self._admit_scope = admit_scope
 
     def issue(self, scope: dict, check_live: Callable[[], Awaitable[bool]]) -> _Grant:
+        if self._admit_scope is not None and not self._admit_scope(scope):
+            raise ValueError("Codex registration scope is not deployment authorized")
         key = scope.get("request_id")
         if not isinstance(key, str) or key in self._grants:
             raise ValueError("Codex registration is already issued")
@@ -59,13 +62,22 @@ class CodexRegistrationAuthority:
         grant = self._grants.get(key) if isinstance(key, str) else None
         return (
             grant is not None
+            and (self._admit_scope is None or self._admit_scope(scope))
             and _digest(scope) == grant.digest
             and await grant.check_live() is True
+            and (self._admit_scope is None or self._admit_scope(scope))
             and self._grants.get(grant.request_id) is grant
         )
 
     @asynccontextmanager
-    async def serve(self, root: Path, *, daemon_uid: int, daemon_gid: int):
+    async def serve(
+        self,
+        root: Path,
+        *,
+        daemon_uid: int,
+        daemon_gid: int,
+        socket_group: int | None = None,
+    ):
         """Create an explicit listener. The normal App entrypoint never calls this."""
         if sys.platform != "linux" or not hasattr(socket, "SO_PEERCRED"):
             raise RuntimeError(
@@ -73,11 +85,12 @@ class CodexRegistrationAuthority:
             )
         if not root.is_absolute() or root.resolve(strict=True) != root:
             raise RuntimeError("Codex registration root is not canonical")
+        group = daemon_gid if socket_group is None else socket_group
         root_state = root.lstat()
         if (
             not stat.S_ISDIR(root_state.st_mode)
             or root_state.st_uid != os.geteuid()
-            or root_state.st_gid != daemon_gid
+            or root_state.st_gid != group
             or stat.S_IMODE(root_state.st_mode) != 0o750
         ):
             raise RuntimeError("Codex registration root ownership is invalid")
@@ -108,7 +121,7 @@ class CodexRegistrationAuthority:
                 and os.path.samestat(bound, current)
                 and stat.S_ISSOCK(current.st_mode)
                 and current.st_uid == root_state.st_uid
-                and current.st_gid == daemon_gid
+                and current.st_gid == group
                 and stat.S_IMODE(current.st_mode) == 0o660
             )
 
@@ -152,7 +165,7 @@ class CodexRegistrationAuthority:
         try:
             listener.bind(str(endpoint))
             bound = endpoint.lstat()
-            os.chown(endpoint, -1, daemon_gid)
+            os.chown(endpoint, -1, group)
             endpoint.chmod(0o660)
             if not same_files():
                 raise RuntimeError(

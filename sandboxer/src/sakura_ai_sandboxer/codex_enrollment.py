@@ -1,0 +1,168 @@
+"""Shared deployment-owned enrollment admission for the offline Codex text lane."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+MANIFEST_NAME = "codex-enrollment.json"
+AUTHORITY_DIRECTORY = "codex-authority"
+ENROLLMENT_SCHEMA = "sakura-codex-text-v1"
+PINNED_RELEASE = "0.170.0"
+RELEASE_LABEL = "ai.sakura.codex.release"
+SCHEMA_LABEL = "ai.sakura.codex.schema"
+_MAX_BYTES = 2048
+_DIGEST = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._/-]{0,254}@)?sha256:[a-f0-9]{64}")
+_MODEL_ID = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+_FIELDS = {
+    "schema",
+    "release",
+    "image_digest",
+    "model_id",
+    "app_uid",
+    "app_gid",
+    "daemon_uid",
+    "daemon_gid",
+    "socket_group",
+}
+
+
+class EnrollmentUnavailable(RuntimeError):
+    """The optional text lane has no valid deployment authorization."""
+
+
+@dataclass(frozen=True, slots=True)
+class CodexEnrollment:
+    root: Path
+    image_digest: str
+    model_id: str
+    app_uid: int
+    app_gid: int
+    daemon_uid: int
+    daemon_gid: int
+    socket_group: int
+    identity: tuple[int, int, int, int]
+    content_digest: bytes
+
+    @property
+    def authority_root(self) -> Path:
+        return self.root / AUTHORITY_DIRECTORY
+
+    def current(self) -> bool:
+        try:
+            return load_codex_enrollment(self.root) == self
+        except EnrollmentUnavailable:
+            return False
+
+    def admits(self, *, image_digest: object, model_id: object) -> bool:
+        return (
+            image_digest == self.image_digest
+            and model_id == self.model_id
+            and self.current()
+        )
+
+
+def _strict_object(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("Duplicate manifest key")
+    return value
+
+
+def _enrollment_fields(raw: bytes) -> dict:
+    values = json.loads(raw, object_pairs_hook=_strict_object)
+    if not isinstance(values, dict) or set(values) != _FIELDS:
+        raise ValueError("Enrollment schema does not match")
+    if (
+        values["schema"] != ENROLLMENT_SCHEMA
+        or values["release"] != PINNED_RELEASE
+        or not isinstance(values["image_digest"], str)
+        or not _DIGEST.fullmatch(values["image_digest"])
+        or not isinstance(values["model_id"], str)
+        or not _MODEL_ID.fullmatch(values["model_id"])
+    ):
+        raise ValueError("Enrollment runtime identity is invalid")
+    for key in ("app_uid", "app_gid", "daemon_uid", "daemon_gid", "socket_group"):
+        if (
+            type(values[key]) is not int
+            or not 0 <= values[key] <= 2**31 - 1
+            or values[key] == 65532
+        ):
+            raise ValueError("Enrollment process identity is invalid")
+    if values["daemon_uid"] != 0 or values["socket_group"] in {0, 9472}:
+        raise ValueError("Enrollment control identity is invalid")
+    return values
+
+
+def load_codex_enrollment(root: Path) -> CodexEnrollment | None:
+    """Read the one fixed manifest, pin its identity and fail closed on drift."""
+    manifest = root / MANIFEST_NAME
+    try:
+        manifest.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise EnrollmentUnavailable("Codex enrollment is unavailable") from exc
+    try:
+        if (
+            sys.platform != "linux"
+            or not root.is_absolute()
+            or root.resolve(strict=True) != root
+        ):
+            raise ValueError("Enrollment root is outside the Linux deployment boundary")
+        for ancestor in root.parents:
+            metadata = ancestor.lstat()
+            if (
+                not stat.S_ISDIR(metadata.st_mode)
+                or metadata.st_uid != 0
+                or (metadata.st_mode & 0o022 and not metadata.st_mode & stat.S_ISVTX)
+            ):
+                raise ValueError("Enrollment parent is not protected")
+        directory = root.lstat()
+        if (
+            not stat.S_ISDIR(directory.st_mode)
+            or directory.st_uid != 0
+            or stat.S_IMODE(directory.st_mode) != 0o750
+        ):
+            raise ValueError("Enrollment root is not protected")
+        flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(manifest, flags)
+        with os.fdopen(fd, "rb") as handle:
+            metadata = os.fstat(handle.fileno())
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or metadata.st_uid != 0
+                or stat.S_IMODE(metadata.st_mode) != 0o640
+                or metadata.st_gid != directory.st_gid
+            ):
+                raise ValueError("Enrollment file is not protected")
+            raw = handle.read(_MAX_BYTES + 1)
+        if len(raw) > _MAX_BYTES:
+            raise ValueError("Enrollment file is too large")
+        values = _enrollment_fields(raw)
+        if (
+            values["socket_group"] != directory.st_gid
+            or not os.path.samestat(metadata, manifest.lstat())
+            or not os.path.samestat(directory, root.lstat())
+        ):
+            raise ValueError("Enrollment identity changed")
+        return CodexEnrollment(
+            root,
+            values["image_digest"],
+            values["model_id"],
+            values["app_uid"],
+            values["app_gid"],
+            values["daemon_uid"],
+            values["daemon_gid"],
+            values["socket_group"],
+            (directory.st_dev, directory.st_ino, metadata.st_dev, metadata.st_ino),
+            hashlib.sha256(raw).digest(),
+        )
+    except OSError, ValueError, TypeError, RecursionError:
+        raise EnrollmentUnavailable("Codex enrollment is unavailable") from None

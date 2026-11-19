@@ -22,6 +22,13 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol
 
+from .codex_enrollment import (
+    ENROLLMENT_SCHEMA,
+    PINNED_RELEASE,
+    RELEASE_LABEL,
+    SCHEMA_LABEL,
+    CodexEnrollment,
+)
 from .config import SandboxdConfig, is_immutable_image_reference
 from .errors import (
     CleanupFailedError,
@@ -475,6 +482,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         log_runner: LogRunner | None = None,
         enable_managed_backend: bool = False,
         opencode_image_reference: str | None = None,
+        managed_enrollment: CodexEnrollment | None = None,
     ) -> None:
         if not config.workspace_root:
             raise ValueError("Docker runtime requires a server-owned workspace_root")
@@ -484,12 +492,15 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             raise ValueError("Docker runtime requires an explicit stable instance_id")
         if opencode_image_reference is not None and not is_immutable_image_reference(opencode_image_reference):
             raise ValueError("OpenCode runtime image must be an immutable digest")
+        if managed_enrollment is not None and opencode_image_reference == managed_enrollment.image_digest:
+            raise ValueError("Managed backend images must be independently pinned")
         self.config = config
         self.workspace_resolver = WorkspaceResolver(config.workspace_root)
         self._command_runner = command_runner
         self._log_runner = log_runner
-        self._enable_managed_backend = enable_managed_backend
+        self._enable_managed_backend = enable_managed_backend or managed_enrollment is not None
         self._opencode_image_reference = opencode_image_reference
+        self._managed_enrollment = managed_enrollment
         self._active: dict[str, _ContainerState] = {}
         self._workspace_leases: dict[str, _WorkspaceLease] = {}
         self._lock = asyncio.Lock()
@@ -590,7 +601,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         *,
         request_id: str,
         workspace_key: str,
-        source: str,
+        source: str | None,
         container_name: str,
         workdir: str,
         network: str,
@@ -679,12 +690,27 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 # boundary itself is unchanged.
                 "--tmpfs",
                 f"{CONTAINER_HOME}:rw,{home_flags},nosuid,nodev,uid=65532,gid=65532,mode=0700,size={self.config.home_tmpfs_bytes}",
+            )
+        )
+        if source is not None:
+            argv.extend((
                 "--mount",
                 # A bind mount is writable by default.  ``rw`` is not a
                 # standalone long-syntax field on all supported Docker
                 # versions; omitting it preserves the writable default while
                 # keeping the propagation policy explicit.
                 f"type=bind,src={source},dst={CONTAINER_WORKSPACE},{workspace_flags}bind-propagation=rprivate",
+            ))
+        elif (
+            not managed
+            or opencode
+            or provider_socket is None
+            or git_mount_plan is not None
+            or workdir != "."
+        ):
+            raise InvalidRequestError("unmounted workspace requires the managed text lane")
+        argv.extend(
+            (
                 "--workdir",
                 f"{CONTAINER_WORKSPACE}/{workdir}"
                 if workdir != "."
@@ -696,7 +722,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         if provider_socket is not None:
             provider_socket.verify()
             source_path = str(provider_socket.directory)
-            if not managed or any(char in source_path for char in ("\n", "\r", ",")):
+            if opencode or not managed or any(char in source_path for char in ("\n", "\r", ",")):
                 raise InvalidRequestError("managed provider socket mount is invalid")
             argv.extend(
                 (
@@ -1008,10 +1034,12 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         deadline: float,
     ) -> _DockerBackendChannel:
         opencode = launch.backend == OPENCODE_BACKEND
+        enrollment = self._managed_enrollment if launch.backend == BACKEND else None
         if opencode:
             reference, command = self.opencode_image_reference, OPENCODE_BACKEND_ARGV
         elif launch.backend == BACKEND and self._enable_managed_backend:
-            reference, command = self.image_reference, BACKEND_ARGV
+            reference = enrollment.image_digest if enrollment is not None else self.image_reference
+            command = BACKEND_ARGV
         else:
             reference, command = None, ()
         if (
@@ -1043,13 +1071,18 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             binding.runtime_id != request_id or not binding.model_id
         ):
             raise InvalidRequestError("managed provider binding does not match the session")
+        if enrollment is not None and (
+            binding is None
+            or not enrollment.admits(image_digest=launch.image_digest, model_id=binding.model_id)
+        ):
+            raise RuntimeUnavailableError("managed deployment enrollment is unavailable")
         workspace_key = _workspace_key_for_relative_identity(snapshot.relative_identity)
         provider_socket = None
         await self._acquire_workspace_lease(request_id, snapshot, exclusive=True)
         try:
             self._verify_managed_snapshot(snapshot, cancel_event)
-            image = await self._inspect_managed_image(deadline, reference, opencode=opencode)
-            if self._command_runner is None:
+            image = await self._inspect_managed_image(reference, deadline, opencode=opencode)
+            if enrollment is None and self._command_runner is None:
                 try:
                     await self._ensure_workspace_handoff(snapshot, None)
                 except WorkspaceOwnershipError as exc:
@@ -1078,7 +1111,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             create_argv = self._build_container_argv(
                 request_id=request_id,
                 workspace_key=workspace_key,
-                source=source,
+                source=source if enrollment is None else None,
                 container_name=self._container_name(request_id),
                 workdir=".",
                 network="none",
@@ -1139,7 +1172,9 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 "managed backend workspace identity changed"
             ) from exc
 
-    async def _inspect_managed_image(self, deadline: float, reference: str, *, opencode: bool = False) -> str:
+    async def _inspect_managed_image(
+        self, reference: str, deadline: float, *, opencode: bool = False,
+    ) -> str:
         # An image-declared anonymous volume would bypass the writable tmpfs
         # layout. Create uses the verified local ID rather than the alias.
         result = await self._run_command(
@@ -1173,6 +1208,14 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             or not self._managed_image_environment_allowed(image_config.get("Env"), opencode=opencode)
         ):
             raise ImageUnavailableError()
+        if not opencode and self._managed_enrollment is not None:
+            labels = image_config.get("Labels")
+            if (
+                not isinstance(labels, dict)
+                or labels.get(RELEASE_LABEL) != PINNED_RELEASE
+                or labels.get(SCHEMA_LABEL) != ENROLLMENT_SCHEMA
+            ):
+                raise ImageUnavailableError()
         return image_id
 
     @staticmethod

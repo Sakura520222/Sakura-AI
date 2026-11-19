@@ -207,6 +207,39 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 固定版 v0.170.0 对内置目录之外的模型可能附加 `multi_agent_v1` 声明。纯文本适配层只识别这个已观测命名空间及其固定的五条声明形状，并在计量发送前整体丢弃，输出 `tools: []`。工具调用、工具结果、附件和其他命名空间仍被拒绝。
 
+### 受信部署登记
+
+现有 App 与 sandboxd 启动时，只有同一 Unix 控制目录内存在有效的 `codex-enrollment.json` 才登记这条内部纯文本线路。控制目录应为 `root:<socket_group>`、权限 `0750`，manifest 应为同一所有者、权限 `0640`。App 在正常引导后才启动授权服务。实测的进程有效 UID/GID 必须与声明一致。共享文件组独立校验，不能使用 runner 的身份或 updater 组。目录缺失、文件变更、身份失配或授权 socket 失联都会拒绝登记或撤销既有会话。
+
+授权 socket 位于同一控制目录下的 `codex-authority/`，该子目录应由 `app_uid:<socket_group>` 持有并使用 `0750`。容器部署若需要写入，只给 App 单独挂载该专用子目录为可写，原有 sandboxd 控制目录继续只读。sandboxd 等到 App socket 就绪，再按实际对端身份固定该端点。App 授权 socket 换代后，旧 sandboxd 实例拒绝复用。
+
+登记 manifest 字段如下。镜像字段填写已按前文校验的专用镜像不可变 ID，模型字段填写该部署批准的单个纯文本模型。UID/GID 示例仅适用于两服务实际都以 root 有效身份运行的隔离环境。
+
+```json
+{
+  "schema": "sakura-codex-text-v1",
+  "release": "0.170.0",
+  "image_digest": "sha256:<verified dedicated image ID>",
+  "model_id": "gpt-5.5",
+  "app_uid": 0,
+  "app_gid": 0,
+  "daemon_uid": 0,
+  "daemon_gid": 0,
+  "socket_group": 9473
+}
+```
+
+专用镜像导入时写入 `ai.sakura.codex.release=0.170.0` 与 `ai.sakura.codex.schema=sakura-codex-text-v1` 两个标签，登记时核对本地镜像 ID、平台、标签、环境与数据卷。普通 `/exec` 继续使用既有镜像。登记过的 Codex 进程只挂载自己的只读 provider socket，使用镜像内空只读 `/workspace`，以固定非 root UID 断网运行。App 没有公共登记路由，也没有默认 Agent/Chat 调用者。 OpenCode 验证仍使用独立的镜像摘要和固定 ACP 启动命令，继续仅接收初始化消息。会话空闲租约按实际 I/O 或 provider 帧更新。
+
+隔离工厂验收从空测试账本生成 manifest 并走实际 App、sandboxd 工厂。使用上述带标签的专用镜像，执行下列 Linux 用例。它检查只挂 provider socket、宿主工作区未被挂载或改权，以及 App 授权服务关闭后登记失效。
+
+```sh
+env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
+  "SAKURA_CODEX_ENROLLED_FIXTURE_IMAGE=$(docker image inspect --format '{{.Id}}' sakura-codex-runner:0.170.0)" \
+  "$VIRTUAL_ENV/bin/python" -m pytest -q -s \
+  sandboxer/tests/integration/test_codex_native_text_turn.py::test_enrolled_deployment_factories_keep_container_unmounted_and_revoke
+```
+
 ## 替代运行时版本目录
 
 管理员可通过 `/api/v1/agent/runtime/catalog/{backend}` 读取已登记制品。登记只接受 `backend`、`version`、`protocol` 和 OCI manifest 的 `sha256` 摘要。受信主机验证器必须核对这四项以及制品来源。激活或回滚还要求当前存在能够启动该精确制品的已接入工厂。现有生产注入器尚未接入这些验证器和工厂，替代后端不可选。Pi 继续作为核心默认运行时。
@@ -215,7 +248,7 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 ## English summary
 
-The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The pinned v0.170.0 amd64 runner completed a native text turn through both Unix IPC boundaries and the billing ledger with a synthetic Responses provider. The separate opt-in live smoke reads one already configured Responses account and writes only to an isolated SQLite audit ledger. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The default sandboxd entrypoint leaves managed enrollment disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The pinned v0.170.0 amd64 runner completed a native text turn through both Unix IPC boundaries and the billing ledger with a synthetic Responses provider. The separate opt-in live smoke reads one already configured Responses account and writes only to an isolated SQLite audit ledger. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 

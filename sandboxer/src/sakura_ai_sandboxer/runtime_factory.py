@@ -7,12 +7,17 @@ configuration cannot silently select ``UnavailableRuntimeAdapter``.
 
 from __future__ import annotations
 
+from .codex_enrollment import CodexEnrollment
 from .config import SandboxdConfig, is_immutable_image_reference
 from .docker_runtime import DockerRuntimeAdapter
 from .runtime import RuntimeAdapter
 
 
-def create_runtime(config: SandboxdConfig) -> RuntimeAdapter:
+def create_runtime(
+    config: SandboxdConfig,
+    *,
+    managed_enrollment: CodexEnrollment | None = None,
+) -> RuntimeAdapter:
     """Instantiate the only production runtime supported by sandboxd.
 
     ``SandboxdConfig`` performs shape validation; this second admission gate
@@ -31,8 +36,10 @@ def create_runtime(config: SandboxdConfig) -> RuntimeAdapter:
     if not config.runner_image_digest or not is_immutable_image_reference(
         config.runner_image_digest
     ):
-        raise ValueError("sandboxd Docker runtime requires an immutable runner image reference")
-    return DockerRuntimeAdapter(config)
+        raise ValueError(
+            "sandboxd Docker runtime requires an immutable runner image reference"
+        )
+    return DockerRuntimeAdapter(config, managed_enrollment=managed_enrollment)
 
 
 # These names make the factory easy to discover for embedding callers while

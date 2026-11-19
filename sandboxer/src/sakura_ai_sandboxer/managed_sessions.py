@@ -58,7 +58,9 @@ class ManagedBackendLaunch:
 
     @property
     def argv(self) -> tuple[str, ...]:
-        return OPENCODE_BACKEND_ARGV if self.backend == OPENCODE_BACKEND else BACKEND_ARGV
+        return (
+            OPENCODE_BACKEND_ARGV if self.backend == OPENCODE_BACKEND else BACKEND_ARGV
+        )
 
 
 class ManagedBackendChannel(Protocol):
@@ -128,6 +130,7 @@ class ManagedBackendSessions:
         idle_seconds: float = 120.0,
         poll_seconds: float = 10.0,
         opencode_image_reference: str | None = None,
+        enrollment_image_digest: str | None = None,
         authorize_provider: Callable[[RegisteredProviderStart], Awaitable[bool]]
         | None = None,
     ):
@@ -138,10 +141,13 @@ class ManagedBackendSessions:
         self._config = config
         self._runtime = runtime
         self._models = models
-        if opencode_image_reference is not None and not is_immutable_image_reference(opencode_image_reference):
+        if opencode_image_reference is not None and not is_immutable_image_reference(
+            opencode_image_reference
+        ):
             raise ValueError("OpenCode managed runtime requires an immutable image")
         self._opencode_image_reference = opencode_image_reference
         self._authorize_provider = authorize_provider
+        self._enrollment_image_digest = enrollment_image_digest
         self._resolver = (
             WorkspaceResolver(config.workspace_root) if config.workspace_root else None
         )
@@ -164,7 +170,11 @@ class ManagedBackendSessions:
         registration: RegisteredProviderStart | None = None,
     ) -> dict:
         opencode = request.backend == OPENCODE_BACKEND
-        image = self._opencode_image_reference if opencode else self._config.runner_image_digest
+        image = (
+            self._opencode_image_reference
+            if opencode
+            else self._enrollment_image_digest or self._config.runner_image_digest
+        )
         if (
             self._runtime is None
             or self._resolver is None
@@ -174,11 +184,20 @@ class ManagedBackendSessions:
         ):
             raise RuntimeUnavailableError("managed backend transport is unavailable")
         assert image is not None
+        if (
+            not opencode
+            and self._enrollment_image_digest is not None
+            and registration is None
+        ):
+            raise PolicyDeniedError(
+                "managed deployment requires a provider registration"
+            )
         if registration is not None:
             if (
                 opencode
                 or self._authorize_provider is None
                 or registration.image_digest != image
+                or registration.backend != request.backend
                 or registration.model_id not in self._models
                 or registration.request_id != request.request_id
                 or registration.workspace_key != request.workspace_key

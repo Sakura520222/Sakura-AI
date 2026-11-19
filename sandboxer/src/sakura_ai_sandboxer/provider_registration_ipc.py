@@ -20,7 +20,9 @@ _MAX_REQUEST_BYTES = 4096
 class UnixProviderAuthorizer:
     """Pin the already running App listener by inode, owner and kernel peer."""
 
-    def __init__(self, root: Path, *, app_uid: int, app_gid: int) -> None:
+    def __init__(
+        self, root: Path, *, app_uid: int, app_gid: int, socket_group: int | None = None
+    ) -> None:
         if sys.platform != "linux" or not hasattr(socket, "SO_PEERCRED"):
             raise RuntimeError(
                 "Codex registration requires Linux Unix peer credentials"
@@ -28,6 +30,7 @@ class UnixProviderAuthorizer:
         self._root = root
         self._endpoint = root / _SOCKET_NAME
         self._app_uid, self._app_gid = app_uid, app_gid
+        self._socket_group = app_gid if socket_group is None else socket_group
         self._pinned = self._snapshot()
 
     def _snapshot(self) -> tuple[tuple[int, int], tuple[int, int]]:
@@ -50,8 +53,8 @@ class UnixProviderAuthorizer:
             or not stat.S_ISSOCK(endpoint.st_mode)
             or directory.st_uid != self._app_uid
             or endpoint.st_uid != self._app_uid
-            or directory.st_gid != self._app_gid
-            or endpoint.st_gid != self._app_gid
+            or directory.st_gid != self._socket_group
+            or endpoint.st_gid != self._socket_group
             or stat.S_IMODE(directory.st_mode) != 0o750
             or stat.S_IMODE(endpoint.st_mode) != 0o660
         ):

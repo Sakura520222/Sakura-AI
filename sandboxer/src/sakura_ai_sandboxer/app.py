@@ -87,6 +87,7 @@ def create_app(
     *,
     runtime: RuntimeAdapter | None = None,
     managed_models: frozenset[str] = frozenset(),
+    enrollment_image_digest: str | None = None,
     authorize_provider_registration: Callable[[RegisteredProviderStart], Awaitable[bool]] | None = None,
 ) -> FastAPI:
     """Build an ASGI app; tests inject ``FakeRuntimeAdapter`` here."""
@@ -104,6 +105,7 @@ def create_app(
         service.config, managed_runtime, managed_models,
         opencode_image_reference=opencode_image,
         authorize_provider=authorize_provider_registration,
+        enrollment_image_digest=enrollment_image_digest,
     )
 
     @asynccontextmanager

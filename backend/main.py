@@ -232,7 +232,8 @@ async def lifespan(app: FastAPI):
         star_aid_scheduler = None
         update_checker = None
 
-        if not is_bootstrap_mode():
+        bootstrap_mode = is_bootstrap_mode()
+        if not bootstrap_mode:
             # 正常模式：完整启动所有服务
             # 1. 从 connection.json 读取 DATABASE_URL 并设置到 Settings
             conn_config = read_connection_config()
@@ -613,7 +614,17 @@ async def lifespan(app: FastAPI):
             _format_duration(_startup_duration),
         )
 
-        yield
+        from backend.services.codex_deployment import app_codex_enrollment
+
+        socket_path = (
+            None if bootstrap_mode else getattr(settings, "agent_team_sandbox_socket", None)
+        )
+        async with app_codex_enrollment(socket_path) as codex_enrollment:
+            app.state.codex_enrollment = codex_enrollment
+            try:
+                yield
+            finally:
+                app.state.codex_enrollment = None
 
         # 关闭时
         logger.info("Sakura AI 关闭中...")

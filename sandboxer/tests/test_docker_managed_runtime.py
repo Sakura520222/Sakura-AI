@@ -5,6 +5,13 @@ import json
 from dataclasses import replace
 
 import pytest
+from sakura_ai_sandboxer.codex_enrollment import (
+    ENROLLMENT_SCHEMA,
+    PINNED_RELEASE,
+    RELEASE_LABEL,
+    SCHEMA_LABEL,
+    CodexEnrollment,
+)
 from sakura_ai_sandboxer.docker_runtime import (
     DOCKER_CLI_ENV,
     DockerRuntimeAdapter,
@@ -25,6 +32,7 @@ from sakura_ai_sandboxer.managed_sessions import ManagedBackendLaunch
 from test_docker_runtime import IMAGE, _config, _request, _workspace
 
 _LOCAL_ID = "sha256:" + "b" * 64
+_CODEX_DEPLOYMENT_IMAGE = "sha256:" + "a" * 64
 _RUNTIME_ID = "managed-" + "c" * 32
 _CONTAINER_ID = "managed-container"
 
@@ -119,33 +127,81 @@ def docker(tmp_path, monkeypatch):
     return _Docker(*_workspace(tmp_path), monkeypatch)
 
 
+def _deployment_enrollment(root):
+    return CodexEnrollment(
+        root,
+        _CODEX_DEPLOYMENT_IMAGE,
+        "fixture",
+        0,
+        0,
+        0,
+        0,
+        9473,
+        (0, 0, 0, 0),
+        b"synthetic identity",
+    )
+
+
 @pytest.mark.asyncio
-async def test_opencode_runtime_uses_separate_image_fixed_entrypoint_and_deny_all_environment(docker):
+@pytest.mark.parametrize("codex_enrolled", [False, True])
+async def test_opencode_runtime_uses_separate_image_fixed_entrypoint_and_deny_all_environment(
+    docker,
+    codex_enrolled,
+):
     opencode_image = "sha256:" + "e" * 64
-    docker.adapter._opencode_image_reference = opencode_image
+    docker.adapter = DockerRuntimeAdapter(
+        docker.adapter.config,
+        command_runner=docker.run,
+        opencode_image_reference=opencode_image,
+        managed_enrollment=_deployment_enrollment(docker.launch.workspace.path)
+        if codex_enrolled
+        else None,
+    )
     docker.image_metadata = [
-        opencode_image, [], "linux",
-        {"Env": ["PATH=/untrusted", "XDG_CONFIG_HOME=/untrusted", "NODE_VERSION=fixture", "OPENCODE_DISABLE_LSP_DOWNLOAD=0"]},
+        opencode_image,
+        [],
+        "linux",
+        {
+            "Env": [
+                "PATH=/untrusted",
+                "XDG_CONFIG_HOME=/untrusted",
+                "NODE_VERSION=fixture",
+                "OPENCODE_DISABLE_LSP_DOWNLOAD=0",
+            ]
+        },
     ]
-    docker.launch = replace(docker.launch, backend="opencode_acp", image_digest=opencode_image)
+    docker.launch = replace(
+        docker.launch, backend="opencode_acp", image_digest=opencode_image
+    )
 
     with pytest.raises(RuntimeUnavailableError, match="not admitted"):
         await docker.adapter.open_backend(
-            replace(docker.launch, image_digest=IMAGE), cancel_event=asyncio.Event(), deadline=_deadline()
+            replace(docker.launch, image_digest=IMAGE),
+            cancel_event=asyncio.Event(),
+            deadline=_deadline(),
         )
     await docker.open()
     image_inspect, create, _running = docker.calls
     assert image_inspect[-1] == opencode_image
     assert create[create.index("--entrypoint") + 1] == OPENCODE_BACKEND_ARGV[0]
-    assert create[-len(OPENCODE_BACKEND_ARGV):] == (opencode_image, *OPENCODE_BACKEND_ARGV[1:])
+    assert create[-len(OPENCODE_BACKEND_ARGV) :] == (
+        opencode_image,
+        *OPENCODE_BACKEND_ARGV[1:],
+    )
     assert create[create.index("--network") + 1] == "none"
     assert create[create.index("--user") + 1] == "65532:65532"
     assert "--read-only" in create and create.count("--mount") == 1
     assert 'OPENCODE_PERMISSION={"*":"deny"}' in create
     assert "OPENCODE_DISABLE_PROJECT_CONFIG=1" in create
-    assert {"XDG_CONFIG_HOME=/home/agent/.config", "NODE_VERSION=", "OPENCODE_DISABLE_LSP_DOWNLOAD=1"} <= set(create)
+    assert {
+        "XDG_CONFIG_HOME=/home/agent/.config",
+        "NODE_VERSION=",
+        "OPENCODE_DISABLE_LSP_DOWNLOAD=1",
+    } <= set(create)
     assert not any("/untrusted" in argument for argument in create)
-    assert not any("PROVIDER" in argument or "CODEX_HOME" in argument for argument in create)
+    assert not any(
+        "PROVIDER" in argument or "CODEX_HOME" in argument for argument in create
+    )
     await docker.cancel()
 
 
@@ -376,8 +432,11 @@ async def test_managed_attachment_rejects_oversized_and_incomplete_stdio(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("enrolled", [False, True])
 async def test_provider_socket_is_opt_in_mounted_readonly_and_revoked_by_docker(
-    docker, monkeypatch
+    docker,
+    monkeypatch,
+    enrolled,
 ):
     from sakura_ai_sandboxer.provider_socket import (
         ProviderSocket,
@@ -422,6 +481,26 @@ async def test_provider_socket_is_opt_in_mounted_readonly_and_revoked_by_docker(
         return attachment
 
     monkeypatch.setattr(ProviderSocket, "open", open_socket)
+    if enrolled:
+        monkeypatch.setattr(CodexEnrollment, "current", lambda self: True)
+        docker.adapter = DockerRuntimeAdapter(
+            docker.adapter.config,
+            command_runner=docker.run,
+            opencode_image_reference="sha256:" + "e" * 64,
+            managed_enrollment=_deployment_enrollment(docker.launch.workspace.path),
+        )
+        docker.image_metadata = [
+            _CODEX_DEPLOYMENT_IMAGE,
+            [],
+            "linux",
+            {
+                "Labels": {
+                    RELEASE_LABEL: PINNED_RELEASE,
+                    SCHEMA_LABEL: ENROLLMENT_SCHEMA,
+                }
+            },
+        ]
+        docker.launch = replace(docker.launch, image_digest=_CODEX_DEPLOYMENT_IMAGE)
     docker.launch = replace(
         docker.launch,
         provider_binding=ProviderSocketBinding(_RUNTIME_ID, "fixture", provider, 12),
@@ -429,7 +508,10 @@ async def test_provider_socket_is_opt_in_mounted_readonly_and_revoked_by_docker(
     await docker.open()
     create = next(call for call in docker.calls if call[1] == "create")
     assert create[create.index("--network") + 1] == "none"
-    assert create.count("--mount") == 2
+    assert create.count("--mount") == (1 if enrolled else 2)
+    if enrolled:
+        assert not any("dst=/workspace" in flag for flag in create)
+        assert _CODEX_DEPLOYMENT_IMAGE in create
     assert create[-1] == "/usr/local/bin/sakura-provider-launcher"
     assert "SAKURA_PROVIDER_READ_IDLE_MS=12000" in create
     assert BACKEND_ARGV[0] not in create

@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from contextlib import AsyncExitStack
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -29,6 +30,7 @@ from sandboxer.tests.integration.codex_live_catalog import (
 _MODEL = "gpt-5.5"
 _MARKER = "SAKURA_NATIVE_FIXTURE_OK"
 _IMAGE = os.getenv("SAKURA_CODEX_TEXT_FIXTURE_IMAGE")
+_ENROLLED_IMAGE = os.getenv("SAKURA_CODEX_ENROLLED_FIXTURE_IMAGE")
 _LIVE_ROLE = os.getenv("SAKURA_CODEX_TEXT_LIVE_ROLE", "").strip()
 _ROOT = Path(__file__).resolve().parents[3]
 _BASE = "/v1/runtime-sessions"
@@ -219,9 +221,11 @@ async def _serve_daemon(root, instance, image):
     from sakura_ai_sandboxer.provider_registration_ipc import UnixProviderAuthorizer
     from sakura_ai_sandboxer.server import (
         _bind_secure_socket,
+        create_deployment_app,
         validate_socket_filesystem,
     )
 
+    enrolled = os.environ.get("SAKURA_CODEX_DEPLOYMENT_FIXTURE") == "1"
     _install_provider_socket_probe(root / "daemon" / "probe.json")
     config = SandboxdConfig(
         socket_path=str(root / "daemon" / "control.sock"),
@@ -229,21 +233,24 @@ async def _serve_daemon(root, instance, image):
         socket_group=9473,
         workspace_root=str(root / "workspace"),
         runtime_name="docker",
-        runner_image_digest=image,
+        runner_image_digest="sha256:" + "d" * 64 if enrolled else image,
         instance_id=instance,
         egress_network="none",
         cleanup_margin_seconds=10,
     )
-    app = create_app(
-        config,
-        runtime=DockerRuntimeAdapter(config, enable_managed_backend=True),
-        managed_models=frozenset({model_id}),
-        authorize_provider_registration=UnixProviderAuthorizer(
-            root / "authority",
-            app_uid=0,
-            app_gid=os.getegid(),
-        ),
-    )
+    if enrolled:
+        app = create_deployment_app(config)
+    else:
+        app = create_app(
+            config,
+            runtime=DockerRuntimeAdapter(config, enable_managed_backend=True),
+            managed_models=frozenset({model_id}),
+            authorize_provider_registration=UnixProviderAuthorizer(
+                root / "authority",
+                app_uid=0,
+                app_gid=os.getegid(),
+            ),
+        )
     _, path = validate_socket_filesystem(config)
     listener = _bind_secure_socket(config, path)
     try:
@@ -345,6 +352,41 @@ async def test_pinned_codex_text_turn_through_unix_ipc_and_ledger(
 
 
 @pytest.mark.skipif(
+    not _ENROLLED_IMAGE
+    or sys.platform != "linux"
+    or getattr(os, "geteuid", lambda: -1)() != 0,
+    reason="Set SAKURA_CODEX_ENROLLED_FIXTURE_IMAGE to a verified labeled local image ID",
+)
+@pytest.mark.asyncio
+async def test_enrolled_deployment_factories_keep_container_unmounted_and_revoke(
+    sql_runtime,
+):
+    from backend.core.ai_protocol.models import ProtocolFamily
+    from tests.test_unified_client_fallback import _candidate
+
+    candidate = _candidate(
+        ProtocolFamily.OPENAI_RESPONSES,
+        _MODEL,
+        account_id="fixture-account",
+        credential="",
+    )
+    candidate = replace(
+        candidate, endpoint=replace(candidate.endpoint, chat_path="responses")
+    )
+    result = await _run_native_text_turn(
+        sql_runtime,
+        candidate,
+        live=False,
+        enrolled=True,
+        diagnostics=NativeFixtureDiagnostics(),
+    )
+    assert result["native_turn"] == "completed" and result["exact_marker"]
+    assert result["provider_calls"] == 1 and result["deployment_authority_revoked"]
+    assert (result["ledger_input"], result["ledger_output"]) == (17, 5)
+    print(json.dumps(result))
+
+
+@pytest.mark.skipif(
     _DOCKER_FIXTURE_UNAVAILABLE or not _LIVE_ROLE,
     reason="Live smoke requires explicit SAKURA_CODEX_TEXT_LIVE_ROLE and the pinned local Linux image",
 )
@@ -416,6 +458,7 @@ async def _run_native_text_turn(
     live: bool,
     diagnostics: NativeFixtureDiagnostics,
     read_idle: float = 8.0,
+    enrolled: bool = False,
 ):
     from sqlalchemy import select
     from sqlalchemy.orm import Session
@@ -430,6 +473,7 @@ async def _run_native_text_turn(
     from backend.services.billing_context import BillingContext, bind_billing_context
     from backend.services.billing_service import BillingService
     from backend.services.codex_app_server import CodexAppServerSession
+    from backend.services.codex_deployment import app_codex_enrollment
     from backend.services.codex_provider_control import CodexProviderControl
     from backend.services.codex_registration_authority import CodexRegistrationAuthority
     from backend.services.execution_lease import run_with_lease
@@ -438,6 +482,8 @@ async def _run_native_text_turn(
 
     factory, engine, _ = sql_runtime
     model_id = candidate.model.model_id
+    image = _ENROLLED_IMAGE if enrolled else _IMAGE
+    assert image is not None
     price = await fund_and_price(
         factory, provider=candidate.provider.id, model=model_id
     )
@@ -465,6 +511,42 @@ async def _run_native_text_turn(
             (root / name).mkdir(mode=0o750)
         (root / "authority").chmod(0o750)
         assert not list(workspace.iterdir())
+        endpoint = str(root / "daemon" / "control.sock")
+        if enrolled:
+            from sakura_ai_sandboxer.codex_enrollment import (
+                AUTHORITY_DIRECTORY,
+                ENROLLMENT_SCHEMA,
+                MANIFEST_NAME,
+                PINNED_RELEASE,
+            )
+
+            control_root = root / "daemon"
+            os.chown(control_root, 0, 9473)
+            control_root.chmod(0o750)
+            authority_root = control_root / AUTHORITY_DIRECTORY
+            authority_root.mkdir()
+            os.chown(authority_root, 0, 9473)
+            authority_root.chmod(0o750)
+            manifest = control_root / MANIFEST_NAME
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "schema": ENROLLMENT_SCHEMA,
+                        "release": PINNED_RELEASE,
+                        "image_digest": image,
+                        "model_id": model_id,
+                        "app_uid": 0,
+                        "app_gid": os.getegid(),
+                        "daemon_uid": 0,
+                        "daemon_gid": os.getegid(),
+                        "socket_group": 9473,
+                    }
+                ),
+                encoding="ascii",
+            )
+            os.chown(manifest, 0, 9473)
+            manifest.chmod(0o640)
+            (workspace / "not-mounted.txt").write_text("Unexposed fixture file.")
         with Session(engine) as db:
             db.add(
                 AgentTeamTask(
@@ -493,16 +575,28 @@ async def _run_native_text_turn(
             )
             db.commit()
 
-        authority = CodexRegistrationAuthority()
-        async with authority.serve(
-            root / "authority", daemon_uid=0, daemon_gid=os.getegid()
-        ):
+        async with AsyncExitStack() as authority_stack:
+            if enrolled:
+                enrollment = await authority_stack.enter_async_context(
+                    app_codex_enrollment(endpoint)
+                )
+                assert enrollment is not None
+            else:
+                enrollment = None
+                authority = CodexRegistrationAuthority()
+                await authority_stack.enter_async_context(
+                    authority.serve(
+                        root / "authority",
+                        daemon_uid=0,
+                        daemon_gid=os.getegid(),
+                    )
+                )
             daemon = await asyncio.create_subprocess_exec(
                 sys.executable,
                 str(Path(__file__).resolve()),
                 str(root),
                 label,
-                _IMAGE,
+                image,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
@@ -510,13 +604,13 @@ async def _run_native_text_turn(
                     "PATH": "/usr/bin:/bin",
                     "PYTHONDONTWRITEBYTECODE": "1",
                     "SAKURA_CODEX_FIXTURE_MODEL": model_id,
+                    "SAKURA_CODEX_DEPLOYMENT_FIXTURE": "1" if enrolled else "0",
                     "PYTHONPATH": os.pathsep.join(
                         (str(_ROOT), str(_ROOT / "sandboxer" / "src"))
                     ),
                 },
             )
             try:
-                endpoint = str(root / "daemon" / "control.sock")
                 async with httpx.AsyncClient(
                     transport=httpx.AsyncHTTPTransport(uds=endpoint),
                     base_url="http://sandboxd",
@@ -530,7 +624,7 @@ async def _run_native_text_turn(
                         socket_root=str(root / "daemon"),
                         expected_runtime="docker",
                         expected_instance_id=label,
-                        expected_runner_image_digest=_IMAGE,
+                        expected_runner_image_digest=image,
                         deploy_mode="source",
                     )
                     original_request = runner._request
@@ -556,7 +650,15 @@ async def _run_native_text_turn(
 
                     runner._request = counted_request
                     with bind_billing_context(context):
-                        control = CodexProviderControl(
+                        control_factory = (
+                            enrollment.create_control
+                            if enrollment is not None
+                            else CodexProviderControl
+                        )
+                        options = (
+                            {} if enrollment is not None else {"authority": authority}
+                        )
+                        control = control_factory(
                             runner,
                             task_id=73,
                             execution_round=1,
@@ -564,7 +666,7 @@ async def _run_native_text_turn(
                             candidate=candidate,
                             read_idle=read_idle,
                             session_factory=factory,
-                            authority=authority,
+                            **options,
                         )
                         managed = await control.open()
                         wire = Wire(control, managed, client, diagnostics)
@@ -667,11 +769,19 @@ async def _run_native_text_turn(
                                 for m in info["Mounts"]
                                 if m["Type"] == "bind"
                             }
-                            assert set(mounts) == {"/workspace", "/run/sakura-provider"}
+                            assert set(mounts) == (
+                                {"/run/sakura-provider"}
+                                if enrolled
+                                else {"/workspace", "/run/sakura-provider"}
+                            )
                             assert all(not mount["RW"] for mount in mounts.values())
-                            assert Path(
-                                mounts["/workspace"]["Source"]
-                            ) == workspace and not list(workspace.iterdir())
+                            if enrolled:
+                                sentinel = workspace / "not-mounted.txt"
+                                assert sentinel.stat().st_uid == 0
+                                assert sentinel.read_text() == "Unexposed fixture file."
+                            else:
+                                assert Path(mounts["/workspace"]["Source"]) == workspace
+                                assert not list(workspace.iterdir())
                             assert not {
                                 field.partition("=")[0]
                                 for field in info["Config"]["Env"]
@@ -726,6 +836,12 @@ async def _run_native_text_turn(
                                 raise NativeFixtureError(
                                     "Native smoke did not complete exactly one provider lifecycle"
                                 )
+                            if enrolled:
+                                await authority_stack.aclose()
+                                status = await client.get(
+                                    f"{wire.path}/provider/status", headers=wire.headers
+                                )
+                                assert status.status_code in {403, 409}
                             with Session(engine) as transaction:
                                 attempt = transaction.scalars(
                                     select(BillingCallAttempt)
@@ -768,6 +884,7 @@ async def _run_native_text_turn(
                                     "native_usage_diagnostic": result.usage_event_observed,
                                     "network_none": True,
                                     "no_repository": True,
+                                    "deployment_authority_revoked": enrolled,
                                 }
                         finally:
                             await native.aclose()
