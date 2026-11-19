@@ -1,5 +1,6 @@
 """Opt-in fixture for the official Claude SDK and its bundled native CLI."""
 
+import hashlib
 import json
 import os
 import re
@@ -44,6 +45,23 @@ _WHEEL = os.environ.get("SAKURA_CLAUDE_TOOL_FIXTURE_WHEEL")
 )
 def test_synthetic_tool_result_requires_one_exact_value(content, valid):
     assert fixture._exact_arithmetic_output(content) is valid
+
+
+def test_exact_result_only_allows_the_pinned_native_reminder(monkeypatch):
+    marker = "<system-reminder>Fixture reminder.</system-reminder>"
+    monkeypatch.setattr(
+        fixture, "_NATIVE_REMINDER_SHA256", hashlib.sha256(marker.encode()).hexdigest()
+    )
+    result = {"type": "text", "text": "42\n"}
+    reminder = {"type": "text", "text": f"\n{marker}\n"}
+    assert fixture._native_arithmetic_result([result, reminder])
+    assert not fixture._native_arithmetic_result([result, result])
+    assert not fixture._native_arithmetic_result([reminder, result])
+    assert not fixture._native_arithmetic_result([result, reminder, reminder])
+    assert not fixture._native_arithmetic_result([result, {**reminder, "error": True}])
+    assert not fixture._native_arithmetic_result(
+        [result, {"type": "text", "text": marker.replace("Fixture", "Changed")}]
+    )
 
 
 def test_claude_fixture_checks_denial_and_resists_a_third_messages_request():

@@ -1,6 +1,7 @@
 """Run only inside the isolated, synthetic Claude permission fixture."""
 
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -16,6 +17,10 @@ _OUTPUT = "42"
 _PROMPT = "Ask the arithmetic fixture to add 19 and 23."
 _ANSWERS = {True: "ARITHMETIC_APPROVED", False: "ARITHMETIC_DENIED"}
 _COUNTS = [(13, 3), (21, 4)]
+_NATIVE_REMINDER_SHA256 = (
+    "f52a3b3f506c3f9f3743a96f013c6e76057f16d445b285ed05681388721a641c"
+)
+_TEXT_BLOCK_FIELDS = {"type", "text", "annotations", "_meta", "cache_control"}
 
 
 class FixtureFault(RuntimeError):
@@ -75,6 +80,17 @@ def _blocks(messages, *, role, kind):
     ]
 
 
+def _tool_result_text(block):
+    if (
+        isinstance(block, dict)
+        and block.get("type") == "text"
+        and block.keys() <= _TEXT_BLOCK_FIELDS
+        and isinstance(block.get("text"), str)
+    ):
+        return block["text"]
+    return None
+
+
 def _exact_arithmetic_output(value):
     # Claude can render MCP results as text, text blocks, or JSON encoded in
     # either form. Unwrap one result at each layer, with a fixed depth bound.
@@ -94,16 +110,8 @@ def _exact_arithmetic_output(value):
         elif isinstance(value, list) and len(value) == 1:
             value = value[0]
         elif isinstance(value, dict):
-            if value.get("type") == "text" and value.keys() <= {
-                "type",
-                "text",
-                "annotations",
-                "_meta",
-                "cache_control",
-            }:
-                value = value.get("text")
-                if not isinstance(value, str):
-                    return False
+            if (text := _tool_result_text(value)) is not None:
+                value = text
             elif value.keys() <= {"content", "isError"} and "content" in value:
                 if value.get("isError", False) is not False:
                     return False
@@ -116,6 +124,25 @@ def _exact_arithmetic_output(value):
         else:
             return False
     return False
+
+
+def _native_arithmetic_result(content):
+    if _exact_arithmetic_output(content):
+        return True
+    if not isinstance(content, list) or len(content) != 2:
+        return False
+    output = _tool_result_text(content[0])
+    companion = _tool_result_text(content[1])
+    if output is None or output.strip() != _OUTPUT or companion is None:
+        return False
+    # The pinned native CLI attaches one fixed system reminder to this tool's
+    # output. Only that companion can accompany the result in this fixture.
+    companion = companion.strip()
+    return (
+        companion.startswith("<system-reminder>")
+        and companion.endswith("</system-reminder>")
+        and hashlib.sha256(companion.encode()).hexdigest() == _NATIVE_REMINDER_SHA256
+    )
 
 
 def _unique_fields(pairs):
@@ -189,7 +216,7 @@ class _Scenario:
             if self.allow:
                 content = result.get("content")
                 require(
-                    _exact_arithmetic_output(content),
+                    _native_arithmetic_result(content),
                     f"continuation_arithmetic_result_{_result_shape(content)}",
                 )
         self.requests += 1
