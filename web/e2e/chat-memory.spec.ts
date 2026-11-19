@@ -70,7 +70,9 @@ test("chat memory can be captured, verified, corrected and removed", async ({
   await memories.getByRole("button", { name: "Delete memory" }).click();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(memories.getByText("No matching memories.")).toBeVisible();
-  await expect(page.getByText(source, { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByRole("article").getByText(source, { exact: true }),
+  ).toBeVisible();
 });
 
 test("replace a conflicting private memory and retain its revision history", async ({
