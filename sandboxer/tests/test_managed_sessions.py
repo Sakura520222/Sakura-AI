@@ -303,6 +303,43 @@ async def test_token_and_sequence_fence_authenticate_and_prevent_duplicate_write
             "params": {"threadId": "other", "excludeTurns": True},
         },
         {"id": 4, "result": {"decision": "accept"}},
+        {
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "clientInfo": {
+                    "name": "sakura_ai",
+                    "title": "Sakura AI",
+                    "version": "0.1",
+                },
+                "capabilities": {"experimentalApi": True},
+            },
+        },
+        {
+            "id": 2,
+            "method": "thread/start",
+            "params": {
+                "cwd": "/workspace",
+                "sandbox": "read-only",
+                "approvalPolicy": "never",
+                "model": _MODEL,
+                "dynamicTools": [
+                    {
+                        "type": "function",
+                        "name": "sakura_fixture_lookup_symbol",
+                        "description": "Fixture lookup",
+                        "inputSchema": {"type": "object"},
+                    },
+                ],
+            },
+        },
+        {
+            "id": 4,
+            "result": {
+                "success": True,
+                "contentItems": [{"type": "inputText", "text": "Fixture lookup"}],
+            },
+        },
     ],
 )
 async def test_stdin_policy_rejects_unsafe_commands_configs_and_approvals(

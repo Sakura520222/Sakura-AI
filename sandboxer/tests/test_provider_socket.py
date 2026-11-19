@@ -383,6 +383,17 @@ async def test_observed_native_envelope_projects_only_text_and_discards_tool_off
     "override",
     [
         {"tool_choice": "required"},
+        {
+            "tools": [
+                {
+                    "type": "function",
+                    "name": "sakura_fixture_lookup_symbol",
+                    "description": "Fixture lookup",
+                    "parameters": {"type": "object"},
+                    "strict": False,
+                }
+            ]
+        },
         {"tools": [{"type": "mcp", "url": "https://fixture.invalid"}]},
         {"url": "https://fixture.invalid"},
         {

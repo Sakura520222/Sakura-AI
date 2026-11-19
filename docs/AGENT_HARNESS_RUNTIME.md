@@ -244,6 +244,14 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
   sandboxer/tests/integration/test_codex_native_text_turn.py::test_enrolled_deployment_factories_keep_container_unmounted_and_revoke
 ```
 
+## Codex 动态工具协议边界
+
+固定的 `codex-cli 0.170.0` 已通过独立断网夹具验证实验型 `dynamicTools`。夹具使用空的容器工作目录，只挂载合成 provider 的 Unix 套接字。原生服务器发出 `item/started`、`item/tool/call` 和 `item/completed`。夹具按相同线程、轮次和 `callId` 返回单个固定符号查询结果，随后收到了带原 `call_id` 的 `function_call`、`function_call_output` 及最终回复。这里的响应和用量来自合成 provider。 [Codex App Server 动态工具](https://learn.chatgpt.com/docs/app-server#dynamic-tool-calls-experimental)
+
+生产登记目前限制为一个带独立用量证据的 Responses 文本请求。sandboxd 输入策略拒绝实验握手、动态工具声明和工具结果回复。provider 网关剔除 CLI 内置工具声明，并拒绝额外函数、函数输出和工具流事件。该冻结范围还缺少下一次 Responses 请求的独立计量身份和可信工具结果来源校验，所以只读工具与完整任务调度仍关闭。 [Responses 函数调用](https://developers.openai.com/api/docs/guides/function-calling)
+
+有本地校验过的官方 amd64 镜像时，可在 Linux 隔离主机通过 `SAKURA_CODEX_DYNAMIC_FIXTURE_IMAGE=sha256:…` 运行 `sandboxer/tests/integration/test_codex_native_dynamic_tool_contract.py`。该测试使用合成响应，并验证容器结束。
+
 ## 替代运行时版本目录
 
 管理员可通过 `/api/v1/agent/runtime/catalog/{backend}` 读取已登记制品。登记使用 `backend`、`version`、`protocol` 和 OCI manifest 的 `sha256` 摘要。App 对照受保护的部署 manifest、现有 sandboxd Unix 套接字身份和 daemon 的只读镜像检查验证制品。Docker 本地镜像配置 ID 单独用于诊断。目录枚举读取已安装镜像，不启动容器。
@@ -254,7 +262,7 @@ OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollmen
 
 ## English summary
 
-The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The default sandboxd entrypoint leaves managed enrollment disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The pinned v0.170.0 amd64 runner completed a native text turn through both Unix IPC boundaries and the billing ledger with a synthetic Responses provider. The separate opt-in live smoke reads one already configured Responses account and writes only to an isolated SQLite audit ledger. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+The administrator runtime endpoint reports Codex CLI as unavailable for task routing. The managed Docker duplex adapter requires explicit trusted admission and an immutable image. It shares workspace leases and cleanup with one-shot execution. The default sandboxd startup leaves managed enrollment disabled. An internal metering contract fences one Responses text stream through the existing billing ledger. The pinned amd64 runner completed this text turn through both Unix IPC boundaries with a synthetic provider. The separate opt-in live smoke uses a configured Responses account and an isolated SQLite audit ledger. A second, offline fixture verifies native dynamic tool RPCs and their correlated Responses continuation using a constant symbol lookup. Registered workspace tools, per-call metering for function continuation, and durable thread recovery remain required for task routing. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 

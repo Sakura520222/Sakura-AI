@@ -58,16 +58,17 @@ class CodexTurnResult:
 
 
 def codex_runtime_diagnostics() -> dict:
-    """Describe routing blockers without probing or launching a host binary."""
+    """Describe task routing gates independently of the registered text transport."""
     return {
         "backend": "codex_cli",
         "state": "unavailable",
         "protocol": "jsonl",
         "routable": False,
         "blockers": [
-            "sandbox_duplex_transport_unavailable",
-            "sandbox_native_tool_policy_unverified",
-            "provider_usage_unverified",
+            "managed_task_factory_unavailable",
+            "registered_workspace_tool_policy_unavailable",
+            "metered_function_continuation_unavailable",
+            "persistent_thread_recovery_unavailable",
         ],
     }
 

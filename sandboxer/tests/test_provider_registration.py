@@ -600,3 +600,6 @@ async def test_native_eof_after_terminal_event_preserves_completed_broker_receip
     await stream.aclose()
     assert broker.request() == {"state": "finished"}
     assert broker.publish(seal) == {"state": "accepted", "sequence": 2}
+    # Even a valid second text request cannot share the first call receipt.
+    with pytest.raises(RuntimeUnavailableError, match="no longer available"):
+        await anext(broker.open_stream(_INPUT))

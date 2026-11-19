@@ -350,7 +350,8 @@ async def test_runtime_endpoint_reports_codex_blockers_without_probing_external_
     codex = status.external_backends[0]
     assert codex.state == "unavailable" and codex.routable is False
     assert set(codex.blockers) == {
-        "sandbox_duplex_transport_unavailable",
-        "sandbox_native_tool_policy_unverified",
-        "provider_usage_unverified",
+        "managed_task_factory_unavailable",
+        "registered_workspace_tool_policy_unavailable",
+        "metered_function_continuation_unavailable",
+        "persistent_thread_recovery_unavailable",
     }
