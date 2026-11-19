@@ -45,7 +45,7 @@ model_factory = fixtures.model_factory
 
 
 @pytest.fixture(autouse=True)
-def isolate_config(monkeypatch):
+def isolate_config(monkeypatch, platform_runtime_transport):
     monkeypatch.setattr(config, "_dynamic_config_cache", OrderedDict())
     monkeypatch.setattr("backend.webui.sse.publish_event", AsyncMock())
 

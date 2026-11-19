@@ -22,6 +22,7 @@ from tests.test_agent_harness_runtime import response
 from tests.test_agent_repository_context import call, context, put, skill
 
 pytest_plugins = ["tests.test_agent_harness_checkpoint"]
+pytestmark = pytest.mark.usefixtures("platform_runtime_transport")
 
 
 def admin_context(root, allowed='["read_file"]', content="BODY"):

@@ -15,6 +15,7 @@ from backend.utils.message_utils import tool_call_to_dict
 from tests.test_agent_repository_context import call, context, put
 
 pytest_plugins = ["tests.test_agent_harness_checkpoint"]
+pytestmark = pytest.mark.usefixtures("platform_runtime_transport")
 
 
 def repository(root):

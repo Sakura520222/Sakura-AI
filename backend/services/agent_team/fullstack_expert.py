@@ -63,6 +63,7 @@ from backend.services.global_memory_service import global_experience_for_model
 from backend.services.platform_runtime import (
     TRUNCATED_STOP_REASONS,
     PlatformRuntimeError,
+    PlatformRuntimeUnavailable,
     RuntimeReply,
     RuntimeToolReply,
     get_platform_runtime,
@@ -106,6 +107,7 @@ class FullStackResult:
             "checkpoint_inconsistent",
             "guidance_admission_failed",
             "repository_context_rejected",
+            "runtime_unavailable",
         }:
             return "blocked"
         return "unrecoverable_error"
@@ -411,6 +413,7 @@ class FullStackExpertAgent:
                                             in {
                                                 "reconciliation_required",
                                                 "checkpoint_inconsistent",
+                                                "runtime_unavailable",
                                             }
                                         ),
                                         status="cancelled"
@@ -668,10 +671,18 @@ class FullStackExpertAgent:
 
         projected = []
         global_reference = global_experience_for_model(f"{task_title}\n{task_summary}")
+        pending = _get_missing_tool_calls(self.messages)
 
         async def prepare_turn():
-            nonlocal round_num, projected
+            nonlocal round_num, projected, tool_calls_count
             check_cancelled()
+            if round_num == 0 and pending:
+                # Reconcile the durable ledger after the runtime handshake and
+                # before admitting a new model turn or new tools.
+                recovered = await self._execute_tool_calls(pending, ctx, round_num)
+                tool_calls_count += len(pending)
+                if recovered is not None:
+                    raise _AgentRunStopped(completed(recovered))
             round_num += 1
             logger.debug("Agent tool call round {}", round_num)
 
@@ -870,117 +881,90 @@ class FullStackExpertAgent:
                 await self._append_message(reminder)
             return RuntimeReply(assistant_msg, stop_reason, reminder)
 
+        terminal = None
+
+        async def invoke_tool_batch(calls):
+            nonlocal terminal
+            check_cancelled()
+            captured = {}
+            terminal = await self._execute_tool_calls(
+                [tool_call_from_dict(call) for call in calls],
+                ctx,
+                round_num,
+                capture=captured,
+            )
+            return [
+                RuntimeToolReply(
+                    captured[call["id"]][0],
+                    is_error=captured[call["id"]][1] != "completed",
+                    terminate=terminal is not None,
+                )
+                for call in calls
+            ]
+
+        async def invoke_tool(call):
+            return (await invoke_tool_batch([call]))[0]
+
+        async def on_runtime_event(event):
+            nonlocal tool_calls_count
+            if event["type"] != "tool_result":
+                return
+            tool_calls_count += 1
+            if not event["rejected"]:
+                return
+            call_id = event["call"]["id"]
+            name = event["call"]["function"]["name"]
+            if terminal is not None:
+                status = "cancelled"
+                code = "CANCELLED_AFTER_FINISH"
+                error = "Skipped after successful finish_task"
+            elif not self.tool_executor.allows_tool(name):
+                status = "failed"
+                code = "SUBAGENT_TOOL_RESTRICTED"
+                error = f"Read-only subagent cannot use tool: {name}"
+            else:
+                status = "failed"
+                code = "PI_TOOL_REJECTED"
+                error = "The native runtime rejected the tool name or arguments."
+            message = {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": serialize_tool_result(
+                    ToolResult(False, error=error, error_code=code)
+                ),
+            }
+            if self.checkpoint and self.session_id:
+                await self.checkpoint.record_tool_result(
+                    self.session_id, call_id, message, status, error
+                )
+            self.messages.append(message)
+
         try:
             check_cancelled()
-            # Recovery preserves the existing checkpoint reconciliation rule.
-            # Pi only receives new turns after unresolved historical effects
-            # have been handled through the original platform ledger.
-            pending = _get_missing_tool_calls(self.messages)
-            if pending:
-                terminal = await self._execute_tool_calls(pending, ctx, round_num)
-                tool_calls_count += len(pending)
-                if terminal is not None:
-                    return completed(terminal)
-
             runtime = get_platform_runtime()
-            if runtime.available():
-                terminal = None
-
-                async def invoke_tool_batch(calls):
-                    nonlocal terminal
-                    check_cancelled()
-                    captured = {}
-                    terminal = await self._execute_tool_calls(
-                        [tool_call_from_dict(call) for call in calls],
-                        ctx,
-                        round_num,
-                        capture=captured,
-                    )
-                    return [
-                        RuntimeToolReply(
-                            captured[call["id"]][0],
-                            is_error=captured[call["id"]][1] != "completed",
-                            terminate=terminal is not None,
-                        )
-                        for call in calls
-                    ]
-
-                async def invoke_tool(call):
-                    return (await invoke_tool_batch([call]))[0]
-
-                async def on_runtime_event(event):
-                    nonlocal tool_calls_count
-                    if event["type"] != "tool_result":
-                        return
-                    tool_calls_count += 1
-                    if not event["rejected"]:
-                        return
-                    call_id = event["call"]["id"]
-                    name = event["call"]["function"]["name"]
-                    if terminal is not None:
-                        status = "cancelled"
-                        code = "CANCELLED_AFTER_FINISH"
-                        error = "Skipped after successful finish_task"
-                    elif not self.tool_executor.allows_tool(name):
-                        status = "failed"
-                        code = "SUBAGENT_TOOL_RESTRICTED"
-                        error = f"Read-only subagent cannot use tool: {name}"
-                    else:
-                        status = "failed"
-                        code = "PI_TOOL_REJECTED"
-                        error = "The native runtime rejected the tool name or arguments."
-                    message = {
-                        "role": "tool",
-                        "tool_call_id": call_id,
-                        "content": serialize_tool_result(
-                            ToolResult(False, error=error, error_code=code)
-                        ),
-                    }
-                    if self.checkpoint and self.session_id:
-                        await self.checkpoint.record_tool_result(
-                            self.session_id, call_id, message, status, error
-                        )
-                    self.messages.append(message)
-
-                if self.checkpoint and self.session_id:
-                    await self._persist_harness_audit(runtime.descriptor())
-                await runtime.run(
-                    messages=self.messages,
-                    tools=[],
-                    invoke_model=invoke_model,
-                    invoke_tool=invoke_tool,
-                    on_event=on_runtime_event,
-                    refresh_tools=prepare_turn,
-                    cancel_event=cancel_event,
-                    invoke_tool_batch=invoke_tool_batch,
-                    parallel_tool=lambda name: (
-                        self.tool_executor.metadata(name).parallel_safe
-                    ),
-                )
-                if terminal is not None:
-                    return completed(terminal)
-                return blocked("no_progress")
-
-            # Source-only installations without the Pi distribution can
-            # still read and continue historical work using the same controls.
-            # The shipped container installs Pi and takes the path above.
-            logger.debug(
-                "Pi is absent from this source installation; using the compatibility driver"
+            if self.checkpoint and self.session_id:
+                await self._persist_harness_audit(runtime.descriptor())
+            await runtime.run(
+                messages=self.messages,
+                tools=[],
+                invoke_model=invoke_model,
+                invoke_tool=invoke_tool,
+                on_event=on_runtime_event,
+                refresh_tools=prepare_turn,
+                cancel_event=cancel_event,
+                invoke_tool_batch=invoke_tool_batch,
+                parallel_tool=lambda name: (
+                    self.tool_executor.metadata(name).parallel_safe
+                ),
             )
-            while True:
-                tool_schemas = await prepare_turn()
-                reply = await invoke_model(self.messages, tool_schemas)
-                calls = [
-                    tool_call_from_dict(call)
-                    for call in reply.message.get("tool_calls", [])
-                ]
-                if calls:
-                    terminal = await self._execute_tool_calls(calls, ctx, round_num)
-                    tool_calls_count += len(calls)
-                    if terminal is not None:
-                        return completed(terminal)
+            return (
+                completed(terminal) if terminal is not None else blocked("no_progress")
+            )
         except _AgentRunStopped as exc:
             return exc.result
+        except PlatformRuntimeUnavailable as exc:
+            logger.warning("Agent Pi runtime unavailable: {}", exc)
+            return blocked("runtime_unavailable")
         except PlatformRuntimeError as exc:
             logger.warning("Agent native runtime execution stopped: {}", exc)
             return blocked("reconciliation_required")

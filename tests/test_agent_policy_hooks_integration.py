@@ -18,6 +18,8 @@ from backend.services.agent_team.tools.base import (
 )
 from backend.services.agent_team.tools.finish_task_tool import FinishTaskTool
 
+pytestmark = pytest.mark.usefixtures("platform_runtime_transport")
+
 
 class WriteMarker(BaseTool):
     name = "write_file"

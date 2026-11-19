@@ -17,6 +17,8 @@ from backend.services.agent_team.tools.use_skill_tool import UseSkillTool
 from backend.services.agent_team.tools.write_tool import WriteTool
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 
+pytestmark = pytest.mark.usefixtures("platform_runtime_transport")
+
 
 def put(root, path, content):
     target = root / path

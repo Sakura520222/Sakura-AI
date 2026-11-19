@@ -25,7 +25,7 @@ model_factory = fixtures.model_factory
 
 
 @pytest.fixture(autouse=True)
-def isolate_dynamic_config(monkeypatch):
+def isolate_dynamic_config(monkeypatch, platform_runtime_transport):
     monkeypatch.setattr(config, "_dynamic_config_cache", OrderedDict())
 
 

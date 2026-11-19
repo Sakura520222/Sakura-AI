@@ -34,6 +34,8 @@ from backend.services.agent_team.prompt_config import (
 )
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 
+pytestmark = pytest.mark.usefixtures("platform_runtime_transport")
+
 # ── Fake agents ──────────────────────────────────────────────
 
 
