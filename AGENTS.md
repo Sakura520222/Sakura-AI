@@ -21,7 +21,7 @@ python -m pytest updater/tests -q
 python -m pytest sandboxer/tests -q
 ruff check .
 python run_ruff.py --check
-docker compose -f docker/docker-compose.yml up --build
+docker compose --env-file .deploy/deployment.env -f docker/docker-compose.yml up --build
 npm ci --prefix docs
 npm run dev --prefix docs
 npm run build --prefix docs

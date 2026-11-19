@@ -815,9 +815,9 @@ jobs:
           mkdir -p "$RELEASE_DIR/config"
           echo "- config/ (Setup Wizard 运行时 connection.json 目录)" >> packaging_manifest.txt
 
-          # docker 整目录（Dockerfile / docker-compose.yml / mysql-init / .dockerignore）
+          # docker 整目录（Dockerfile / Compose 文件 / .dockerignore）
           cp -r docker "$RELEASE_DIR/"
-          echo "- docker/ (Dockerfile + docker-compose.yml + mysql-init)" >> packaging_manifest.txt
+          echo "- docker/ (Dockerfile + Compose templates)" >> packaging_manifest.txt
 
           # 依赖与主 README
           cp requirements.txt "$RELEASE_DIR/"

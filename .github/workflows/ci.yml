@@ -169,3 +169,8 @@ jobs:
         run: uv run --no-sync pytest tests/test_config_center.py -q
         env:
           SAKURA_CONFIG_TEST_DATABASE_URL: ${{ matrix.driver }}://${{ matrix.user }}:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:${{ matrix.port }}/settings_test
+      - name: Verify PostgreSQL Compose bootstrap and durable restart
+        if: matrix.engine == 'postgresql'
+        run: uv run --no-sync pytest tests/test_prod_compose_credentials.py -q
+        env:
+          SAKURA_POSTGRES_COMPOSE_TEST: '1'

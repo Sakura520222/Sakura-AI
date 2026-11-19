@@ -48,7 +48,7 @@
 ┌─────────────────────────────────────────────────────────────┐
 │                    数据存储层                                │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐      │
-│  │    MySQL     │  │    Redis     │  │  ChromaDB    │      │
+│  │  PostgreSQL  │  │    Redis     │  │  ChromaDB    │      │
 │  │  (业务数据)   │  │ (队列/PubSub)│  │  (向量检索)  │      │
 │  └──────────────┘  └──────────────┘  └──────────────┘      │
 └─────────────────────────────────────────────────────────────┘
@@ -59,7 +59,7 @@
 1. **事件入口**：GitHub Webhook（PR / Issue / Check run / Workflow job）与 OAuth 登录进入 FastAPI。
 2. **审查流水线**：Webhook Handler → PR 分析器按规模选择策略（快速 / 标准 / 深度 / 大 PR）→ AI 审查引擎调用工具与知识库 → 评论服务发布结构化报告。
 3. **实时通信**：Redis Pub/Sub 承载 SSE，跨进程把审查进度、Provider Attempt、工具状态推送到 WebUI 与活动观测页。
-4. **持久化**：MySQL 存业务数据与配置（`app_config`），Redis 做队列与 Pub/Sub，ChromaDB 存代码与 RAG 向量。
+4. **持久化**：Docker 默认由 PostgreSQL 存业务数据与配置（`app_config`），Redis 做队列与 Pub/Sub，ChromaDB 存代码与 RAG 向量。
 5. **后台工作**：`workers/` 执行审查、Issue 分析、扫描、Agent Team、仓库互助等异步任务。
 
 ---
@@ -69,7 +69,7 @@
 - **后端**：FastAPI（Python 3.14+）、SQLAlchemy（async）、PyGithub
 - **前端**：React + TypeScript + Vite + Tailwind CSS；`/app/*` 单页应用与 `/api/v1` JSON 接口，生产使用版本匹配的预构建资源
 - **AI**：多协议适配层（OpenAI Chat Completions / Anthropic Messages / Gemini 原生 / 兼容端点），支持 OpenAI、Anthropic Claude、Google Gemini、xAI Grok、DeepSeek、Qwen、GLM、MiniMax、Kimi、Mistral、Ollama、vLLM 等
-- **存储**：MySQL 8.0（业务）、Redis（队列 / PubSub）、ChromaDB（向量检索）
+- **存储**：PostgreSQL 17（Docker 默认业务数据库）、Redis（队列 / PubSub）、ChromaDB（向量检索）
 - **集成**：GitHub App + OAuth、Telegram Bot、Stripe / Paddle / 支付宝 / NOWPayments / TRON USDT
 - **部署**：Docker Compose、Host Updater 守护进程（独立二进制）
 - **日志**：loguru；**代码检查**：Ruff；**注释**：中英双语；**提交规范**：Conventional Commits

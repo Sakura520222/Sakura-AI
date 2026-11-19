@@ -642,23 +642,24 @@ docker() {
         'ps -aq') printf '%s\n' "$container_id" ;;
         'inspect --type')
             if [[ "$*" == *'{{.Config.Image}}'* ]]; then
-                printf '%s\n' 'mysql:8.4'
+                printf '%s\n' 'postgres:17-alpine'
             else
                 printf '%s\n' 'sakura-ai'
             fi
             ;;
         'network ls') printf '%s\n' 'sakura-ai_default' ;;
         'network inspect') printf '%s\n' 'sakura-ai' ;;
-        'volume ls') printf '%s\n' 'sakura-ai_mysql_data' 'sakura-ai_redis_data' ;;
+        'volume ls') printf '%s\n' 'sakura-ai_mysql_data' 'sakura-ai_postgres_data' 'sakura-ai_postgres_redis_data' ;;
         'volume inspect') printf '%s\n' 'sakura-ai' ;;
     esac
 }
 purge_sakura_compose_resources
 grep -Fq "rm -f $container_id" "$log"
-grep -Fq 'image rm mysql:8.4' "$log"
+grep -Fq 'image rm postgres:17-alpine' "$log"
 grep -Fq 'network rm sakura-ai_default' "$log"
-grep -Fq 'volume rm sakura-ai_mysql_data' "$log"
-grep -Fq 'volume rm sakura-ai_redis_data' "$log"
+! grep -Fq 'volume rm sakura-ai_mysql_data' "$log"
+grep -Fq 'volume rm sakura-ai_postgres_data' "$log"
+grep -Fq 'volume rm sakura-ai_postgres_redis_data' "$log"
 '''
     )
 
@@ -1142,7 +1143,7 @@ printf 'SAKURA_DEPLOY_MODE=source\nSAKURA_SANDBOX_DEPENDENCY_NETWORK=sakura-deps
 SANDBOX_EGRESS_NETWORK=bridge
 sandbox_load_deployment_config
 [[ "$SANDBOX_EGRESS_NETWORK" == sakura-deps_1 ]]
-printf 'SAKURA_DEPLOY_MODE=source\nSAKURA_SANDBOX_DEPENDENCY_NETWORK=none\n' > "$DEPLOYMENT_ENV_FILE"
+printf 'SAKURA_DEPLOY_MODE=source\nSAKURA_SANDBOX_DEPENDENCY_NETWORK=none\nSAKURA_DB_PASSWORD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' > "$DEPLOYMENT_ENV_FILE"
 SANDBOX_EGRESS_NETWORK=bridge
 init_deployment_env
 grep -Fq 'SAKURA_SANDBOX_EGRESS_NETWORK=bridge' "$DEPLOYMENT_ENV_FILE"

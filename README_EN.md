@@ -76,7 +76,7 @@ Read the [deployment requirements](https://sakura-ai.pyabunny.com/quick-start), 
 curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.sh | sudo bash -s -- --prod
 ```
 
-This installs the stable channel with Web, MySQL, Redis, Host Updater and the Agent sandbox. When installation finishes, follow the script's instructions to open `/setup` and initialize the instance using the verification token from its private local file. The token is never written to application logs.
+This installs the stable channel with Web, PostgreSQL 17, Redis, Host Updater and the Agent sandbox. When installation finishes, follow the script's instructions to open `/setup` and initialize the instance using the verification token from its private local file. The token is never written to application logs.
 
 During Setup, select an AI provider and verify a model that supports tool calling. Manage accounts, the primary model, and fallback chains in **Settings → AI**. AI account backups use the instance's encryption key material. Restore that key material when moving an existing configuration, or verify a new model during Setup.
 
@@ -93,7 +93,7 @@ See the [deployment guide](https://sakura-ai.pyabunny.com/DEPLOYMENT) for other 
 | Running and extending Agents | [Runtime](https://sakura-ai.pyabunny.com/AGENT_HARNESS_RUNTIME) · [Repository instructions and Skills](https://sakura-ai.pyabunny.com/AGENT_REPOSITORY_CONTEXT) · [Plugins](https://sakura-ai.pyabunny.com/AGENT_PLUGINS) |
 | Contributing or building a client | [Development guide](https://sakura-ai.pyabunny.com/development#english-summary) · [Architecture](https://sakura-ai.pyabunny.com/ARCHITECTURE) · [API](https://sakura-ai.pyabunny.com/api-v1-reference) |
 
-The backend uses Python 3.14 and FastAPI, the frontend uses React and TypeScript, and storage uses MySQL, Redis and ChromaDB. Browse the [full documentation index](https://sakura-ai.pyabunny.com/README) or its Markdown sources in [docs/](docs/). Most detailed guides are in Chinese; the feature, Issue and development guides include English summaries.
+The backend uses Python 3.14 and FastAPI, the frontend uses React and TypeScript, and the Docker deployment uses PostgreSQL 17, Redis and ChromaDB. Browse the [full documentation index](https://sakura-ai.pyabunny.com/README) or its Markdown sources in [docs/](docs/). Most detailed guides are in Chinese; the feature, Issue and development guides include English summaries.
 
 Code, documentation and bug reports are welcome. Create feature branches from `develop` and target PRs at `develop`; see the [contributing guide](CONTRIBUTING_EN.md). An [Android client](https://github.com/Sakura520222/Sakura-AI-APP) is also in development.
 

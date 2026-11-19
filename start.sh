@@ -346,8 +346,8 @@ docker_pull_native_progress() {
 DEPLOYMENT_ENV_FILE="$DEPLOY_DIR/deployment.env"
 
 # 首次启动时初始化部署状态：写入部署模式（source/image）、实际镜像引用
-# 与生产 MySQL 密码。密码只在首次创建 image deployment.env 时生成；
-# 已存在但缺密码的生产状态拒绝猜测/轮换，避免与已有 mysql_data 脱节。
+# 与 PostgreSQL 密码。仅在目标 PostgreSQL 卷不存在时生成新密码；
+# 已有 PostgreSQL 数据的部署继续使用原密码。
 # - 已存在且包含密码则不覆盖（updater 或之前初始化已写入）。
 # - 写实际值（非 ${...} 表达式）：deployment.env 记录"当时实际选择的镜像"。
 # - durability：write temp → fsync(sync -d) → atomic mv，满足 spec §9.5。
@@ -735,56 +735,46 @@ generate_deployment_db_password() {
     printf '%s' "$generated"
 }
 
-# MySQL 数据卷状态（compose 项目名固定 sakura-ai 前缀 + mysql_data 卷）。
-# 输出 exists / missing / error 三种状态；Docker daemon、权限或 CLI 异常绝不能
-# 被当作卷不存在，否则残缺 deployment.env 会错误轮换既有 MySQL 密码。
-deployment_mysql_volume_state() {
-    local volume_name="${DEFAULT_PROD_COMPOSE_PROJECT}_mysql_data"
-    local volume_names=""
-    local name=""
-
+# Only the PostgreSQL volume for this deployment binds its application password.
+# A Docker error is not evidence that the volume is absent.
+deployment_postgres_volume_state() {
+    local volume_name="$1"
+    local volume_names="" name=""
     if ! volume_names="$(docker volume ls --format '{{.Name}}' 2>/dev/null)"; then
         printf 'error\n'
         return 0
     fi
-
     while IFS= read -r name; do
         if [[ "$name" == "$volume_name" ]]; then
             printf 'exists\n'
             return 0
         fi
     done <<< "$volume_names"
-
     printf 'missing\n'
 }
 
-# 兼容旧调用方的布尔探测；部署状态修复逻辑必须使用上面的三态结果。
-deployment_mysql_volume_exists() {
-    [[ "$(deployment_mysql_volume_state)" == "exists" ]]
-}
-
-resolve_new_deployment_db_password() {
-    local mysql_volume_state=""
+resolve_deployment_db_password() {
+    local mode="$1" volume_name state
     if [[ "${SAKURA_DB_PASSWORD:-}" =~ ^[0-9a-f]{64}$ ]]; then
         printf '%s\n' "$SAKURA_DB_PASSWORD"
         return 0
     fi
-    mysql_volume_state="$(deployment_mysql_volume_state)"
-    case "$mysql_volume_state" in
+    if [[ "$mode" == "image" ]]; then
+        volume_name="${DEFAULT_PROD_COMPOSE_PROJECT}_postgres_data"
+    else
+        volume_name="sakura-ai-source_postgres_data"
+    fi
+    state="$(deployment_postgres_volume_state "$volume_name")"
+    case "$state" in
         missing)
             generate_deployment_db_password
             ;;
         exists)
-            fail "检测到遗留 MySQL 数据卷 ${DEFAULT_PROD_COMPOSE_PROJECT}_mysql_data，但部署状态/原密码不存在；拒绝生成新密码" >&2
-            fail "恢复：需要旧数据时设置 SAKURA_DB_PASSWORD=<原密码>；不需要旧数据时先执行完全卸载" >&2
-            return 1
-            ;;
-        error)
-            fail "无法确认 MySQL 数据卷状态；Docker 不可用或权限不足，拒绝生成新密码" >&2
+            fail "PostgreSQL 数据卷 $volume_name 已存在；请恢复 deployment.env 或提供原 SAKURA_DB_PASSWORD" >&2
             return 1
             ;;
         *)
-            fail "无法识别 MySQL 数据卷探测结果: $mysql_volume_state" >&2
+            fail "无法确认 PostgreSQL 数据卷 $volume_name 的状态；请检查 Docker daemon 和权限" >&2
             return 1
             ;;
     esac
@@ -799,8 +789,7 @@ write_deployment_env_keys() {
         fail "缺少部署状态文件: $DEPLOYMENT_ENV_FILE" >&2
         return 1
     fi
-    tmp="$DEPLOY_DIR/.deployment.env.keys.$$"
-    : > "$tmp"
+    tmp=$(mktemp "$DEPLOY_DIR/.deployment.env.keys.XXXXXX") || return 1
     while IFS= read -r line || [[ -n "$line" ]]; do
         # Remove the retired dependency-only network key on the first durable
         # state rewrite.  It must not remain an alternative source of truth.
@@ -905,53 +894,26 @@ init_deployment_env() {
             }
         fi
 
+        local password_changed=0
+        if [[ "$persisted_mode" == "source" || "$persisted_mode" == "image" ]]; then
+            if [[ ! "$persisted_password" =~ ^[0-9a-f]{64}$ ]]; then
+                persisted_password="$(resolve_deployment_db_password "$persisted_mode")" || return 1
+                password_changed=1
+            fi
+        fi
         case "$persisted_mode" in
             source)
-                if [[ "$egress_network_present" -eq 0 || "$dependency_network_present" -eq 1 ]]; then
+                if [[ "$password_changed" -eq 1 || "$egress_network_present" -eq 0 || "$dependency_network_present" -eq 1 ]]; then
                     write_deployment_env_keys \
+                        "SAKURA_DB_PASSWORD=$persisted_password" \
                         "SAKURA_SANDBOX_EGRESS_NETWORK=$SANDBOX_EGRESS_NETWORK" || return 1
                     info "已补全部署状态: $DEPLOYMENT_ENV_FILE"
                 fi
                 ;;
             image)
-                local need_write=0
+                local need_write="$password_changed"
                 if [[ "$egress_network_present" -eq 0 || "$dependency_network_present" -eq 1 ]]; then
                     need_write=1
-                fi
-                # 自动补全缺失的部署状态（数据库凭据/项目名/镜像引用），让残缺
-                # 文件也能直接部署：
-                # - 缺数据库密码：仅当 MySQL 数据卷不存在（全新部署）才生成新
-                #   密码；卷已存在时密码必须与既有数据一致，无法猜测，fail-closed。
-                # - 项目名缺失补固定值 sakura-ai；已存在但不合法仍拒绝（不覆盖）。
-                # - 镜像缺失补默认 latest（频道别名，后续更新会 pin 成 digest 引用）。
-                if [[ ! "$persisted_password" =~ ^[0-9a-f]{64}$ ]]; then
-                    if [[ "${SAKURA_DB_PASSWORD:-}" =~ ^[0-9a-f]{64}$ ]]; then
-                        persisted_password="$SAKURA_DB_PASSWORD"
-                        need_write=1
-                    else
-                        local mysql_volume_state
-                        mysql_volume_state="$(deployment_mysql_volume_state)"
-                        case "$mysql_volume_state" in
-                            missing)
-                                persisted_password="$(generate_deployment_db_password)" || return 1
-                                need_write=1
-                                ;;
-                            exists)
-                                fail "deployment.env 缺少数据库密码，且 MySQL 数据卷 ${DEFAULT_PROD_COMPOSE_PROJECT}_mysql_data 已存在；无法自动生成" >&2
-                                fail "恢复：从备份还原 deployment.env，或设置环境变量 SAKURA_DB_PASSWORD=<原密码> 后重新运行" >&2
-                                return 1
-                                ;;
-                            error)
-                                fail "无法确认 MySQL 数据卷 ${DEFAULT_PROD_COMPOSE_PROJECT}_mysql_data 状态；Docker 不可用或权限不足，拒绝生成新密码" >&2
-                                fail "恢复：确认 Docker daemon 和权限后重试，或设置环境变量 SAKURA_DB_PASSWORD=<原密码> 后重新运行" >&2
-                                return 1
-                                ;;
-                            *)
-                                fail "无法识别 MySQL 数据卷探测结果: $mysql_volume_state" >&2
-                                return 1
-                                ;;
-                        esac
-                    fi
                 fi
                 if [[ -z "$persisted_project" ]]; then
                     persisted_project="$DEFAULT_PROD_COMPOSE_PROJECT"
@@ -1031,19 +993,20 @@ init_deployment_env() {
             fail "无法将 deployment.env 权限收紧为 0600；拒绝启动以保护数据库凭据" >&2
             return 1
         }
+        # Compose must read the persisted secret, even if one was supplied for recovery.
+        unset SAKURA_DB_PASSWORD
         return 0
     fi
 
-    mkdir -p "$DEPLOY_DIR"
-    local tmp
-    tmp="$DEPLOY_DIR/.deployment.env.$$"
-    local db_password=""
-    if [[ "$mode" == "image" ]]; then
-        db_password="$(resolve_new_deployment_db_password)" || return 1
-    fi
+    mkdir -p "$DEPLOY_DIR" || return 1
+    local tmp db_password
+    db_password="$(resolve_deployment_db_password "$mode")" || return 1
+    tmp=$(mktemp "$DEPLOY_DIR/.deployment.env.XXXXXX") || return 1
     {
         echo "# Sakura AI 部署状态（由 start.sh 初始化；updater 接管后以 atomic write 维护）"
         echo "SAKURA_DEPLOY_MODE=$mode"
+        # Persist the URL-safe application secret without printing it.
+        echo "SAKURA_DB_PASSWORD=$db_password"
         echo "SAKURA_SANDBOX_EGRESS_NETWORK=$SANDBOX_EGRESS_NETWORK"
         if [[ "$mode" == "image" ]]; then
             # 写实际值：解析当前 SAKURA_AI_IMAGE 环境变量，缺省用默认 latest
@@ -1055,8 +1018,6 @@ init_deployment_env() {
             [[ -n "${SAKURA_AGENT_RUNNER_IMAGE_DIGEST:-}" ]] && echo "SAKURA_AGENT_RUNNER_IMAGE_DIGEST=$SAKURA_AGENT_RUNNER_IMAGE_DIGEST"
             [[ -n "${SAKURA_SANDBOX_INSTANCE_ID:-}" ]] && echo "SAKURA_SANDBOX_INSTANCE_ID=$SAKURA_SANDBOX_INSTANCE_ID"
             echo "COMPOSE_PROJECT_NAME=$DEFAULT_PROD_COMPOSE_PROJECT"
-            # 仅写入由本函数生成的 URL-safe hex secret；绝不记录到日志。
-            echo "SAKURA_DB_PASSWORD=$db_password"
         fi
     } > "$tmp"
 
@@ -1070,7 +1031,12 @@ init_deployment_env() {
     # sync -d 是 GNU coreutils 的 file-data sync；不支持 -d 时 fallback 全局 sync；
     # 两者都不可用时静默降级（atomic mv 仍是主保护）。
     sync -d "$tmp" 2>/dev/null || sync 2>/dev/null || true
-    mv "$tmp" "$DEPLOYMENT_ENV_FILE"
+    if ! mv -f -- "$tmp" "$DEPLOYMENT_ENV_FILE"; then
+        rm -f "$tmp"
+        fail "deployment.env 原子替换失败" >&2
+        return 1
+    fi
+    unset SAKURA_DB_PASSWORD
     info "已初始化部署状态: $DEPLOYMENT_ENV_FILE (mode=$mode)"
 }
 
@@ -5777,12 +5743,13 @@ do_ps() {
 }
 
 compose_service_container_id() {
-    local container_name="$1" service="$2" listing="" id="" payload=""
+    local container_name="$1" service="$2" project="${3:-$DEFAULT_PROD_COMPOSE_PROJECT}"
+    local listing="" id="" payload=""
     listing=$(docker ps -aq --no-trunc --filter "name=^/${container_name}$" 2>/dev/null) || return 1
     [[ "$listing" =~ ^[A-Fa-f0-9]{12,128}$ ]] || return 1
     id="$listing"
     payload=$(docker inspect --type container --format '{{json .}}' "$id" 2>/dev/null) || return 1
-    python3 - "$payload" "$container_name" "$DEFAULT_PROD_COMPOSE_PROJECT" "$service" <<'PY'
+    python3 - "$payload" "$container_name" "$project" "$service" <<'PY'
 import json
 import sys
 
@@ -5844,12 +5811,17 @@ follow_container_current_logs() {
             }
             label="Web"
             ;;
-        mysql)
-            id=$(compose_service_container_id "sakura-ai-mysql" "mysql") || {
-                fail "MySQL 容器不存在或身份校验失败" >&2
+        postgres)
+            local name="sakura-ai-postgres" project="$DEFAULT_PROD_COMPOSE_PROJECT"
+            if [[ "$(read_deployment_mode "$UPDATER_DEPLOYMENT_ENV_FILE")" == "source" ]]; then
+                name="sakura-ai-source-postgres"
+                project="${COMPOSE_PROJECT_NAME:-docker}"
+            fi
+            id=$(compose_service_container_id "$name" "postgres" "$project") || {
+                fail "PostgreSQL 容器不存在或身份校验失败" >&2
                 return 1
             }
-            label="MySQL"
+            label="PostgreSQL"
             ;;
         redis)
             id=$(compose_service_container_id "sakura-ai-redis" "redis") || {
@@ -5885,7 +5857,7 @@ render_container_logs_menu() {
     ui_title "容器当前日志"
     ui_blank
     ui_line "  ${BOLD}[1]${RESET} Web"
-    ui_line "  ${BOLD}[2]${RESET} MySQL"
+    ui_line "  ${BOLD}[2]${RESET} PostgreSQL"
     ui_line "  ${BOLD}[3]${RESET} Redis"
     ui_line "  ${BOLD}[4]${RESET} Agent sandboxd"
     ui_line "  ${BOLD}[0]${RESET} 返回主菜单"
@@ -5900,7 +5872,7 @@ container_logs_menu_loop() {
         read -rp "  请选择容器: " choice || return 0
         case "$choice" in
             1) menu_run follow_container_current_logs web ;;
-            2) menu_run follow_container_current_logs mysql ;;
+            2) menu_run follow_container_current_logs postgres ;;
             3) menu_run follow_container_current_logs redis ;;
             4) menu_run follow_container_current_logs sandboxd ;;
             0) return 0 ;;
@@ -6103,7 +6075,7 @@ sakura_compose_uninstall() {
     fi
     compose_cmd+=(-f "$COMPOSE_FILE" down --remove-orphans)
     if [[ "$purge" == "true" ]]; then
-        # 完全卸载连带删除整个 Compose 栈镜像 (Web/MySQL/Redis)。
+        # 完全卸载连带删除整个 Compose 栈镜像 (Web/PostgreSQL/Redis)。
         # Full uninstall also removes every image used by the Compose stack.
         compose_cmd+=(--volumes --rmi all)
     fi
@@ -6139,7 +6111,7 @@ purge_sakura_compose_resources() {
         image_ref=$(docker inspect --type container --format '{{.Config.Image}}' "$id" 2>/dev/null) || return 1
         case "$image_ref" in
             ghcr.io/sakura520222/sakura-ai:* | ghcr.io/sakura520222/sakura-ai@sha256:* | \
-            mysql:8.4 | redis:7-alpine | redis:8-alpine)
+            postgres:17-alpine | redis:7-alpine | redis:8-alpine)
                 image_refs+=("$image_ref")
                 ;;
             *)
@@ -6181,6 +6153,11 @@ purge_sakura_compose_resources() {
     }
     while IFS= read -r name || [[ -n "$name" ]]; do
         [[ -n "$name" ]] || continue
+        case "$name" in
+            "${project}_mysql_data"|"${project}_config_data"|"${project}_redis_data"|"${project}_chroma_data")
+                continue
+                ;;
+        esac
         [[ "$name" =~ ^${project}_[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || {
             fail "refusing unexpected Compose volume name during purge: $name" >&2
             return 1

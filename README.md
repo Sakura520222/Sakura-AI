@@ -76,7 +76,7 @@ Sakura AI 接入 GitHub 仓库，在 PR 和 Issue 中参与日常维护。审查
 curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.sh | sudo bash -s -- --prod
 ```
 
-默认部署 stable 频道，包含 Web、MySQL、Redis、Host Updater 与 Agent 沙箱。完成后按脚本提示打开 `/setup`，使用本机私有文件中的验证 Token 初始化；Token 不会写入应用日志。
+默认部署 stable 频道，包含 Web、PostgreSQL 17、Redis、Host Updater 与 Agent 沙箱。完成后按脚本提示打开 `/setup`，使用本机私有文件中的验证 Token 初始化；Token 不会写入应用日志。
 
 初始化时选择 AI 厂商和支持工具调用的模型，通过验证后再完成配置。后续在 **设置 → AI** 管理账号、主模型与回退链。AI 账号备份使用当前实例的密钥材料加密，跨实例恢复时需要对应的密钥材料，或者在 Setup 中验证一个新模型。
 
@@ -93,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.s
 | 运行与扩展 Agent | [运行机制](https://sakura-ai.pyabunny.com/AGENT_HARNESS_RUNTIME) · [仓库规则与 Skills](https://sakura-ai.pyabunny.com/AGENT_REPOSITORY_CONTEXT) · [插件](https://sakura-ai.pyabunny.com/AGENT_PLUGINS) |
 | 参与开发或接入客户端 | [开发指南](https://sakura-ai.pyabunny.com/development) · [技术架构](https://sakura-ai.pyabunny.com/ARCHITECTURE) · [API](https://sakura-ai.pyabunny.com/api-v1-reference) |
 
-后端使用 Python 3.14 与 FastAPI，前端使用 React 与 TypeScript，数据存储使用 MySQL、Redis 和 ChromaDB。完整目录可在[文档站](https://sakura-ai.pyabunny.com/README)浏览，Markdown 原文保存在 [docs/](docs/)。
+后端使用 Python 3.14 与 FastAPI，前端使用 React 与 TypeScript，Docker 部署使用 PostgreSQL 17、Redis 和 ChromaDB。完整目录可在[文档站](https://sakura-ai.pyabunny.com/README)浏览，Markdown 原文保存在 [docs/](docs/)。
 
 欢迎提交代码、文档和问题反馈。贡献请从 `develop` 创建特性分支，PR 目标选择 `develop`，具体流程见[贡献指南](CONTRIBUTING.md)。另有 [Android 客户端](https://github.com/Sakura520222/Sakura-AI-APP)正在开发。
 

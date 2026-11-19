@@ -11,9 +11,9 @@
 | 方式 | 适用场景 | 是否需要源码 | WebUI 手动更新 | 说明 |
 |---|---|---|---|---|
 | 官方在线服务 | 快速体验 | 否 | 由平台管理 | [https://ai.firefly520.top/](https://ai.firefly520.top/) 注册即用 |
-| Linux Docker 全量部署 | 生产自建（推荐） | 否 | 支持 | 拉起 Web + MySQL + Redis，安装 Host Updater，并启用 Agent OS 沙箱 |
+| Linux Docker 全量部署 | 生产自建（推荐） | 否 | 支持 | 拉起 Web + PostgreSQL 17 + Redis，安装 Host Updater，并启用 Agent OS 沙箱 |
 | macOS / Windows Compose 部署 | 容器化自建 | 否 | 不支持 | 可检查新版本；不提供 Linux sandboxd，Agent shell/依赖执行会 fail-closed |
-| Docker 仅 Web 镜像 | 已有 MySQL/Redis | 否 | 不支持 | 仅启动 Web 容器，连接外部存储 |
+| Docker 仅 Web 镜像 | 已有 PostgreSQL 或 MySQL 与 Redis | 否 | 不支持 | 仅启动 Web 容器，连接外部存储 |
 | 源码部署 / 开发 | 二次开发、自定义构建 | 是 | 不支持 | 克隆仓库本地运行 |
 
 > 所有配置（GitHub App、AI 模型、数据库等）通过首次启动后的 Setup Wizard 在 Web 界面完成，无需手动编辑配置文件。
@@ -24,7 +24,7 @@
 
 <a id="full-deployment"></a>
 
-### 1.1 全量部署（MySQL + Redis 一并拉起）
+### 1.1 全量部署（PostgreSQL 17 + Redis）
 
 首次通过管道运行 `start.sh` 时，脚本会将自身安装到 `/opt/sakura-ai`。可用 `SAKURA_INSTALL_ROOT` 更改安装目录；生产 Compose 文件按频道从 `main`（stable）或 `develop`（development）下载，也可用 `SAKURA_DIST_BASE_URL` 指定分发源。安装后在安装目录内通过 `sudo ./start.sh` 管理部署。
 
@@ -44,7 +44,7 @@ cd /opt/sakura-ai
 sudo ./start.sh --prod
 ```
 
-推荐路径固定为 root 管理的 `/opt/sakura-ai`。启动脚本将 `COMPOSE_PROJECT_NAME=sakura-ai` 持久化到部署状态，并为所有 Compose 操作显式传入项目名。`start.sh --prod` 会先在 root-owned、权限为 `0600` 的 pending 状态副本中准备 `.deploy/deployment.env`；若 Web 初始值是移动的 `:latest`，脚本先从 GitHub 解析一个非 draft/prerelease 的具体稳定 Release，再拉取并固定该 Release 的 Web `:vX.Y.Z@sha256:...`，随后从同一 Release 的 `agent-sandbox-manifest.json` 固定 sandboxd/runner digest。只有完整解析验证以及 Web、sandboxd、runner 和 Compose 所需镜像的 pull/inspect 全部成功后，pending 副本才会原子替换权威 `.deploy/deployment.env`；任一步失败都会丢弃 pending 副本并保持旧状态，且在 Compose 启动前 fail-closed。脚本随后创建独立 GID 9473 和 `/run/sakura-ai-sandbox`，先启动并验证 sandboxd，再启动 Web/MySQL/Redis。随后脚本下载并启动 Host Updater（独立 GID 9472 和 `/run/sakura-ai`）。生产 daemon 启动前会验证 binary、`start.sh`、Compose、`deployment.env` 及其完整父目录链均由 root 控制且不可由 group/other 写入；任一身份、权限、协议、runtime、workspace 或 digest 不匹配都会 fail-closed。新版本检查会自动执行，但安装更新必须由超级管理员在 WebUI 版本管理器中手动确认。
+推荐路径固定为 root 管理的 `/opt/sakura-ai`。启动脚本将 `COMPOSE_PROJECT_NAME=sakura-ai` 持久化到部署状态，并为所有 Compose 操作显式传入项目名。`start.sh --prod` 会先在 root-owned、权限为 `0600` 的 pending 状态副本中准备 `.deploy/deployment.env`；若 Web 初始值是移动的 `:latest`，脚本先从 GitHub 解析一个非 draft/prerelease 的具体稳定 Release，再拉取并固定该 Release 的 Web `:vX.Y.Z@sha256:...`，随后从同一 Release 的 `agent-sandbox-manifest.json` 固定 sandboxd/runner digest。只有完整解析验证以及 Web、sandboxd、runner 和 Compose 所需镜像的 pull/inspect 全部成功后，pending 副本才会原子替换权威 `.deploy/deployment.env`；任一步失败都会丢弃 pending 副本并保持旧状态，且在 Compose 启动前 fail-closed。脚本随后创建独立 GID 9473 和 `/run/sakura-ai-sandbox`，先启动并验证 sandboxd，再启动 Web/PostgreSQL/Redis。随后脚本下载并启动 Host Updater（独立 GID 9472 和 `/run/sakura-ai`）。生产 daemon 启动前会验证 binary、`start.sh`、Compose、`deployment.env` 及其完整父目录链均由 root 控制且不可由 group/other 写入；任一身份、权限、协议、runtime、workspace 或 digest 不匹配都会 fail-closed。新版本检查会自动执行，但安装更新必须由超级管理员在 WebUI 版本管理器中手动确认。
 
 ### Agent OS 沙箱（Linux）
 
@@ -91,7 +91,9 @@ Agent 依赖环境只使用每个任务工作区内固定的 `.venv/local` 和
 服务会在 runner admission 前删除非活动后端的目录，环境不完整时也会删除并重新创建。
 清理仅针对当前 task worktree 下的这两个精确路径，并且不会跟随 symlink/reparse 到外部目标。
 
-> **MySQL 低内存调优：** compose 为 MySQL 8.4 显式设置了 `performance-schema=OFF`、`innodb-buffer-pool-size=64M`、`innodb-redo-log-capacity=32M`、`max-connections=40` 并关闭 X Plugin，空闲内存约 200MB（默认配置约 500MB）。代价是 `sys`/`performance_schema` 监控表不可用；业务数据量增长到数十 MB 以上时可酌情调大缓冲池。应用侧连接池上限为 30（`pool_size=10` + `max_overflow=20`，见 `backend/models/database.py`），40 连接仍有约 9 个余量。既有部署v3.1.1重新下载 `docker-compose.prod.yml` 后重跑 `sudo ./start.sh --prod` 即可生效，`up -d` 只重建 mysql 容器，`mysql_data` 数据卷保留。
+生产与源码 Compose 使用 PostgreSQL 17 的 Alpine 镜像，要求 Docker Compose 2.23.1 或更新版本。生产数据库只在 Compose 网络内开放。首次启动会创建 `sakura_ai` 及该数据库的独立应用所有者 `sakura`，管理员 `postgres` 可从容器内通过系统账户和本地套接字管理。应用角色的 TCP 连接通过查询后，Web 才启动并提供 Setup。
+
+从旧 MySQL 部署切换时，先保留旧部署状态与数据卷，停止旧服务，然后使用本版本的 `start.sh`、Compose 模板及匹配的 Web 镜像。新版使用新 PostgreSQL、Setup 配置、Redis 和 ChromaDB 卷。首次启动后通过 Setup 初始化空库。旧卷保留供原实例使用，当前架构不导入其中的配置或数据。
 
 **macOS（仅容器，不包含 Host Updater）**：
 
@@ -129,13 +131,13 @@ macOS、Windows 和其他仅容器部署可以自动显示新版本，但不能�
 
 <a id="web-only-deployment"></a>
 
-### 1.2 仅运行 Web 镜像（MySQL/Redis 自备）
+### 1.2 仅运行 Web 镜像（数据库与 Redis 自备）
 
 **Linux / macOS**：
 
 ```bash
 docker run -d -p 127.0.0.1:8000:8000 \
-  -e DATABASE_URL=mysql+asyncmy://user:pass@host:3306/sakura_ai \
+  -e DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/sakura_ai \
   -e REDIS_URL=redis://host:6379/0 \
   -v $(pwd)/config:/app/config \
   ghcr.io/sakura520222/sakura-ai:latest
@@ -150,11 +152,13 @@ docker run -d `
   --name sakura-ai `
   --restart unless-stopped `
   -p 127.0.0.1:8000:8000 `
-  -e "DATABASE_URL=mysql+asyncmy://user:pass@host:3306/sakura_ai" `
+  -e "DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/sakura_ai" `
   -e "REDIS_URL=redis://host:6379/0" `
   -v "${ConfigPath}:/app/config" `
   ghcr.io/sakura520222/sakura-ai:latest
 ```
+
+自备数据库也可使用受支持的 MySQL，通过 `mysql+asyncmy://` 连接。请使用应用自己的数据库与受限账户。
 
 ### 1.3 固定版本部署（无需编辑 compose 文件）
 
@@ -181,17 +185,10 @@ Remove-Item Env:SAKURA_AI_IMAGE
 - 跨通道切换可能回到较旧的正式版本，WebUI 会显示风险并要求明确确认；同通道历史镜像仅供查看，不提供任意降级或回滚。
 - 生产 compose 不再内置数据库密码：首次部署必须将强随机的 64 位十六进制 `SAKURA_DB_PASSWORD` 保存到权限为 0600 的 `.deploy/deployment.env`，并始终通过 `--env-file .deploy/deployment.env` 启动；文件缺失或变量缺失时 Compose 会 fail-closed。使用仓库中的 `./start.sh --prod` 会自动完成生成、持久化和复用，**切勿提交该运行时文件**。
 
-### 1.5 config 卷与策略配置迁移
+### 1.5 Setup 配置卷
 
-生产镜像的 `config_data:/app/config` 卷持久化 Setup 生成的 `connection.json`。审查策略与标签定义已迁移到数据库 `app_config` 节键（`strategy.*` / `label.*`）：运行时按节与内置默认深度合并——管理员改动的叶子保留、升级新增的默认叶子自动出现——并随数据库卷持久化、纳入 WebUI 配置备份。全部非 AI 配置在全局配置页 `/config` 编辑（旧 `/config/general|strategies|labels` 页面自动重定向）；包含已移除历史配置键的旧备份在恢复时会被宽容跳过。
+生产 Compose 将 Setup 生成的 `connection.json` 保存在 `postgres_config_data:/app/config`。PostgreSQL 业务数据保存在 `postgres_data`。Redis 使用 `postgres_redis_data`，ChromaDB 使用 `postgres_chroma_data`。审查策略与标签在数据库 `app_config` 中管理，可通过 WebUI 的配置备份导出当前设置。
 
-镜像仍保留 packaged YAML 三路合并机制（`/app/config-defaults` 基线 + 卷内隐藏 baseline），但当前管理文件列表为空；旧部署卷内残留的 `strategies.yaml` / `labels.yaml` 不会被读取或修改，可在确认迁移完成后手动清理。
-
-### 1.6 从 3.1.3 升级到 3.2.0
-
-本次架构使用空库初始化所有身份与通知表。用户备份使用 v3，包含身份、通知端点和邮件信息。运行中恢复配置时保护当前部署的连接设置，SMTP 密码仍按既有规则脱敏。
-
-Email/SMTP 通知自 3.2.0 起提供。请在「系统核心配置」页设置 SMTP；465 端口选择 SSL/TLS（隐式 TLS），587 端口选择 STARTTLS，发件昵称默认 Sakura-AI。导入旧配置备份时，旧 `smtp_tls` 布尔字段会映射为新的安全模式。
 
 ---
 
@@ -227,18 +224,17 @@ WebUI 登录需额外创建 [OAuth App](https://github.com/settings/developers)�
 
 ## 四、准备数据库（源码部署 / 自备存储）
 
-在宿主机安装并启动 MySQL 和 Redis：
+采用宿主机数据库时，准备 PostgreSQL 或 MySQL 与 Redis。以下以 PostgreSQL 为例：
 
 ```bash
-sudo apt update && sudo apt install mysql-server redis-server -y
-sudo systemctl start mysql && sudo systemctl start redis
-sudo mysql -e "CREATE DATABASE IF NOT EXISTS \`sakura_ai\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-sudo mysql -e "CREATE USER IF NOT EXISTS 'root'@'%' IDENTIFIED BY 'your_password';"
-sudo mysql -e "GRANT ALL PRIVILEGES ON *.* TO 'root'@'%';"
-sudo mysql -e "FLUSH PRIVILEGES;"
+sudo apt update && sudo apt install postgresql redis-server -y
+sudo systemctl start postgresql redis-server
+sudo -u postgres createuser --pwprompt --no-superuser --no-createdb --no-createrole sakura
+sudo -u postgres createdb --owner=sakura sakura_ai
 ```
 
-> Docker 全量部署无需此步，compose 会自动拉起 MySQL 与 Redis。
+在 Setup 中输入 `postgresql+asyncpg://sakura:<密码>@127.0.0.1:5432/sakura_ai`。Docker 全量部署会自动启动 PostgreSQL 和 Redis。源码 Compose 会启动仅绑定 `127.0.0.1:15432` 的 PostgreSQL 17，并在 Setup 中预填地址。源码 Compose 仍连接自备 Redis，Setup 文件保存在 `.deploy/postgres-source-config/`。
+
 
 ---
 
@@ -291,7 +287,7 @@ uv run ruff check .
 uv run python -m backend.main
 ```
 
-上述流程使用 Windows 原生 Python 3.14，不依赖 WSL/Git Bash。测试使用模拟数据库、Redis、GitHub 和 AI 服务；实际启动后端时需要准备 MySQL/Redis，再通过 Setup Wizard 配置连接。Windows CI 运行完整 pytest 与 Ruff；POSIX Bash、systemd、Linux Landlock/seccomp 和真实 Linux 容器隔离用例按平台能力明确跳过，Linux CI 保留这些检查。符号链接测试按当前账户的实际权限判断；不要求管理员运行 pytest，可选开启 Windows 开发者模式增加这部分覆盖。
+上述流程使用 Windows 原生 Python 3.14，不依赖 WSL/Git Bash。测试使用模拟数据库、Redis、GitHub 和 AI 服务；实际启动后端时需要准备 PostgreSQL 或 MySQL，以及 Redis，再通过 Setup Wizard 配置连接。Windows CI 运行完整 pytest 与 Ruff；POSIX Bash、systemd、Linux Landlock/seccomp 和真实 Linux 容器隔离用例按平台能力明确跳过，Linux CI 保留这些检查。符号链接测试按当前账户的实际权限判断；不要求管理员运行 pytest，可选开启 Windows 开发者模式增加这部分覆盖。
 
 Windows 支持 Agent 工作区跨进程读写锁，以及安全的普通文件、仓库规则和 Skill 读取。Host Updater 的 systemd 生命周期、sandboxd 和本地只读 Git/grep 的 Landlock/seccomp 隔离仍需 Linux，相关生产部署边界保持上述说明。
 
@@ -394,7 +390,7 @@ WebUI：`https://your-domain.com/`
 
 `start.sh` 主菜单提供两个直接入口：
 
-- **查看容器当前日志**：可选 Web、MySQL、Redis 或 Agent sandboxd，只显示该容器本次启动后的日志，默认回放最近 200 行并持续跟随。
+- **查看容器当前日志**：可选 Web、PostgreSQL、Redis 或 Agent sandboxd，只显示该容器本次启动后的日志，默认回放最近 200 行并持续跟随。
 - **查看往期运行日志**：按时间从新到旧列出 `app_*.log`，选中后显示文件最后 1000 行。生产镜像部署会以只读方式读取 `logs_data` 命名卷，即使 Web 容器已停止也可回溯。
 
 ### 日志文件
@@ -406,7 +402,7 @@ WebUI：`https://your-domain.com/`
 - HTTP 凭据、OAuth 参数、API Key、已配置密钥和 Provider 调用凭据在输出前脱敏。业务信息、路径等仍可能敏感，分享前检查范围。
 - HTTP 响应返回服务器生成的 `X-Request-ID`。日志中的 `request_id`、`task_id`、Activity `session_id` / `invocation_id` / `work_unit_id`、`logical_call_id`、`attempt_id` 和 `tool_call_id` 贯通调用链。Agent 旧会话使用 `agent:<id>`，避免和 Activity 会话混淆；无 Activity 的直接 Provider 请求使用 `send-<uuid>` attempt。
 - 超级管理员可在 Activity 会话点“近期日志”，读取当前实例最多 4 MiB 中最新 200 条匹配记录。权限仍校验会话范围，响应不缓存；不提供跨副本或过期日志搜索。多副本请用关联 ID 在各实例日志或既有日志采集系统查询。
-- Compose 为 Web / MySQL / Redis，以及 start.sh 管理的 sandboxd 与任务 runner 启用 Docker `json-file` 轮转：每份 `50m`、最多 `3` 份，约 150 MB/容器。更新配置后需重新创建容器；Docker 自动淘汰旧段，不要直接删除活跃的 Docker 日志文件。旧容器日志在旧容器删除时回收，避免同时保留大量已停止容器。
+- Compose 为 Web / PostgreSQL / Redis，以及 start.sh 管理的 sandboxd 与任务 runner 启用 Docker `json-file` 轮转：每份 `50m`、最多 `3` 份，约 150 MB/容器。更新配置后需重新创建容器；Docker 自动淘汰旧段，不要直接删除活跃的 Docker 日志文件。旧容器日志在旧容器删除时回收，避免同时保留大量已停止容器。
 
 ### 实时跟踪控制台
 
@@ -599,7 +595,7 @@ sudo env SAKURA_UPDATER_DEV=1 SAKURA_UPDATER_PYTHON=/path/to/python ./start.sh u
 
 ## 十、卸载
 
-默认卸载会停止仍在后台运行的部署 runner，确认没有活动 updater 更新任务，停止并删除经身份验证的 sandboxd，删除 Compose 容器/网络并卸载 Host Updater，但保留 MySQL、Redis、配置、ChromaDB、日志、工作区和 Skills 等数据，同时保留 `.deploy/deployment.env`，方便以后用原密码和原数据重新部署：
+默认卸载会停止仍在后台运行的部署 runner，确认没有活动 updater 更新任务，停止并删除经身份验证的 sandboxd，删除 Compose 容器/网络并卸载 Host Updater，但保留 PostgreSQL、Redis、配置、ChromaDB、日志、工作区和 Skills 等数据，同时保留 `.deploy/deployment.env`，方便以后用原密码和原数据重新部署：
 
 ```bash
 cd /opt/sakura-ai
@@ -616,7 +612,7 @@ sudo ./start.sh uninstall
 sudo ./start.sh uninstall --purge
 ```
 
-`--purge` 会永久删除 Compose 数据卷（包括 MySQL/Redis 数据）、全部 Sakura AI 镜像及部署文件，无法由脚本恢复。在 `/opt/sakura-ai` 等独立安装目录中，清理后只保留 `start.sh`，便于重新部署；源码仓库模式会保护项目源码，只清理部署状态。可审计的非交互清理需要同时提供 `--purge --yes`。
+`--purge` 会永久删除 当前 Compose 数据卷（包括 PostgreSQL 与 Redis 数据）、全部 Sakura AI 镜像及部署文件，无法由脚本恢复。在 `/opt/sakura-ai` 等独立安装目录中，清理后只保留 `start.sh`，便于重新部署；源码仓库模式会保护项目源码，只清理部署状态。可审计的非交互清理需要同时提供 `--purge --yes`。切换前的 MySQL、配置、Redis 和 ChromaDB 卷保留。
 
 生产部署的镜像拉取在后台 runner 中使用 Docker Compose 原生 TTY 进度渲染器。`Ctrl+C` 只退出 `tail` 查看，拉取与启动继续运行；重新连接后可用 `./start.sh --attach` 继续查看，或用 `./start.sh --status` 查看当前 `pull/start/health` 阶段。若宿主 Compose 版本不支持 `--progress`，脚本会明确警告并回退到普通拉取输出。
 

@@ -16,15 +16,21 @@ report() { if [ "$1" -eq 0 ]; then echo "[OK] $2"; pass=$((pass+1)); else echo "
 assert_contains() { local file="$1" needle="$2" name="$3"; grep -q "$needle" "$file" && report 0 "$name" || report 1 "$name (expected '$needle' in $file)"; }
 assert_not_contains() { local file="$1" needle="$2" name="$3"; grep -q "$needle" "$file" && report 1 "$name (unexpected '$needle' in $file)" || report 0 "$name"; }
 
-# 全局 docker mock：默认 MySQL 数据卷不存在（全新部署场景），各用例可按需
-# 覆盖 FAKE_MYSQL_VOLUME=1；D 系列用例会重新定义完整 mock。
+# 全局 docker mock：默认 PostgreSQL 数据卷不存在（全新部署场景），各用例可按需
+# 覆盖 FAKE_POSTGRES_VOLUME=1；D 系列用例会重新定义完整 mock。
 docker() {
     case "$1" in
         volume)
             [[ "$2" == "ls" ]] || return 1
             [[ "${FAKE_DOCKER_ERROR:-0}" != "1" ]] || return 1
-            if [[ "${FAKE_MYSQL_VOLUME:-0}" == "1" ]]; then
+            if [[ "${FAKE_MYSQL_ONLY:-0}" == "1" ]]; then
                 printf '%s\n' 'sakura-ai_mysql_data'
+            fi
+            if [[ "${FAKE_SOURCE_POSTGRES_VOLUME:-0}" == "1" ]]; then
+                printf '%s\n' 'sakura-ai-source_postgres_data'
+            fi
+            if [[ "${FAKE_POSTGRES_VOLUME:-0}" == "1" ]]; then
+                printf '%s\n' 'sakura-ai_postgres_data'
             fi
             ;;
         *) return 1 ;;
@@ -36,6 +42,13 @@ W1=$(mktemp -d)
 prod=false DEPLOY_DIR="$W1" DEPLOYMENT_ENV_FILE="$W1/deployment.env" init_deployment_env >/dev/null
 assert_contains "$W1/deployment.env" "SAKURA_DEPLOY_MODE=source" "S1: source 模式写 source"
 assert_not_contains "$W1/deployment.env" "SAKURA_AI_IMAGE=" "S1: source 模式不写镜像引用"
+source_password=$(sed -n 's/^SAKURA_DB_PASSWORD=//p' "$W1/deployment.env")
+[[ "$source_password" =~ ^[0-9a-f]{64}$ ]] && report 0 "S1: source PostgreSQL uses a persisted password" || report 1 "S1: no source password"
+W1existing=$(mktemp -d)
+FAKE_SOURCE_POSTGRES_VOLUME=1 prod=false DEPLOY_DIR="$W1existing" DEPLOYMENT_ENV_FILE="$W1existing/deployment.env" init_deployment_env >/dev/null 2>&1
+[ "$?" -ne 0 ] && [ ! -e "$W1existing/deployment.env" ] \
+    && report 0 "S1b: existing source volume requires its password" || report 1 "S1b"
+
 
 # 场景 2：image 首次初始化（prod=true，写实际值非表达式）
 W2=$(mktemp -d)
@@ -48,17 +61,30 @@ assert_not_contains "$W2/deployment.env" 'SAKURA_AI_IMAGE=${' "S2: 不写 shell 
 password_w2=$(sed -n 's/^SAKURA_DB_PASSWORD=//p' "$W2/deployment.env")
 [[ "$password_w2" =~ ^[0-9a-f]{64}$ ]] && report 0 "S2: image 模式生成 64 位十六进制数据库密码" || report 1 "S2: 数据库密码格式错误"
 
-# 场景 2d：权威部署状态不存在但 MySQL 卷存在时，首次初始化也必须
+# 场景 2d：权威部署状态不存在但 PostgreSQL 卷存在时，首次初始化也必须
 # fail-closed，不得生成与卷内用户密码不一致的新 secret。
 W2d=$(mktemp -d)
-FAKE_MYSQL_VOLUME=1 prod=true DEPLOY_DIR="$W2d" DEPLOYMENT_ENV_FILE="$W2d/deployment.env" init_deployment_env >/dev/null 2>&1
+FAKE_POSTGRES_VOLUME=1 prod=true DEPLOY_DIR="$W2d" DEPLOYMENT_ENV_FILE="$W2d/deployment.env" init_deployment_env >/dev/null 2>&1
 [ "$?" -ne 0 ] && [ ! -e "$W2d/deployment.env" ] \
     && report 0 "S2d: 无部署状态但卷存在时拒绝生成新密码" || report 1 "S2d"
+
+# A previous MySQL installation does not block a fresh PostgreSQL credential.
+W2old=$(mktemp -d)
+FAKE_MYSQL_ONLY=1 prod=true DEPLOY_DIR="$W2old" DEPLOYMENT_ENV_FILE="$W2old/deployment.env" init_deployment_env >/dev/null 2>&1
+[ "$?" -eq 0 ] && grep -q '^SAKURA_DB_PASSWORD=' "$W2old/deployment.env" &&
+    report 0 "S2old: legacy MySQL volume is independent of PostgreSQL creation" || report 1 "S2old"
 
 # 场景 2c：再次初始化保持同一 secret（更新/重启不可轮换）
 prod=true DEPLOY_DIR="$W2" DEPLOYMENT_ENV_FILE="$W2/deployment.env" init_deployment_env >/dev/null
 password_w2_again=$(sed -n 's/^SAKURA_DB_PASSWORD=//p' "$W2/deployment.env")
 [[ "$password_w2_again" == "$password_w2" ]] && report 0 "S2c: 重启复用数据库密码" || report 1 "S2c: 数据库密码发生轮换"
+(
+    export SAKURA_DB_PASSWORD="$(printf '%064d' 0)"
+    prod=true DEPLOY_DIR="$W2" DEPLOYMENT_ENV_FILE="$W2/deployment.env" init_deployment_env >/dev/null &&
+        [[ -z "${SAKURA_DB_PASSWORD:-}" ]] &&
+        [[ "$(sed -n 's/^SAKURA_DB_PASSWORD=//p' "$W2/deployment.env")" == "$password_w2" ]]
+)
+report "$?" "S2env: persisted credentials take precedence over a shell export"
 
 # 场景 2b：image 首次初始化（自定义镜像值）
 W2b=$(mktemp -d)
@@ -72,7 +98,7 @@ prod=false DEPLOY_DIR="$W3" DEPLOYMENT_ENV_FILE="$W3/deployment.env" init_deploy
 assert_contains "$W3/deployment.env" "custom:preserved" "S3: 已有状态不被覆盖"
 assert_contains "$W3/deployment.env" "SAKURA_DEPLOY_MODE=image" "S3: 已有 mode 不被改回 source"
 
-# 场景 3b：缺数据库密码的 image 状态在 MySQL 卷不存在时自动补全
+# 场景 3b：缺数据库密码的 image 状态在 PostgreSQL 卷不存在时自动补全
 W3b=$(mktemp -d)
 printf 'SAKURA_DEPLOY_MODE=image\nSAKURA_AI_IMAGE=custom:preserved\n' > "$W3b/deployment.env"
 prod=false DEPLOY_DIR="$W3b" DEPLOYMENT_ENV_FILE="$W3b/deployment.env" init_deployment_env >/dev/null 2>&1
@@ -83,10 +109,10 @@ password_w3b=$(sed -n 's/^SAKURA_DB_PASSWORD=//p' "$W3b/deployment.env")
     && assert_contains "$W3b/deployment.env" "custom:preserved" "S3b: 已有镜像引用保留" \
     || report 1 "S3b: 缺密码补全失败 rc=$rc"
 
-# 场景 3b-2：MySQL 卷已存在时拒绝自动生成密码（fail-closed）
+# 场景 3b-2：PostgreSQL 卷已存在时拒绝自动生成密码（fail-closed）
 W3b2=$(mktemp -d)
 printf 'SAKURA_DEPLOY_MODE=image\nSAKURA_AI_IMAGE=custom:preserved\n' > "$W3b2/deployment.env"
-FAKE_MYSQL_VOLUME=1 prod=false DEPLOY_DIR="$W3b2" DEPLOYMENT_ENV_FILE="$W3b2/deployment.env" init_deployment_env >/dev/null 2>&1
+FAKE_POSTGRES_VOLUME=1 prod=false DEPLOY_DIR="$W3b2" DEPLOYMENT_ENV_FILE="$W3b2/deployment.env" init_deployment_env >/dev/null 2>&1
 [ "$?" -ne 0 ] && ! grep -q '^SAKURA_DB_PASSWORD=' "$W3b2/deployment.env" \
     && report 0 "S3b-2: 卷存在时拒绝猜测密码" || report 1 "S3b-2"
 
@@ -132,8 +158,8 @@ docker() {
         volume)
             [[ "$2" == "ls" ]] || return 1
             [[ "${FAKE_DOCKER_ERROR:-0}" != "1" ]] || return 1
-            if [[ "${FAKE_MYSQL_VOLUME:-0}" == "1" ]]; then
-                printf '%s\n' 'sakura-ai_mysql_data'
+            if [[ "${FAKE_POSTGRES_VOLUME:-0}" == "1" ]]; then
+                printf '%s\n' 'sakura-ai_postgres_data'
             fi
             ;;
         image)
@@ -207,10 +233,10 @@ E1_PW=$(sed -n 's/^SAKURA_DB_PASSWORD=//p' "$E1_ENV")
     || report 1 "E1: 完全残缺补全失败 rc=$rc"
 [ "$(grep -c '^$' "$E1_ENV")" -eq 0 ] && report 0 "E1: 补全后无空行" || report 1 "E1: 补全后残留空行"
 
-# E2: MySQL 卷已存在 + 缺密码 → 拒绝自动生成（fail-closed）
+# E2: PostgreSQL 卷已存在 + 缺密码 → 拒绝自动生成（fail-closed）
 E2_ENV="$DIGEST_DIR/e2.env"
 printf 'SAKURA_DEPLOY_MODE=image\nSAKURA_AI_IMAGE=ghcr.io/sakura520222/sakura-ai:edge\nCOMPOSE_PROJECT_NAME=sakura-ai\n' > "$E2_ENV"
-FAKE_MYSQL_VOLUME=1 DEPLOY_DIR="$DIGEST_DIR" DEPLOYMENT_ENV_FILE="$E2_ENV" init_deployment_env >/dev/null 2>&1
+FAKE_POSTGRES_VOLUME=1 DEPLOY_DIR="$DIGEST_DIR" DEPLOYMENT_ENV_FILE="$E2_ENV" init_deployment_env >/dev/null 2>&1
 [ "$?" -ne 0 ] && ! grep -q '^SAKURA_DB_PASSWORD=' "$E2_ENV" \
     && report 0 "E2: 卷存在时拒绝自动生成密码" || report 1 "E2: 卷存在时未拒绝"
 
@@ -218,7 +244,7 @@ FAKE_MYSQL_VOLUME=1 DEPLOY_DIR="$DIGEST_DIR" DEPLOYMENT_ENV_FILE="$E2_ENV" init_
 E3_ENV="$DIGEST_DIR/e3.env"
 printf 'SAKURA_DEPLOY_MODE=image\nSAKURA_AI_IMAGE=ghcr.io/sakura520222/sakura-ai:edge\nCOMPOSE_PROJECT_NAME=sakura-ai\n' > "$E3_ENV"
 E3_PW=$(printf '%064d' 7)
-FAKE_MYSQL_VOLUME=1 SAKURA_DB_PASSWORD="$E3_PW" DEPLOY_DIR="$DIGEST_DIR" DEPLOYMENT_ENV_FILE="$E3_ENV" init_deployment_env >/dev/null 2>&1
+FAKE_POSTGRES_VOLUME=1 SAKURA_DB_PASSWORD="$E3_PW" DEPLOY_DIR="$DIGEST_DIR" DEPLOYMENT_ENV_FILE="$E3_ENV" init_deployment_env >/dev/null 2>&1
 assert_contains "$E3_ENV" "SAKURA_DB_PASSWORD=$E3_PW" "E3: 环境变量密码被补写"
 
 # E4: 完整合法状态不触发补全（内容不变）

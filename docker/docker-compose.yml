@@ -1,5 +1,5 @@
-# Sakura AI 开发模式 Compose（挂载源码、host 网络、仅 Web 服务）
-# 生产部署请使用 docker-compose.prod.yml（Web + MySQL + Redis 一键启动，无需源码）
+# Sakura AI 开发模式 Compose（挂载源码、host 网络、Web + PostgreSQL 17；Redis 自备）
+# 生产部署请使用 docker-compose.prod.yml（Web + PostgreSQL 17 + Redis 一键启动，无需源码）
 services:
   # Web应用
   web:
@@ -9,7 +9,7 @@ services:
     image: sakura-ai
     container_name: sakura-ai
     restart: unless-stopped
-    logging:
+    logging: &bounded-logging
       driver: json-file
       options:
         max-size: "50m"
@@ -36,6 +36,7 @@ services:
       # the Host Updater group (9472).
       - "9473"
     environment:
+      DATABASE_URL: postgresql+asyncpg://sakura:${SAKURA_DB_PASSWORD:?SAKURA_DB_PASSWORD must be set}@127.0.0.1:15432/sakura_ai
       AGENT_TEAM_SANDBOX_RUNTIME: ${SAKURA_SANDBOX_RUNTIME:-docker}
       AGENT_TEAM_SANDBOX_RUNNER_IMAGE_DIGEST: ${SAKURA_AGENT_RUNNER_IMAGE_DIGEST:-}
       AGENT_TEAM_SANDBOX_EXPECTED_INSTANCE_ID: ${SAKURA_SANDBOX_INSTANCE_ID:-}
@@ -45,6 +46,9 @@ services:
       # identity byte-for-byte equal to the host bind source and, unlike the
       # old ../workplace fallback, always provides an absolute path.
       AGENT_TEAM_SANDBOX_EXPECTED_WORKSPACE_ROOT: ${SAKURA_SANDBOX_WORKSPACE_ROOT:-${PWD}/workplace}
+    depends_on:
+      postgres:
+        condition: service_healthy
     volumes:
       - type: bind
         source: /run/sakura-ai
@@ -55,14 +59,14 @@ services:
         target: /run/sakura-ai-sandbox
         read_only: true
       - ../logs:/app/logs
-      - ../config:/app/config  # 存放 Setup Wizard 写入的 connection.json
+      - ../.deploy/postgres-source-config:/app/config  # 保存新版 Setup 连接配置
       - ../backend:/app/backend  # 开发模式：挂载 backend 代码目录
       - ../requirements.txt:/app/requirements.txt  # 挂载依赖文件，支持热更新
       - type: bind
         source: ${SAKURA_SANDBOX_WORKSPACE_ROOT:-${PWD}/workplace}
         target: /app/workplace  # Agent 专家团队独立工作区
       - ../Skills:/app/Skills  # Agent Skills 技能目录持久化
-      - chroma_data:/app/data/chroma  # ChromaDB 向量数据库持久化
+      - postgres_chroma_data:/app/data/chroma  # ChromaDB 向量数据库持久化
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -70,7 +74,50 @@ services:
       retries: 3
       start_period: 40s
 
-# ChromaDB 向量数据库持久化卷
+  postgres:
+    image: postgres:17-alpine
+    container_name: sakura-ai-source-postgres
+    restart: unless-stopped
+    logging: *bounded-logging
+    network_mode: host
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-p", "15432"]
+    environment:
+      POSTGRES_DB: sakura_ai
+      POSTGRES_USER: postgres
+      # Used by the local bootstrap server to seed the application role.
+      # The initialization script removes password authentication for postgres.
+      POSTGRES_PASSWORD: ${SAKURA_DB_PASSWORD:?SAKURA_DB_PASSWORD must be set}
+      POSTGRES_INITDB_ARGS: --auth-local=peer --auth-host=scram-sha-256
+    configs:
+      - source: postgres_app_init
+        target: /docker-entrypoint-initdb.d/10-sakura.sql
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'PGPASSWORD="$${POSTGRES_PASSWORD}" psql -X -w -h 127.0.0.1 -p 15432 -U sakura -d sakura_ai -v ON_ERROR_STOP=1 -Atqc "SELECT 1" >/dev/null',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
 volumes:
-  chroma_data:
+  postgres_data:
+    name: sakura-ai-source_postgres_data
+  postgres_chroma_data:
     driver: local
+
+configs:
+  postgres_app_init:
+    content: |
+      \set ON_ERROR_STOP on
+      \getenv app_password POSTGRES_PASSWORD
+      BEGIN;
+      CREATE ROLE sakura LOGIN PASSWORD :'app_password'
+        NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+      ALTER DATABASE sakura_ai OWNER TO sakura;
+      ALTER ROLE postgres PASSWORD NULL;
+      COMMIT;

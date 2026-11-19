@@ -22,7 +22,7 @@ npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix backend/runtime
 uv run python -m backend.main
 ```
 
-`uv sync` 会创建 `.venv` 并安装项目依赖，包括以 editable 方式安装的 Updater。实际运行应用需要 MySQL 和 Redis；测试会模拟这些外部服务。
+`uv sync` 会创建 `.venv` 并安装项目依赖，包括以 editable 方式安装的 Updater。实际运行应用需要 PostgreSQL 或 MySQL，以及 Redis；测试会模拟这些外部服务。
 
 直接运行 Python 源码时，AI 工作流使用项目锁定的 Pi 运行时。安装 Node.js 22.19 或更新版本，并用上述 `npm ci` 命令安装运行时依赖。Docker 镜像已经包含 Node.js 和 Pi。
 
@@ -98,4 +98,4 @@ The project stays on Python 3.14 for now. Dependabot ignores Python base-image v
 
 Direct source development uses Node.js 22.19 or later and the lockfile-backed Pi dependencies installed by the `npm ci --prefix backend/runtime/pi` command above. Docker ships Node.js and Pi. Published source packages and Git checkouts can use matching prebuilt frontend assets. Contributors changing React should follow the [WebUI development guide](webui-2.md). `python -m backend.main` enables module-level hot reload for eligible `backend/` changes and supervises application restarts. It identifies the child process as `source` only when neither `SAKURA_DEPLOY_MODE` nor `SAKURA_BUILD_CHANNEL` is set.
 
-Running the application requires MySQL and Redis. Open `/setup` on first launch and read the verification token from the private `config/.setup-token` file (`Get-Content config/.setup-token` in PowerShell or `cat config/.setup-token` on POSIX). Tokens never enter application logs. For isolated Setup Wizard debugging, run `python scripts/dev_bootstrap.py`; its connection config and Setup Token stay beside each other under `.sakura/dev/` by default. See the [Deployment Guide](DEPLOYMENT.md) for deployment details and [CONTRIBUTING_EN.md](https://github.com/Sakura520222/Sakura-AI/blob/develop/CONTRIBUTING_EN.md) for the contribution process.
+Running the application requires PostgreSQL or MySQL, plus Redis. Open `/setup` on first launch and read the verification token from the private `config/.setup-token` file (`Get-Content config/.setup-token` in PowerShell or `cat config/.setup-token` on POSIX). Tokens never enter application logs. For isolated Setup Wizard debugging, run `python scripts/dev_bootstrap.py`; its connection config and Setup Token stay beside each other under `.sakura/dev/` by default. See the [Deployment Guide](DEPLOYMENT.md) for deployment details and [CONTRIBUTING_EN.md](https://github.com/Sakura520222/Sakura-AI/blob/develop/CONTRIBUTING_EN.md) for the contribution process.

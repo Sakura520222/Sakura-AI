@@ -35,7 +35,7 @@ def test_dockerfile_ships_no_config_directory():
     assert 'ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]' in dockerfile
     compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
     mounts = compose["services"]["web"]["volumes"]
-    assert "config_data:/app/config" in mounts
+    assert "postgres_config_data:/app/config" in mounts
 
 
 def test_entrypoint_invokes_merge_before_application_command():

@@ -1,4 +1,4 @@
-# Sakura AI 生产部署 — Web + MySQL 8.4 + Redis 一键启动
+# Sakura AI 生产部署 — Web + PostgreSQL 17 + Redis 一键启动
 # SAKURA_DB_PASSWORD 必须来自 .deploy/deployment.env（由 start.sh 首次 --prod
 # 原子生成并以 0600 保存）。缺失时 Compose 直接 fail-closed；不要把运行时
 # deployment.env 提交到 Git。
@@ -34,14 +34,14 @@ services:
       # the Host Updater group (9472).
       - "9473"
     environment:
-      DATABASE_URL: mysql+asyncmy://sakura:${SAKURA_DB_PASSWORD:?SAKURA_DB_PASSWORD must be set}@mysql:3306/sakura_ai
+      DATABASE_URL: postgresql+asyncpg://sakura:${SAKURA_DB_PASSWORD:?SAKURA_DB_PASSWORD must be set}@postgres:5432/sakura_ai
       REDIS_URL: redis://redis:6379/0
       AGENT_TEAM_SANDBOX_RUNTIME: ${SAKURA_SANDBOX_RUNTIME:-docker}
       AGENT_TEAM_SANDBOX_RUNNER_IMAGE_DIGEST: ${SAKURA_AGENT_RUNNER_IMAGE_DIGEST:-}
       AGENT_TEAM_SANDBOX_EXPECTED_INSTANCE_ID: ${SAKURA_SANDBOX_INSTANCE_ID:-}
       AGENT_TEAM_SANDBOX_EXPECTED_WORKSPACE_ROOT: ${SAKURA_SANDBOX_WORKSPACE_ROOT:?SAKURA_SANDBOX_WORKSPACE_ROOT must be provided by start.sh}
     depends_on:
-      mysql:
+      postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -54,8 +54,8 @@ services:
         source: /run/sakura-ai-sandbox
         target: /run/sakura-ai-sandbox
         read_only: true
-      - config_data:/app/config
-      - chroma_data:/app/data/chroma
+      - postgres_config_data:/app/config
+      - postgres_chroma_data:/app/data/chroma
       - logs_data:/app/logs
       # Production workspaces are controlled host paths.  sandboxd mounts the
       # same absolute host root for the one task it is executing; a named
@@ -71,29 +71,28 @@ services:
       retries: 3
       start_period: 40s
 
-  mysql:
-    image: mysql:8.4
-    container_name: sakura-ai-mysql
+  postgres:
+    image: postgres:17-alpine
+    container_name: sakura-ai-postgres
     restart: unless-stopped
     logging: *bounded-logging
     environment:
-      MYSQL_DATABASE: sakura_ai
-      MYSQL_USER: sakura
-      MYSQL_PASSWORD: ${SAKURA_DB_PASSWORD:?SAKURA_DB_PASSWORD must be set}
-      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
-    command:
-      - --performance-schema=OFF
-      - --innodb-buffer-pool-size=64M
-      - --innodb-redo-log-capacity=32M
-      - --max-connections=40
-      - --mysqlx=OFF
+      POSTGRES_DB: sakura_ai
+      POSTGRES_USER: postgres
+      # Used by the local bootstrap server to seed the application role.
+      # The initialization script removes password authentication for postgres.
+      POSTGRES_PASSWORD: ${SAKURA_DB_PASSWORD:?SAKURA_DB_PASSWORD must be set}
+      POSTGRES_INITDB_ARGS: --auth-local=peer --auth-host=scram-sha-256
+    configs:
+      - source: postgres_app_init
+        target: /docker-entrypoint-initdb.d/10-sakura.sql
     volumes:
-      - mysql_data:/var/lib/mysql
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          'mysql --protocol=TCP -h 127.0.0.1 -u"$${MYSQL_USER}" -p"$${MYSQL_PASSWORD}" -D "$${MYSQL_DATABASE}" -e "SELECT 1" >/dev/null 2>&1',
+          'PGPASSWORD="$${POSTGRES_PASSWORD}" psql -X -w -h 127.0.0.1 -U sakura -d sakura_ai -v ON_ERROR_STOP=1 -Atqc "SELECT 1" >/dev/null',
         ]
       interval: 10s
       timeout: 5s
@@ -106,7 +105,7 @@ services:
     restart: unless-stopped
     logging: *bounded-logging
     volumes:
-      - redis_data:/data
+      - postgres_redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -114,9 +113,21 @@ services:
       retries: 5
 
 volumes:
-  mysql_data:
-  redis_data:
-  config_data:
-  chroma_data:
+  postgres_data:
+  postgres_redis_data:
+  postgres_config_data:
+  postgres_chroma_data:
   logs_data:
   skills_data:
+
+configs:
+  postgres_app_init:
+    content: |
+      \set ON_ERROR_STOP on
+      \getenv app_password POSTGRES_PASSWORD
+      BEGIN;
+      CREATE ROLE sakura LOGIN PASSWORD :'app_password'
+        NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+      ALTER DATABASE sakura_ai OWNER TO sakura;
+      ALTER ROLE postgres PASSWORD NULL;
+      COMMIT;

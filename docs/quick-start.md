@@ -8,7 +8,7 @@
 
 ## 方式二：Linux Docker 自行部署
 
-**适用场景：** 拥有可使用 Docker 与 systemd 的 Linux 服务器，希望部署 Web、MySQL、Redis、Host Updater 及 Agent 沙箱等完整能力。
+**适用场景：** 拥有可使用 Docker 与 systemd 的 Linux 服务器，希望部署 Web、PostgreSQL 17、Redis、Host Updater 及 Agent 沙箱等完整能力。
 
 **宿主机要求：** Linux x86_64/arm64、glibc ≥ 2.36（如 Debian 12+、Ubuntu 24.04+），已安装 Docker，且 systemd 作为 PID 1 正常运行。Ubuntu 20.04/22.04、Debian 11 和 Alpine 不满足此全量部署的 Host Updater 要求；这些宿主机可在支持官方镜像的 Docker 环境中使用[仅 Web 容器方案](DEPLOYMENT.md#web-only-deployment)，并手动更新镜像。其他 CPU 架构需改用受支持的 x86_64/arm64 主机。
 
@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.s
 
 ## 方式三：使用已有数据库
 
-已有 MySQL 和 Redis、只需要 Web 服务，或需要在 Windows/macOS 上运行的读者，请阅读[其他 Docker 方案](DEPLOYMENT.md#web-only-deployment)。
+已有 PostgreSQL（或 MySQL）和 Redis、只需要 Web 服务，或需要在 Windows/macOS 上运行的读者，请阅读[其他 Docker 方案](DEPLOYMENT.md#web-only-deployment)。
 
 单独运行 Web 容器不等于完整 Agent 沙箱部署。Windows/macOS 的仅容器环境不提供 Linux sandboxd 和 Host Updater。
 
