@@ -152,7 +152,7 @@
 - 从官方不可变发布获取的 OpenCode 1.19.6 AMD64 制品经 SHA256 校验后，在无网络、只读文件系统、非 root 的容器中通过 ACP v1 初始化。实际模型请求与任务路由仍需接入。[OpenCode 1.19.6 发布](https://github.com/anomalyco/opencode/releases/tag/v1.19.6)
 - `cc217760` 修复了 Codex 使用兼容模型别名时附带的原生声明。实际无网 runner 从已配置的测试账号读取 Responses 流，完成唯一原生轮次，真实供应商返回 4,939 输入和 41 输出 Token，隔离账本记录一次尝试与一次收费。仅运行纯文本验收，任务内的仓库工具接入仍在进行。
 - 受管 sandboxd 通过独立授权启动固定 Claude Agent SDK 0.2.185 wheel 内的 CLI，实测版本为 2.1.328。容器为非 root、只读、无网络，无宿主工作区挂载或模型凭据，关闭后无残留。管理员版本目录能显示宿主机已验证的镜像。此次初始化无模型请求。[Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/0.2.185/)
-- 固定版本原生 Codex 在无网运行器内完成一次合成只读工具往返。工具请求与第二次 Responses 输入匹配同一个原生调用 ID。真实供应商只验证了已计量的文本通路，原生工具续接还需独立计量身份、结果来源校验和持久恢复。[Codex App Server](https://learn.chatgpt.com/docs/app-server#dynamic-tool-calls-experimental)
+- 独立分支 `feature/745-codex-metered-tool-lane` 的 `b0dacf45` 使用固定 Codex 0.170.0、无网 Docker 运行器、sandboxd 和合成 Responses，完成一次原生只读工具往返。首段用量入账后才交付原生工具请求，续接核对原生调用 ID 与应用返回的结果，以另一个调用 ID 独立计量。实测两段分别为 14/6、23/7 个输入/输出 Token，重复结算后钱包仍只扣除 20,400 微 Credits。Linux 原生回归通过 4 项。实际供应商目前仅验证了文本通路，工具通路和原生审批仍待接入产品调度。[Codex App Server](https://learn.chatgpt.com/docs/app-server#dynamic-tool-calls-experimental)
 - 独立的真实供应商协议测试随后完成带工具的两段 Responses 调用，返回精确夹具值及 106/32、130/27 两组输入/输出 Token。测试直连已授权的供应商账号，未经过 Codex 的任务控制与结算。`127e461b` 的管理员协议探针另通过真实 Docker 验证了 OpenCode 1.19.6 的 ACP v1 和 Claude CLI 2.1.328 的初始化，撤权及错误摘要均在启动前被拒绝。认证身份使用测试夹具。
 - Windows 后端完整快照 `55bf479b` 通过 6,956 项，依赖环境条件的 346 项跳过。最新 WebUI 129 项 Vitest 与运行时目录的 2 项专项 Chromium 测试通过。此前完整 Chromium 套件通过 39 项。
 - `698726a4` 部署后，真实云端任务 #7 的详情接口返回 Pi 1.5.2、协议 1、执行轮次 2 及当前状态，没有内部租约或工作区信息。加入任务详情后的浏览器回归通过 37 项。
