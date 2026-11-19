@@ -19,7 +19,11 @@ def launcher_env(config_home: Path) -> dict[str, str]:
     env = os.environ.copy()
     for key in ("CI", "NO_COLOR", "SAKURA_START_LANG", "_START_SH_SOURCED"):
         env.pop(key, None)
-    env.update(TERM="xterm-256color", XDG_CONFIG_HOME=str(config_home))
+    env.update(
+        TERM="xterm-256color",
+        XDG_CONFIG_HOME=str(config_home),
+        SAKURA_INSTALL_ROOT=str(ROOT),
+    )
     return env
 
 
