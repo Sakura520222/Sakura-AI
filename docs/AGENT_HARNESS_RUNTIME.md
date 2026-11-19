@@ -164,7 +164,18 @@ OpenCode 的测试适配固定官方不可变版本 `1.19.6` 与 ACP v1。它使
 
 取消以匹配的请求结果为准。若流中断且上一轮结果未知，会丢弃旧的续接凭据。已明确结束的轮次可以用 `session/load` 读取历史，逐条核对会话、消息 ID 和文本摘要。校验通过后，调用者才可发送新的请求。ACP v1 的 `session/resume` 不回放历史，此适配使用 `session/load` 完成核验。 [ACP v1 会话恢复](https://agentclientprotocol.com/protocol/v1/session-setup#loading-sessions)
 
-当前只运行注入的本地测试传输。正式启用仍需统一沙箱锁定二进制和配置来源、隔离 `/workspace`、HOME/XDG 与托管配置，限制进程和网络，并通过归属凭据证明重连是在同一隔离 scope 内。OpenCode v1 的 ACP 命令还会启动内部 loopback HTTP 服务，该服务须留在隔离网络内。逐调用结算仍需要上游账号及用量证据。 [OpenCode 1.19.6 ACP 实现](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/cli/cmd/acp.ts)
+AMD64 真实制品已在断网、只读、非 root 容器通过 ACP v1 初始化。任务传输还在接入现有沙箱，模型路由需要账号及用量证据。OpenCode v1 的 ACP 命令会启动内部 loopback HTTP 服务，应留在隔离容器的网络命名空间。[OpenCode 1.19.6 ACP 实现](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/cli/cmd/acp.ts)
+
+构建器校验两个架构的固定官方发布文件和 ELF 架构，生成仅含 Dockerfile 与二进制的构建上下文。Dockerfile 固定基础镜像摘要及 `opencode acp` 入口。
+
+```sh
+python -m sandboxer.scripts.build_opencode_runner --platform linux/amd64 \
+  --asset opencode-linux-x64.tar.gz --output opencode-runner-context.tar
+docker build --platform linux/amd64 -t sakura-opencode-acceptance:1.19.6 - < opencode-runner-context.tar
+docker image inspect --format '{{.Id}}' sakura-opencode-acceptance:1.19.6
+```
+
+Claude Agent SDK 0.2.185 也通过了官方 AMD64 wheel 的制品校验及无网络容器中的结构化初始化。该探针没有发送模型输入。[Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/0.2.185/)
 
 完整端到端夹具使用上面已校验的本地镜像。v0.170.0 的注册 turn 使用 `readOnly` 和 `networkAccess: false`，并保留外层 Docker 只读/无网边界。代理只投影已知版本的原生请求为纯文本，丢弃工具声明和会话元数据，拒绝工具调用、工具结果和附件。合成供应商的完成事件在 App 持久化用量并封尾后才发送，避免原生进程读到终态后过早关闭 HTTP 导致丢失 turn 通知。
 
@@ -175,6 +186,8 @@ sudo env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 ```
 
 ### 显式真实 Responses 上游验收
+
+已在隔离验证服务器用部署账号完成官方 Codex 纯文本轮次。实际网关收到一次请求，隔离账本记录 4,939 输入、41 输出 Token 和一次收费。测试角色原配置为 OpenAI-compatible，使用同账号的显式 Responses 投影。
 
 同一夹具另有独立的真实上游验收入口。普通测试保持合成上游。真实验收在授权的独立 Linux 源码环境中运行，从现有 App 连接配置以只读会话解析指定角色的首个有效候选。进程内恢复现有账号解密设置与读取空闲配置，只向该冻结账号发起一次无工具文本请求。用量、尝试和收费凭证写入 pytest 的临时 SQLite 审计账本。服务实例、角色配置和正式账本不参与写入。
 
