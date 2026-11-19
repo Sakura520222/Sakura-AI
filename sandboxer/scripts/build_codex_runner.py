@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import io
 import os
 import shutil
@@ -14,9 +13,13 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+if __package__:
+    from .runner_asset import copy_verified_asset, extract_executable
+else:
+    from runner_asset import copy_verified_asset, extract_executable
+
 CODEX_RELEASE = "rust-v0.170.0"
 _GITHUB_RELEASE = f"https://github.com/openai/codex/releases/download/{CODEX_RELEASE}"
-_BUFFER_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -53,45 +56,6 @@ ASSETS = {
         "0da6b061f6b5223901a5a73e841bd1466596e2ef620d68823360febed2ff7ebc",
     ),
 }
-
-
-def copy_verified_asset(source: Path, verified: Path, release: ReleaseAsset) -> None:
-    """Copy to a private producer directory before using the trust decision."""
-    digest = hashlib.sha256()
-    length = 0
-    with source.open("rb") as supplied, verified.open("xb") as copied:
-        while chunk := supplied.read(_BUFFER_BYTES):
-            length += len(chunk)
-            if length > release.size:
-                raise ValueError(
-                    "Codex release asset size does not match the pinned file"
-                )
-            digest.update(chunk)
-            copied.write(chunk)
-    if length != release.size or digest.hexdigest() != release.sha256:
-        raise ValueError("Codex release asset SHA256 or size does not match")
-
-
-def extract_executable(verified: Path, executable: Path, release: ReleaseAsset) -> None:
-    with tarfile.open(verified, "r:gz") as archive:
-        selected = [
-            member
-            for member in archive
-            if member.name.removeprefix("./") == release.executable
-        ]
-        if (
-            len(selected) != 1
-            or not selected[0].isfile()
-            or not 1_000_000 <= selected[0].size <= 512 * _BUFFER_BYTES
-        ):
-            raise ValueError(
-                "Pinned asset does not contain the expected regular executable"
-            )
-        with (
-            archive.extractfile(selected[0]) as source,
-            executable.open("xb") as output,
-        ):
-            shutil.copyfileobj(source, output, _BUFFER_BYTES)
 
 
 def validate_static_elf(path: Path, machine: int) -> None:
