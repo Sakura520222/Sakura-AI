@@ -132,6 +132,14 @@ Codex App Server 的模型请求走独立的 Responses SSE 接口。JSON-RPC 通
 
 内部计量契约绑定 Agent 任务、会话、服务端分配的调用身份及已选账号和模型，先持久化实际调用记录，再开始读取提供商事件。同一调用不可重发。读空闲窗口随事件推进，撤销权限或取消会停止事件转发。仅使用 `response.created` 和 `response.completed` 相互对应的提供商响应计量，缺失或不完整用量进入待对账。此契约目前通过 SQLite 和进程内提供商夹具验证。 [Responses 流式事件](https://developers.openai.com/api/reference/resources/responses/streaming-events)
 
+## OpenCode ACP 协议验证
+
+OpenCode 的测试适配固定官方不可变版本 `1.19.6` 与 ACP v1。它使用标准 JSON-RPC 请求和流事件，校验隔离实例身份、会话 ID、模型与只读模式，客户端不声明文件或终端能力，启动配置拒绝全部工具。接收的权限请求会明确取消。可见文本之外的分片、命令清单与汇总用量不会成为任务输出或结算证据。 [OpenCode 1.19.6](https://github.com/anomalyco/opencode/releases/tag/v1.19.6) [ACP v1 提示轮次](https://agentclientprotocol.com/protocol/v1/prompt-turn)
+
+取消以匹配的请求结果为准。若流中断且上一轮结果未知，会丢弃旧的续接凭据。已明确结束的轮次可以用 `session/load` 读取历史，逐条核对会话、消息 ID 和文本摘要。校验通过后，调用者才可发送新的请求。ACP v1 的 `session/resume` 不回放历史，此适配使用 `session/load` 完成核验。 [ACP v1 会话恢复](https://agentclientprotocol.com/protocol/v1/session-setup#loading-sessions)
+
+当前只运行注入的本地测试传输。正式启用仍需统一沙箱锁定二进制和配置来源、隔离 `/workspace`、HOME/XDG 与托管配置，限制进程和网络，并通过归属凭据证明重连是在同一隔离 scope 内。OpenCode v1 的 ACP 命令还会启动内部 loopback HTTP 服务，该服务须留在隔离网络内。逐调用结算仍需要上游账号及用量证据。 [OpenCode 1.19.6 ACP 实现](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/cli/cmd/acp.ts)
+
 ## English summary
 
 The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. Production still needs a packaged, dedicated image and a trusted enrollment path to the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
