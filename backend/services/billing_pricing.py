@@ -1,4 +1,4 @@
-"""Exact, versioned price calculations. No production commercial defaults."""
+"""Exact credit calculations from the rates captured for one provider call."""
 
 from __future__ import annotations
 
