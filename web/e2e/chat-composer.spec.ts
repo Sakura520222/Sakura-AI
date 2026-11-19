@@ -29,32 +29,53 @@ test("composer choices apply to the next turn and fit the mobile layout", async 
   await expect(approval).toHaveValue("ask");
   await expect(approval.locator("option[value='auto']")).toHaveJSProperty(
     "disabled",
-    true,
+    false,
   );
   await expect(approval.locator("option[value='bypass']")).toHaveJSProperty(
     "disabled",
-    true,
+    false,
   );
   await expect(
-    page.getByText("Some approval modes require runtime support."),
+    page.getByText("You approve GitHub changes and Cloud Task launches."),
   ).toBeVisible();
   await expect(effort).toBeEnabled();
   await expect(page.getByLabel("Attach image")).toBeEnabled();
 
   await expect(model).toHaveValue("");
+  await approval.selectOption("auto");
+  await expect(
+    page.getByText(
+      "New branches and draft PRs proceed automatically. Other actions wait for your approval.",
+    ),
+  ).toBeVisible();
   await effort.selectOption("high");
   await message.fill("Hold this reply while I revoke MCP access");
   const firstRequest = page.waitForRequest(isTurnRequest);
   await send.click();
   expect((await firstRequest).postDataJSON()).toMatchObject({
     reasoning_effort: "high",
-    approval_mode: "ask",
+    approval_mode: "auto",
   });
   expect((await firstRequest).postDataJSON()).not.toHaveProperty(
     "model_option_id",
   );
   await expect(
     page.getByRole("button", { name: "Stop", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("The browser fixture", { exact: true }),
+  ).toBeVisible();
+
+  await approval.selectOption("bypass");
+  await expect(approval).toHaveValue("bypass");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "GitHub actions and Cloud Tasks can run within the repository’s permissions without individual approvals.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Applies to later turns and newly queued messages."),
   ).toBeVisible();
 
   await model.selectOption({ label: "Fixture Assistant · Fixture provider" });
@@ -72,7 +93,7 @@ test("composer choices apply to the next turn and fit the mobile layout", async 
   expect((await secondRequest).postDataJSON()).toMatchObject({
     model_option_id: secondModel,
     reasoning_effort: "medium",
-    approval_mode: "ask",
+    approval_mode: "bypass",
   });
   await expect(send).toBeVisible();
 
@@ -88,4 +109,38 @@ test("composer choices apply to the next turn and fit the mobile layout", async 
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
+});
+
+test("unavailable approval modes remain disabled", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
+  await page.route("**/api/v1/chat/options", async (route) => {
+    await route.fulfill({
+      json: {
+        models: [],
+        default_approval_mode: "ask",
+        approval_modes: [
+          { id: "ask", available: true },
+          { id: "auto", available: false },
+          { id: "bypass", available: false },
+        ],
+      },
+    });
+  });
+  await page.goto("/app/chat");
+  const approval = page.getByRole("combobox", {
+    name: "Approval",
+    exact: true,
+  });
+  await expect(approval).toHaveValue("ask");
+  await expect(approval.locator("option[value='auto']")).toHaveJSProperty(
+    "disabled",
+    true,
+  );
+  await expect(approval.locator("option[value='bypass']")).toHaveJSProperty(
+    "disabled",
+    true,
+  );
+  await expect(
+    page.getByText("Some approval modes require runtime support."),
+  ).toBeVisible();
 });

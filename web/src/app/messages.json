@@ -1675,6 +1675,10 @@
     "模型调用",
     "Model call"
   ],
+  "[\"GitHub 写操作和启动云端任务需要你批准。\",\"You approve GitHub changes and Cloud Task launches.\"]": [
+    "GitHub 写操作和启动云端任务需要你批准。",
+    "You approve GitHub changes and Cloud Task launches."
+  ],
   "[\"设置已过期，请重新开始。\",\"Setup expired. Please start again.\"]": [
     "设置已过期，请重新开始。",
     "Setup expired. Please start again."
@@ -1866,6 +1870,10 @@
   "[\"移除用户\",\"Remove user\"]": [
     "移除用户",
     "Remove user"
+  ],
+  "[\"适用于后续轮次及新加入队列的消息。\",\"Applies to later turns and newly queued messages.\"]": [
+    "适用于后续轮次及新加入队列的消息。",
+    "Applies to later turns and newly queued messages."
   ],
   "[\"删除队列记录？\",\"Delete queue record?\"]": [
     "删除队列记录？",
@@ -2623,6 +2631,10 @@
     "重置全部验证方式",
     "Reset all verification methods"
   ],
+  "[\"新建分支和草稿 PR 会自动执行。其他操作等待你批准。\",\"New branches and draft PRs proceed automatically. Other actions wait for your approval.\"]": [
+    "新建分支和草稿 PR 会自动执行。其他操作等待你批准。",
+    "New branches and draft PRs proceed automatically. Other actions wait for your approval."
+  ],
   "[\"尝试次数过多，请稍后再试。\",\"Too many attempts. Please try again later.\"]": [
     "尝试次数过多，请稍后再试。",
     "Too many attempts. Please try again later."
@@ -3258,6 +3270,10 @@
   "[\"尚未添加外部渠道\",\"No external channels yet\"]": [
     "尚未添加外部渠道",
     "No external channels yet"
+  ],
+  "[\"可在仓库授权范围内执行 GitHub 操作和云端任务，无需逐次批准。\",\"GitHub actions and Cloud Tasks can run within the repository’s permissions without individual approvals.\"]": [
+    "可在仓库授权范围内执行 GitHub 操作和云端任务，无需逐次批准。",
+    "GitHub actions and Cloud Tasks can run within the repository’s permissions without individual approvals."
   ],
   "[\"暂时无法加载\",\"Unable to load this page\"]": [
     "暂时无法加载",

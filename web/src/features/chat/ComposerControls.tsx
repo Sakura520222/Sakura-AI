@@ -37,8 +37,11 @@ export function resolveComposerSelection(
     options?.approval_modes.filter((mode) => mode.available) ?? [];
   const approval =
     available.find((mode) => mode.id === selected.approval_mode) ??
-    available.find((mode) => mode.id === options?.default_approval_mode) ??
-    available[0];
+    available.find(
+      (mode) =>
+        mode.id === options?.default_approval_mode && mode.id !== "bypass",
+    ) ??
+    available.find((mode) => mode.id === "ask");
   return {
     model,
     effectiveModel: effort ? effortModel : model,
@@ -89,6 +92,53 @@ export function ApprovalControl({
         ))}
       </select>
     </label>
+  );
+}
+
+export function ApprovalHelp({
+  mode,
+  limited,
+  running,
+}: {
+  mode: ApprovalMode;
+  limited: boolean;
+  running: boolean;
+}) {
+  const { t } = useLocale();
+  const descriptions = {
+    ask: t(
+      "GitHub 写操作和启动云端任务需要你批准。",
+      "You approve GitHub changes and Cloud Task launches.",
+    ),
+    auto: t(
+      "新建分支和草稿 PR 会自动执行。其他操作等待你批准。",
+      "New branches and draft PRs proceed automatically. Other actions wait for your approval.",
+    ),
+    bypass: t(
+      "可在仓库授权范围内执行 GitHub 操作和云端任务，无需逐次批准。",
+      "GitHub actions and Cloud Tasks can run within the repository’s permissions without individual approvals.",
+    ),
+  };
+  return (
+    <p id="chat-approval-help" className="chat-composer-note">
+      <span>{descriptions[mode]}</span>
+      {running && (
+        <span>
+          {t(
+            "适用于后续轮次及新加入队列的消息。",
+            "Applies to later turns and newly queued messages.",
+          )}
+        </span>
+      )}
+      {limited && (
+        <span>
+          {t(
+            "部分审批方式需要运行时支持。",
+            "Some approval modes require runtime support.",
+          )}
+        </span>
+      )}
+    </p>
   );
 }
 

@@ -51,6 +51,8 @@ test("steer and queue with IME, keyboard and touch while preserving a rejected d
   await expect
     .poll(async () => (await model.boundingBox())?.width ?? 0)
     .toBeGreaterThan(100);
+  await approval.selectOption("bypass");
+  await expect(approval).toHaveValue("bypass");
 
   const guide = "Check the GitHub evidence again";
   await message.fill(guide);
@@ -104,6 +106,7 @@ test("steer and queue with IME, keyboard and touch while preserving a rejected d
     delivery: "steer",
     request_id: failedRequest?.postDataJSON().request_id,
   });
+  expect(sentGuide).not.toHaveProperty("approval_mode");
   await expect(pending.getByText(guide)).toBeVisible();
   await expect(pending.getByText("Steering pending")).toBeVisible();
 
@@ -123,12 +126,14 @@ test("steer and queue with IME, keyboard and touch while preserving a rejected d
     delivery: "queue",
     model_option_id: await model.inputValue(),
     reasoning_effort: "high",
+    approval_mode: "bypass",
   });
   const keyboardId = (await keyboard.json()).id;
   await expect(pending.getByText(keyboardMessage)).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   const touchMessage = "Queue a touch follow-up";
+  await approval.selectOption("auto");
   await delivery.selectOption("queue");
   await message.fill(touchMessage);
   const touchResponse = page.waitForResponse((response) =>
@@ -139,6 +144,7 @@ test("steer and queue with IME, keyboard and touch while preserving a rejected d
   expect(touch.request().postDataJSON()).toMatchObject({
     message: touchMessage,
     delivery: "queue",
+    approval_mode: "auto",
   });
   const touchId = (await touch.json()).id;
   await expect(pending.getByText(touchMessage)).toBeVisible();
@@ -154,8 +160,10 @@ test("steer and queue with IME, keyboard and touch while preserving a rejected d
   await expect(removable).toHaveCount(0);
   const starts: string[] = [];
   page.on("request", (request) => {
-    if (isStart(request))
+    if (isStart(request)) {
+      expect(request.postData()).toBeNull();
       starts.push(new URL(request.url()).pathname.split("/").at(-2)!);
+    }
   });
 
   await expect(

@@ -38,6 +38,7 @@ import {
 } from "./ChatFollowups";
 import {
   ApprovalControl,
+  ApprovalHelp,
   ModelControls,
   resolveComposerSelection,
   type ChatOptions,
@@ -604,8 +605,15 @@ export default function ChatPage() {
     const message = draft.message.trim();
     if (!canFollow || followupInFlight.current || !message || draft.image)
       return;
-    const { model_option_id, reasoning_effort } = choice.overrides;
-    const body = { message, delivery: mode, model_option_id, reasoning_effort };
+    const { model_option_id, reasoning_effort, approval_mode } =
+      choice.overrides;
+    const body = {
+      message,
+      delivery: mode,
+      model_option_id,
+      reasoning_effort,
+      approval_mode: mode === "queue" ? approval_mode : undefined,
+    };
     const key = JSON.stringify([selected, body]);
     if (followupIntent.current?.key !== key)
       followupIntent.current = { key, id: crypto.randomUUID() };
@@ -1297,8 +1305,8 @@ export default function ChatPage() {
                         options={options.data}
                         value={choice.overrides.approval_mode}
                         descriptionId={
-                          limitedApproval
-                            ? "chat-approval-capability"
+                          choice.overrides.approval_mode
+                            ? "chat-approval-help"
                             : undefined
                         }
                         onChange={(approval_mode) =>
@@ -1397,16 +1405,12 @@ export default function ChatPage() {
                       </button>
                     </div>
                   ) : (
-                    limitedApproval && (
-                      <p
-                        id="chat-approval-capability"
-                        className="chat-composer-note"
-                      >
-                        {t(
-                          "部分审批方式需要运行时支持。",
-                          "Some approval modes require runtime support.",
-                        )}
-                      </p>
+                    choice.overrides.approval_mode && (
+                      <ApprovalHelp
+                        mode={choice.overrides.approval_mode}
+                        limited={!!limitedApproval}
+                        running={running}
+                      />
                     )
                   )}
                   {canFollow && (

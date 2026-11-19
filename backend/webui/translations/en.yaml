@@ -2904,6 +2904,7 @@ webui_v2:
   m_33d54c724e11: Internal
   m_34230e97a0a1: Add general experience
   m_34407ed68cfd: Model call
+  m_346fb6637797: You approve GitHub changes and Cloud Task launches.
   m_3473d55589e2: Setup expired. Please start again.
   m_349f43d80b07: The reply reached its execution limit.
   m_34c6e3e1a6ba: Enable channel
@@ -2952,6 +2953,7 @@ webui_v2:
   m_395fc29b0ff8: Messages
   m_39971e843a63: GitHub sign-in did not complete. Please authorize again.
   m_39a70d4ba0c0: Remove user
+  m_39aca9c8a2d8: Applies to later turns and newly queued messages.
   m_39c18788d750: Delete queue record?
   m_39fa27275064: Setup did not complete
   m_3a20d82c2274: Choose a reasoning effort supported by this model.
@@ -3141,6 +3143,7 @@ webui_v2:
   m_51688cb42ffa: Clear
   m_518a9a767778: Status checked; allow preflight
   m_519d2ec35639: Reset all verification methods
+  m_51bcec80c497: New branches and draft PRs proceed automatically. Other actions wait for your approval.
   m_51c0be93621b: Too many attempts. Please try again later.
   m_51fc63dc9cc7: This content was not captured.
   m_52475a0440a2: 'Experience #{0}, version {1}'
@@ -3300,6 +3303,7 @@ webui_v2:
   m_67ddbed30831: I confirm this source is general text authorized for sharing across projects.
   m_67e2b26d9ce3: Shared repository management
   m_68043f88235c: No external channels yet
+  m_681a9c9dee31: GitHub actions and Cloud Tasks can run within the repository’s permissions without individual approvals.
   m_6839525b28fb: Unable to load this page
   m_684549cc0cef: No default model
   m_6858329a428a: Saving configuration…
