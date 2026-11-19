@@ -43,9 +43,8 @@ services:
       # Standalone source Compose must remain usable without start.sh having
       # exported an interpolation variable.  Compose exposes the invocation
       # directory as PWD; using it for both fields keeps the Web admission
-      # identity byte-for-byte equal to the host bind source and, unlike the
-      # old ../workplace fallback, always provides an absolute path.
-      AGENT_TEAM_SANDBOX_EXPECTED_WORKSPACE_ROOT: ${SAKURA_SANDBOX_WORKSPACE_ROOT:-${PWD}/workplace}
+      # identity byte-for-byte equal to the new absolute host bind source.
+      AGENT_TEAM_SANDBOX_EXPECTED_WORKSPACE_ROOT: ${SAKURA_SANDBOX_WORKSPACE_ROOT:-${PWD}/.deploy/postgres-workplace}
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,14 +57,14 @@ services:
         source: /run/sakura-ai-sandbox
         target: /run/sakura-ai-sandbox
         read_only: true
-      - ../logs:/app/logs
+      - ../.deploy/postgres-source-logs:/app/logs
       - ../.deploy/postgres-source-config:/app/config  # 保存新版 Setup 连接配置
       - ../backend:/app/backend  # 开发模式：挂载 backend 代码目录
       - ../requirements.txt:/app/requirements.txt  # 挂载依赖文件，支持热更新
       - type: bind
-        source: ${SAKURA_SANDBOX_WORKSPACE_ROOT:-${PWD}/workplace}
+        source: ${SAKURA_SANDBOX_WORKSPACE_ROOT:-${PWD}/.deploy/postgres-workplace}
         target: /app/workplace  # Agent 专家团队独立工作区
-      - ../Skills:/app/Skills  # Agent Skills 技能目录持久化
+      - ../.deploy/postgres-source-skills:/app/Skills  # Agent Skills 技能目录持久化
       - postgres_chroma_data:/app/data/chroma  # ChromaDB 向量数据库持久化
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]

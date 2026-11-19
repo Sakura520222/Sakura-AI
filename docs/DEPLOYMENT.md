@@ -67,7 +67,7 @@ sudo ./start.sh sandboxd reinstall
 sudo ./start.sh sandboxd stop
 ```
 
-生产 workspace 使用宿主 bind 目录（默认 `/opt/sakura-ai/workplace`），Web 内仍显示为 `/app/workplace`。`SAKURA_SANDBOX_WORKSPACE_ROOT` 是宿主路径身份，必须由 `start.sh` 计算和注入，不要手工改成容器路径。sandboxd 的稳定 instance ID、双镜像 digest、release version、固定 egress 网络和 workspace identity 保存在 `.deploy/deployment.env`；不要提交该文件。
+生产和源码 Compose 的默认宿主工作区是安装根目录下的 `.deploy/postgres-workplace/`，在 Web 容器内挂载为 `/app/workplace`。管理员可通过 `SAKURA_SANDBOX_WORKSPACE_ROOT` 为新部署指定独立、无符号链接的绝对宿主路径。已有部署如果仍绑定安装根目录下的旧 `workplace/`，启动会停止并提示选择独立工作区。sandboxd 的实例 ID、镜像摘要、出口网络与工作区身份保存在 `.deploy/deployment.env`。
 
 Agent 网络访问由 WebUI 超级管理员配置 `agent_team_network_policy` 控制。`offline` 禁止 runner 出网，跳过自动依赖安装并拒绝显式出口请求。`web_tools`（默认）允许受控 `search_web`/`fetch_url`（继续服从既有开关与 SSRF 防护），普通 Shell 保持 `network_mode=none`；Dependency profile 隐式申请出口，`run_command` 可显式设置 `network_capability=dependency_egress`，使当前一次性执行使用 `network_mode=egress`。`full_access` 允许所有 runner 出网。
 
@@ -93,18 +93,18 @@ Agent 依赖环境只使用每个任务工作区内固定的 `.venv/local` 和
 
 生产与源码 Compose 使用 PostgreSQL 17 的 Alpine 镜像，要求 Docker Compose 2.23.1 或更新版本。生产数据库只在 Compose 网络内开放。首次启动会创建 `sakura_ai` 及该数据库的独立应用所有者 `sakura`，管理员 `postgres` 可从容器内通过系统账户和本地套接字管理。应用角色的 TCP 连接通过查询后，Web 才启动并提供 Setup。
 
-从旧 MySQL 部署切换时，先保留旧部署状态与数据卷，停止旧服务，然后使用本版本的 `start.sh`、Compose 模板及匹配的 Web 镜像。新版使用新 PostgreSQL、Setup 配置、Redis 和 ChromaDB 卷。首次启动后通过 Setup 初始化空库。旧卷保留供原实例使用，当前架构不导入其中的配置或数据。
+从旧部署切换时，保留旧状态与数据，停止旧服务，然后使用本版本的 `start.sh`、Compose 模板及匹配的 Web 镜像。新版使用独立的 PostgreSQL、Setup 配置、Redis、ChromaDB、日志和 Skills 存储，以及新的默认工作区。首次启动后通过 Setup 初始化空库。旧卷和 `logs/`、`Skills/`、`workplace/` 留给原实例使用。
 
 **macOS（仅容器，不包含 Host Updater）**：
 
 ```bash
 mkdir sakura-ai && cd sakura-ai
-mkdir -p docker .deploy workplace
+mkdir -p docker .deploy/postgres-workplace
 curl -L https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/docker/docker-compose.prod.yml \
   -o docker/docker-compose.prod.yml
 umask 077
 printf 'SAKURA_DEPLOY_MODE=image\nSAKURA_AI_IMAGE=ghcr.io/sakura520222/sakura-ai:latest\nCOMPOSE_PROJECT_NAME=sakura-ai\nSAKURA_DB_PASSWORD=%s\nSAKURA_SANDBOX_WORKSPACE_ROOT=%s\n' \
-  "$(openssl rand -hex 32)" "$(pwd)/workplace" > .deploy/deployment.env
+  "$(openssl rand -hex 32)" "$(pwd)/.deploy/postgres-workplace" > .deploy/deployment.env
 docker compose --env-file .deploy/deployment.env --project-name sakura-ai -f docker/docker-compose.prod.yml up -d
 ```
 
@@ -113,19 +113,19 @@ docker compose --env-file .deploy/deployment.env --project-name sakura-ai -f doc
 ```powershell
 New-Item -ItemType Directory -Force sakura-ai | Out-Null
 Set-Location sakura-ai
-New-Item -ItemType Directory -Force docker, .deploy, workplace | Out-Null
+New-Item -ItemType Directory -Force docker, .deploy/postgres-workplace | Out-Null
 Invoke-WebRequest `
   -Uri "https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/docker/docker-compose.prod.yml" `
   -OutFile "docker/docker-compose.prod.yml"
 $bytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
 $dbPassword = [Convert]::ToHexString($bytes).ToLowerInvariant()
-$workspaceRoot = (Resolve-Path workplace).Path
+$workspaceRoot = (Resolve-Path .deploy/postgres-workplace).Path
 @("SAKURA_DEPLOY_MODE=image", "SAKURA_AI_IMAGE=ghcr.io/sakura520222/sakura-ai:latest", "COMPOSE_PROJECT_NAME=sakura-ai", "SAKURA_DB_PASSWORD=$dbPassword", "SAKURA_SANDBOX_WORKSPACE_ROOT=$workspaceRoot") |
   Set-Content -Encoding ascii .deploy/deployment.env
 docker compose --env-file .deploy/deployment.env --project-name sakura-ai -f docker/docker-compose.prod.yml up -d
 ```
 
-macOS、Windows 和其他仅容器部署可以自动显示新版本，但不能从 WebUI 执行更新，也不具备 Linux Agent OS 沙箱；请手动拉取目标镜像并重新运行 Compose。当前生产 Compose 需要 `SAKURA_SANDBOX_WORKSPACE_ROOT` 等由 `start.sh` 生成的部署身份，因此跨平台手工 Compose 仅适合 Agent 功能关闭的部署。Host Updater 当前仅支持 Linux `amd64`/`arm64` 宿主机；sandboxd 完整生命周期采用相同平台边界，且 Host Updater 要求 glibc ≥ 2.36（Debian 12+/Ubuntu 24.04+）。
+macOS 和 Windows 的手工 Compose 用于运行 Web 与支持服务，可以在 WebUI 查看版本，并通过手工拉取镜像和重启 Compose 更新。隔离的 Agent 执行需要 Linux 宿主上的 sandboxd。Host Updater 和 sandboxd 的完整部署流程支持 Linux `amd64`/`arm64`，Host Updater 要求 glibc ≥ 2.36（Debian 12+ 或 Ubuntu 24.04+）。
 
 首次启动后访问 `http://localhost:8000/setup`：数据库/Redis 连接串已自动预填，点击"测试连接"通过后即可继续 Setup Wizard（其余步骤与源码部署一致）。
 
@@ -251,15 +251,17 @@ git clone https://github.com/Sakura520222/Sakura-AI.git
 cd Sakura-AI
 ```
 
-**开发 Compose**（挂载源码，只启动 Web 服务）：
+**开发 Compose**（挂载源码，启动 Web 和本地 PostgreSQL）：
+
+由 `./start.sh` 初始化 `.deploy/deployment.env` 后，可直接重新启动 Compose 服务。
 
 ```bash
-mkdir -p workplace
-docker compose -f docker/docker-compose.yml up -d --build
+mkdir -p .deploy/postgres-workplace
+docker compose --env-file .deploy/deployment.env -f docker/docker-compose.yml up -d --build
 ```
 
-开发 Compose 不要求预先导出 `SAKURA_SANDBOX_WORKSPACE_ROOT`：未设置时安全地使用
-仓库根目录下的 `workplace/`。它只启动 Web，不会替代独立的 sandboxd。普通非 root
+从仓库根目录运行开发 Compose 时，`SAKURA_SANDBOX_WORKSPACE_ROOT` 默认使用
+`.deploy/postgres-workplace/`。日志与 Skills 分别保存在 `.deploy/postgres-source-logs/` 和 `.deploy/postgres-source-skills/`。Compose 之外仍需独立的 sandboxd。普通非 root
 源码启动、显式 `local` 后端或已禁用 Agent 时，`start.sh` 不会无条件创建 root-owned
 sandboxd；如果要在源码环境启用 OS 沙箱，请由管理员显式执行
 `sudo ./start.sh sandboxd start`，并使用 `sandbox` 后端。sandboxd 无法通过 root/身份/健康
@@ -391,12 +393,12 @@ WebUI：`https://your-domain.com/`
 `start.sh` 主菜单提供两个直接入口：
 
 - **查看容器当前日志**：可选 Web、PostgreSQL、Redis 或 Agent sandboxd，只显示该容器本次启动后的日志，默认回放最近 200 行并持续跟随。
-- **查看往期运行日志**：按时间从新到旧列出 `app_*.log`，选中后显示文件最后 1000 行。生产镜像部署会以只读方式读取 `logs_data` 命名卷，即使 Web 容器已停止也可回溯。
+- **查看往期运行日志**：按时间从新到旧列出 `app_*.log`，选中后显示文件最后 1000 行。生产镜像部署以只读方式访问 `postgres_logs_data` 命名卷，Web 容器停止后也可回溯。源码 Compose 读取当前部署的 `.deploy/postgres-source-logs/`。
 
 ### 日志文件
 
-- **源码部署**：项目根目录 `logs/app_<启动时间戳>_pid<PID>.log`
-- **Docker 部署**：容器内 `/app/logs/`，对应生产 Compose 的 `logs_data` 命名卷
+- **直接运行 Python**：项目根目录 `logs/app_<启动时间戳>_pid<PID>.log`
+- **Docker Compose**：WebUI 和应用在容器内访问 `/app/logs/`。生产使用 `postgres_logs_data`，源码 Compose 使用 `.deploy/postgres-source-logs/`。
 - 每次进程启动新建一个以「时间戳 + PID」命名的文件；单文件达到 **50 MB** 自动轮转；启动和轮转时清理超过 **10 天** 的文件，并按最旧优先将历史文件压至 **500 MiB**；当前写入文件最多额外占一个轮转段
 - 新文件为 JSON Lines，每行包含 `text` 和结构化 `record`；旧文本文件保留至正常到期。异常文本位于 `record.extra.exception`，不会序列化原始异常或帧内变量。
 - HTTP 凭据、OAuth 参数、API Key、已配置密钥和 Provider 调用凭据在输出前脱敏。业务信息、路径等仍可能敏感，分享前检查范围。
@@ -437,7 +439,7 @@ docker compose --env-file .deploy/deployment.env --project-name sakura-ai \
   sh -c 'tail -f "$(ls -t /app/logs/app_*.log | head -n1)"'
 
 # 容器已停止时，直接从命名卷读取
-docker run --rm -v sakura-ai_logs_data:/logs alpine \
+docker run --rm -v sakura-ai_postgres_logs_data:/logs:ro alpine \
   sh -c 'tail -f "$(ls -t /logs/app_*.log | head -n1)"'
 ```
 
@@ -612,7 +614,7 @@ sudo ./start.sh uninstall
 sudo ./start.sh uninstall --purge
 ```
 
-`--purge` 会永久删除 当前 Compose 数据卷（包括 PostgreSQL 与 Redis 数据）、全部 Sakura AI 镜像及部署文件，无法由脚本恢复。在 `/opt/sakura-ai` 等独立安装目录中，清理后只保留 `start.sh`，便于重新部署；源码仓库模式会保护项目源码，只清理部署状态。可审计的非交互清理需要同时提供 `--purge --yes`。切换前的 MySQL、配置、Redis 和 ChromaDB 卷保留。
+`--purge` 会永久删除当前 Compose 数据卷（包括 PostgreSQL 与 Redis 数据）、Sakura AI 镜像和当前部署文件。在 `/opt/sakura-ai` 等独立安装目录中保留 `start.sh` 和旧部署目录 `logs/`、`Skills/`、`workplace/`。源码仓库保留源码和旧部署目录。切换前的 MySQL、配置、Redis、ChromaDB、日志和 Skills 命名卷也会保留。非交互清理使用 `--purge --yes`。
 
 生产部署的镜像拉取在后台 runner 中使用 Docker Compose 原生 TTY 进度渲染器。`Ctrl+C` 只退出 `tail` 查看，拉取与启动继续运行；重新连接后可用 `./start.sh --attach` 继续查看，或用 `./start.sh --status` 查看当前 `pull/start/health` 阶段。若宿主 Compose 版本不支持 `--progress`，脚本会明确警告并回退到普通拉取输出。
 

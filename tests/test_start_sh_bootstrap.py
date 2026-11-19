@@ -68,7 +68,7 @@ curl() {
         if [[ "$1" == "-o" ]]; then out="$2"; shift 2; else shift; fi
     done
     [[ -n "$out" ]] || return 1
-    printf 'services: {}\n' > "$out"
+    cp docker/docker-compose.prod.yml "$out"
 }
 ensure_prod_compose_file
 test -f "$T/docker/docker-compose.prod.yml"
@@ -90,7 +90,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 UPDATER_PROJECT_ROOT="$T"
 mkdir -p "$T/docker"
-printf 'services: {}\n' > "$T/docker/docker-compose.prod.yml"
+cp docker/docker-compose.prod.yml "$T/docker/docker-compose.prod.yml"
 printf '%s\n' 'https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/docker/docker-compose.prod.yml' \
   > "$T/docker/docker-compose.prod.yml.source"
 # 任何 curl 调用都会失败；文件已存在时函数必须不发起下载。
@@ -126,7 +126,8 @@ curl() {
         esac
     done
     printf '%s\n' "$url" >> "$curl_log"
-    printf 'services:\n  development-new: {}\n' > "$out"
+    cp docker/docker-compose.prod.yml "$out"
+    printf '# development-new\n' >> "$out"
 }
 SAKURA_DEPLOY_CHANNEL=development ensure_prod_compose_file
 grep -Fxq 'https://raw.githubusercontent.com/Sakura520222/Sakura-AI/develop/docker/docker-compose.prod.yml' "$curl_log"
@@ -137,6 +138,41 @@ grep -q 'development-new' "$T/docker/docker-compose.prod.yml"
 '''
     )
 
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_cached_compose_with_retired_storage_refreshes_from_same_channel():
+    result = _run_bash(
+        r'''
+set -euo pipefail
+export _START_SH_SOURCED=1
+source ./start.sh
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+UPDATER_PROJECT_ROOT="$T"
+mkdir -p "$T/docker"
+target="$T/docker/docker-compose.prod.yml"
+printf 'services:\n  web:\n    volumes:\n      - logs_data:/app/logs\n      - skills_data:/app/Skills\n' > "$target"
+printf '%s\n' 'https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/docker/docker-compose.prod.yml' > "$target.source"
+curl() { return 1; }
+ensure_prod_compose_file false  # Existing maintenance commands remain offline.
+! compose_declares_current_storage image "$target"
+curl() {
+    while [[ "$1" != "-o" ]]; do shift; done
+    cp "$target" "$2"
+}
+if ensure_prod_compose_file; then
+    exit 1
+fi
+! compose_declares_current_storage image "$target"
+curl() {
+    while [[ "$1" != "-o" ]]; do shift; done
+    cp docker/docker-compose.prod.yml "$2"
+}
+ensure_prod_compose_file
+compose_declares_current_storage image "$target"
+'''
+    )
     assert result.returncode == 0, result.stdout + result.stderr
 
 

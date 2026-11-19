@@ -78,6 +78,8 @@ curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.s
 
 This installs the stable channel with Web, PostgreSQL 17, Redis, Host Updater and the Agent sandbox. When installation finishes, follow the script's instructions to open `/setup` and initialize the instance using the verification token from its private local file. The token is never written to application logs.
 
+The Compose deployment uses dedicated storage for logs, Skills, and the default workspace. Data from retired installations remains available to those installations.
+
 On the first interactive run, choose Simplified Chinese or English. The launcher saves your choice in `$XDG_CONFIG_HOME/sakura-ai/start.language` (under `~/.config` by default). Override it for one run with `sudo env SAKURA_START_LANG=en ./start.sh --status`. The language prompt is skipped in CI and sessions without a terminal. Set `NO_COLOR=1` for plain terminal output.
 
 During Setup, select an AI provider and verify a model that supports tool calling. Manage accounts, the primary model, and fallback chains in **Settings → AI**. AI account backups use the instance's encryption key material. Restore that key material when moving an existing configuration, or verify a new model during Setup.

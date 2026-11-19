@@ -76,7 +76,7 @@ def test_uninstall_submenu_offers_standard_and_full_levels():
     assert "render_uninstall_menu" in script
     assert "uninstall_menu_loop" in script
     assert "标准卸载 (保留数据卷和部署状态，可重新部署)" in script
-    assert "完全卸载 (删除数据、镜像；独立目录仅保留 start.sh)" in script
+    assert "完全卸载 (删除当前部署的数据和镜像)" in script
     assert "1) menu_run cmd_uninstall ;;" in script
     assert "2) menu_run cmd_uninstall --purge ;;" in script
     assert "0) return 0 ;;" in script
@@ -96,7 +96,7 @@ def test_full_uninstall_removes_compose_stack_images():
     script = (ROOT / "start.sh").read_text(encoding="utf-8")
     # --rmi all only joins the purge branch so a standard uninstall keeps
     # the stack images for a later redeployment.
-    assert "compose_cmd+=(--volumes --rmi all)" in script
+    assert "compose_cmd+=(--rmi all)" in script
 
 
 def test_full_uninstall_purges_images_by_repository_before_state():
@@ -128,8 +128,8 @@ def test_full_uninstall_purges_images_by_repository_before_state():
 
 def test_uninstall_help_documents_purge_semantics():
     script = (ROOT / "start.sh").read_text(encoding="utf-8")
-    assert "--purge 删除数据/镜像，独立目录仅保留 start.sh" in script
-    assert "完全卸载：独立目录仅保留 start.sh" in script
+    assert "--purge 删除当前部署的数据和镜像" in script
+    assert "完全卸载当前部署，保留旧部署数据" in script
 
 
 def test_deployment_guide_documents_two_uninstall_levels():
@@ -138,7 +138,7 @@ def test_deployment_guide_documents_two_uninstall_levels():
     assert "sudo ./start.sh uninstall --purge" in guide
     assert "保留 PostgreSQL、Redis" in guide
     assert "当前 Compose 数据卷（包括 PostgreSQL 与 Redis 数据）" in guide
-    assert "只保留 `start.sh`" in guide
+    assert "保留 `start.sh` 和旧部署目录" in guide
 
     for name in ("README.md", "README_EN.md"):
         readme = (ROOT / name).read_text(encoding="utf-8")

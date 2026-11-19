@@ -56,14 +56,14 @@ services:
         read_only: true
       - postgres_config_data:/app/config
       - postgres_chroma_data:/app/data/chroma
-      - logs_data:/app/logs
+      - postgres_logs_data:/app/logs
       # Production workspaces are controlled host paths.  sandboxd mounts the
       # same absolute host root for the one task it is executing; a named
       # volume would hide the source path from the host Docker daemon.
       - type: bind
         source: ${SAKURA_SANDBOX_WORKSPACE_ROOT:?SAKURA_SANDBOX_WORKSPACE_ROOT must be provided by start.sh}
         target: /app/workplace
-      - skills_data:/app/Skills
+      - postgres_skills_data:/app/Skills
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -117,8 +117,8 @@ volumes:
   postgres_redis_data:
   postgres_config_data:
   postgres_chroma_data:
-  logs_data:
-  skills_data:
+  postgres_logs_data:
+  postgres_skills_data:
 
 configs:
   postgres_app_init:

@@ -15,7 +15,7 @@
 #   ./start.sh --ps           # 查看服务容器状态
 #   ./start.sh --down         # 停止服务
 #   ./start.sh uninstall      # 卸载服务（默认保留 Docker 数据卷）
-#   ./start.sh uninstall --purge  # 完全卸载：独立目录仅保留 start.sh
+#   ./start.sh uninstall --purge  # 完全卸载当前部署，保留旧部署数据
 #
 # 一键部署（无需预下载任何文件，脚本自动安置到 /opt/sakura-ai）:
 #   curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.sh \
@@ -46,6 +46,9 @@ PROD_COMPOSE_FILE="docker/docker-compose.prod.yml"
 COMPOSE_PROJECT=""
 DEFAULT_PROD_COMPOSE_PROJECT="sakura-ai"
 DEPLOY_DIR=".deploy"
+SOURCE_LOGS_DIR=".deploy/postgres-source-logs"
+SOURCE_SKILLS_DIR=".deploy/postgres-source-skills"
+POSTGRES_LOGS_VOLUME="postgres_logs_data"
 BUILD_LOG="$DEPLOY_DIR/build.log"
 PHASE_FILE="$DEPLOY_DIR/phase"         # 当前阶段: preflight / build / pip / pull / start / health / done
 PHASE_RESULT="$DEPLOY_DIR/phase_result" # 上一阶段结果: ok / fail
@@ -1222,7 +1225,7 @@ SANDBOX_CONTAINER_NAME="${SANDBOX_CONTAINER_NAME:-sakura-ai-sandboxd}"
 SANDBOX_CONTAINER_ID_FILE="$SANDBOX_STATE_DIR/container.id"
 SANDBOX_INSTANCE_ID_FILE="$SANDBOX_STATE_DIR/instance.id"
 SANDBOX_IDENTITY_FILE="$SANDBOX_STATE_DIR/container.identity"
-SANDBOX_WORKSPACE_ROOT="${SAKURA_SANDBOX_WORKSPACE_ROOT:-$UPDATER_PROJECT_ROOT/workplace}"
+SANDBOX_WORKSPACE_ROOT="${SAKURA_SANDBOX_WORKSPACE_ROOT:-$UPDATER_PROJECT_ROOT/.deploy/postgres-workplace}"
 export SAKURA_SANDBOX_WORKSPACE_ROOT="$SANDBOX_WORKSPACE_ROOT"
 SANDBOX_IMAGE="${SAKURA_SANDBOXD_IMAGE:-ghcr.io/sakura520222/sakura-ai-sandboxd:latest}"
 SANDBOX_IMAGE_DIGEST="${SAKURA_SANDBOXD_IMAGE_DIGEST:-}"
@@ -1266,8 +1269,35 @@ sandbox_path_has_no_link_components() {
 }
 
 sandbox_workspace_root_is_safe() {
-    sandbox_path_is_absolute "$SANDBOX_WORKSPACE_ROOT" || return 1
-    sandbox_path_has_no_link_components "$SANDBOX_WORKSPACE_ROOT"
+    local retired="$UPDATER_PROJECT_ROOT/workplace"
+    if [[ "$SANDBOX_WORKSPACE_ROOT" == "$retired" || "$SANDBOX_WORKSPACE_ROOT" == "$retired/"* ]]; then
+        fail "此工作区属于旧部署。请为新部署选择独立的空工作区。" +             "This workspace belongs to a retired deployment. Select a separate empty workspace for the new deployment." >&2
+        return 1
+    fi
+    sandbox_path_has_no_link_components "$SANDBOX_WORKSPACE_ROOT" || {
+        fail "Agent 工作区必须是无符号链接的绝对宿主路径。" \
+             "The Agent workspace must be an absolute host path without symlinks." >&2
+        return 1
+    }
+}
+
+prepare_deployment_storage() {
+    local mode="$1" directory
+    sandbox_workspace_root_is_safe || return 1
+    if [[ ! -d "$SANDBOX_WORKSPACE_ROOT" ]]; then
+        install -d -m 0750 -- "$SANDBOX_WORKSPACE_ROOT" || return 1
+    fi
+    if [[ "$mode" == "source" ]]; then
+        for directory in "$UPDATER_PROJECT_ROOT/$SOURCE_LOGS_DIR" "$UPDATER_PROJECT_ROOT/$SOURCE_SKILLS_DIR"; do
+            sandbox_path_has_no_link_components "$directory" || {
+                fail "拒绝使用含符号链接的源码部署存储路径: $directory" +                     "Refusing a symlinked source deployment storage path: $directory" >&2
+                return 1
+            }
+            if [[ ! -d "$directory" ]]; then
+                install -d -m 0750 -- "$directory" || return 1
+            fi
+        done
+    fi
 }
 
 sandbox_require_runtime_paths() {
@@ -1296,10 +1326,7 @@ sandbox_require_runtime_paths() {
         fail "refusing symlinked/reparse sandboxd state directory: $SANDBOX_STATE_DIR" >&2
         return 1
     }
-    sandbox_workspace_root_is_safe || {
-        fail "refusing symlinked/reparse Agent workspace root" >&2
-        return 1
-    }
+    sandbox_workspace_root_is_safe
 }
 
 sandbox_prepare_directories() {
@@ -3077,13 +3104,28 @@ compose_distribution_base_url() {
     fi
 }
 
+compose_declares_current_storage() {
+    local mode="$1" path="$2"
+    if [[ "$mode" == "image" ]]; then
+        grep -Eq '^[[:space:]]+- postgres_logs_data:/app/logs[[:space:]]*$' -- "$path" &&
+            grep -Eq '^[[:space:]]+- postgres_skills_data:/app/Skills[[:space:]]*$' -- "$path"
+    else
+        grep -Eq '^[[:space:]]+- \.\./\.deploy/postgres-source-logs:/app/logs([[:space:]]|$)' -- "$path" &&
+            grep -Eq '^[[:space:]]+- \.\./\.deploy/postgres-source-skills:/app/Skills([[:space:]]|$)' -- "$path"
+    fi
+}
+
 # 独立部署目录没有随仓库分发的 compose 文件：按当前镜像频道下载生产
 # compose，并记录来源 URL。频道切换后必须刷新文件，不能复用另一分支版本。
 # 源码仓库始终使用当前 checkout 自带的 Compose 文件。
 ensure_prod_compose_file() {
     local target="$UPDATER_PROJECT_ROOT/$PROD_COMPOSE_FILE" source_file source_url
-    local base_url tmp source_tmp recorded_source=""
+    local require_current_storage="${1:-true}" base_url tmp source_tmp recorded_source=""
     if start_sh_repo_layout "$UPDATER_PROJECT_ROOT" && [[ -f "$target" ]]; then
+        [[ "$require_current_storage" == "false" ]] || compose_declares_current_storage image "$target" || {
+            fail "源码目录中的生产 Compose 未声明新版日志与 Skills 卷。" +                 "The checkout's production Compose file does not declare the current log and Skills volumes." >&2
+            return 1
+        }
         return 0
     fi
     base_url=$(compose_distribution_base_url) || return 1
@@ -3091,7 +3133,11 @@ ensure_prod_compose_file() {
     source_file="$target.source"
     if [[ -f "$target" && -f "$source_file" ]]; then
         IFS= read -r recorded_source < "$source_file" || recorded_source=""
-        [[ "$recorded_source" == "$source_url" ]] && return 0
+        if [[ "$recorded_source" == "$source_url" ]] && {
+            [[ "$require_current_storage" == "false" ]] || compose_declares_current_storage image "$target";
+        }; then
+            return 0
+        fi
     fi
     mkdir -p "$(dirname "$target")"
     tmp="$target.bootstrap.$$"
@@ -3107,6 +3153,11 @@ ensure_prod_compose_file() {
     if ! grep -q '^services:' "$tmp"; then
         rm -f -- "$tmp" "$source_tmp"
         fail "下载的 compose 文件内容异常（缺少 services 段）" "The downloaded Compose file has no services section."
+        return 1
+    fi
+    if [[ "$require_current_storage" == "true" ]] && ! compose_declares_current_storage image "$tmp"; then
+        rm -f -- "$tmp" "$source_tmp"
+        fail "下载的生产 Compose 未声明新版日志与 Skills 卷。" +             "The downloaded production Compose file does not declare the current log and Skills volumes." >&2
         return 1
     fi
     printf '%s\n' "$source_url" > "$source_tmp" || {
@@ -3148,11 +3199,11 @@ configure_compose_service_env_file() {
 }
 
 select_compose_for_operation() {
-    local requested_prod="${1:-false}"
+    local requested_prod="${1:-false}" require_current_storage="${2:-false}"
     sandbox_load_deployment_config || return 1
     export SAKURA_SANDBOX_WORKSPACE_ROOT="$SANDBOX_WORKSPACE_ROOT"
     if should_use_production_mode "$requested_prod"; then
-        ensure_prod_compose_file || return 1
+        ensure_prod_compose_file "$require_current_storage" || return 1
         COMPOSE_FILE="$PROD_COMPOSE_FILE"
         select_production_compose_project "$DEPLOYMENT_ENV_FILE" || return 1
         # Compose's top-level --env-file controls interpolation only; the Web
@@ -3163,6 +3214,11 @@ select_compose_for_operation() {
     else
         COMPOSE_FILE="docker/docker-compose.yml"
         COMPOSE_PROJECT=""
+        [[ "$require_current_storage" == "false" ]] || compose_declares_current_storage source "$UPDATER_PROJECT_ROOT/$COMPOSE_FILE" || {
+            fail "源码 Compose 未声明新版日志与 Skills 目录。" \
+                 "The source Compose file does not declare the current log and Skills directories." >&2
+            return 1
+        }
         unset SAKURA_COMPOSE_SERVICE_ENV_FILE
     fi
 }
@@ -4798,7 +4854,7 @@ build_runner() {
     fi
 
     # runner 会重新 source start.sh，因此必须从持久化状态恢复 Compose 文件和项目。
-    select_compose_for_operation "$prod" || return 1
+    select_compose_for_operation "$prod" true || return 1
 
     COMPOSE=$(detect_compose)
     if [[ -z "$COMPOSE" ]]; then
@@ -4809,6 +4865,14 @@ build_runner() {
 
     # --- preflight ---
     set_phase "preflight"
+    local storage_mode="source"
+    if [[ "$prod" == "true" ]]; then
+        storage_mode="image"
+    fi
+    if ! prepare_deployment_storage "$storage_mode"; then
+        set_phase "preflight" "fail"
+        return 1
+    fi
 
     # sandboxd must be healthy before any Web container is started when the
     # host has selected the sandbox backend.  An ordinary non-root source
@@ -5626,7 +5690,8 @@ apply_channel_image() {
     write_deployment_env_image "$image" || return 1
     ok "部署状态已指向: $image" "Deployment state now points to $image."
 
-    select_compose_for_operation true || return 1
+    select_compose_for_operation true true || return 1
+    prepare_deployment_storage image || return 1
     compose_cmd=$(detect_compose)
     if [[ -z "$compose_cmd" ]]; then
         fail "Docker Compose 未安装" "Docker Compose is required."
@@ -5892,7 +5957,7 @@ render_uninstall_menu() {
     ui_title "卸载 Sakura AI" "Uninstall Sakura AI"
     ui_blank
     ui_line "  ${BOLD}[1]${RESET} 标准卸载 (保留数据卷和部署状态，可重新部署)" "  ${BOLD}[1]${RESET} Standard uninstall (keep data and deployment settings)"
-    ui_line "  ${BOLD}[2]${RESET} 完全卸载 (删除数据、镜像；独立目录仅保留 start.sh)" "  ${BOLD}[2]${RESET} Full uninstall (remove managed data and images)"
+    ui_line "  ${BOLD}[2]${RESET} 完全卸载 (删除当前部署的数据和镜像)" "  ${BOLD}[2]${RESET} Full uninstall (remove current deployment data and images)"
     ui_line "  ${BOLD}[0]${RESET} 返回主菜单" "  ${BOLD}[0]${RESET} Back to main menu"
     ui_blank
 }
@@ -6074,10 +6139,10 @@ container_logs_menu_loop() {
 sakura_logs_volume_owned() {
     local owner="" volume=""
     owner=$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' \
-        "${DEFAULT_PROD_COMPOSE_PROJECT}_logs_data" 2>/dev/null) || return 1
+        "${DEFAULT_PROD_COMPOSE_PROJECT}_$POSTGRES_LOGS_VOLUME" 2>/dev/null) || return 1
     volume=$(docker volume inspect --format '{{index .Labels "com.docker.compose.volume"}}' \
-        "${DEFAULT_PROD_COMPOSE_PROJECT}_logs_data" 2>/dev/null) || return 1
-    [[ "$owner" == "$DEFAULT_PROD_COMPOSE_PROJECT" && "$volume" == "logs_data" ]]
+        "${DEFAULT_PROD_COMPOSE_PROJECT}_$POSTGRES_LOGS_VOLUME" 2>/dev/null) || return 1
+    [[ "$owner" == "$DEFAULT_PROD_COMPOSE_PROJECT" && "$volume" == "$POSTGRES_LOGS_VOLUME" ]]
 }
 
 historical_logs_image_id() {
@@ -6098,7 +6163,7 @@ production_historical_log_files() {
     sakura_logs_volume_owned || return 1
     image_id=$(historical_logs_image_id) || return 1
     docker run --rm --network none --read-only --user 0:0 \
-        --mount "type=volume,src=${DEFAULT_PROD_COMPOSE_PROJECT}_logs_data,dst=/logs,readonly" \
+        --mount "type=volume,src=${DEFAULT_PROD_COMPOSE_PROJECT}_$POSTGRES_LOGS_VOLUME,dst=/logs,readonly" \
         --entrypoint sh "$image_id" -c \
         'for file in $(ls -1t /logs/app_*.log 2>/dev/null); do
             [ -f "$file" ] && [ ! -L "$file" ] && basename "$file"
@@ -6111,7 +6176,7 @@ production_historical_log_tail() {
     sakura_logs_volume_owned || return 1
     image_id=$(historical_logs_image_id) || return 1
     docker run --rm --network none --read-only --user 0:0 \
-        --mount "type=volume,src=${DEFAULT_PROD_COMPOSE_PROJECT}_logs_data,dst=/logs,readonly" \
+        --mount "type=volume,src=${DEFAULT_PROD_COMPOSE_PROJECT}_$POSTGRES_LOGS_VOLUME,dst=/logs,readonly" \
         --entrypoint sh "$image_id" -c \
         'log_file="$1"
         [ -f "$log_file" ] && [ ! -L "$log_file" ] || exit 1
@@ -6119,28 +6184,30 @@ production_historical_log_tail() {
 }
 
 source_historical_log_files() {
-    [[ -d "$UPDATER_PROJECT_ROOT/logs" ]] || return 0
-    find "$UPDATER_PROJECT_ROOT/logs" -maxdepth 1 -type f -name 'app_*.log' \
+    local directory="$UPDATER_PROJECT_ROOT/$SOURCE_LOGS_DIR"
+    [[ -d "$directory" ]] || return 0
+    sandbox_path_has_no_link_components "$directory" || return 1
+    find "$directory" -maxdepth 1 -type f -name 'app_*.log' \
         -printf '%T@ %f\n' 2>/dev/null | sort -nr | cut -d' ' -f2-
 }
 
 source_historical_log_tail() {
-    local filename="$1"
+    local filename="$1" directory="$UPDATER_PROJECT_ROOT/$SOURCE_LOGS_DIR"
     [[ "$filename" =~ ^app_[A-Za-z0-9_.-]+\.log$ ]] || return 1
-    [[ -f "$UPDATER_PROJECT_ROOT/logs/$filename" \
-        && ! -L "$UPDATER_PROJECT_ROOT/logs/$filename" ]] || return 1
-    tail -n 1000 "$UPDATER_PROJECT_ROOT/logs/$filename"
+    sandbox_path_has_no_link_components "$directory" || return 1
+    [[ -f "$directory/$filename" && ! -L "$directory/$filename" ]] || return 1
+    tail -n 1000 "$directory/$filename"
 }
 
 cmd_historical_logs() {
     local mode backend choice filename listing="" index=1
     local -a files=()
     mode=$(read_deployment_mode)
-    if [[ "$mode" == "image" ]] || sakura_logs_volume_owned; then
+    if [[ "$mode" == "image" ]] || { [[ "$mode" != "source" ]] && sakura_logs_volume_owned; }; then
         backend="production"
         if ! listing=$(production_historical_log_files); then
-            fail "无法安全读取生产日志卷；请确认部署镜像和 logs_data 卷仍存在" \
-                 "Could not safely read the production log volume. Check that the deployed image and the logs_data volume exist." >&2
+            fail "无法安全读取生产日志卷；请确认部署镜像和 $POSTGRES_LOGS_VOLUME 卷仍存在" \
+                 "Could not safely read the production log volume. Check the deployed image and the $POSTGRES_LOGS_VOLUME volume." >&2
             return 1
         fi
     else
@@ -6192,11 +6259,11 @@ confirm_sakura_uninstall() {
     fi
     echo ""
     if [[ "$purge" == "true" ]]; then
-        warn "完全卸载将删除容器、网络、数据卷、全部镜像和部署文件，不可恢复。" \
-             "A full uninstall permanently removes managed containers, networks, volumes, images and deployment files."
+        warn "完全卸载将永久删除当前部署的容器、网络、数据、镜像和部署文件。" \
+             "A full uninstall permanently removes current deployment containers, networks, data, images and deployment files."
         if ! start_sh_repo_layout "$UPDATER_PROJECT_ROOT"; then
-            warn "独立安装目录将只保留 start.sh: $UPDATER_PROJECT_ROOT" \
-                 "The standalone installation directory will retain start.sh: $UPDATER_PROJECT_ROOT"
+            warn "独立安装目录将保留 start.sh 和旧部署数据目录: $UPDATER_PROJECT_ROOT" \
+                 "The standalone installation directory will retain start.sh and retired data directories: $UPDATER_PROJECT_ROOT"
         fi
     else
         warn "即将停止并删除 Sakura AI 容器、网络和 Host Updater。" \
@@ -6271,9 +6338,12 @@ sakura_compose_uninstall() {
     fi
     compose_cmd+=(-f "$COMPOSE_FILE" down --remove-orphans)
     if [[ "$purge" == "true" ]]; then
-        # 完全卸载连带删除整个 Compose 栈镜像 (Web/PostgreSQL/Redis)。
-        # Full uninstall also removes every image used by the Compose stack.
-        compose_cmd+=(--volumes --rmi all)
+        # A cached manifest can still declare retired volumes. Only the current
+        # manifest may delegate removal of its volumes to Compose.
+        if compose_declares_current_storage "$mode" "$COMPOSE_FILE"; then
+            compose_cmd+=(--volumes)
+        fi
+        compose_cmd+=(--rmi all)
     fi
     "${compose_cmd[@]}"
 }
@@ -6285,7 +6355,7 @@ sakura_compose_uninstall() {
 # constrained to the project prefix and every object is rechecked by inspect
 # before deletion.
 purge_sakura_compose_resources() {
-    local project="$DEFAULT_PROD_COMPOSE_PROJECT" listing="" id="" name="" owner="" image_ref=""
+    local project="$DEFAULT_PROD_COMPOSE_PROJECT" listing="" id="" name="" owner="" image_ref="" volume=""
     local -a image_refs=()
     listing=$(docker ps -aq --no-trunc \
         --filter "label=com.docker.compose.project=$project" 2>/dev/null) || {
@@ -6350,19 +6420,21 @@ purge_sakura_compose_resources() {
     }
     while IFS= read -r name || [[ -n "$name" ]]; do
         [[ -n "$name" ]] || continue
-        case "$name" in
-            "${project}_mysql_data"|"${project}_config_data"|"${project}_redis_data"|"${project}_chroma_data")
-                continue
-                ;;
-        esac
         [[ "$name" =~ ^${project}_[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || {
             fail "refusing unexpected Compose volume name during purge: $name" >&2
             return 1
         }
+        case "$name" in
+            "${project}_postgres_data"|"${project}_postgres_config_data"|"${project}_postgres_chroma_data"|\
+            "${project}_postgres_redis_data"|"${project}_$POSTGRES_LOGS_VOLUME"|"${project}_postgres_skills_data") ;;
+            *) continue ;;
+        esac
         owner=$(docker volume inspect \
             --format '{{index .Labels "com.docker.compose.project"}}' "$name" 2>/dev/null) || return 1
-        [[ "$owner" == "$project" ]] || return 1
-        info "正在删除遗留 Compose 数据卷: $name" "Removing legacy Compose volume $name."
+        volume=$(docker volume inspect \
+            --format '{{index .Labels "com.docker.compose.volume"}}' "$name" 2>/dev/null) || return 1
+        [[ "$owner" == "$project" && "$volume" == "${name#"${project}_"}" ]] || return 1
+        info "正在删除当前 Compose 数据卷: $name" "Removing current Compose volume $name."
         docker volume rm "$name" >/dev/null || return 1
     done <<< "$listing"
 }
@@ -6410,9 +6482,8 @@ purge_sakura_deployment_state() {
 }
 
 # A standalone install is a generated deployment directory, not a source
-# checkout.  Full uninstall leaves only the executable bootstrap so the same
-# entry point can be used for a clean redeploy.  Repository layouts are
-# deliberately excluded to prevent a purge from deleting user source code.
+# checkout. Keep the bootstrap and retired data directories for the operator.
+# Source checkouts are excluded from standalone cleanup.
 purge_standalone_install_artifacts() {
     local root="$UPDATER_PROJECT_ROOT" install_root="${SAKURA_INSTALL_ROOT%/}"
     local keep entry
@@ -6435,8 +6506,8 @@ purge_standalone_install_artifacts() {
         return 1
     fi
     while IFS= read -r -d '' entry; do
-        [[ "$entry" == "$keep" ]] && continue
         case "$entry" in
+            "$keep"|"$root/logs"|"$root/Skills"|"$root/workplace") continue ;;
             "$root"/*) ;;
             *)
                 fail "standalone purge entry escaped install root: $entry" >&2
@@ -6445,7 +6516,8 @@ purge_standalone_install_artifacts() {
         esac
         rm -rf -- "$entry" || return 1
     done < <(find "$root" -mindepth 1 -maxdepth 1 -print0)
-    ok "独立安装目录已清理，仅保留: $keep" "Cleaned the standalone installation directory and kept $keep."
+    ok "独立安装目录已清理，保留启动脚本和旧部署数据目录。" \
+       "Cleaned the standalone installation directory and kept the launcher and any retired data directories."
 }
 
 cmd_uninstall() {
@@ -6480,7 +6552,8 @@ cmd_uninstall() {
         purge_sakura_images || return $?
         purge_sakura_deployment_state || return $?
         purge_standalone_install_artifacts || return $?
-        ok "Sakura AI 已完全卸载；数据卷、镜像和部署文件已删除" "Sakura AI was fully uninstalled. Managed volumes, images and deployment files were removed."
+        ok "Sakura AI 当前部署已完全卸载，旧部署数据已保留。" \
+           "The current Sakura AI deployment was removed. Retired deployment data was preserved."
     else
         ok "Sakura AI 已卸载；Docker 数据卷和部署状态已保留" "Sakura AI was uninstalled. Docker volumes and deployment state were preserved."
         info "项目源码/脚本目录未删除，可手动检查后移除: $UPDATER_PROJECT_ROOT" \
@@ -6629,7 +6702,7 @@ do_start() {
     else
         init_deployment_env
     fi
-    select_compose_for_operation "$prod" \
+    select_compose_for_operation "$prod" true \
         || { production_restore_env_transaction 1; return 1; }
 
     # Detect compose
@@ -6641,9 +6714,6 @@ do_start() {
     fi
 
     ok "环境检查完成" "Environment checks passed."
-
-    # Create directories
-    mkdir -p logs "$DEPLOY_DIR" workplace Skills
 
     # If a build is already running, attach to it
     if is_running; then
@@ -6806,8 +6876,8 @@ main() {
                 ui_print "  --ps        查看服务容器状态" "  --ps        List service containers"
                 ui_print "  --down      停止服务" "  --down      Stop services"
                 ui_print "  --help      显示帮助" "  --help      Show this help"
-                ui_print "  uninstall [--purge] [--yes]  卸载服务；--purge 删除数据/镜像，独立目录仅保留 start.sh" \
-                         "  uninstall [--purge] [--yes]  Uninstall. --purge removes managed data and images"
+                ui_print "  uninstall [--purge] [--yes]  卸载服务；--purge 删除当前部署的数据和镜像" \
+                         "  uninstall [--purge] [--yes]  Uninstall. --purge removes current deployment data and images"
                 ui_print "  生产 Agent 沙箱由独立 sandboxd 管理；生产必须配置 runner immutable digest" \
                          "  Production Agent execution uses standalone sandboxd with an immutable runner digest."
                 ui_print "  updater [action]  管理 host updater daemon（含 reinstall/uninstall；生产操作需 root）" \

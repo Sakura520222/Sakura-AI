@@ -16,6 +16,7 @@ frontend/
 logs/
 workplace/
 Skills/
+.deploy/
 data/
 tests/
 docs/

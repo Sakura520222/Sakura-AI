@@ -49,6 +49,7 @@ UPDATER_DEPLOYMENT_ENV_FILE="$TMPDIR/deployment.env"
 printf '%s\n' 'SAKURA_DEPLOY_MODE=image' > "$UPDATER_DEPLOYMENT_ENV_FILE"
 COMPOSE_PROJECT=""
 COMPOSE_FILE="$TMPDIR/docker-compose.yml"
+cp "$SCRIPT_DIR/docker/docker-compose.prod.yml" "$COMPOSE_FILE"
 
 : > "$FAKE_LOG"
 sakura_compose_uninstall false >/dev/null 2>&1

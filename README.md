@@ -78,6 +78,8 @@ curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.s
 
 默认部署 stable 频道，包含 Web、PostgreSQL 17、Redis、Host Updater 与 Agent 沙箱。完成后按脚本提示打开 `/setup`，使用本机私有文件中的验证 Token 初始化；Token 不会写入应用日志。
 
+新版 Compose 为日志、Skills 和默认工作区使用独立存储。旧部署的同类数据会保留，新部署从自己的存储开始。
+
 安装脚本首次在交互终端运行时会选择简体中文或 English，偏好保存在 `$XDG_CONFIG_HOME/sakura-ai/start.language`（默认在 `~/.config`）。单次运行可用 `sudo env SAKURA_START_LANG=en ./start.sh --status` 覆盖。CI 和无终端环境跳过语言提示，设置 `NO_COLOR=1` 可关闭终端颜色。
 
 初始化时选择 AI 厂商和支持工具调用的模型，通过验证后再完成配置。后续在 **设置 → AI** 管理账号、主模型与回退链。AI 账号备份使用当前实例的密钥材料加密，跨实例恢复时需要对应的密钥材料，或者在 Setup 中验证一个新模型。

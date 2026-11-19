@@ -73,6 +73,22 @@ def test_production_workspace_is_host_bind_not_named_volume():
     )
 
 
+def test_docker_mounts_current_logs_and_skills_with_stable_application_paths():
+    source, production = [
+        yaml.safe_load(path.read_text(encoding="utf-8")) for path in COMPOSE_FILES
+    ]
+    source_mounts = source["services"]["web"]["volumes"]
+    assert "../.deploy/postgres-source-logs:/app/logs" in source_mounts
+    assert "../.deploy/postgres-source-skills:/app/Skills" in source_mounts
+    assert "../logs:/app/logs" not in source_mounts
+    assert "../Skills:/app/Skills" not in source_mounts
+    production_mounts = production["services"]["web"]["volumes"]
+    assert "postgres_logs_data:/app/logs" in production_mounts
+    assert "postgres_skills_data:/app/Skills" in production_mounts
+    assert {"postgres_logs_data", "postgres_skills_data"} <= production["volumes"].keys()
+    assert {"logs_data", "skills_data"}.isdisjoint(production["volumes"])
+
+
 def test_runner_and_daemon_images_are_separate_and_hardened():
     runner = (ROOT / "docker" / "Dockerfile.agent-sandbox").read_text(encoding="utf-8")
     daemon = (ROOT / "docker" / "Dockerfile.sandboxd").read_text(encoding="utf-8")
@@ -216,7 +232,10 @@ def test_standalone_source_compose_resolves_absolute_workspace_identity(tmp_path
     )
     assert Path(expected).is_absolute()
     assert workspace_mount["source"] == expected
-    assert Path(expected).resolve() == (temp_root / "workplace").resolve()
+    assert Path(expected).resolve() == (temp_root / ".deploy" / "postgres-workplace").resolve()
+    mounts = {mount["target"]: mount["source"] for mount in _volumes(web)}
+    assert Path(mounts["/app/logs"]) == temp_root / ".deploy" / "postgres-source-logs"
+    assert Path(mounts["/app/Skills"]) == temp_root / ".deploy" / "postgres-source-skills"
 
 
 def test_standalone_source_compose_honors_explicit_absolute_workspace_override(

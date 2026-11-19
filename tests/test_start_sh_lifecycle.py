@@ -572,35 +572,47 @@ case_dir=$(mktemp -d)
 trap 'rm -rf "$case_dir"' EXIT
 export UPDATER_DEPLOYMENT_ENV_FILE="$case_dir/deployment.env"
 printf 'SAKURA_DEPLOY_MODE=image\n' > "$UPDATER_DEPLOYMENT_ENV_FILE"
+cp docker/docker-compose.prod.yml "$case_dir/compose.yml"
 docker() {
   if [[ "$*" == 'compose version' ]]; then return 0; fi
   printf 'DOCKER:%s\n' "$*"
 }
 select_compose_from_deployment_mode() {
-  COMPOSE_FILE='/opt/sakura-ai/docker/docker-compose.prod.yml'
+  COMPOSE_FILE="$case_dir/compose.yml"
   COMPOSE_PROJECT='sakura-ai'
 }
 sakura_compose_uninstall false
+sakura_compose_uninstall true
+printf 'services:\n  web:\n    volumes:\n      - logs_data:/app/logs\n' > "$case_dir/compose.yml"
 sakura_compose_uninstall true
 """
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
     calls = [line for line in result.stdout.splitlines() if line.startswith("DOCKER:")]
-    assert len(calls) == 2
+    assert len(calls) == 3
     assert "down --remove-orphans" in calls[0]
     assert "--volumes" not in calls[0]
     assert "down --remove-orphans --volumes" in calls[1]
+    assert "--volumes" not in calls[2]
+    assert "--rmi all" in calls[2]
     assert "--project-name sakura-ai" in calls[0]
     assert "--env-file" in calls[0]
 
 
 def test_full_uninstall_default_preserves_state_and_purge_is_explicit():
     result = _run_bash(
-        """
-set -u
+        r"""
+set -euo pipefail
 export _START_SH_SOURCED=1
 source ./start.sh
+case_dir=$(mktemp -d)
+trap 'rm -rf "$case_dir"' EXIT
+UPDATER_PROJECT_ROOT="$case_dir"
+for storage in postgres-workplace postgres-source-logs postgres-source-skills; do
+    mkdir -p "$case_dir/.deploy/$storage"
+    printf 'keep-current\n' > "$case_dir/.deploy/$storage/marker"
+done
 updater_require_root() { printf 'ROOT\n'; }
 stop_deployment_for_uninstall() { printf 'STOP_DEPLOYMENT\n'; }
 sandbox_uninstall() { printf 'SANDBOX_PURGE=%s\n' "$1"; }
@@ -611,6 +623,9 @@ purge_sakura_images() { printf 'PURGE_IMAGES\n'; }
 purge_sakura_deployment_state() { printf 'PURGE_STATE\n'; }
 purge_standalone_install_artifacts() { printf 'PURGE_INSTALL\n'; }
 cmd_uninstall --yes
+for storage in postgres-workplace postgres-source-logs postgres-source-skills; do
+    grep -Fxq 'keep-current' "$case_dir/.deploy/$storage/marker"
+done
 printf '%s\n' '---'
 cmd_uninstall --purge --yes
 """
@@ -649,8 +664,15 @@ docker() {
             ;;
         'network ls') printf '%s\n' 'sakura-ai_default' ;;
         'network inspect') printf '%s\n' 'sakura-ai' ;;
-        'volume ls') printf '%s\n' 'sakura-ai_mysql_data' 'sakura-ai_postgres_data' 'sakura-ai_postgres_redis_data' ;;
-        'volume inspect') printf '%s\n' 'sakura-ai' ;;
+        'volume ls') printf '%s\n' 'sakura-ai_mysql_data' 'sakura-ai_logs_data' 'sakura-ai_skills_data' 'sakura-ai_sqlite_data' \
+            'sakura-ai_postgres_data' 'sakura-ai_postgres_redis_data' 'sakura-ai_postgres_logs_data' 'sakura-ai_postgres_skills_data' ;;
+        'volume inspect')
+            if [[ "$*" == *'com.docker.compose.volume'* ]]; then
+                printf '%s\n' "${5#sakura-ai_}"
+            else
+                printf '%s\n' 'sakura-ai'
+            fi
+            ;;
     esac
 }
 purge_sakura_compose_resources
@@ -658,8 +680,13 @@ grep -Fq "rm -f $container_id" "$log"
 grep -Fq 'image rm postgres:17-alpine' "$log"
 grep -Fq 'network rm sakura-ai_default' "$log"
 ! grep -Fq 'volume rm sakura-ai_mysql_data' "$log"
+! grep -Fq 'volume rm sakura-ai_logs_data' "$log"
+! grep -Fq 'volume rm sakura-ai_skills_data' "$log"
+! grep -Fq 'volume rm sakura-ai_sqlite_data' "$log"
 grep -Fq 'volume rm sakura-ai_postgres_data' "$log"
 grep -Fq 'volume rm sakura-ai_postgres_redis_data' "$log"
+grep -Fq 'volume rm sakura-ai_postgres_logs_data' "$log"
+grep -Fq 'volume rm sakura-ai_postgres_skills_data' "$log"
 '''
     )
 
@@ -691,7 +718,7 @@ fi
     assert "UNEXPECTED_REMOVE" not in output
 
 
-def test_full_uninstall_standalone_directory_keeps_only_start_script():
+def test_full_uninstall_standalone_directory_keeps_launcher_and_retired_data():
     result = _run_bash(
         r'''
 set -euo pipefail
@@ -701,18 +728,25 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 install_root="$T/install"
 outside="$T/outside"
-mkdir -p "$install_root/.deploy/nested" "$install_root/docker" "$install_root/logs" "$outside"
+mkdir -p "$install_root/.deploy/nested" "$install_root/docker" "$install_root/logs" \
+    "$install_root/Skills" "$install_root/workplace" "$outside"
 printf '#!/usr/bin/env bash\n' > "$install_root/start.sh"
 printf 'compose\n' > "$install_root/docker/docker-compose.prod.yml"
 printf 'state\n' > "$install_root/.deploy/nested/state"
 printf 'hidden\n' > "$install_root/.hidden"
+for retired in logs Skills workplace; do
+    printf 'keep-retired\n' > "$install_root/$retired/marker"
+done
 printf 'keep-outside\n' > "$outside/data"
 ln -s "$outside" "$install_root/outside-link"
 UPDATER_PROJECT_ROOT="$install_root"
 SAKURA_INSTALL_ROOT="$install_root"
 purge_standalone_install_artifacts
 [[ -f "$install_root/start.sh" ]]
-[[ "$(find "$install_root" -mindepth 1 -maxdepth 1 -printf '%f\n')" == 'start.sh' ]]
+[[ "$(find "$install_root" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)" == $'Skills\nlogs\nstart.sh\nworkplace' ]]
+for retired in logs Skills workplace; do
+    grep -Fxq 'keep-retired' "$install_root/$retired/marker"
+done
 grep -Fxq 'keep-outside' "$outside/data"
 '''
     )
@@ -1120,7 +1154,7 @@ fi
 
 def test_standalone_source_compose_has_workspace_default_without_interpolation_env():
     compose = (ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
-    assert "SAKURA_SANDBOX_WORKSPACE_ROOT:-${PWD}/workplace" in compose
+    assert "SAKURA_SANDBOX_WORKSPACE_ROOT:-${PWD}/.deploy/postgres-workplace" in compose
     assert "SAKURA_SANDBOX_WORKSPACE_ROOT:?" not in compose
 
 
@@ -1333,13 +1367,15 @@ source ./start.sh
 case_dir=$(mktemp -d)
 trap 'rm -rf "$case_dir"' EXIT
 UPDATER_PROJECT_ROOT="$case_dir"
-mkdir -p "$case_dir/logs"
-printf 'older-content\n' > "$case_dir/logs/app_older.log"
-printf 'newest-content\n' > "$case_dir/logs/app_newest.log"
-touch -t 202608312359 "$case_dir/logs/app_older.log"
-touch -t 202609010001 "$case_dir/logs/app_newest.log"
+mkdir -p "$case_dir/logs" "$case_dir/$SOURCE_LOGS_DIR"
+printf 'retired-content\n' > "$case_dir/logs/app_retired.log"
+printf 'older-content\n' > "$case_dir/$SOURCE_LOGS_DIR/app_older.log"
+printf 'newest-content\n' > "$case_dir/$SOURCE_LOGS_DIR/app_newest.log"
+touch -t 202608312359 "$case_dir/$SOURCE_LOGS_DIR/app_older.log"
+touch -t 202609010001 "$case_dir/$SOURCE_LOGS_DIR/app_newest.log"
 read_deployment_mode() { printf 'source\n'; }
-sakura_logs_volume_owned() { return 1; }
+sakura_logs_volume_owned() { return 0; }
+production_historical_log_files() { printf 'unexpected-production-read\n'; }
 cmd_historical_logs <<< '1'
 '''
     )
@@ -1347,6 +1383,8 @@ cmd_historical_logs <<< '1'
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.index("app_newest.log") < result.stdout.index("app_older.log")
     assert "newest-content" in result.stdout
+    assert "retired" not in result.stdout
+    assert "unexpected-production-read" not in result.stdout
 
 
 def test_source_historical_log_tail_rejects_symlinks():
@@ -1358,9 +1396,9 @@ source ./start.sh
 case_dir=$(mktemp -d)
 trap 'rm -rf "$case_dir"' EXIT
 UPDATER_PROJECT_ROOT="$case_dir"
-mkdir -p "$case_dir/logs"
+mkdir -p "$case_dir/$SOURCE_LOGS_DIR"
 printf 'sensitive\n' > "$case_dir/secret"
-ln -s "$case_dir/secret" "$case_dir/logs/app_link.log"
+ln -s "$case_dir/secret" "$case_dir/$SOURCE_LOGS_DIR/app_link.log"
 if source_historical_log_tail app_link.log; then
     exit 1
 fi
@@ -1369,3 +1407,76 @@ fi
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "sensitive" not in result.stdout
+
+
+def test_fresh_storage_selects_new_paths_and_preserves_a_custom_workspace():
+    result = _run_bash(
+        r'''
+set -euo pipefail
+unset SAKURA_SANDBOX_WORKSPACE_ROOT
+export _START_SH_SOURCED=1
+source ./start.sh
+[[ "$SANDBOX_WORKSPACE_ROOT" == "$UPDATER_PROJECT_ROOT/.deploy/postgres-workplace" ]]
+case_dir=$(mktemp -d)
+trap 'rm -rf "$case_dir"' EXIT
+UPDATER_PROJECT_ROOT="$case_dir"
+mkdir -p "$case_dir/logs" "$case_dir/Skills" "$case_dir/workplace"
+for retired in logs Skills workplace; do
+    printf 'keep-retired\n' > "$case_dir/$retired/marker"
+done
+SANDBOX_WORKSPACE_ROOT="$case_dir/custom/workspace"
+install() {
+    [[ "$#" -eq 5 && "$1 $2 $3 $4" == '-d -m 0750 --' ]] || return 2
+    mkdir -p -- "$5"
+}
+prepare_deployment_storage source
+[[ -d "$case_dir/custom/workspace" ]]
+[[ -d "$case_dir/.deploy/postgres-source-logs" && -d "$case_dir/.deploy/postgres-source-skills" ]]
+[[ ! -e "$case_dir/.deploy/postgres-source-logs/marker" && ! -e "$case_dir/.deploy/postgres-source-skills/marker" ]]
+SANDBOX_WORKSPACE_ROOT="$case_dir/workplace"
+if prepare_deployment_storage image; then
+    exit 1
+fi
+for retired in logs Skills workplace; do
+    grep -Fxq 'keep-retired' "$case_dir/$retired/marker"
+done
+'''
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_production_history_mounts_only_the_owned_current_volume():
+    result = _run_bash(
+        r'''
+set -euo pipefail
+export _START_SH_SOURCED=1
+source ./start.sh
+historical_logs_image_id() { printf '%s\n' 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; }
+docker() {
+    case "$1 $2" in
+        'volume inspect')
+            [[ "$5" == 'sakura-ai_postgres_logs_data' && "$current_present" == 'yes' ]] || return 1
+            if [[ "$*" == *'com.docker.compose.project'* ]]; then
+                printf '%s\n' 'sakura-ai'
+            else
+                printf '%s\n' 'postgres_logs_data'
+            fi
+            ;;
+        'run --rm')
+            [[ "$*" == *'type=volume,src=sakura-ai_postgres_logs_data,dst=/logs,readonly'* ]] || return 2
+            printf 'current-only\n'
+            ;;
+        *) return 2 ;;
+    esac
+}
+current_present=yes
+production_historical_log_files
+production_historical_log_tail app_fixture.log
+current_present=no
+if production_historical_log_files; then
+    exit 1
+fi
+'''
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines() == ["current-only", "current-only"]
