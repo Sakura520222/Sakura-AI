@@ -115,6 +115,18 @@ test("the owner can consent to scoped MCP reads, revoke during streaming, and re
     await expect(panel.getByRole("alert")).toHaveCount(0);
     await expect(consent).toBeChecked();
 
+    await page.getByRole("textbox", { name: "Message", exact: true })
+      .fill("Hold this reply while I revoke MCP access");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByText("The browser fixture", { exact: true })).toBeVisible();
+    await stop.click();
+    await expect.poll(async () => {
+      const response = await page.request.get(conversationPath);
+      expect(response.ok()).toBeTruthy();
+      const detail = await response.json();
+      return { running: detail.running, status: detail.turns.at(-1).status };
+    }).toEqual({ running: false, status: "cancelled" });
+
     await page.getByRole("button", { name: "Archive", exact: true }).click();
     await expect(page.getByRole("button", { name: "Unarchive", exact: true })).toBeVisible();
     await expect(settings).toHaveCount(0);
