@@ -16,6 +16,7 @@ _VERSION = "1.19.6"
 _PROTOCOL = 1
 _MODE = "sakura-text"
 _CWD = "/workspace"
+OPENCODE_RELAY_MODEL = "sakura/selected"
 _SESSION_ID = re.compile(r"ses_[A-Za-z0-9_-]{1,124}")
 _MESSAGE_ID = re.compile(r"msg_[A-Za-z0-9_-]{1,124}")
 _MODEL_ID = re.compile(r"[A-Za-z0-9_.-]{1,50}/[A-Za-z0-9_./:@-]{1,160}")
@@ -30,10 +31,30 @@ class OpenCodeError(PlatformRuntimeError):
     """Fixed diagnostics only. Peer error messages may contain private data."""
 
 
+@dataclass(frozen=True, slots=True)
+class OpenCodeProviderRelay:
+    """Model limits and the loopback listener owned by the isolated launcher."""
+
+    port: int
+    context_tokens: int
+    output_tokens: int
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.port) is not int
+            or not 1 <= self.port <= 65535
+            or type(self.context_tokens) is not int
+            or type(self.output_tokens) is not int
+            or not 0 < self.output_tokens <= self.context_tokens
+        ):
+            raise ValueError("Invalid OpenCode provider relay")
+
+
 @dataclass(frozen=True)
 class OpenCodeLaunch:
     isolation_id: UUID
     model: str | None = None
+    provider_relay: OpenCodeProviderRelay | None = None
     version: str = field(default=_VERSION, init=False)
     argv: tuple[str, ...] = field(
         default=(
@@ -53,26 +74,59 @@ class OpenCodeLaunch:
         """Fixed settings overlay. The isolated host must supply a clean environment."""
         if self.model is None:
             raise OpenCodeError("opencode_model_unavailable")
+        configuration = {
+            "model": self.model,
+            "small_model": self.model,
+            "enabled_providers": [self.model.split("/", 1)[0]],
+            "default_agent": _MODE,
+            "agent": {
+                _MODE: {"mode": "primary", "permission": {"*": "deny"}},
+                "title": {"disable": True},
+                "summary": {"disable": True},
+            },
+            "permission": {"*": "deny"},
+            "share": "disabled",
+            "snapshot": False,
+            "plugin": [],
+            "mcp": {},
+        }
+        if (relay := self.provider_relay) is not None:
+            if self.model != OPENCODE_RELAY_MODEL:
+                raise OpenCodeError("opencode_model_mismatch")
+            configuration["provider"] = {
+                "sakura": {
+                    "name": "Sakura AI",
+                    "npm": "@ai-sdk/openai-compatible",
+                    "options": {
+                        "apiKey": "sakura-loopback",
+                        "baseURL": f"http://127.0.0.1:{relay.port}/v1",
+                        "timeout": False,
+                        "headerTimeout": False,
+                        "chunkTimeout": 0,
+                    },
+                    "models": {
+                        "selected": {
+                            "name": "Selected model",
+                            "limit": {
+                                "context": relay.context_tokens,
+                                "output": relay.output_tokens,
+                            },
+                            "tool_call": False,
+                            "attachment": False,
+                            "reasoning": False,
+                        },
+                    },
+                }
+            }
         return {
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
             "OPENCODE_DISABLE_MODELS_FETCH": "1",
             "OPENCODE_DISABLE_AUTOCOMPACT": "1",
+            "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
+            "OPENCODE_DISABLE_DEFAULT_PLUGINS": "1",
             "OPENCODE_PERMISSION": '{"*":"deny"}',
-            "OPENCODE_CONFIG_CONTENT": json.dumps(
-                {
-                    "model": self.model,
-                    "small_model": self.model,
-                    "enabled_providers": [self.model.split("/", 1)[0]],
-                    "default_agent": _MODE,
-                    "agent": {_MODE: {"mode": "primary", "permission": {"*": "deny"}}},
-                    "permission": {"*": "deny"},
-                    "share": "disabled",
-                    "snapshot": False,
-                    "plugin": [],
-                    "mcp": {},
-                }
-            ),
+            "OPENCODE_CONFIG_CONTENT": json.dumps(configuration),
         }
 
 
@@ -234,9 +288,16 @@ def _verify_commands(update: dict) -> None:
 
 
 class _ACPConnection:
-    def __init__(self, connection: OpenCodeConnection, read_idle: float):
+    def __init__(
+        self,
+        connection: OpenCodeConnection,
+        read_idle: float,
+        *,
+        owns_provider_idle: bool = False,
+    ):
         self.connection = connection
         self.read_idle = read_idle
+        self.owns_provider_idle = owns_provider_idle
         self.active_prompt: str | None = None
         self.cancel_sent = False
         self._request_id = 0
@@ -314,7 +375,12 @@ class _ACPConnection:
     ) -> dict:
         while True:
             try:
-                async with asyncio.timeout(self.read_idle):
+                idle = (
+                    None
+                    if self.owns_provider_idle and self.active_prompt is not None
+                    else self.read_idle
+                )
+                async with asyncio.timeout(idle):
                     frame = await self.connection.receive()
             except TimeoutError:
                 raise OpenCodeError(
@@ -433,8 +499,14 @@ async def probe_opencode(
     cancel_event: asyncio.Event | None = None,
 ) -> OpenCodeProbeResult:
     """Verify the exact ACP peer and close it before reporting readiness."""
-    if not isinstance(isolation_id, UUID) or not math.isfinite(read_idle_seconds) or read_idle_seconds <= 0:
-        raise ValueError("An isolated scope and a finite read-inactivity interval are required")
+    if (
+        not isinstance(isolation_id, UUID)
+        or not math.isfinite(read_idle_seconds)
+        or read_idle_seconds <= 0
+    ):
+        raise ValueError(
+            "An isolated scope and a finite read-inactivity interval are required"
+        )
     if cancel_event is not None and cancel_event.is_set():
         raise asyncio.CancelledError
     try:
@@ -464,6 +536,7 @@ class OpenCodeAdapter:
         isolation_id: UUID,
         model: str,
         read_idle_seconds: float,
+        provider_relay: OpenCodeProviderRelay | None = None,
     ):
         if not isinstance(isolation_id, UUID) or not _MODEL_ID.fullmatch(model):
             raise ValueError(
@@ -472,7 +545,7 @@ class OpenCodeAdapter:
         if not math.isfinite(read_idle_seconds) or read_idle_seconds <= 0:
             raise ValueError("A finite positive read-inactivity interval is required")
         self._transport = transport
-        self._launch = OpenCodeLaunch(isolation_id, model)
+        self._launch = OpenCodeLaunch(isolation_id, model, provider_relay)
         self._read_idle = read_idle_seconds
         self._checkpoint: _Checkpoint | None = None
         self._running = asyncio.Lock()
@@ -504,7 +577,11 @@ class OpenCodeAdapter:
                 wire = self._transport.open(self._launch)
             except Exception:
                 raise OpenCodeError("opencode_disconnected") from None
-            rpc = _ACPConnection(wire, self._read_idle)
+            rpc = _ACPConnection(
+                wire,
+                self._read_idle,
+                owns_provider_idle=self._launch.provider_relay is not None,
+            )
             try:
                 if wire.isolation_id != self._launch.isolation_id:
                     raise OpenCodeError("opencode_scope_mismatch")
@@ -530,22 +607,14 @@ class OpenCodeAdapter:
         on_text: Callable[[str], None] | None,
     ) -> tuple[OpenCodeResult, _Checkpoint | None]:
         info = await _initialize(rpc, stop)
+        capabilities = _object(info.get("agentCapabilities", {}))
         params = {"cwd": _CWD, "mcpServers": []}
+        assert self._launch.model is not None
         if checkpoint is not None:
-            if _object(info.get("agentCapabilities")).get("loadSession") is not True:
+            if capabilities.get("loadSession") is not True:
                 raise OpenCodeError("opencode_load_unavailable")
-            events = _TurnEvents(checkpoint.session_id, replay=True)
-            session = await rpc.exchange(
-                "session/load",
-                params | {"sessionId": checkpoint.session_id},
-                events.accept,
-                stop=stop,
-            )
-            if (
-                events.history.digest() != checkpoint.history_digest
-                or session.get("sessionId", checkpoint.session_id)
-                != checkpoint.session_id
-            ):
+            events = await self._load_history(rpc, params, checkpoint.session_id, stop)
+            if events.history.digest() != checkpoint.history_digest:
                 raise OpenCodeError("opencode_history_mismatch")
         else:
             events = _TurnEvents()
@@ -555,8 +624,7 @@ class OpenCodeAdapter:
             events.bind(_identifier(session.get("sessionId"), _SESSION_ID))
             if events.history.items:
                 raise OpenCodeError("opencode_unexpected_message")
-        assert self._launch.model is not None
-        _verify_config(session, self._launch.model)
+            _verify_config(session, self._launch.model)
         session_id = _identifier(events.session_id, _SESSION_ID)
         history = events.history
 
@@ -580,19 +648,57 @@ class OpenCodeAdapter:
         reason = response.get("stopReason")
         if reason not in _STOP_REASONS or response.get("_meta") not in (None, {}):
             raise OpenCodeError("opencode_outcome_unknown")
+        rpc.active_prompt = None
         text = "".join(part for _, _, chunks in turn.history.items for part in chunks)
         verified = None
         if reason == "end_turn" and text:
-            history.add(
-                "user_message_chunk",
-                _identifier(response.get("userMessageId"), _MESSAGE_ID),
-                prompt,
-            )
             _, identity, _ = turn.history.items[0]
-            history.add("agent_message_chunk", identity, text)
-            verified = _Checkpoint(session_id, history.digest())
-        rpc.active_prompt = None
+            user_message_id = response.get("userMessageId")
+            replay = None
+            if (
+                user_message_id is None
+                and capabilities.get("loadSession") is True
+                and (stop is None or not stop.is_set())
+            ):
+                # ACP can finish a prompt without echoing the user-message ID.
+                # Read the session's actual stored pair before allowing a resume.
+                replay = await self._load_history(rpc, params, session_id, stop)
+                items = replay.history.items
+                if (
+                    len(items) != len(history.items) + 2
+                    or items[-2][0] != "user_message_chunk"
+                ):
+                    raise OpenCodeError("opencode_history_mismatch")
+                user_message_id = items[-2][1]
+            if user_message_id is not None:
+                history.add(
+                    "user_message_chunk",
+                    _identifier(user_message_id, _MESSAGE_ID),
+                    prompt,
+                )
+                history.add("agent_message_chunk", identity, text)
+                digest = history.digest()
+                if replay is not None and replay.history.digest() != digest:
+                    raise OpenCodeError("opencode_history_mismatch")
+                verified = _Checkpoint(session_id, digest)
         return OpenCodeResult(session_id, reason, text), verified
+
+    async def _load_history(
+        self,
+        rpc: _ACPConnection,
+        params: dict,
+        session_id: str,
+        stop: asyncio.Event | None,
+    ) -> _TurnEvents:
+        events = _TurnEvents(session_id, replay=True)
+        session = await rpc.exchange(
+            "session/load", params | {"sessionId": session_id}, events.accept, stop=stop
+        )
+        if session.get("sessionId", session_id) != session_id:
+            raise OpenCodeError("opencode_history_mismatch")
+        assert self._launch.model is not None
+        _verify_config(session, self._launch.model)
+        return events
 
     @staticmethod
     async def _close(rpc: _ACPConnection) -> None:

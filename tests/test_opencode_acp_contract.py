@@ -4,7 +4,13 @@ from uuid import uuid4
 
 import pytest
 
-from backend.services.opencode_acp_contract import OpenCodeAdapter, OpenCodeError
+from backend.services.opencode_acp_contract import (
+    OPENCODE_RELAY_MODEL,
+    OpenCodeAdapter,
+    OpenCodeError,
+    OpenCodeLaunch,
+    OpenCodeProviderRelay,
+)
 
 MODEL = "fixture/example-model"
 SESSION = "ses_fixture_same"
@@ -85,7 +91,7 @@ class FixtureConnection:
                     "version": "2.0.0" if mode == "different_version" else "1.19.6",
                 },
                 agentCapabilities={
-                    "loadSession": mode != "no_load",
+                    "loadSession": mode not in {"no_load", "native_no_load"},
                     "mcpCapabilities": {"http": True, "sse": True},
                 },
                 authMethods=[{"id": "opencode-login", "name": "Login with opencode"}],
@@ -125,7 +131,10 @@ class FixtureConnection:
                 for index, (role, identity, text) in enumerate(self.source.history):
                     if index == 0 and mode == "replay_empty":
                         break
-                    if index == 0 and mode == "replay_changed":
+                    if index == 0 and mode in {
+                        "replay_changed",
+                        "native_replay_changed",
+                    }:
                         text += " altered"
                     if index == 0 and mode == "replay_id_changed":
                         identity = "msg_other"
@@ -233,9 +242,11 @@ class FixtureConnection:
             else:
                 reply(
                     stopReason="end_turn",
-                    userMessageId=user_id,
                     usage={"inputTokens": 99999},
                     _meta={},
+                    **(
+                        {} if mode.startswith("native_") else {"userMessageId": user_id}
+                    ),
                 )
         if method == "session/cancel":
             assert frame == {
@@ -341,6 +352,73 @@ async def test_pinned_abi_read_only_identity_contract_and_validated_reconnect():
         "session/prompt",
     ]
     assert all(connection.closed for connection in fixture.connections)
+
+
+@pytest.mark.asyncio
+async def test_native_completion_loads_the_missing_user_id_without_a_second_prompt():
+    transport = FixtureTransport()
+    transport.mode = "native_completion"
+    session = adapter(transport)
+
+    first = await session.run("first")
+    assert first.text == "Reply to first 世界"
+    assert methods(transport.connections[0]) == [
+        "initialize",
+        "session/new",
+        "session/prompt",
+        "session/load",
+    ]
+    second = await session.run("second", resume=True)
+    assert (
+        second.session_id == first.session_id and second.text == "Reply to second 世界"
+    )
+    assert methods(transport.connections[1]).count("session/prompt") == 1
+    assert all(connection.closed for connection in transport.connections)
+
+
+@pytest.mark.asyncio
+async def test_native_completion_cannot_checkpoint_different_stored_text():
+    transport = FixtureTransport()
+    transport.mode = "native_replay_changed"
+    session = adapter(transport)
+    with pytest.raises(OpenCodeError, match="opencode_history_mismatch"):
+        await session.run("preserve exact text")
+    with pytest.raises(OpenCodeError, match="opencode_no_verified_checkpoint"):
+        await session.run("do not replay", resume=True)
+    assert len(transport.connections) == 1
+    assert methods(transport.connections[0]).count("session/prompt") == 1
+    assert transport.connections[0].closed
+
+
+@pytest.mark.asyncio
+async def test_native_completion_without_load_still_returns_the_observed_answer():
+    transport = FixtureTransport()
+    transport.mode = "native_no_load"
+    session = adapter(transport)
+    result = await session.run("answer once")
+    assert result.text == "Reply to answer once 世界"
+    assert "session/load" not in methods(transport.connections[0])
+    with pytest.raises(OpenCodeError, match="opencode_no_verified_checkpoint"):
+        await session.run("do not replay", resume=True)
+
+
+def test_managed_launch_only_accepts_the_host_bound_loopback_model():
+    relay = OpenCodeProviderRelay(43823, 8192, 1024)
+    env = OpenCodeLaunch(uuid4(), OPENCODE_RELAY_MODEL, relay).trusted_environment()
+    config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    assert config["model"] == config["small_model"] == OPENCODE_RELAY_MODEL
+    assert config["enabled_providers"] == ["sakura"]
+    assert config["agent"]["title"] == config["agent"]["summary"] == {"disable": True}
+    assert config["provider"]["sakura"]["options"] == {
+        "apiKey": "sakura-loopback",
+        "baseURL": "http://127.0.0.1:43823/v1",
+        "timeout": False,
+        "headerTimeout": False,
+        "chunkTimeout": 0,
+    }
+    assert config["provider"]["sakura"]["models"]["selected"]["tool_call"] is False
+    with pytest.raises(OpenCodeError, match="opencode_model_mismatch"):
+        OpenCodeLaunch(uuid4(), MODEL, relay).trusted_environment()
 
 
 @pytest.mark.asyncio
