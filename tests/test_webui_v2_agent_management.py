@@ -91,6 +91,33 @@ async def test_skill_upload_rejects_missing_csrf_and_invalid_or_oversize_files(a
     assert (await client.post(url, headers=csrf(), files={"skill_file": ("SKILL.md", b"a" * (MAX_SKILL_BYTES + 1))})).status_code == 413
 
 
+async def test_review_skill_access_requires_csrf_and_super_admin_and_can_be_revoked(api):
+    client, actor, _, _, _, _ = api
+    install = await client.post(
+        "/api/v1/agent/skills/upload", headers=csrf(),
+        files={"skill_file": ("SKILL.md", b"---\nname: Guidance\nallowed_tools: []\n---\nHelpful guidance.")},
+    )
+    skill_id = install.json()["data"]["id"]
+    path = f"/api/v1/agent/skills/{skill_id}/review-access"
+    initial = (await client.get(path)).json()
+    assert initial["grants"] == []
+    selected = {
+        "content_hash": initial["content_hash"],
+        "grants": [{"repository_id": 42, "workflow": "pr_review"}],
+    }
+    assert (await client.put(path, json=selected)).status_code == 422
+    actor["role"] = "admin"
+    assert (await client.get(path)).status_code == 403
+    assert (await client.put(path, headers=csrf(), json=selected)).status_code == 403
+    actor["role"] = "super_admin"
+    wrong = {**selected, "content_hash": "a" * 64}
+    assert (await client.put(path, headers=csrf(), json=wrong)).status_code == 422
+    assert (await client.put(path, headers=csrf(), json=selected)).status_code == 200
+    assert (await client.get(path)).json() == selected
+    assert (await client.put(path, headers=csrf(), json=initial)).status_code == 200
+    assert (await client.get(path)).json() == initial
+
+
 @pytest.mark.parametrize("role", ["user", "admin"])
 async def test_management_requires_super_admin_for_reads_and_writes(api, role):
     client, actor, _, _, _, _ = api

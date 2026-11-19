@@ -10322,6 +10322,105 @@
         }
       }
     },
+    "/api/v1/agent/skills/{skill_id}/review-access": {
+      "get": {
+        "tags": [
+          "Agent Management"
+        ],
+        "summary": "Get Skill Review Access",
+        "operationId": "get_skill_review_access_api_v1_agent_skills__skill_id__review_access_get",
+        "parameters": [
+          {
+            "name": "skill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Skill Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewSkillAccess"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Agent Management"
+        ],
+        "summary": "Update Skill Review Access",
+        "operationId": "update_skill_review_access_api_v1_agent_skills__skill_id__review_access_put",
+        "parameters": [
+          {
+            "name": "skill_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Skill Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewSkillAccess"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent/workspaces": {
       "get": {
         "tags": [
@@ -17324,6 +17423,55 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ReviewNote"
+      },
+      "ReviewSkillAccess": {
+        "properties": {
+          "content_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Content Hash"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewSkillGrant"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Grants"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "content_hash",
+          "grants"
+        ],
+        "title": "ReviewSkillAccess"
+      },
+      "ReviewSkillGrant": {
+        "properties": {
+          "repository_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Repository Id"
+          },
+          "workflow": {
+            "type": "string",
+            "enum": [
+              "pr_review",
+              "issue_analysis"
+            ],
+            "title": "Workflow"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "repository_id",
+          "workflow"
+        ],
+        "title": "ReviewSkillGrant"
       },
       "ReviseExperience": {
         "properties": {

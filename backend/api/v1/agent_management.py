@@ -17,6 +17,11 @@ from backend.core.time_service import format_rfc3339, from_unix_timestamp
 from backend.models.agent_skill_models import AgentSkill
 from backend.models.agent_team_models import AgentTeamTask
 from backend.services.agent_team import api_operations as team
+from backend.services.agent_team.review_skill_access import (
+    ReviewSkillAccess,
+    persisted_review_access,
+    set_review_skill_access,
+)
 from backend.services.agent_team.skill_helpers import _filter_skills, _metadata_list
 from backend.services.agent_team.skill_service import (
     MAX_SKILL_BYTES,
@@ -220,6 +225,50 @@ async def toggle_skill(
     skill = await AgentSkillService().set_enabled(db, skill_id, body.enabled)
     await audit_skill(db, user, "agent_skill_toggle", skill)
     return success_response(data={"id": skill.id, "enabled": bool(skill.enabled)})
+
+
+@router.get("/skills/{skill_id}/review-access", response_model=ReviewSkillAccess)
+async def get_skill_review_access(
+    skill_id: int,
+    _user: dict = Depends(require_api_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    skill = await db.get(AgentSkill, skill_id)
+    if skill is None:
+        raise HTTPException(404, "skill_not_found")
+    return persisted_review_access(skill) or ReviewSkillAccess(
+        content_hash=skill.content_hash, grants=[]
+    )
+
+
+@router.put(
+    "/skills/{skill_id}/review-access", dependencies=[Depends(require_csrf_header)]
+)
+async def update_skill_review_access(
+    skill_id: int,
+    body: ReviewSkillAccess,
+    user: dict = Depends(require_api_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    skill = await db.get(
+        AgentSkill, skill_id, with_for_update=True, populate_existing=True
+    )
+    if skill is None:
+        raise HTTPException(404, "skill_not_found")
+    try:
+        await set_review_skill_access(db, skill, body)
+    except ValueError:
+        raise HTTPException(422, "invalid_review_skill_access") from None
+    await db.commit()
+    await log_admin_action(
+        db,
+        user["user_id"],
+        "agent_skill_review_access",
+        "agent_skill",
+        str(skill_id),
+        {"grants": [grant.model_dump() for grant in body.grants]},
+    )
+    return success_response()
 
 
 @router.delete("/skills/{skill_id}", dependencies=[Depends(require_csrf_header)])

@@ -3804,6 +3804,24 @@ export interface paths {
         patch: operations["toggle_skill_api_v1_agent_skills__skill_id__patch"];
         trace?: never;
     };
+    "/api/v1/agent/skills/{skill_id}/review-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Skill Review Access */
+        get: operations["get_skill_review_access_api_v1_agent_skills__skill_id__review_access_get"];
+        /** Update Skill Review Access */
+        put: operations["update_skill_review_access_api_v1_agent_skills__skill_id__review_access_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/workspaces": {
         parameters: {
             query?: never;
@@ -6149,6 +6167,23 @@ export interface components {
              * @default
              */
             review_note: string;
+        };
+        /** ReviewSkillAccess */
+        ReviewSkillAccess: {
+            /** Content Hash */
+            content_hash: string;
+            /** Grants */
+            grants: components["schemas"]["ReviewSkillGrant"][];
+        };
+        /** ReviewSkillGrant */
+        ReviewSkillGrant: {
+            /** Repository Id */
+            repository_id: number;
+            /**
+             * Workflow
+             * @enum {string}
+             */
+            workflow: "pr_review" | "issue_analysis";
         };
         /** ReviseExperience */
         ReviseExperience: {
@@ -13663,6 +13698,74 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SkillState"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_skill_review_access_api_v1_agent_skills__skill_id__review_access_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skill_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSkillAccess"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_skill_review_access_api_v1_agent_skills__skill_id__review_access_put: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                skill_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewSkillAccess"];
             };
         };
         responses: {

@@ -198,16 +198,21 @@ class AgentSkillService:
     def __init__(self, root: str | Path | None = None):
         self._root = Path(root) if root is not None else None
 
-    async def resolve_root(self) -> Path:
+    async def resolve_root(self, *, fresh: bool = False, create: bool = True) -> Path:
         """解析并创建 Skills 根目录。"""
         if self._root is not None:
             root_value = self._root
         else:
-            configured = await get_dynamic_config("agent_team_skills_root")
+            configured = (
+                await get_dynamic_config("agent_team_skills_root", fresh=True)
+                if fresh
+                else await get_dynamic_config("agent_team_skills_root")
+            )
             root_value = Path(str(configured or get_settings().agent_team_skills_root))
         root = root_value if root_value.is_absolute() else Path.cwd() / root_value
         root = root.resolve()
-        await asyncio.to_thread(root.mkdir, parents=True, exist_ok=True)
+        if create:
+            await asyncio.to_thread(root.mkdir, parents=True, exist_ok=True)
         return root
 
     async def install_from_upload(
@@ -710,6 +715,7 @@ class AgentSkillService:
         skill.install_path = install_path
         skill.enabled = 1
         skill.content_hash = content_hash
+        skill.review_access = None
         skill.file_count = file_count
         skill.allowed_tools = allowed_tools or None
         skill.arguments = arguments or None

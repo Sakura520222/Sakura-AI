@@ -73,6 +73,12 @@ Sakura 的 Agent Skills 功能面向超级管理员开放，主要用于增强 A
 
 Sakura 的 Skills 提供按需说明和工作流约束；Shell 继续经过工作区执行器和 Sandbox。受限命令选择器由确定性代码匹配，元数据不能扩大当前或恢复的历史权限，也不触发人工授权。
 
+### 1.2 审查 Skill 的授权和读取层
+
+超级管理员可以通过 `GET /api/v1/agent/skills/{id}/review-access` 读取安装摘要，通过 `PUT` 提交该摘要和 `grants`。每条授权包含 GitHub 的不可变 `repository_id` 和 `workflow`，后者接受 `pr_review` 或 `issue_analysis`。空授权列表用于撤销授权，重新安装会清除原授权。
+
+共享读取层只接受管理员已安装、启用、显式声明 `allowed_tools: []` 的单文件 Skill。读取前后均验证仓库和工作流授权，并核对 `SKILL.md` 的内容摘要。此阶段提供注册表授权和只读入口，PR 和 Issue 的模型运行时接入属于后续工作。
+
 ---
 
 ## 2. Skill 文件格式
