@@ -6,7 +6,6 @@
 
 import asyncio
 import hashlib
-import re
 from pathlib import Path
 from typing import Any
 
@@ -67,40 +66,11 @@ class VectorStore:
             logger.error(f"ChromaDB 客户端初始化失败: {e}")
             raise
 
-    def _slugify_collection_name(self, repo_full_name: str) -> str:
-        """将仓库名转换为符合 ChromaDB 规约的 Collection 名
-
-        ChromaDB 限制：
-        - 长度：3-63 字符
-        - 字符：字母/数字开头，可包含 . _ -
-        - 不能有两个连续的点
-
-        策略：
-        - 短名称（<50字符）：slugify 处理
-        - 长名称（>=50字符）：使用 MD5 hash
-
-        Args:
-            repo_full_name: 仓库名称，如 "owner/repo"
-
-        Returns:
-            符合 ChromaDB 规约的 Collection 名称
-        """
-        # 如果仓库名较短，进行 slugify
-        if len(repo_full_name) < 50:
-            # 转换为合法字符
-            slug = repo_full_name.lower()
-            slug = re.sub(r"[^a-z0-9._-]", "_", slug)
-            slug = re.sub(r"\.{2,}", ".", slug)  # 避免连续点
-            slug = slug.strip("._-")[:63]  # 限制长度
-
-            # 如果转换后为空，使用 fallback
-            if not slug:
-                slug = f"repo_{hashlib.md5(repo_full_name.encode()).hexdigest()[:8]}"
-
-            return slug
-        else:
-            # 长名称使用 MD5（前 12 位）
-            return f"repo_{hashlib.md5(repo_full_name.encode()).hexdigest()[:12]}"
+    def _project_document_collection_name(self, repo_full_name: str) -> str:
+        # Legacy names have at most 49 characters. Keep old collections out of
+        # project lookup while leaving their stored contents available for inspection.
+        digest = hashlib.sha256(repo_full_name.casefold().encode("utf-8")).hexdigest()
+        return f"project_docs_{digest[:44]}"
 
     async def get_or_create_collection(self, repo_full_name: str):
         """获取或创建 Collection（多租户隔离）
@@ -115,7 +85,7 @@ class VectorStore:
         """
         try:
             # 转换仓库名为合法的 Collection 名
-            collection_name = self._slugify_collection_name(repo_full_name)
+            collection_name = self._project_document_collection_name(repo_full_name)
 
             # 获取或创建 Collection
             collection = await asyncio.to_thread(
@@ -173,9 +143,7 @@ class VectorStore:
                 metadatas=metadatas,
             )
 
-            logger.info(
-                f"已添加 {len(documents)} 个文档到 {repo_full_name} 的向量库"
-            )
+            logger.info(f"已添加 {len(documents)} 个文档到 {repo_full_name} 的向量库")
             return len(documents)
 
         except Exception as e:
@@ -245,7 +213,7 @@ class VectorStore:
             是否删除成功
         """
         try:
-            collection_name = self._slugify_collection_name(repo_full_name)
+            collection_name = self._project_document_collection_name(repo_full_name)
 
             # 检查 Collection 是否存在
             try:
@@ -347,7 +315,7 @@ class VectorStore:
         """
         try:
             # 删除后重建是清空的最简单方法
-            collection_name = self._slugify_collection_name(repo_full_name)
+            collection_name = self._project_document_collection_name(repo_full_name)
 
             try:
                 self.client.delete_collection(name=collection_name)

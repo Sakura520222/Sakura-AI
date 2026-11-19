@@ -75,7 +75,7 @@
 
 ### Sakura 平铺键 → 合并入 `strategy.context_enhancement.sakura_memory` 嵌套节
 
-`sakura_memory_enabled`、`sakura_reflection_enabled`、`sakura_issue_reflection_enabled`、`sakura_consolidation_interval`、`sakura_max_memory_chars`、`sakura_max_sakura_chars`、`sakura_auto_init`、`sakura_auto_create_subdirs`、`sakura_consolidation_partial_commit`、`sakura_knowledge_extraction_enabled`、`sakura_extraction_min_reflections` 共 11 键——单一事实源改为节存储嵌套节（见「项目记忆系统」节，全局配置页「上下文增强」卡片内编辑）；`sakura_extraction_max_iterations` / `sakura_consolidation_max_iterations` 2 键删除轮次上限（依赖模型自然停止，不设时长上限）。
+`sakura_memory_enabled`、`sakura_reflection_enabled`、`sakura_issue_reflection_enabled`、`sakura_consolidation_interval`、`sakura_max_memory_chars`、`sakura_max_sakura_chars`、`sakura_auto_init`、`sakura_auto_create_subdirs`、`sakura_consolidation_partial_commit`、`sakura_knowledge_extraction_enabled`、`sakura_extraction_min_reflections` 共 11 键——单一事实源改为节存储嵌套节（历史迁移，当前可编辑项见「项目记忆系统」）；`sakura_extraction_max_iterations` / `sakura_consolidation_max_iterations` 2 键删除轮次上限（依赖模型自然停止，不设时长上限）。
 
 ### Telegram 管理员 ID → 数据库超管角色 + 绑定通知端点
 
@@ -307,20 +307,11 @@ sandboxd 服务端固定使用 `SAKURA_SANDBOX_EGRESS_NETWORK`（默认 Docker `
 
 | 位置 | 键名 | 说明 |
 |---|---|---|
-| 全局配置页「上下文增强」卡片 | `context_enhancement.sakura_memory.enabled` | 记忆系统总开关 |
-| 全局配置页「上下文增强」卡片 | `context_enhancement.sakura_memory.reflection.enabled` | 审查后反思 |
-| 全局配置页「上下文增强」卡片 | `context_enhancement.sakura_memory.issue_reflection.enabled` | Issue 分析后反思 |
-| 全局配置页「上下文增强」卡片 | `context_enhancement.sakura_memory.consolidation.interval` | 合并触发的反思轮数（默认 5） |
-| 全局配置页「上下文增强」卡片 | `context_enhancement.sakura_memory.consolidation.max_memory_chars` / `max_sakura_chars` | memory.md / SAKURA.md 最大字符数（默认 2000 / 3000） |
-| 全局配置页「上下文增强」卡片 | `context_enhancement.sakura_memory.consolidation.partial_commit` | 一个文件生成失败时是否仍提交另一个成功生成的文件 |
-| 全局配置页「上下文增强」卡片 | `context_enhancement.sakura_memory.initialization.auto_init` | 自动初始化 `.sakura/` 目录 |
-| 全局配置页「上下文增强」卡片 | `context_enhancement.sakura_memory.directory_convention.auto_create_subdirs` | 自动创建 rules/docs/plans 子目录 |
-| 全局配置页「上下文增强」卡片 | `context_enhancement.sakura_memory.knowledge_extraction.enabled` / `min_reflections` | 自动知识提取开关与触发间隔（默认 15 轮反思） |
-| 全局配置页「上下文增强」卡片 | `context_enhancement.sakura_memory.reflection.max_comments` / `max_changed_files` / `max_new_commits` | 反思 prompt 包含的最大评论/变更文件/新增提交条数（默认 30/30/20） |
+| 设置「上下文工具与仓库记忆」 | `context_enhancement.sakura_memory.enabled` | 允许生成数据库项目记忆候选 |
+| 设置「上下文工具与仓库记忆」 | `context_enhancement.sakura_memory.reflection.enabled` | 从 PR 审查结果提炼候选 |
+| 设置「上下文工具与仓库记忆」 | `context_enhancement.sakura_memory.issue_reflection.enabled` | 从 Issue 分析结果提炼候选 |
 
-> 反思、合并与知识提取由 `main` 或 `summary` 角色绑定决定实际账号和模型，不支持在该功能中另配凭据或模型。评论正文与 PR 描述完整传入、不截断。提取/合并 Agent 的工具循环不设轮次与时长上限（依赖模型自然停止）。WebUI「Sakura 记忆管理」页面支持查看 / 编辑 / 删除记忆文件、手动触发合并和知识提取。
-
-详见 [项目记忆系统使用指南](SAKURA_MEMORY_GUIDE.md)。
+旧文件记忆的初始化、合并、模板和目录字段保留在历史配置格式中。当前候选提炼和查阅流程见[项目记忆](SAKURA_MEMORY_GUIDE.md)。
 
 ---
 

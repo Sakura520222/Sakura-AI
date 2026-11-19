@@ -1,6 +1,6 @@
 """仓库扫描提示词构建 / Repository scan prompt builder.
 
-代码内容、文件树、工具结果与 .sakura 项目知识均按不可信证据处理，
+代码内容、文件树、工具结果与 数据库项目记忆均按不可信证据处理，
 包在 user 消息的显式边界标记内；强化型契约（SAKURA_SCAN 信封）由
 ``backend.services.scan_protocol`` 提供并由 system prompt 注入。
 """
@@ -313,7 +313,7 @@ def build_scan_user_message(
 ) -> str:
     """构建扫描 user 消息：仓库证据全部包在不可信边界内。
 
-    project_knowledge（.sakura/ 项目知识）同样放入边界内，避免仓库侧可写
+    project_knowledge（数据库项目记忆）同样放入边界内，避免仓库侧可写
     文档在边界外注入指令覆盖扫描协议或语言规则。
     """
     parts = [
@@ -367,7 +367,7 @@ def build_sakura_knowledge_section(sakura_md: str, memory_md: str) -> str:
 
 
 def log_sakura_injection(sakura_md: str, memory_md: str) -> None:
-    """记录 .sakura 注入规模（中文日志保持运维习惯）。"""
+    """记录 项目记忆注入规模（中文日志保持运维习惯）。"""
     parts = []
     if sakura_md:
         parts.append(f"SAKURA.md({len(sakura_md)}字)")

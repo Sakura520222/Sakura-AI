@@ -73,9 +73,6 @@ Agent Team 当前内置工具覆盖代码阅读、编辑、验证、审查和项
 | `check_changes` | 查看当前工作区 Git diff 和状态摘要 |
 | `detect_project` | 识别项目类型、依赖文件和候选验证命令 |
 | `revert_file` | 将指定文件回退到基线版本 |
-| `read_sakura_docs` | 读取 `.sakura/` 下的项目知识文档 |
-| `list_sakura_directory` | 浏览 `.sakura/` 目录结构 |
-| `read_sakura_memory` | 读取 `.sakura/memory/` 下的历史反思 |
 | `use_skill` | 加载已启用 Agent Skill 的完整说明 |
 | `finish_task` | 结束实现任务并提交总结 |
 | `submit_review` | 专业审查 Agent 提交审查结论 |
@@ -379,7 +376,7 @@ Sakura Agent Team 在此基础上增加了面向自动修复任务的边界：
 - `detect_project` 可给出候选依赖安装和验证命令，但不能绕过命令安全策略。
 - `check_changes` 使用 Git diff/status 帮助 Agent 和审查 Agent 理解累计变更。
 - `revert_file` 用于撤销单文件错误修改，降低自动编辑风险。
-- Sakura docs/memory 工具只读访问仓库 `.sakura/` 知识，不提供写入能力。
+- 项目记忆由数据库服务提供。仓库指令和 Skills 的内容按工作流权限读取。
 
 ### 5.2 Python 权限模型
 

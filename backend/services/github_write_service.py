@@ -1,11 +1,11 @@
 """GitHub 文件写入服务 / GitHub file write service
 
 使用 PyGithub Contents API 将文件提交回仓库，
-用于 .sakura/ 记忆系统等需要写入文件到仓库的场景。
+用于需要写入文件到仓库的场景。
 当仓库分支保护禁止直接提交时，自动回退为创建分支 + PR + 尝试合并。
 
 Uses PyGithub's Contents API to commit files back to repositories,
-for scenarios like the .sakura/ memory system. Falls back to creating
+for repository content updates. Falls back to creating
 a branch + PR + auto-merge when branch protection blocks direct commits.
 """
 

@@ -65,10 +65,10 @@ class RAGService:
         try:
             logger.info(f"开始索引仓库文档: {repo_full_name}")
 
-            # 1. 扫描文档文件
-            files_info = await self.document_service.scan_sakura_directory(repo_path)
+            # 1. 读取项目维护的文档
+            documents = await self.document_service.scan_project_documents(repo_path)
 
-            if not files_info:
+            if not documents:
                 logger.info(f"仓库 {repo_full_name} 中没有文档")
                 return {
                     "total_files": 0,
@@ -81,20 +81,7 @@ class RAGService:
             # TODO: 实现增量更新逻辑（对比数据库中的 file_hash）
             # 当前简化实现：完全重建索引
 
-            # 2. 解析文档
-            documents = await self.document_service.parse_markdown_documents(files_info)
-
-            if not documents:
-                logger.warning(f"没有成功解析任何文档: {repo_full_name}")
-                return {
-                    "total_files": len(files_info),
-                    "new_files": 0,
-                    "updated_files": 0,
-                    "deleted_files": 0,
-                    "total_chunks": 0,
-                }
-
-            # 3. 分块并准备索引
+            # 2. 分块并准备索引
             chunks = await self.document_service.prepare_documents_for_indexing(
                 documents
             )
@@ -102,14 +89,14 @@ class RAGService:
             if not chunks:
                 logger.warning(f"没有生成任何文档块: {repo_full_name}")
                 return {
-                    "total_files": len(files_info),
+                    "total_files": len(documents),
                     "new_files": 0,
                     "updated_files": 0,
                     "deleted_files": 0,
                     "total_chunks": 0,
                 }
 
-            # 4. 生成嵌入向量
+            # 3. 生成嵌入向量
             logger.info(f"正在生成 {len(chunks)} 个块嵌入向量...")
             texts = [chunk["content"] for chunk in chunks]
             embeddings = await self.embedding_service.embed_texts(texts)
@@ -118,15 +105,15 @@ class RAGService:
             for i, chunk in enumerate(chunks):
                 chunk["embedding"] = embeddings[i]
 
-            # 5. 清空旧索引并添加新索引
+            # 4. 替换当前项目文档索引
             logger.info("正在更新向量库...")
             await self.vector_store.clear_collection(repo_full_name)
             added_count = await self.vector_store.add_documents(repo_full_name, chunks)
 
-            # 6. 返回统计结果
+            # 5. 返回统计结果
             result = {
-                "total_files": len(files_info),
-                "new_files": len(files_info),  # 简化实现：全部视为新文件
+                "total_files": len(documents),
+                "new_files": len(documents),  # 简化实现：全部视为新文件
                 "updated_files": 0,
                 "deleted_files": 0,
                 "total_chunks": added_count,

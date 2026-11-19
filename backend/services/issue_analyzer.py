@@ -27,7 +27,6 @@ from backend.services.ai_reviewer.token_tracker import TokenTracker
 from backend.services.ai_reviewer.tools import (
     FileToolHandler,
     GitToolHandler,
-    SakuraToolHandler,
     SearchFilesToolHandler,
     SearchToolHandler,
     ToolHandler,
@@ -128,19 +127,11 @@ class IssueAnalyzer:
     def __init__(self):
         settings = get_settings()
         self.api_client = AIApiClient()
-        file_tool = FileToolHandler()
-        search_tool = SearchToolHandler()
-        git_tool = GitToolHandler()
-        search_files_tool = SearchFilesToolHandler()
-        sakura_tool = SakuraToolHandler()
         self.tool_handler = ToolHandler(
-            file_tool,
-            search_tool,
-            None,
-            git_tool,
-            search_files_tool,
-            sakura_tool,
-            None,
+            file_tool=FileToolHandler(),
+            search_tool=SearchToolHandler(),
+            git_tool=GitToolHandler(),
+            search_files_tool=SearchFilesToolHandler(),
         )
         # web_search / fetch_url 按配置动态填充，与 _refresh_runtime_config 复用同一逻辑
         self.tool_handler.apply_web_tool_settings(settings)
@@ -303,7 +294,7 @@ class IssueAnalyzer:
     ) -> str:
         """构建用户消息
 
-        project_knowledge（.sakura/ 项目知识）放在 END 标记之前，作为不可信证据的
+        project_knowledge（数据库项目记忆）放在 END 标记之前，作为不可信证据的
         一部分，避免仓库侧可写文档在标记外注入指令覆盖分析协议或语言规则。
         image_count > 0 时提示模型正文与评论中的图片已按出现顺序作为多模态
         附件附加在本消息上。
@@ -341,8 +332,8 @@ class IssueAnalyzer:
                 else:
                     parts.append(f"\n### @{author}\n{body_text}")
 
-        # .sakura/ 项目知识作为不可信证据放入边界内，避免仓库侧可写文档在标记外
-        # 注入指令覆盖分析协议 / .sakura knowledge goes inside the untrusted boundary
+        # 数据库项目记忆作为不可信证据放入边界内，避免仓库侧可写文档在标记外
+        # 注入指令覆盖分析协议 / repository memory goes inside the untrusted boundary
         # so writable repo docs can't inject instructions outside the marked evidence.
         if project_knowledge:
             parts.append(project_knowledge)

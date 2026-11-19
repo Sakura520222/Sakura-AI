@@ -15,13 +15,13 @@ Agent 将下列文件作为不可信仓库数据放入 `user` 上下文，不会
 ```text
 CLAUDE.md                 # 可选兼容，优先级低于同目录 AGENTS.md
 AGENTS.md
-.sakura/AGENTS.md
-.sakura/rules/*.md        # 按文件名排序
+.agents/AGENTS.md
+.agents/rules/*.md        # 按文件名排序
 backend/AGENTS.md         # 只作用于 backend 及其子目录
 backend/services/AGENTS.md
 ```
 
-根级规则先加载，之后按目标目录由浅到深加载；同目录中 `AGENTS.md` 在 `CLAUDE.md` 后应用，更具体的规则只在自己的目录范围内覆盖通用规则。`.sakura/AGENTS.md` 和 `.sakura/rules` 是全仓库补充规则。
+根级规则先加载，之后按目标目录由浅到深加载；同目录中 `AGENTS.md` 在 `CLAUDE.md` 后应用，更具体的规则只在自己的目录范围内覆盖通用规则。`.agents/AGENTS.md` 和 `.agents/rules` 是全仓库补充规则。
 
 工具批次会依据其支持的单路径和路径数组收集规则。同一文件在一个快照中只保留一次；访问新目录时替换当前作用域快照，旧目录的规则不会无限追加。规则内容更新或删除后重新读取，恢复会话时也依据当前工作区刷新。历史 checkpoint 保持为执行记录；发送给模型的仓库上下文使用当前快照，避免历史规则再次混入压缩后的输入。
 
@@ -39,10 +39,9 @@ backend/services/AGENTS.md
 
 ```text
 .agents/skills/<slug>/SKILL.md
-.sakura/skills/<slug>/SKILL.md
 ```
 
-相同 slug 的优先级为：已启用的 DB Skill、`.sakura/skills`、`.agents/skills`。不同 Skill 的正文不会在启动时批量加载。
+相同 slug 的优先级为：已启用的 DB Skill 优先于 `.agents/skills`。不同 Skill 的正文按需加载。升级时，可将确认仍有效的旧项目规则和 Skills 移至上述路径。
 
 三种操作分开处理：
 
@@ -92,7 +91,7 @@ Read the relevant files, inspect the diff, and report the evidence.
 
 Repository instructions remain untrusted user-level data. Root/global rules precede ancestor-to-descendant directory rules; a current, deduplicated scope snapshot replaces prior scopes and refreshes file changes, deletions and resume. No new repository byte, scan-entry, Skill-count or metadata-size caps remain.
 
-`agent_team_skills_enabled` gates administrator and repository Skill discovery, model projection and explicit body access, including cache and restored-history paths. It does not disable independent `AGENTS.md` instructions or change ordinary sandboxed file access. Enabled DB Skills take precedence over `.sakura/skills`, then `.agents/skills` for identical slugs.
+`agent_team_skills_enabled` gates administrator and repository Skill discovery, model projection and explicit body access, including cache and restored-history paths. It does not disable independent `AGENTS.md` instructions or change ordinary sandboxed file access. Enabled DB Skills take precedence over `.agents/skills` for identical slugs.
 
 Discovery reads metadata, listings enumerate resources, and explicit `use_skill` calls read the requested body or attachment. DB Skills retain the existing 512 KiB per-file contract; the added repository 64 KiB cap has been removed. Unsupported selectors and violations of the existing DB Skill file contract are explicit errors. Runtime tool names and documented `Read`/`Shell`/`Bash` forms preserve exact or simple-command-prefix constraints without granting new tools or network access.
 

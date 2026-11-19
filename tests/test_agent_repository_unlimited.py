@@ -83,10 +83,10 @@ def test_no_frontmatter_marker_does_not_read_plaintext_body_line(tmp_path, monke
 
 
 @pytest.mark.parametrize("whole", [False, True])
-def test_sakura_global_instruction_is_read_once_before_dedup(
+def test_project_global_instruction_is_read_once_before_dedup(
     tmp_path, monkeypatch, whole
 ):
-    put(tmp_path, ".sakura/AGENTS.md", "GLOBAL")
+    put(tmp_path, ".agents/AGENTS.md", "GLOBAL")
     repo = repository(tmp_path)
     original = repo._open_file
     paths = []
@@ -96,9 +96,9 @@ def test_sakura_global_instruction_is_read_once_before_dedup(
         return original(path, **kwargs)
 
     monkeypatch.setattr(repo, "_open_file", read)
-    docs = repo.snapshot((".sakura/x.py",), whole=whole)
-    assert paths.count(".sakura/AGENTS.md") == 1
-    assert [doc.path for doc in docs] == [".sakura/AGENTS.md"]
+    docs = repo.snapshot((".agents/x.py",), whole=whole)
+    assert paths.count(".agents/AGENTS.md") == 1
+    assert [doc.path for doc in docs] == [".agents/AGENTS.md"]
     assert docs[0].scope == "."
 
 

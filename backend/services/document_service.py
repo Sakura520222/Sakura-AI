@@ -1,7 +1,7 @@
 """文档管理服务
 
 负责扫描、解析和处理项目文档：
-- 扫描 .sakura/ 文件夹
+- 扫描项目维护的 .agents/docs 和 .agents/rules 文档
 - Markdown 文档解析
 - 智能分块（基于标题 + 代码块保护）
 - 文件 Hash 计算（增量更新）
@@ -10,12 +10,16 @@
 import asyncio
 import hashlib
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from loguru import logger
 
 from backend.core.config import get_settings
+from backend.services.agent_team.repository_context import (
+    RepositoryContext,
+    RepositoryContextError,
+)
 
 settings = get_settings()
 
@@ -32,138 +36,45 @@ class DocumentService:
         self.chunk_overlap = settings.chunk_overlap
         self.max_chunks_per_doc = settings.max_chunks_per_doc
 
-    async def scan_sakura_directory(self, repo_path: str) -> list[dict[str, Any]]:
-        """扫描 .sakura/ 文件夹，获取所有 Markdown 文件
+    async def scan_project_documents(self, repo_path: str) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._read_project_documents, repo_path)
 
-        Args:
-            repo_path: 仓库根目录路径
-
-        Returns:
-            文件信息列表，每个文件包含：
-                - file_path: 相对路径
-                - full_path: 绝对路径
-                - file_size: 文件大小
-                - file_hash: MD5 Hash
-        """
-        sakura_dir = Path(repo_path) / ".sakura"
-
-        if not sakura_dir.exists():
-            logger.info(f"仓库中不存在 .sakura/ 文件夹: {repo_path}")
-            return []
-
-        if not sakura_dir.is_dir():
-            logger.warning(f".sakura 不是目录: {sakura_dir}")
-            return []
-
-        # 递归查找所有 .md 文件
-        md_files = list(sakura_dir.rglob("*.md"))
-
-        if not md_files:
-            logger.info(f".sakura/ 文件夹中没有 Markdown 文件: {repo_path}")
-            return []
-
-        # 收集文件信息
-        files_info = []
-        for md_file in md_files:
-            try:
-                rel = md_file.relative_to(repo_path)
-                relative_path = str(rel)
-
-                # 跳过记忆系统文件 / Skip memory system files
-                rel_str = relative_path.replace("\\", "/")
-                if rel_str in (".sakura/SAKURA.md", ".sakura/memory.md"):
-                    continue
-                if "/memory/" in rel_str:
-                    continue
-
-                file_size = md_file.stat().st_size
-                file_hash = await self.calculate_file_hash(str(md_file))
-
-                files_info.append(
-                    {
-                        "file_path": relative_path,
-                        "full_path": str(md_file),
-                        "file_size": file_size,
-                        "file_hash": file_hash,
-                    }
-                )
-
-            except Exception as e:
-                logger.warning(f"读取文件失败 {md_file}: {e}")
-
-        logger.info(f"扫描到 {len(files_info)} 个 Markdown 文件")
-        return files_info
-
-    async def calculate_file_hash(self, file_path: str) -> str:
-        """计算文件的 MD5 Hash
-
-        Args:
-            file_path: 文件路径
-
-        Returns:
-            MD5 Hash 字符串（16进制）
-        """
-
-        def _compute() -> str:
-            try:
-                md5_hash = hashlib.md5()
-
-                with open(file_path, "rb") as f:
-                    # 分块读取大文件
-                    for chunk in iter(lambda: f.read(4096), b""):
-                        md5_hash.update(chunk)
-
-                return md5_hash.hexdigest()
-
-            except Exception as e:
-                logger.error(f"计算文件 Hash 失败 {file_path}: {e}")
-                return ""
-
-        return await asyncio.to_thread(_compute)
-
-    async def parse_markdown_documents(
-        self, files_info: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        """解析 Markdown 文档
-
-        Args:
-            files_info: 文件信息列表
-
-        Returns:
-            解析后的文档列表，每个文档包含：
-                - file_path: 文件路径
-                - content: 原始内容
-                - metadata: 元数据
-        """
+    def _read_project_documents(self, repo_path: str) -> list[dict[str, Any]]:
+        repo = RepositoryContext(repo_path)
         documents = []
-
-        for file_info in files_info:
+        for directory in (".agents/docs", ".agents/rules"):
             try:
-                # 读取文件内容（在线程池中执行阻塞 IO）
-                content = await asyncio.to_thread(
-                    Path(file_info["full_path"]).read_text, encoding="utf-8"
+                paths = repo.list_files(directory)
+            except FileNotFoundError:
+                continue
+            except OSError, RepositoryContextError:
+                logger.warning(
+                    "Skipping unreadable project document directory {}", directory
                 )
+                continue
 
-                # 提取元数据
-                metadata = {
-                    "file_path": file_info["file_path"],
-                    "file_size": file_info["file_size"],
-                    "file_hash": file_info["file_hash"],
-                    "title": self._extract_title(content, file_info["file_path"]),
-                }
-
+            for relative_path in paths:
+                if not relative_path.casefold().endswith(".md"):
+                    continue
+                path = (PurePosixPath(directory) / relative_path).as_posix()
+                try:
+                    content = repo.read_text(path)
+                except RepositoryContextError:
+                    logger.warning("Skipping unreadable project document {}", path)
+                    continue
+                content_bytes = content.encode("utf-8")
                 documents.append(
                     {
-                        "file_path": file_info["file_path"],
+                        "file_path": path,
                         "content": content,
-                        "metadata": metadata,
+                        "metadata": {
+                            "file_path": path,
+                            "file_size": len(content_bytes),
+                            "file_hash": hashlib.sha256(content_bytes).hexdigest(),
+                            "title": self._extract_title(content, path),
+                        },
                     }
                 )
-
-            except Exception as e:
-                logger.warning(f"解析文档失败 {file_info['file_path']}: {e}")
-
-        logger.info(f"成功解析 {len(documents)} 个文档")
         return documents
 
     def _extract_title(self, content: str, file_path: str) -> str:

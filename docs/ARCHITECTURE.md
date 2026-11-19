@@ -41,12 +41,7 @@
 │  ┌────────────┐  ┌────────────┐  ┌────────────┐            │
 │  │ RAG 检索   │  │ 代码索引    │  │  历史上下文  │            │
 │  └────────────┘  └────────────┘  └────────────┘            │
-│  ┌──────────────────────┐  ┌──────────────────────┐        │
-│  │ read_sakura_docs     │  │ list_sakura_directory │        │
-│  └──────────────────────┘  └──────────────────────┘        │
-│  ┌──────────────────────┐                                   │
-│  │ read_sakura_memory   │                                   │
-│  └──────────────────────┘                                   │
+│  │  数据库项目记忆与跨项目经验                         │
 └──────────────────────┬──────────────────────────────────────┘
                        │
                        ▼
@@ -92,7 +87,7 @@ Sakura-AI/
 │   ├── models/            # 数据模型（SQLAlchemy 异步）
 │   ├── services/          # 业务逻辑
 │   │   ├── agent_team/    # Agent 专家团队、受控工作区工具、PR 创建与 Skills
-│   │   │   └── tools/     #   Agent 工具（read/write/edit/grep/glob/shell/web/sakura/skill ...）
+│   │   │   └── tools/     #   Agent 工具（read/write/edit/grep/glob/shell/web/skill ...）
 │   │   ├── ai_reviewer/   # AI 审查引擎
 │   │   │   ├── tools/     #   AI 工具（文件读取、跨文件搜索、Git 信息、Web 搜索、diff、Sakura 记忆）
 │   │   │   └── compression/ # 上下文压缩
@@ -114,16 +109,15 @@ Sakura-AI/
 │   │   ├── history_context_service.py     # 增量审查历史
 │   │   ├── pr_review_incremental_queue.py # 增量审查入队
 │   │   ├── activity_observability/    # Activity 可观测性、Canonical Transcript、Outbox 与 SSE
-│   │   ├── sakura_memory_service.py          # .sakura/ 项目记忆服务
-│   │   ├── sakura_consolidation_agent.py     # .sakura/ 记忆合并 Agent
-│   │   ├── sakura_knowledge_extractor.py     # .sakura/ 知识提取 Agent
+│   │   ├── repository_memory_service.py   # 数据库项目记忆
+│   │   ├── global_memory_service.py       # 跨项目经验
 │   │   ├── star_aid_service.py           # 仓库互助业务服务
 │   │   ├── star_aid_github_service.py    # 仓库互助 GitHub 协议
 │   │   ├── star_aid_summary_service.py   # 仓库互助 AI 摘要
 │   │   ├── star_aid_scheduler.py         # 仓库互助调度器
 │   │   ├── payment_service.py            # 付费配额与退款服务
 │   │   ├── quota_service.py              # 配额计费与重置
-│   │   ├── github_write_service.py       # GitHub 写操作服务（.sakura/ 写入）
+│   │   ├── github_write_service.py       # GitHub 写操作服务
 │   │   ├── two_factor_service.py         # TOTP 与恢复码服务
 │   │   ├── webauthn_service.py           # Passkeys/WebAuthn 服务
 │   │   ├── mfa_lockout_service.py        # MFA 失败锁定

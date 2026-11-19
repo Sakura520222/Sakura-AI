@@ -54,7 +54,6 @@ from .tools import (
     DiffToolHandler,
     FileToolHandler,
     GitToolHandler,
-    SakuraToolHandler,
     SearchFilesToolHandler,
     SearchToolHandler,
     ToolHandler,
@@ -201,22 +200,12 @@ class AIReviewer:
         self.result_parser = ReviewResultParser()
 
         # 初始化工具相关
-        file_tool = FileToolHandler()
-        search_tool = SearchToolHandler()
-        git_tool = GitToolHandler()
-        search_files_tool = SearchFilesToolHandler()
-        sakura_tool = SakuraToolHandler()
-        # PR diff 工具（按需查看文件 diff，用于 prompt 精简模式）
-        # 注意：每次精简模式会创建临时 DiffToolHandler 实例，避免并发安全问题
+        # PR diff 工具在精简模式中按请求创建，避免跨审查共享状态。
         self.tool_handler = ToolHandler(
-            file_tool,
-            search_tool,
-            None,
-            git_tool,
-            search_files_tool,
-            sakura_tool,
-            None,
-            diff_tool=None,
+            file_tool=FileToolHandler(),
+            search_tool=SearchToolHandler(),
+            git_tool=GitToolHandler(),
+            search_files_tool=SearchFilesToolHandler(),
         )
         # web_search / fetch_url 按配置动态填充，与 _refresh_runtime_config 复用同一逻辑
         self.tool_handler.apply_web_tool_settings(settings)
