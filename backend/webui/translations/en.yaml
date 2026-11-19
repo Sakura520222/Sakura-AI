@@ -3612,7 +3612,6 @@ webui_v2:
   m_921160999ed6: Retry this scan?
   m_922aa9e6d222: Search members…
   m_925538222947: The requester will see this decision.
-  m_925d3aaaa100: Publish general engineering practices. Relevant entries inform pull request reviews and issue analysis.
   m_926c334d2657: Configure mutually exclusive label groups.
   m_926e26a15b07: Administrator Telegram ID (optional)
   m_92925c1224bf: decimal places
@@ -4134,6 +4133,7 @@ webui_v2:
   m_d5abd6db3e8c: No credential → Will set new credential (hidden)
   m_d611074485e1: Issue analyses per month
   m_d68736a683b6: No matching repositories
+  m_d688c42ac4f0: Publish general engineering practices for relevant pull request reviews, issue analysis, chats, Agent tasks and repository scans.
   m_d6e45500970e: No transactions
   m_d709347950c8: Awaiting approval
   m_d7234fe8fcc1: Waiting for service recovery. Do not submit another restart.

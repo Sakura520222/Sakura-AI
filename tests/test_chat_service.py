@@ -29,10 +29,18 @@ from backend.models.chat_models import (
     UserMemoryRevision,
 )
 from backend.models.database import AppConfig, RepositoryMemory
+from backend.models.global_memory_models import (
+    GlobalExperience,
+    GlobalExperienceRevision,
+)
 from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.models.telegram_models import TelegramUser
 from backend.services import chat_service, chat_tools, github_write_service
 from backend.services.billing_context import get_billing_context
+from backend.services.global_memory_service import (
+    add_global_experience,
+    revise_experience,
+)
 
 USER = {"user_id": 1, "sub": "owner"}
 OTHER = {"user_id": 2, "sub": "other"}
@@ -61,6 +69,8 @@ async def chat_db(monkeypatch):
             UserMemory,
             UserMemoryRevision,
             RepositoryMemory,
+            GlobalExperience,
+            GlobalExperienceRevision,
             AppConfig,
             ServiceExecutionOwnership,
         ):
@@ -155,6 +165,75 @@ async def test_native_chat_streams_and_recovers_history(chat_db, monkeypatch):
         {"role": "assistant", "content": "Hello world"},
         {"role": "user", "content": "Follow-up"},
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bound", [False, True])
+async def test_chat_applies_global_reference_only_to_current_prompt(
+    chat_db, monkeypatch, bound
+):
+    if not chat_service.get_platform_runtime().available():
+        pytest.skip("Pinned Pi runtime is unavailable in this source checkout")
+    conversation = await create(chat_db, repo=bound)
+    monkeypatch.setattr(
+        chat_tools,
+        "open_repository",
+        AsyncMock(return_value=SimpleNamespace(id=23, full_name="owner/project")),
+    )
+    note = "Review reliability around reconnections."
+    async with chat_db() as db:
+        entry_id = await add_global_experience(
+            db, actor=1, source=note, keywords=["reliability"], attested=True
+        )
+        await revise_experience(
+            db,
+            experience_id=entry_id,
+            actor=1,
+            version=1,
+            decision="publish",
+            confidence="moderate",
+            reason="Private review rationale",
+        )
+        db.add(
+            RepositoryMemory(
+                repository_id=24,
+                repository="private/other",
+                source_kind="issue",
+                source_id=5,
+                source_number=4,
+                fingerprint="p" * 64,
+                evidence="Private repository evidence.",
+                content="Private reliability note in the other repository.",
+                status="verified",
+                version=1,
+            )
+        )
+        await db.commit()
+
+    wire_messages = []
+
+    async def stream(_self, messages, **kwargs):
+        wire_messages.append(messages)
+
+        async def chunks():
+            yield UnifiedStreamEvent(type="text_delta", text="Reply")
+            yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
+
+        return chunks()
+
+    monkeypatch.setattr(chat_service.AIApiClient, "stream_with_retry", stream)
+    for prompt in ("reliability", "unrelated question"):
+        admitted = await admit(chat_db, conversation, prompt)
+        assert note not in str(admitted.messages)
+        events = [item async for item in chat_service.stream_turn(admitted)]
+        assert events[-1]["status"] == "completed"
+    first, second = wire_messages
+    assert first[0]["role"] == "system"
+    assert first[1]["role"] == "user" and "reference data only" in first[1]["content"]
+    assert note in first[1]["content"]
+    assert first[-1] == {"role": "user", "content": "reliability"}
+    assert note not in str(second)
+    assert "Private" not in str(first)
 
 
 @pytest.mark.asyncio

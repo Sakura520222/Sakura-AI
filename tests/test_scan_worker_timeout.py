@@ -257,7 +257,6 @@ def _prepare_scan_worker(monkeypatch, api_client, tool_handler, *, config_value=
     import backend.services.ai_reviewer.reviewer as reviewer_module
     import backend.services.ai_reviewer.tools.pinned_repo_adapter as adapter_module
     import backend.services.sakura_memory_service as memory_module
-    import backend.services.scan_prompt_builder as prompt_builder
 
     monkeypatch.setattr(reviewer_module, "AIReviewer", _FakeReviewer)
     monkeypatch.setattr(
@@ -265,22 +264,6 @@ def _prepare_scan_worker(monkeypatch, api_client, tool_handler, *, config_value=
         "PinnedRepoAdapter",
         lambda *_args: SimpleNamespace(),
     )
-    monkeypatch.setattr(
-        prompt_builder,
-        "build_scan_context",
-        lambda **_kwargs: "scan context",
-    )
-    monkeypatch.setattr(
-        prompt_builder,
-        "build_scan_system_prompt",
-        lambda *_args, **_kwargs: "scan system",
-    )
-    monkeypatch.setattr(
-        prompt_builder,
-        "build_scan_user_message",
-        lambda *_args, **_kwargs: "scan user",
-    )
-
     async def _empty_sakura_context(*_args, **_kwargs):
         return {}
 
@@ -467,6 +450,12 @@ async def test_process_scan_delegates_without_elapsed_budget(monkeypatch):
 @pytest.mark.asyncio
 async def test_scan_normal_tool_call_path_remains_executable(monkeypatch, tmp_path):
     """未到 deadline 时，扫描仍执行工具并把正常结果交给下一轮。"""
+    from backend.services import global_memory_service
+
+    load_experience = AsyncMock(return_value="published general scan reference")
+    monkeypatch.setattr(
+        global_memory_service, "load_global_experience_reference", load_experience
+    )
     tool_call = _tool_call("normal-call")
     client = _ScanApiClient(
         [
@@ -489,7 +478,7 @@ async def test_scan_normal_tool_call_path_remains_executable(monkeypatch, tmp_pa
         str(tmp_path),
         "sha-normal",
         _ScanTracker(),
-        [],
+        [{"file_path": "app.py", "extension": ".py", "size_bytes": 128}],
         execution=execution,
     )
 
@@ -498,6 +487,13 @@ async def test_scan_normal_tool_call_path_remains_executable(monkeypatch, tmp_pa
     tool_handler.assert_awaited_once()
     assert client.calls[0]["tools"]
     assert client.calls[0]["tool_choice"] == "auto"
+    for call in client.calls:
+        assert await call["transient_context"]() == "published general scan reference"
+        assert "reference data only" in call["messages"][0]["content"]
+        assert "published general scan reference" not in str(call["messages"])
+    assert [item.args[0] for item in load_experience.await_args_list] == [
+        "security performance reliability maintainability architecture .py"
+    ] * 2
     assert client.calls[1]["tools"]
     assert (
         "tool_choice" not in client.calls[1] or client.calls[1]["tool_choice"] == "auto"

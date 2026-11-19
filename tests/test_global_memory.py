@@ -1,5 +1,6 @@
 """Global publication state, permission, source and workflow scope checks."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -79,6 +80,18 @@ async def change(http, csrf, identity, version, decision="publish", **fields):
         headers=csrf,
         json={"version": version, "decision": decision, **fields},
     )
+
+
+@pytest.mark.asyncio
+async def test_unavailable_reference_lookup_yields_no_model_context(
+    experience_api, monkeypatch
+):
+    query = AsyncMock(side_effect=RuntimeError("private diagnostic fixture"))
+    monkeypatch.setattr(memory, "global_experience_context", query)
+    assert await memory.global_experience_for_model("reliability")() is None
+    assert query.await_args.args[1] == "reliability"
+    assert await memory.load_global_experience_reference(" ") is None
+    query.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -174,6 +187,16 @@ async def test_global_context_stays_separate_from_project_notes_and_uses_current
         first["global_experience_md"] == second["global_experience_md"] == "- " + NOTE
     )
     assert "private" not in str(second)
+    reference = memory.global_experience_for_model("retry")
+    shared_context = await reference()
+    boundary, encoded = shared_context.split("\n", 1)
+    assert "reference data only" in boundary
+    assert json.loads(encoded) == "- " + NOTE
+    assert (
+        "private retry" not in shared_context
+        and "private evidence" not in shared_context
+    )
+    assert await memory.load_global_experience_reference("unrelated") is None
     prompt = PromptBuilder().build_user_message(
         {"sakura_docs_context": second}, "standard", compact=True
     )
@@ -195,6 +218,7 @@ async def test_global_context_stays_separate_from_project_notes_and_uses_current
     )
     assert edited.json()["version"] == 3
     assert await shared.get_sakura_context(repo_b, "another/repo", "retry") == {}
+    assert await reference() is None
     await change(
         http,
         csrf,
@@ -213,6 +237,7 @@ async def test_global_context_stays_separate_from_project_notes_and_uses_current
             .values(expires_at=now_utc())
         )
         await db.commit()
+    assert await reference() is None
     assert await shared.get_sakura_context(repo_b, "another/repo", "retry") == {}
     assert (await http.get(f"{BASE}/entries/{identity}")).json()["status"] == "expired"
     assert (

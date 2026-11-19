@@ -4363,10 +4363,6 @@
     "申请人将看到此审核结果。",
     "The requester will see this decision."
   ],
-  "[\"发布可跨项目复用的通用做法。相关经验会在 PR 审查和 Issue 分析时用作参考。\",\"Publish general engineering practices. Relevant entries inform pull request reviews and issue analysis.\"]": [
-    "发布可跨项目复用的通用做法。相关经验会在 PR 审查和 Issue 分析时用作参考。",
-    "Publish general engineering practices. Relevant entries inform pull request reviews and issue analysis."
-  ],
   "[\"配置不能同时应用在同一 PR 或 Issue 上的互斥标签列表。\",\"Configure mutually exclusive label groups.\"]": [
     "配置不能同时应用在同一 PR 或 Issue 上的互斥标签列表。",
     "Configure mutually exclusive label groups."
@@ -6450,6 +6446,10 @@
   "[\"没有匹配的仓库\",\"No matching repositories\"]": [
     "没有匹配的仓库",
     "No matching repositories"
+  ],
+  "[\"发布可跨项目复用的通用做法。相关经验会在 PR 审查、Issue 分析、对话、Agent 任务和仓库扫描时用作参考。\",\"Publish general engineering practices for relevant pull request reviews, issue analysis, chats, Agent tasks and repository scans.\"]": [
+    "发布可跨项目复用的通用做法。相关经验会在 PR 审查、Issue 分析、对话、Agent 任务和仓库扫描时用作参考。",
+    "Publish general engineering practices for relevant pull request reviews, issue analysis, chats, Agent tasks and repository scans."
   ],
   "[\"暂无流水\",\"No transactions\"]": [
     "暂无流水",

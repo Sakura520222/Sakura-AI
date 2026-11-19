@@ -682,6 +682,7 @@ class ScanWorker:
         from backend.services.ai_reviewer.tools.pinned_repo_adapter import (
             PinnedRepoAdapter,
         )
+        from backend.services.global_memory_service import global_experience_for_model
         from backend.services.platform_runtime import (
             TRUNCATED_STOP_REASONS,
             RuntimeReply,
@@ -692,6 +693,7 @@ class ScanWorker:
             run_protocol_repair_loop,
         )
         from backend.services.scan_prompt_builder import (
+            SCAN_CATEGORIES,
             build_sakura_knowledge_section,
             build_scan_context,
             build_scan_system_prompt,
@@ -712,6 +714,9 @@ class ScanWorker:
             repo_path=repo_path,
             file_list=file_list,
             commit_sha=commit_sha,
+        )
+        global_reference = global_experience_for_model(
+            " ".join((*SCAN_CATEGORIES, scan_context["languages"]))
         )
 
         # 2. 构建消息（英文强化 system + 不可信证据边界的 user）
@@ -868,6 +873,7 @@ class ScanWorker:
                     role="main",
                     context=invocation_context,
                     observer=observer,
+                    transient_context=global_reference,
                 )
             except Exception:
                 logger.exception("全仓扫描 AI 调用失败")

@@ -59,6 +59,7 @@ from backend.services.agent_team.tools.use_skill_tool import UseSkillTool
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.ai_reviewer.compression.errors import UsagePersistenceError
 from backend.services.ai_reviewer.token_tracker import TokenTracker
+from backend.services.global_memory_service import global_experience_for_model
 from backend.services.platform_runtime import (
     TRUNCATED_STOP_REASONS,
     PlatformRuntimeError,
@@ -666,6 +667,7 @@ class FullStackExpertAgent:
             )
 
         projected = []
+        global_reference = global_experience_for_model(f"{task_title}\n{task_summary}")
 
         async def prepare_turn():
             nonlocal round_num, projected
@@ -782,6 +784,7 @@ class FullStackExpertAgent:
                     tool_choice="auto",
                     role="agent_team",
                     cancel_event=cancel_event,
+                    transient_context=global_reference,
                 )
             except BaseException as exc:
                 # Preserve provider/cancellation failures if a post hook fails.

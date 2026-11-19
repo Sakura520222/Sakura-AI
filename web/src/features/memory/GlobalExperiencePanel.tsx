@@ -78,8 +78,8 @@ export function GlobalExperiencePanel() {
       <PageHeader
         title={t("全局经验", "Global experience")}
         description={t(
-          "发布可跨项目复用的通用做法。相关经验会在 PR 审查和 Issue 分析时用作参考。",
-          "Publish general engineering practices. Relevant entries inform pull request reviews and issue analysis.",
+          "发布可跨项目复用的通用做法。相关经验会在 PR 审查、Issue 分析、对话、Agent 任务和仓库扫描时用作参考。",
+          "Publish general engineering practices for relevant pull request reviews, issue analysis, chats, Agent tasks and repository scans.",
         )}
         actions={
           <div className="memory-actions">

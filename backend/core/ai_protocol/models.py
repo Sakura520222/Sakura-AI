@@ -21,6 +21,16 @@ DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000
 TransientModelContext = Callable[[], Awaitable[str | None]]
 
 
+@dataclass(frozen=True)
+class OptionalTransientModelContext:
+    """Advisory context that may be dropped for a candidate's input budget."""
+
+    load: TransientModelContext
+
+    async def __call__(self) -> str | None:
+        return await self.load()
+
+
 # =============================================================================
 # 枚举 / Enums
 # =============================================================================

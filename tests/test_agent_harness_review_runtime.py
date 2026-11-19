@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections import OrderedDict
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from loguru import logger
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from backend.core import config
 from backend.models import agent_team_models as models
+from backend.services import global_memory_service
 from backend.services.agent_team import fullstack_expert as runtime
 from backend.services.agent_team.iteration_loop import IterationLoopService
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
@@ -418,6 +420,38 @@ async def test_fresh_run_checkpoints_exactly_one_system_seed(
     durable = await checkpoint.load_messages(cursor.session_id)
     assert sum(message["role"] == "system" for message in durable) == 1
     assert model_system_counts == [1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source_type", ["cloud", "manual"])
+async def test_agent_turn_loads_goal_references_outside_durable_history(
+    persistence, tmp_path, model_factory, monkeypatch, source_type
+):
+    checkpoint, _ = persistence
+    note = "Published context for bounded retries."
+    load = AsyncMock(return_value=note)
+    monkeypatch.setattr(global_memory_service, "load_global_experience_reference", load)
+
+    async def model(messages, **kwargs):
+        assert await kwargs["transient_context"]() == note
+        assert note not in str(messages)
+        assert "reference data" in messages[0]["content"]
+        return SimpleNamespace(choices=[], usage=None)
+
+    model_factory(model)
+    loop = IterationLoopService(
+        tmp_path, AgentTeamWorkspaceService(tmp_path), checkpoint=checkpoint
+    )
+    await loop.run(
+        "Bound retries",
+        "Preserve accounting after reconnecting",
+        source_type=source_type,
+    )
+    load.assert_awaited_once_with(
+        "Bound retries\nPreserve accounting after reconnecting"
+    )
+    cursor = await checkpoint.get_resume_cursor()
+    assert note not in str(await checkpoint.load_messages(cursor.session_id))
 
 
 @pytest.mark.asyncio
