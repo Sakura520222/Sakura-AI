@@ -22,14 +22,20 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol
 
-from .config import SandboxdConfig
+from .config import SandboxdConfig, is_immutable_image_reference
 from .errors import (
     CleanupFailedError,
     ImageUnavailableError,
     InvalidRequestError,
     RuntimeUnavailableError,
 )
-from .managed_protocol import BACKEND_ARGV, MAX_LINE_BYTES
+from .managed_protocol import (
+    BACKEND,
+    BACKEND_ARGV,
+    MAX_LINE_BYTES,
+    OPENCODE_BACKEND,
+    OPENCODE_BACKEND_ARGV,
+)
 from .models import (
     REQUEST_ID_PATTERN,
     WORKSPACE_KEY_PATTERN,
@@ -70,6 +76,19 @@ CONTAINER_WORKSPACE = "/workspace"
 _MANAGED_PROVIDER_ARGV = ("/usr/local/bin/sakura-provider-launcher",)
 CONTAINER_HOME = "/home/agent"
 CONTAINER_TMP = "/tmp"
+_OPENCODE_ENVIRONMENT = (
+    "NODE_VERSION=",
+    f"XDG_CONFIG_HOME={CONTAINER_HOME}/.config",
+    f"XDG_DATA_HOME={CONTAINER_HOME}/.local/share",
+    f"XDG_STATE_HOME={CONTAINER_HOME}/.local/state",
+    f"XDG_CACHE_HOME={CONTAINER_HOME}/.cache",
+    "OPENCODE_DISABLE_PROJECT_CONFIG=1",
+    "OPENCODE_DISABLE_AUTOUPDATE=1",
+    "OPENCODE_DISABLE_MODELS_FETCH=1",
+    "OPENCODE_DISABLE_LSP_DOWNLOAD=1",
+    "OPENCODE_PERMISSION={\"*\":\"deny\"}",
+    'OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny"},"share":"disabled","snapshot":false,"plugin":[],"mcp":{}}',
+)
 CONTAINER_GIT_ROOT = "/sakura-git"
 CONTAINER_GIT_COMMON = f"{CONTAINER_GIT_ROOT}/common"
 # Keep the task metadata below the common Git directory.  Git's linked
@@ -455,6 +474,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         command_runner: CommandRunner | None = None,
         log_runner: LogRunner | None = None,
         enable_managed_backend: bool = False,
+        opencode_image_reference: str | None = None,
     ) -> None:
         if not config.workspace_root:
             raise ValueError("Docker runtime requires a server-owned workspace_root")
@@ -462,11 +482,14 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             raise ValueError("Docker production runtime requires a runner image digest")
         if config.instance_id is None:
             raise ValueError("Docker runtime requires an explicit stable instance_id")
+        if opencode_image_reference is not None and not is_immutable_image_reference(opencode_image_reference):
+            raise ValueError("OpenCode runtime image must be an immutable digest")
         self.config = config
         self.workspace_resolver = WorkspaceResolver(config.workspace_root)
         self._command_runner = command_runner
         self._log_runner = log_runner
         self._enable_managed_backend = enable_managed_backend
+        self._opencode_image_reference = opencode_image_reference
         self._active: dict[str, _ContainerState] = {}
         self._workspace_leases: dict[str, _WorkspaceLease] = {}
         self._lock = asyncio.Lock()
@@ -482,6 +505,10 @@ class DockerRuntimeAdapter(RuntimeAdapter):
     def image_reference(self) -> str:
         assert self.config.runner_image_digest is not None
         return self.config.runner_image_digest
+
+    @property
+    def opencode_image_reference(self) -> str | None:
+        return self._opencode_image_reference
 
     @property
     def instance_id(self) -> str:
@@ -573,6 +600,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         command: tuple[str, ...],
         managed: bool = False,
         provider_socket: ProviderSocket | None = None,
+        opencode: bool = False,
     ) -> tuple[str, ...]:
         labels = (
             SERVICE_LABEL,
@@ -662,7 +690,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 if workdir != "."
                 else CONTAINER_WORKSPACE,
                 "--entrypoint",
-                "",
+                OPENCODE_BACKEND_ARGV[0] if opencode else "",
             )
         )
         if provider_socket is not None:
@@ -691,7 +719,9 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 "GIT_TERMINAL_PROMPT=0",
                 "GIT_OPTIONAL_LOCKS=0",
             )
-        if managed:
+        if opencode:
+            environment += _OPENCODE_ENVIRONMENT
+        elif managed:
             # Codex requires an explicit home to already exist. The
             # dedicated, empty tmpfs exists before the process starts.
             environment += (f"CODEX_HOME={CONTAINER_HOME}",)
@@ -977,13 +1007,21 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         cancel_event: asyncio.Event,
         deadline: float,
     ) -> _DockerBackendChannel:
+        opencode = launch.backend == OPENCODE_BACKEND
+        if opencode:
+            reference, command = self.opencode_image_reference, OPENCODE_BACKEND_ARGV
+        elif launch.backend == BACKEND and self._enable_managed_backend:
+            reference, command = self.image_reference, BACKEND_ARGV
+        else:
+            reference, command = None, ()
         if (
-            not self._enable_managed_backend
+            reference is None
             or self.config.docker_binary != "docker"
-            or launch.image_digest != self.image_reference
-            or launch.argv != BACKEND_ARGV
+            or launch.image_digest != reference
+            or launch.argv != command
             or not launch.read_only
             or launch.network_mode != "none"
+            or (opencode and launch.provider_binding is not None)
         ):
             raise RuntimeUnavailableError("managed backend launch is not admitted")
         snapshot = launch.workspace
@@ -1010,7 +1048,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         await self._acquire_workspace_lease(request_id, snapshot, exclusive=True)
         try:
             self._verify_managed_snapshot(snapshot, cancel_event)
-            image = await self._inspect_managed_image(deadline)
+            image = await self._inspect_managed_image(deadline, reference, opencode=opencode)
             if self._command_runner is None:
                 try:
                     await self._ensure_workspace_handoff(snapshot, None)
@@ -1047,9 +1085,10 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 read_only=True,
                 git_mount_plan=None,
                 image=image,
-                command=_MANAGED_PROVIDER_ARGV if provider_socket else BACKEND_ARGV,
+                command=command[1:] if opencode else (_MANAGED_PROVIDER_ARGV if provider_socket else command),
                 managed=True,
                 provider_socket=provider_socket,
+                opencode=opencode,
             )
             self._verify_managed_snapshot(snapshot, cancel_event)
         except BaseException:
@@ -1100,7 +1139,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 "managed backend workspace identity changed"
             ) from exc
 
-    async def _inspect_managed_image(self, deadline: float) -> str:
+    async def _inspect_managed_image(self, deadline: float, reference: str, *, opencode: bool = False) -> str:
         # An image-declared anonymous volume would bypass the writable tmpfs
         # layout. Create uses the verified local ID rather than the alias.
         result = await self._run_command(
@@ -1109,7 +1148,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 "image",
                 "inspect",
                 f"--format={_IMAGE_ADMISSION_FORMAT}",
-                self.image_reference,
+                reference,
             ),
             deadline,
         )
@@ -1123,25 +1162,29 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             not isinstance(image_id, str)
             or not _LOCAL_IMAGE_ID_RE.fullmatch(image_id)
             or (
-                self.image_reference != image_id
+                reference != image_id
                 and (
-                    not isinstance(digests, list) or self.image_reference not in digests
+                    not isinstance(digests, list) or reference not in digests
                 )
             )
             or os_name != "linux"
             or not isinstance(image_config, dict)
             or image_config.get("Volumes") not in (None, {})
-            or not self._managed_image_environment_allowed(image_config.get("Env"))
+            or not self._managed_image_environment_allowed(image_config.get("Env"), opencode=opencode)
         ):
             raise ImageUnavailableError()
         return image_id
 
     @staticmethod
-    def _managed_image_environment_allowed(environment: object) -> bool:
+    def _managed_image_environment_allowed(environment: object, *, opencode: bool = False) -> bool:
         # Docker inherits image ENV by default. Admit only keys explicitly
         # overwritten by the fixed create argv; never accept baked auth,
         # proxy, dynamic-loader or provider configuration via image ENV.
-        overwritten = {"HOME", "PATH", "LANG", "LC_ALL", "CI", "TERM", "CODEX_HOME"}
+        overwritten = {"HOME", "PATH", "LANG", "LC_ALL", "CI", "TERM"}
+        if opencode:
+            overwritten |= {value.partition("=")[0] for value in _OPENCODE_ENVIRONMENT}
+        else:
+            overwritten.add("CODEX_HOME")
         return environment is None or (
             isinstance(environment, list)
             and all(

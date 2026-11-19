@@ -16,7 +16,11 @@ from sakura_ai_sandboxer.errors import (
     InvalidRequestError,
     RuntimeUnavailableError,
 )
-from sakura_ai_sandboxer.managed_protocol import BACKEND_ARGV, MAX_LINE_BYTES
+from sakura_ai_sandboxer.managed_protocol import (
+    BACKEND_ARGV,
+    MAX_LINE_BYTES,
+    OPENCODE_BACKEND_ARGV,
+)
 from sakura_ai_sandboxer.managed_sessions import ManagedBackendLaunch
 from test_docker_runtime import IMAGE, _config, _request, _workspace
 
@@ -113,6 +117,36 @@ class _Docker:
 @pytest.fixture
 def docker(tmp_path, monkeypatch):
     return _Docker(*_workspace(tmp_path), monkeypatch)
+
+
+@pytest.mark.asyncio
+async def test_opencode_runtime_uses_separate_image_fixed_entrypoint_and_deny_all_environment(docker):
+    opencode_image = "sha256:" + "e" * 64
+    docker.adapter._opencode_image_reference = opencode_image
+    docker.image_metadata = [
+        opencode_image, [], "linux",
+        {"Env": ["PATH=/untrusted", "XDG_CONFIG_HOME=/untrusted", "NODE_VERSION=fixture", "OPENCODE_DISABLE_LSP_DOWNLOAD=0"]},
+    ]
+    docker.launch = replace(docker.launch, backend="opencode_acp", image_digest=opencode_image)
+
+    with pytest.raises(RuntimeUnavailableError, match="not admitted"):
+        await docker.adapter.open_backend(
+            replace(docker.launch, image_digest=IMAGE), cancel_event=asyncio.Event(), deadline=_deadline()
+        )
+    await docker.open()
+    image_inspect, create, _running = docker.calls
+    assert image_inspect[-1] == opencode_image
+    assert create[create.index("--entrypoint") + 1] == OPENCODE_BACKEND_ARGV[0]
+    assert create[-len(OPENCODE_BACKEND_ARGV):] == (opencode_image, *OPENCODE_BACKEND_ARGV[1:])
+    assert create[create.index("--network") + 1] == "none"
+    assert create[create.index("--user") + 1] == "65532:65532"
+    assert "--read-only" in create and create.count("--mount") == 1
+    assert 'OPENCODE_PERMISSION={"*":"deny"}' in create
+    assert "OPENCODE_DISABLE_PROJECT_CONFIG=1" in create
+    assert {"XDG_CONFIG_HOME=/home/agent/.config", "NODE_VERSION=", "OPENCODE_DISABLE_LSP_DOWNLOAD=1"} <= set(create)
+    assert not any("/untrusted" in argument for argument in create)
+    assert not any("PROVIDER" in argument or "CODEX_HOME" in argument for argument in create)
+    await docker.cancel()
 
 
 @pytest.mark.asyncio

@@ -1,7 +1,4 @@
-"""Isolated text-only contract for OpenCode v1.19.6 over ACP v1.
-
-No runtime is registered and there is no subprocess or credential transport.
-"""
+"""Isolated OpenCode v1.19.6 protocol contracts over ACP v1."""
 
 import asyncio
 import hashlib
@@ -36,7 +33,7 @@ class OpenCodeError(PlatformRuntimeError):
 @dataclass(frozen=True)
 class OpenCodeLaunch:
     isolation_id: UUID
-    model: str
+    model: str | None = None
     version: str = field(default=_VERSION, init=False)
     argv: tuple[str, ...] = field(
         default=(
@@ -54,6 +51,8 @@ class OpenCodeLaunch:
 
     def trusted_environment(self) -> dict[str, str]:
         """Fixed settings overlay. The isolated host must supply a clean environment."""
+        if self.model is None:
+            raise OpenCodeError("opencode_model_unavailable")
         return {
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
@@ -100,6 +99,15 @@ class OpenCodeResult:
     session_id: str
     stop_reason: str
     text: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class OpenCodeProbeResult:
+    backend: str = field(default="opencode_acp", init=False)
+    version: str = field(default=_VERSION, init=False)
+    protocol: int = field(default=_PROTOCOL, init=False)
+    model_available: bool = field(default=False, init=False)
+    write_tools_available: bool = field(default=False, init=False)
 
 
 @dataclass(frozen=True)
@@ -394,6 +402,60 @@ def _verify_config(result: dict, model: str) -> None:
         raise OpenCodeError("opencode_config_mismatch")
 
 
+async def _initialize(rpc: _ACPConnection, stop: asyncio.Event | None) -> dict:
+    info = await rpc.exchange(
+        "initialize",
+        {
+            "protocolVersion": _PROTOCOL,
+            "clientCapabilities": {
+                "fs": {"readTextFile": False, "writeTextFile": False},
+                "terminal": False,
+            },
+        },
+        stop=stop,
+    )
+    agent = _object(info.get("agentInfo"))
+    if (
+        type(info.get("protocolVersion")) is not int
+        or info["protocolVersion"] != _PROTOCOL
+        or agent.get("name") != "OpenCode"
+        or agent.get("version") != _VERSION
+    ):
+        raise OpenCodeError("opencode_version_mismatch")
+    return info
+
+
+async def probe_opencode(
+    transport: OpenCodeTransport,
+    *,
+    isolation_id: UUID,
+    read_idle_seconds: float,
+    cancel_event: asyncio.Event | None = None,
+) -> OpenCodeProbeResult:
+    """Verify the exact ACP peer and close it before reporting readiness."""
+    if not isinstance(isolation_id, UUID) or not math.isfinite(read_idle_seconds) or read_idle_seconds <= 0:
+        raise ValueError("An isolated scope and a finite read-inactivity interval are required")
+    if cancel_event is not None and cancel_event.is_set():
+        raise asyncio.CancelledError
+    try:
+        wire = transport.open(OpenCodeLaunch(isolation_id))
+    except Exception:
+        raise OpenCodeError("opencode_disconnected") from None
+    rpc = _ACPConnection(wire, read_idle_seconds)
+    try:
+        if wire.isolation_id != isolation_id:
+            raise OpenCodeError("opencode_scope_mismatch")
+        await _initialize(rpc, cancel_event)
+    except BaseException as failure:
+        try:
+            await OpenCodeAdapter._close(rpc)
+        except OpenCodeError:
+            failure.add_note("opencode_cleanup_failed")
+        raise
+    await OpenCodeAdapter._close(rpc)
+    return OpenCodeProbeResult()
+
+
 class OpenCodeAdapter:
     def __init__(
         self,
@@ -467,25 +529,7 @@ class OpenCodeAdapter:
         stop: asyncio.Event | None,
         on_text: Callable[[str], None] | None,
     ) -> tuple[OpenCodeResult, _Checkpoint | None]:
-        info = await rpc.exchange(
-            "initialize",
-            {
-                "protocolVersion": _PROTOCOL,
-                "clientCapabilities": {
-                    "fs": {"readTextFile": False, "writeTextFile": False},
-                    "terminal": False,
-                },
-            },
-            stop=stop,
-        )
-        agent = _object(info.get("agentInfo"))
-        if (
-            type(info.get("protocolVersion")) is not int
-            or info["protocolVersion"] != _PROTOCOL
-            or agent.get("name") != "OpenCode"
-            or agent.get("version") != _VERSION
-        ):
-            raise OpenCodeError("opencode_version_mismatch")
+        info = await _initialize(rpc, stop)
         params = {"cwd": _CWD, "mcpServers": []}
         if checkpoint is not None:
             if _object(info.get("agentCapabilities")).get("loadSession") is not True:
@@ -511,6 +555,7 @@ class OpenCodeAdapter:
             events.bind(_identifier(session.get("sessionId"), _SESSION_ID))
             if events.history.items:
                 raise OpenCodeError("opencode_unexpected_message")
+        assert self._launch.model is not None
         _verify_config(session, self._launch.model)
         session_id = _identifier(events.session_id, _SESSION_ID)
         history = events.history

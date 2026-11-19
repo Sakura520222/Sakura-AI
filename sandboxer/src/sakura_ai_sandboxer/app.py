@@ -92,15 +92,17 @@ def create_app(
     """Build an ASGI app; tests inject ``FakeRuntimeAdapter`` here."""
 
     service = SandboxExecutionService(config, runtime)
+    opencode_image = getattr(service.runtime, "opencode_image_reference", None)
     # A future managed runtime must be the same trusted adapter as /exec so it
     # can share workspace leases and cancellation ownership.
     managed_runtime = (
         cast(ManagedBackendRuntime, service.runtime)
-        if managed_models and callable(getattr(service.runtime, "open_backend", None))
+        if (managed_models or opencode_image) and callable(getattr(service.runtime, "open_backend", None))
         else None
     )
     sessions = ManagedBackendSessions(
         service.config, managed_runtime, managed_models,
+        opencode_image_reference=opencode_image,
         authorize_provider=authorize_provider_registration,
     )
 

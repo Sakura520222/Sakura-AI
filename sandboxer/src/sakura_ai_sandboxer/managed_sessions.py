@@ -26,9 +26,13 @@ from .managed_protocol import (
     BACKEND,
     BACKEND_ARGV,
     MAX_LINE_BYTES,
+    OPENCODE_BACKEND,
+    OPENCODE_BACKEND_ARGV,
     ManagedBackendStart,
+    opencode_initialize_response,
     parse_line,
     validate_input,
+    validate_opencode_initialize,
 )
 from .managed_provider_broker import (
     ProviderBroker,
@@ -48,9 +52,13 @@ class ManagedBackendLaunch:
     provider_binding: ProviderSocketBinding | None = field(
         default=None, repr=False, kw_only=True
     )
-    argv: tuple[str, ...] = field(init=False, default=BACKEND_ARGV)
+    backend: str = field(default=BACKEND, kw_only=True)
     read_only: bool = field(init=False, default=True)
     network_mode: str = field(init=False, default="none")
+
+    @property
+    def argv(self) -> tuple[str, ...]:
+        return OPENCODE_BACKEND_ARGV if self.backend == OPENCODE_BACKEND else BACKEND_ARGV
 
 
 class ManagedBackendChannel(Protocol):
@@ -119,6 +127,7 @@ class ManagedBackendSessions:
         *,
         idle_seconds: float = 120.0,
         poll_seconds: float = 10.0,
+        opencode_image_reference: str | None = None,
         authorize_provider: Callable[[RegisteredProviderStart], Awaitable[bool]]
         | None = None,
     ):
@@ -129,6 +138,9 @@ class ManagedBackendSessions:
         self._config = config
         self._runtime = runtime
         self._models = models
+        if opencode_image_reference is not None and not is_immutable_image_reference(opencode_image_reference):
+            raise ValueError("OpenCode managed runtime requires an immutable image")
+        self._opencode_image_reference = opencode_image_reference
         self._authorize_provider = authorize_provider
         self._resolver = (
             WorkspaceResolver(config.workspace_root) if config.workspace_root else None
@@ -151,19 +163,21 @@ class ManagedBackendSessions:
         *,
         registration: RegisteredProviderStart | None = None,
     ) -> dict:
-        image = self._config.runner_image_digest
+        opencode = request.backend == OPENCODE_BACKEND
+        image = self._opencode_image_reference if opencode else self._config.runner_image_digest
         if (
             self._runtime is None
             or self._resolver is None
             or not is_immutable_image_reference(image)
-            or not self._models
+            or (not opencode and not self._models)
             or not self.max_line_bytes
         ):
             raise RuntimeUnavailableError("managed backend transport is unavailable")
         assert image is not None
         if registration is not None:
             if (
-                self._authorize_provider is None
+                opencode
+                or self._authorize_provider is None
                 or registration.image_digest != image
                 or registration.model_id not in self._models
                 or registration.request_id != request.request_id
@@ -232,6 +246,7 @@ class ManagedBackendSessions:
                         record.runtime_id,
                         record.snapshot,
                         image,
+                        backend=request.backend,
                         provider_binding=record.provider.binding(record.runtime_id)
                         if record.provider is not None
                         else None,
@@ -260,12 +275,15 @@ class ManagedBackendSessions:
                 self._watch_provider_registration(record)
             )
             _detach_task(record.registration_task)
-        return {
-            "backend": BACKEND,
+        result = {
+            "backend": request.backend,
             "request_id": request.request_id,
             "session_token": token,
             "max_line_bytes": self.max_line_bytes,
         }
+        if opencode:
+            result["image_digest"] = image
+        return result
 
     def _owned(self, request_id: str, token: str | None) -> _Session:
         record = self._sessions.get(request_id)
@@ -305,12 +323,15 @@ class ManagedBackendSessions:
         self, request_id: str, token: str | None, sequence: int, line: bytes
     ) -> dict:
         record = self._owned(request_id, token)
-        allowed_models = (
-            frozenset({record.provider.registration.model_id})
-            if record.provider is not None
-            else self._models
-        )
-        validate_input(line, self.max_line_bytes, allowed_models)
+        if record.request.backend == OPENCODE_BACKEND:
+            validate_opencode_initialize(line, self.max_line_bytes, sequence)
+        else:
+            allowed_models = (
+                frozenset({record.provider.registration.model_id})
+                if record.provider is not None
+                else self._models
+            )
+            validate_input(line, self.max_line_bytes, allowed_models)
         digest = hashlib.sha256(line).digest()
         async with record.write_lock:
             channel = self._channel(record)
@@ -354,6 +375,10 @@ class ManagedBackendSessions:
                 }
             if sequence != record.read_sequence:
                 raise RequestConflictError("backend output sequence does not match")
+            if record.request.backend == OPENCODE_BACKEND and (
+                sequence != 0 or record.write_sequence != 1
+            ):
+                raise RequestConflictError("OpenCode initialization is not pending")
             if record.read_task is None:
                 record.read_task = asyncio.create_task(
                     channel.receive_line(
@@ -374,8 +399,12 @@ class ManagedBackendSessions:
                 if line == b"":
                     await asyncio.shield(self._schedule_close(record))
                     return {"sequence": sequence, "state": "closed"}
-                parse_line(line, self.max_line_bytes)
-                decoded = line.decode()
+                frame = parse_line(line, self.max_line_bytes)
+                decoded = (
+                    opencode_initialize_response(frame)
+                    if record.request.backend == OPENCODE_BACKEND
+                    else line.decode()
+                )
                 await self._verify_workspace(record)
             except asyncio.CancelledError:
                 # Leave a completed read cached on the task until the caller retries.

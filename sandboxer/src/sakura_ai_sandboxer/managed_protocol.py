@@ -1,4 +1,4 @@
-"""Bounded JSONL admission for the daemon-owned Codex backend profile."""
+"""Bounded JSONL admission for daemon-owned backend profiles."""
 
 from __future__ import annotations
 
@@ -13,6 +13,20 @@ from .models import REQUEST_ID_PATTERN, WORKSPACE_KEY_PATTERN, StrictModel
 
 BACKEND = "codex_app_server"
 BACKEND_ARGV = ("/usr/local/bin/codex", "app-server", "--listen", "stdio://")
+OPENCODE_BACKEND = "opencode_acp"
+OPENCODE_VERSION = "1.19.6"
+OPENCODE_PROTOCOL = 1
+OPENCODE_BACKEND_ARGV = (
+    "/usr/local/bin/opencode",
+    "acp",
+    "--cwd",
+    "/workspace",
+    "--hostname",
+    "127.0.0.1",
+    "--port",
+    "0",
+    "--no-mdns",
+)
 MAX_LINE_BYTES = 64 * 1024
 _ID_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 _THREAD_DEFAULTS = {
@@ -24,7 +38,7 @@ _TURN_POLICY = {"type": "readOnly", "networkAccess": False}
 
 
 class ManagedBackendStart(StrictModel):
-    backend: Literal["codex_app_server"]
+    backend: Literal["codex_app_server", "opencode_acp"]
     request_id: StrictStr = Field(pattern=REQUEST_ID_PATTERN)
     workspace_key: StrictStr = Field(pattern=WORKSPACE_KEY_PATTERN)
 
@@ -59,6 +73,69 @@ def parse_line(data: bytes, maximum_bytes: int) -> dict:
     if not isinstance(frame, dict):
         raise InvalidRequestError("backend JSONL frame must be an object")
     return frame
+
+
+def validate_opencode_initialize(
+    data: bytes, maximum_bytes: int, sequence: int
+) -> None:
+    frame = parse_line(data, maximum_bytes)
+    if sequence != 0 or frame != {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": OPENCODE_PROTOCOL,
+            "clientCapabilities": {
+                "fs": {"readTextFile": False, "writeTextFile": False},
+                "terminal": False,
+            },
+        },
+    }:
+        raise PolicyDeniedError(
+            "frame is outside the managed OpenCode initialization policy"
+        )
+    caps = frame["params"]["clientCapabilities"]
+    if (
+        type(frame["id"]) is not int
+        or type(frame["params"]["protocolVersion"]) is not int
+        or caps["terminal"] is not False
+        or caps["fs"]["readTextFile"] is not False
+        or caps["fs"]["writeTextFile"] is not False
+    ):
+        raise PolicyDeniedError(
+            "frame is outside the managed OpenCode initialization policy"
+        )
+
+
+def opencode_initialize_response(frame: dict) -> str:
+    result = frame.get("result")
+    agent = result.get("agentInfo") if isinstance(result, dict) else None
+    if (
+        frame.keys() != {"jsonrpc", "id", "result"}
+        or frame["jsonrpc"] != "2.0"
+        or type(frame["id"]) is not int
+        or frame["id"] != 1
+        or not isinstance(agent, dict)
+        or agent.get("name") != "OpenCode"
+        or agent.get("version") != OPENCODE_VERSION
+        or type(result.get("protocolVersion")) is not int
+        or result["protocolVersion"] != OPENCODE_PROTOCOL
+    ):
+        raise InvalidRequestError("OpenCode did not return the pinned ACP identity")
+    # Initialization-only mode publishes no peer messages or advertised capabilities.
+    return (
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                    "protocolVersion": OPENCODE_PROTOCOL,
+                    "agentInfo": {"name": "OpenCode", "version": OPENCODE_VERSION},
+                },
+            }
+        )
+        + "\n"
+    )
 
 
 def _identifier(value) -> bool:
