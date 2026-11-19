@@ -102,6 +102,8 @@ class FixtureConnection:
                 | ({"sessionId": SESSION} if method == "session/load" else {})
             )
             commands = [{"name": "init"}, {"name": "review"}, {"name": "compact"}]
+            if mode.startswith("native_"):
+                commands.append({"name": "customize-opencode"})
             if mode == "unknown_command":
                 commands.append({"name": "repo-private"})
             self.enqueue(
@@ -414,7 +416,7 @@ def test_managed_launch_only_accepts_the_host_bound_loopback_model():
         "baseURL": "http://127.0.0.1:43823/v1",
         "timeout": False,
         "headerTimeout": False,
-        "chunkTimeout": 0,
+        "chunkTimeout": False,
     }
     assert config["provider"]["sakura"]["models"]["selected"]["tool_call"] is False
     with pytest.raises(OpenCodeError, match="opencode_model_mismatch"):

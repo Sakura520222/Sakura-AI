@@ -48,7 +48,11 @@ class _Stream(httpx.AsyncByteStream):
             envelopes.append(
                 {
                     "choices": [],
-                    "usage": {"prompt_tokens": 19, "completion_tokens": 5},
+                    "usage": {
+                        "prompt_tokens": 19,
+                        "completion_tokens": 5,
+                        "prompt_tokens_details": {"cached_tokens": 0},
+                    },
                 }
             )
         for frame in envelopes:

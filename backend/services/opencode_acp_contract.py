@@ -24,7 +24,9 @@ _EMPTY_OR_SLASH_PROMPT = re.compile(r"^[\s\ufeff]*(?:/|$)")
 _MAX_PROMPT_BYTES = 64 * 1024
 _MAX_TRANSCRIPT_BYTES = 512 * 1024
 _STOP_REASONS = ("end_turn", "cancelled", "max_tokens", "refusal")
-_BUILTIN_COMMANDS = ("init", "review", "compact")
+# ACP 1.19.6 also advertises the built-in customize-opencode skill. The
+# composer still rejects slash prompts before sending any session/prompt.
+_BUILTIN_COMMANDS = ("init", "review", "compact", "customize-opencode")
 
 
 class OpenCodeError(PlatformRuntimeError):
@@ -102,7 +104,7 @@ class OpenCodeLaunch:
                         "baseURL": f"http://127.0.0.1:{relay.port}/v1",
                         "timeout": False,
                         "headerTimeout": False,
-                        "chunkTimeout": 0,
+                        "chunkTimeout": False,
                     },
                     "models": {
                         "selected": {
