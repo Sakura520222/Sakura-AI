@@ -2154,7 +2154,7 @@ sandbox_daemon_reference() {
 
 sandbox_pull_or_build_images() {
     local prod="$1" runner_ref daemon_ref
-    sandbox_load_deployment_config
+    sandbox_load_deployment_config || return 1
     if [[ "$prod" == "true" ]]; then
         if [[ -z "${PRODUCTION_WEB_IMAGE:-}" ]]; then
             sandbox_pin_latest_web_image || return 1
@@ -2758,8 +2758,8 @@ sandbox_stop() {
         info "sandboxd 未安装/未运行，无需停止" "sandboxd is not installed or running."
         return 0
     fi
+    sandbox_load_deployment_config || return 1
     sandbox_prepare_directories || return 1
-    sandbox_load_deployment_config
     instance=$(sandbox_instance_id) || return 1
     id=$(sandbox_read_container_id 2>/dev/null || sandbox_container_id_from_name "$instance" 2>/dev/null || true)
     if [[ -z "$id" ]]; then
@@ -2788,8 +2788,8 @@ sandbox_uninstall() {
         && ! -e "$SANDBOX_SOCKET_PATH" ]]; then
         return 0
     fi
+    sandbox_load_deployment_config || return 1
     sandbox_prepare_directories || return 1
-    sandbox_load_deployment_config
     instance=$(sandbox_instance_id) || return 1
     recorded_id=$(sandbox_read_container_id 2>/dev/null || true)
     if [[ -n "$recorded_id" ]]; then
@@ -3149,7 +3149,7 @@ configure_compose_service_env_file() {
 
 select_compose_for_operation() {
     local requested_prod="${1:-false}"
-    sandbox_load_deployment_config
+    sandbox_load_deployment_config || return 1
     export SAKURA_SANDBOX_WORKSPACE_ROOT="$SANDBOX_WORKSPACE_ROOT"
     if should_use_production_mode "$requested_prod"; then
         ensure_prod_compose_file || return 1
@@ -5599,6 +5599,7 @@ menu_wait_healthy() {
 # 交给 updater 的三镜像事务；保留本函数仅用于 source 模式的显式本地流程。
 apply_channel_image() {
     local channel="$1" repository channel_tag image compose_cmd digest
+    sandbox_load_deployment_config || return 1
     if [[ "$(read_deployment_mode)" == "image" ]]; then
         fail "image/production mode channel updates must use the host updater three-image transaction" >&2
         return 1

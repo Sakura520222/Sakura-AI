@@ -175,6 +175,7 @@ docker() {
     esac
 }
 menu_wait_healthy() { return 0; }
+ensure_prod_compose_file() { return 0; }
 
 DIGEST_ENV="$DIGEST_DIR/deployment.env"
 # apply_channel_image is retained only for an explicit source/local flow;

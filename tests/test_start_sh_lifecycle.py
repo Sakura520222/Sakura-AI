@@ -1141,7 +1141,7 @@ DEPLOYMENT_ENV_FILE="$case_dir/deployment.env"
 DEPLOY_DIR="$case_dir"
 printf 'SAKURA_DEPLOY_MODE=source\nSAKURA_SANDBOX_DEPENDENCY_NETWORK=sakura-deps_1\n' > "$DEPLOYMENT_ENV_FILE"
 before=$(cat "$DEPLOYMENT_ENV_FILE")
-if sandbox_load_deployment_config || init_deployment_env; then exit 1; fi
+if sandbox_load_deployment_config || init_deployment_env || select_compose_for_operation true; then exit 1; fi
 [[ "$(cat "$DEPLOYMENT_ENV_FILE")" == "$before" ]]
 DEPLOYMENT_ENV_FILE="$case_dir/fresh.env"
 if SAKURA_SANDBOX_DEPENDENCY_NETWORK=none init_deployment_env; then exit 1; fi
