@@ -68,6 +68,9 @@ class ChatTurn(Base):
     )
     request_id = Column(String(36), nullable=False)
     request_digest = Column(String(64), nullable=False)
+    approval_mode = Column(
+        String(8), nullable=False, default="ask", server_default="ask"
+    )
     message = Column(Text, nullable=False)
     image = Column(Text().with_variant(MEDIUMTEXT, "mysql"), nullable=True)
     image_mime_type = Column(String(40), nullable=True)
@@ -114,6 +117,9 @@ class ChatFollowup(Base):
     )
     model_option_id = Column(String(64), nullable=True)
     reasoning_effort = Column(String(8), nullable=True)
+    approval_mode = Column(
+        String(8), nullable=False, default="ask", server_default="ask"
+    )
     created_at = Column(UTCDateTime, default=now_utc, nullable=False)
 
 
@@ -208,6 +214,7 @@ class ChatAction(Base):
     arguments = Column(JSON, nullable=False)
     status = Column(String(20), nullable=False)
     result = Column(JSON, nullable=True)
+    approval_source = Column(String(8), nullable=True)
     created_at = Column(UTCDateTime, default=now_utc, nullable=False)
     admitted_at = Column(UTCDateTime, nullable=True)
     finished_at = Column(UTCDateTime, nullable=True)

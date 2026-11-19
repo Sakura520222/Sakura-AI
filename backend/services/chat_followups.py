@@ -42,17 +42,21 @@ async def enqueue(
     delivery,
     model_option_id=None,
     reasoning_effort=None,
+    approval_mode="ask",
 ):
-    from backend.services.chat_service import ChatError
+    from backend.services.chat_service import CHAT_APPROVAL_MODES, ChatError
 
     conversation = await _owned_conversation(db, conversation_id, owner_id)
     if conversation.archived_at is not None:
         raise ChatError(409, "chat_conversation_archived")
-    digest = hashlib.sha256(
-        json.dumps(
-            (message, delivery, model_option_id, reasoning_effort), ensure_ascii=False
-        ).encode()
-    ).hexdigest()
+    if approval_mode not in CHAT_APPROVAL_MODES:
+        raise ChatError(422, "chat_approval_mode_unavailable")
+    if delivery == "steer":
+        approval_mode = "ask"
+    intent = (message, delivery, model_option_id, reasoning_effort)
+    if approval_mode != "ask":
+        intent += (approval_mode,)
+    digest = hashlib.sha256(json.dumps(intent, ensure_ascii=False).encode()).hexdigest()
     lookup = select(ChatFollowup).where(
         ChatFollowup.conversation_id == conversation_id,
         ChatFollowup.request_id == request_id,
@@ -95,6 +99,7 @@ async def enqueue(
         turn_id=turn,
         model_option_id=model_option_id,
         reasoning_effort=reasoning_effort,
+        approval_mode=approval_mode,
     )
     db.add(row)
     try:
@@ -164,6 +169,7 @@ async def start_queued(db, conversation_id, followup_id, user):
         message=row.message,
         model_option_id=row.model_option_id,
         reasoning_effort=row.reasoning_effort,
+        approval_mode=row.approval_mode,
         queued_followup=row,
     )
 

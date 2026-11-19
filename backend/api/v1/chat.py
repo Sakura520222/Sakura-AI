@@ -74,6 +74,7 @@ class FollowupInput(ChatInput):
     delivery: chat_followups.FollowupDelivery = "steer"
     model_option_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     reasoning_effort: chat_service.ReasoningEffort | None = None
+    approval_mode: chat_service.ApprovalMode = "ask"
 
 
 class FollowupView(BaseModel):
@@ -196,6 +197,7 @@ def _action(action: ChatAction) -> dict:
         "status": status,
         "repository": action.repository,
         "arguments": action.arguments,
+        "approval_source": action.approval_source,
         "result": result,
     }
 
@@ -225,12 +227,14 @@ async def chat_options(_user: dict = Depends(require_api_auth)):
             vision=candidate.model.capabilities.vision,
             efforts=chat_service.chat_model_efforts(candidate),
         )
+    runtime_available = get_platform_runtime().available()
     return ChatOptions(
         models=list(models.values()),
         approval_modes=[
-            ChatApprovalModeOption(id="ask", available=True),
-            ChatApprovalModeOption(id="auto", available=False),
-            ChatApprovalModeOption(id="bypass", available=False),
+            ChatApprovalModeOption(
+                id=mode, available=mode == "ask" or runtime_available
+            )
+            for mode in chat_service.CHAT_APPROVAL_MODES
         ],
         default_approval_mode="ask",
     )
@@ -433,6 +437,7 @@ async def add_followup(
             delivery=body.delivery,
             model_option_id=body.model_option_id,
             reasoning_effort=body.reasoning_effort,
+            approval_mode=body.approval_mode,
         )
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc

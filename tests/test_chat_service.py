@@ -518,19 +518,27 @@ async def test_chat_model_selection_pins_the_configured_account_and_effort(
     role = AsyncMock(return_value=SimpleNamespace(candidates=[first, selected]))
     monkeypatch.setattr(chat_service, "resolve_role_from_config", role)
     monkeypatch.setattr("backend.api.v1.chat.resolve_role_from_config", role)
+    monkeypatch.setattr(
+        "backend.api.v1.chat.get_platform_runtime",
+        lambda: SimpleNamespace(available=lambda: True),
+    )
     options = await available_chat_options(USER)
     assert len({item.id for item in options.models}) == 2
     assert options.models[0].efforts == ()
     assert options.models[1].efforts == ("low", "medium", "high")
     assert "credential-fixture" not in options.model_dump_json()
-    assert [mode.id for mode in options.approval_modes if mode.available] == ["ask"]
+    assert [mode.id for mode in options.approval_modes if mode.available] == [
+        "ask",
+        "auto",
+        "bypass",
+    ]
     conversation = await create(chat_db)
     request_id = str(uuid.uuid4())
     async with chat_db() as db:
         for overrides, error_code in (
             ({"model_option_id": "d" * 64}, "chat_model_option_unavailable"),
             ({"reasoning_effort": "high"}, "chat_reasoning_effort_unavailable"),
-            ({"approval_mode": "auto"}, "chat_approval_mode_unavailable"),
+            ({"approval_mode": "invalid"}, "chat_approval_mode_unavailable"),
         ):
             with pytest.raises(chat_service.ChatError) as refused:
                 await chat_service.admit_turn(
@@ -791,6 +799,148 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
         )
     repo.create_issue.assert_called_once_with(title="Test issue", body="Test body")
     open_repository.assert_awaited_with("owner/project", "owner", write=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "name", "arguments", "expected", "revoke"),
+    [
+        (
+            "auto",
+            "propose_create_branch",
+            {"branch": "docs/update", "sha": _HEAD},
+            "completed",
+            False,
+        ),
+        (
+            "auto",
+            "propose_create_branch",
+            {"branch": "docs/update", "sha": _HEAD},
+            "approval_required",
+            True,
+        ),
+        (
+            "auto",
+            "propose_create_issue",
+            {"title": "Issue", "body": "Details"},
+            "approval_required",
+            False,
+        ),
+        (
+            "auto",
+            "propose_create_pull_request",
+            {
+                "base": "main",
+                "head": "feature/topic",
+                "head_sha": _HEAD,
+                "title": "Update docs",
+                "body": "Summary",
+                "draft": False,
+            },
+            "approval_required",
+            False,
+        ),
+        (
+            "auto",
+            "propose_create_pull_request",
+            {
+                "base": "main",
+                "head": "feature/topic",
+                "head_sha": _HEAD,
+                "title": "Update docs",
+                "body": "Summary",
+                "draft": True,
+            },
+            "completed",
+            False,
+        ),
+        (
+            "bypass",
+            "propose_create_issue",
+            {"title": "Issue", "body": "Details"},
+            "completed",
+            False,
+        ),
+    ],
+)
+async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
+    chat_db, monkeypatch, mode, name, arguments, expected, revoke
+):
+    if not chat_service.get_platform_runtime().available():
+        pytest.skip("Pinned Pi runtime is unavailable in this source checkout")
+    conversation = await create(chat_db, repo=True)
+    repo = SimpleNamespace(full_name="owner/project", id=23)
+
+    async def open_repository(repository, username, *, write=False):
+        assert repository == "owner/project" and username == "owner"
+        if revoke and write:
+            async with chat_db() as db:
+                user = await db.get(TelegramUser, 1)
+                user.is_active = False
+                await db.commit()
+        return repo
+
+    performer = Mock(return_value={"saved": True})
+    monkeypatch.setattr(chat_tools, "open_repository", open_repository)
+    monkeypatch.setattr(chat_tools, "perform_github_write", performer)
+
+    async def stream(_self, messages, **_kwargs):
+        async def chunks():
+            if messages[-1]["role"] == "tool":
+                assert json.loads(messages[-1]["content"])["status"] == expected
+                yield UnifiedStreamEvent(
+                    type="text_delta", text="Tool receipt recorded."
+                )
+                yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
+            else:
+                yield UnifiedStreamEvent(
+                    type="tool_call_start",
+                    tool_index=0,
+                    tool_call=UnifiedToolCall("call-owned", name, ""),
+                )
+                yield UnifiedStreamEvent(
+                    type="tool_call_delta",
+                    tool_index=0,
+                    tool_call=UnifiedToolCall("", "", json.dumps(arguments)),
+                )
+                yield UnifiedStreamEvent(type="done", stop_reason=StopReason.TOOL_USE)
+
+        return chunks()
+
+    monkeypatch.setattr(chat_service.AIApiClient, "stream_with_retry", stream)
+    request_id = str(uuid.uuid4())
+    async with chat_db() as db:
+        turn = await chat_service.admit_turn(
+            db,
+            conversation_id=conversation,
+            user=USER,
+            request_id=request_id,
+            message="Apply a scoped operation",
+            approval_mode=mode,
+        )
+    events = [event async for event in chat_service.stream_turn(turn)]
+    assert events[-1]["status"] == "completed"
+    tool = next(event for event in events if event["type"] == "tool")
+    assert tool["status"] == expected
+    async with chat_db() as db:
+        action = await db.get(ChatAction, tool["action_id"])
+        row = await db.get(ChatTurn, turn.id)
+        assert row.approval_mode == mode
+        if expected == "completed":
+            assert action.status == "completed" and action.approval_source == mode
+            performer.assert_called_once_with(repo, name, arguments)
+        else:
+            assert action.status == "pending" and action.approval_source is None
+            performer.assert_not_called()
+        with pytest.raises(chat_service.ChatError, match="chat_request_conflict"):
+            await chat_service.admit_turn(
+                db,
+                conversation_id=conversation,
+                user=USER,
+                request_id=request_id,
+                message="Apply a scoped operation",
+                approval_mode="ask",
+            )
 
 
 @pytest.mark.parametrize(

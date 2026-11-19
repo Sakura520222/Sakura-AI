@@ -94,25 +94,25 @@ READ_TOOLS = GITHUB_READ_TOOLS | {
 }
 WRITE_TOOLS = {
     "propose_create_issue": (
-        "Propose creating an Issue for the user to confirm",
+        "Request creation of an Issue under the conversation approval mode",
         CreateIssueArgs,
     ),
     "propose_update_issue": (
-        "Propose updating an Issue title and body for the user to confirm",
+        "Request an update to the title and body of an Issue",
         UpdateIssueArgs,
     ),
     "propose_create_branch": (
-        "Propose creating a branch at an exact commit for the user to confirm",
+        "Request creation of a branch at an exact commit",
         CreateBranchArgs,
     ),
     "propose_create_pull_request": (
-        "Propose a pull request for the user to confirm",
+        "Request creation of a pull request at the exact branch head",
         CreatePullArgs,
     ),
     "propose_commit": (
         "Propose one approved commit on an existing non-default branch at its exact head SHA. "
         "Read the branch first. Specify a message and each repository-relative path with its complete "
-        "UTF-8 text, or null to delete the file. The user reviews all proposed changes before publication.",
+        "UTF-8 text, or null to delete the file. Publication follows the conversation approval mode.",
         ProposeCommitArgs,
     ),
     "propose_cloud_task": (

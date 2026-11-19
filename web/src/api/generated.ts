@@ -6028,6 +6028,12 @@ export interface components {
             model_option_id?: string | null;
             /** Reasoning Effort */
             reasoning_effort?: ("low" | "medium" | "high") | null;
+            /**
+             * Approval Mode
+             * @default ask
+             * @enum {string}
+             */
+            approval_mode: "ask" | "auto" | "bypass";
         };
         /** FollowupView */
         FollowupView: {

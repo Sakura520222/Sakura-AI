@@ -17092,6 +17092,16 @@
               }
             ],
             "title": "Reasoning Effort"
+          },
+          "approval_mode": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "auto",
+              "bypass"
+            ],
+            "title": "Approval Mode",
+            "default": "ask"
           }
         },
         "additionalProperties": false,
