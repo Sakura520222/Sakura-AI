@@ -329,10 +329,10 @@ def _validate_strategy_strategies(data: dict) -> None:
 
 
 def _validate_file_filters(data: dict) -> None:
-    """文件过滤：三个列表元素为字符串。"""
-    for field in ("skip_extensions", "skip_paths", "code_extensions"):
-        if field in data:
-            _validate_str_list(data[field], f"file_filters.{field}")
+    if data.keys() - {"code_extensions"}:
+        raise _error("file_filters", "包含不支持的字段", "unknown_field", path="")
+    if "code_extensions" in data:
+        _validate_str_list(data["code_extensions"], "file_filters.code_extensions")
 
 
 # context_enhancement 中 WebUI 表单可编辑的字段（等价迁移旧表单校验：

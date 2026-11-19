@@ -20,7 +20,7 @@ from backend.utils.message_utils import tool_call_to_dict
 
 
 @pytest.fixture(autouse=True)
-def trusted_runtime_dependencies(monkeypatch):
+def trusted_runtime_dependencies(monkeypatch, platform_runtime_transport):
     """These loop tests use task/checkpoint doubles and registered probe tools."""
     from backend.services.agent_team import capability_policy, plugin_config
     from backend.services.agent_team.plugin_config import HarnessPluginConfig
@@ -402,6 +402,43 @@ async def test_interrupted_mutation_requires_reconciliation(agent, client):
     assert result.outcome == "blocked" and result.error == "reconciliation_required"
     assert not (agent.workspace / "x").exists()
     client.call_with_retry.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unavailable_pi_does_not_start_model_or_replay_pending_mutation(
+    agent, client, monkeypatch
+):
+    from backend.services.platform_runtime import PiRuntime
+
+    events = []
+    agent.tool_executor.register(ProbeTool("write", events, read_only=False))
+    restore(agent, [call("write", index=1)], {"call_1": {"status": "pending"}})
+    monkeypatch.setattr(PiRuntime, "available", lambda _: False)
+
+    outcome = await agent.execute("test", "test", source_type="cloud")
+
+    assert outcome.outcome == "blocked" and outcome.error == "runtime_unavailable"
+    assert agent.checkpoint.states["call_1"]["status"] == "pending"
+    assert not events
+    client.call_with_retry.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_ready_pi_reconciles_pending_cloud_effect_before_model(agent, client):
+    events = []
+    agent.tool_executor.register(ProbeTool("write", events, read_only=False))
+    restore(agent, [call("write", index=1)], {"call_1": {"status": "pending"}})
+
+    async def model(**_kwargs):
+        assert agent.checkpoint.states["call_1"]["status"] == "completed"
+        assert events == [("start", 1), ("end", 1)]
+        return response(calls=[call("finish_task", "finish", summary="verified")])
+
+    client.call_with_retry.side_effect = model
+    result = await agent.execute("test", "test", source_type="cloud")
+
+    assert result.success and result.tool_calls_count == 2
+    client.call_with_retry.assert_awaited_once()
 
 
 @pytest.mark.asyncio

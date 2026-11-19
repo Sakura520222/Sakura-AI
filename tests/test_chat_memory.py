@@ -10,7 +10,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI, Header
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from backend.api.v1.chat import router
 from backend.api.v1.deps import require_api_auth
@@ -19,6 +19,7 @@ from backend.models.chat_models import (
     ChatConversation,
     ChatTurn,
     UserMemory,
+    UserMemoryMerge,
     UserMemoryRevision,
 )
 from backend.services import chat_service, chat_tools
@@ -68,6 +69,8 @@ async def source(
 
 @pytest_asyncio.fixture
 async def memory_http(chat_db):
+    async with chat_db.kw["bind"].begin() as conn:
+        await conn.run_sync(UserMemoryMerge.__table__.create)
     app = FastAPI()
     app.include_router(router)
 
@@ -88,6 +91,234 @@ async def memory_http(chat_db):
         transport=httpx.ASGITransport(app=app), base_url="http://fixture"
     ) as client:
         yield client, {"X-CSRF-Token": generate_csrf_token()}
+
+
+async def _capture_fixture(http, db_factory, headers, owner, message, **scopes):
+    path, turn = await source(db_factory, owner, message, **scopes)
+    result = await http.post(
+        path + "/memories", json={"turn_id": turn, "quote": message}, headers=headers
+    )
+    assert result.status_code == 200, result.text
+    return path, turn, result.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_merge_keeps_personal_candidate_expires_and_erases_other_note(
+    memory_http, chat_db
+):
+    http, csrf = memory_http
+    keep_text = "Use four spaces in this example."
+    old_text = "Use two spaces in this example."
+    anchor, _ = await source(chat_db, 1, "This chat is in the personal scope.")
+    _, _, retained = await _capture_fixture(http, chat_db, csrf, 1, keep_text)
+    old_path, old_turn, retired = await _capture_fixture(
+        http, chat_db, csrf, 1, old_text
+    )
+    scope = memory.UserMemoryScope(1, None)
+    async with chat_db() as db:
+        keep_expiry = (await db.get(UserMemory, retained)).expires_at
+        await memory.revise_user_memory(db, scope, retired, 1, "verified", old_text)
+        await db.commit()
+        assert await memory.personal_memory_context(db, scope, "spaces") == [old_text]
+    endpoint = f"{anchor}/memories/{retained}/merge"
+    body = {
+        "retained_version": 1,
+        "retired_id": retired,
+        "retired_version": 2,
+        "confirmed": True,
+    }
+    assert (await http.post(endpoint, json=body)).status_code == 422
+    assert (
+        await http.post(endpoint, json={**body, "confirmed": False}, headers=csrf)
+    ).status_code == 422
+    assert (
+        await http.post(endpoint, json={**body, "retired_id": retained}, headers=csrf)
+    ).status_code == 422
+    for stale in ({"retired_version": 1}, {"retained_version": 2}):
+        result = await http.post(endpoint, json={**body, **stale}, headers=csrf)
+        assert (
+            result.status_code == 409
+            and result.json()["detail"] == "chat_memory_conflict"
+        )
+    result = await http.post(endpoint, json=body, headers=csrf)
+    assert result.status_code == 200 and result.json() == {"id": retained, "version": 2}
+    assert result.headers["cache-control"] == "no-store"
+    assert (await http.post(endpoint, json=body, headers=csrf)).status_code == 409
+    detail = (await http.get(f"{anchor}/memories/{retained}")).json()
+    assert detail["status"] == "candidate" and detail["content"] == keep_text
+    assert detail["history"][0]["replaced"] == {"id": retired, "version": 3}
+    assert old_text not in str(detail)
+    assert (await http.get(f"{anchor}/memories/{retired}")).status_code == 404
+    assert (
+        await http.patch(
+            f"{anchor}/memories/{retired}",
+            json={"version": 3, "status": "verified", "content": old_text},
+            headers=csrf,
+        )
+    ).status_code == 404
+    duplicate = await http.post(
+        old_path + "/memories",
+        json={"turn_id": old_turn, "quote": old_text},
+        headers=csrf,
+    )
+    assert duplicate.status_code == 409
+
+    async with chat_db() as db:
+        kept = await db.get(UserMemory, retained)
+        removed = await db.get(UserMemory, retired)
+        assert kept.expires_at == keep_expiry
+        assert (
+            removed.content,
+            removed.evidence,
+            removed.status,
+            removed.expires_at,
+        ) == ("", "", "deleted", None)
+        before = await db.get(UserMemoryRevision, (retired, 2))
+        after = await db.get(UserMemoryRevision, (retired, 3))
+        assert before.content_digest == hashlib.sha256(old_text.encode()).hexdigest()
+        assert after.content_digest == hashlib.sha256(b"").hexdigest()
+        assert await memory.personal_memory_context(db, scope, "spaces") == []
+    verified = await http.patch(
+        f"{anchor}/memories/{retained}",
+        json={"version": 2, "status": "verified", "content": keep_text},
+        headers=csrf,
+    )
+    assert verified.status_code == 200
+    async with chat_db() as db:
+        assert await memory.personal_memory_context(db, scope, "spaces") == [keep_text]
+
+
+@pytest.mark.asyncio
+async def test_merge_rechecks_repository_and_hides_other_owners_and_scopes(
+    memory_http, chat_db, monkeypatch
+):
+    http, csrf = memory_http
+    ids = {"owner/first": "42", "owner/other": "43"}
+
+    async def authorized(repository, user):
+        return SimpleNamespace(id=int(ids[repository]))
+
+    monkeypatch.setattr(chat_tools, "open_repository", authorized)
+    first = {"repository": "owner/first", "repository_id": "42"}
+    path, _, retained = await _capture_fixture(
+        http, chat_db, csrf, 1, "Keep repository setting.", **first
+    )
+    _, _, different = await _capture_fixture(
+        http,
+        chat_db,
+        csrf,
+        1,
+        "Other repository setting.",
+        repository="owner/other",
+        repository_id="43",
+    )
+    _, _, private = await _capture_fixture(http, chat_db, csrf, 1, "Personal setting.")
+    _, _, other_owner = await _capture_fixture(
+        http,
+        chat_db,
+        {**csrf, "X-Fixture-Owner": "2"},
+        2,
+        "Other user setting.",
+        **first,
+    )
+    peer_path, peer_turn, retired = await _capture_fixture(
+        http, chat_db, csrf, 1, "Retire repository setting.", **first
+    )
+    endpoint = f"{path}/memories/{retained}/merge"
+    body = {
+        "retained_version": 1,
+        "retired_id": retired,
+        "retired_version": 1,
+        "confirmed": True,
+    }
+    for identity in (different, private, other_owner):
+        refused = await http.post(
+            endpoint, json={**body, "retired_id": identity}, headers=csrf
+        )
+        assert refused.status_code == 404 and refused.json() == {
+            "detail": "chat_memory_missing"
+        }
+    assert (
+        await http.post(endpoint, json=body, headers={**csrf, "X-Fixture-Owner": "2"})
+    ).status_code == 404
+    ids["owner/first"] = "99"
+    denied = await http.post(endpoint, json=body, headers=csrf)
+    assert (
+        denied.status_code == 403
+        and denied.json()["detail"] == "chat_repository_changed"
+    )
+    ids["owner/first"] = "42"
+    async with chat_db() as db:
+        await db.execute(
+            update(ChatTurn)
+            .where(ChatTurn.id == peer_turn)
+            .values(request_digest="a" * 64)
+        )
+        await db.commit()
+    assert (await http.post(endpoint, json=body, headers=csrf)).status_code == 404
+    assert (await http.get(f"{peer_path}/memories/{retired}")).status_code == 404
+
+    _, _, current = await _capture_fixture(http, chat_db, csrf, 1, "Current competing setting.", **first)
+    body["retired_id"] = current
+    scope = memory.UserMemoryScope(1, "42")
+    async with chat_db() as db:
+        await memory.revise_user_memory(db, scope, retained, 1, "verified", "Keep repository setting.")
+        keep_expiry = (await db.get(UserMemory, retained)).expires_at
+        await db.execute(update(UserMemory).where(UserMemory.id == current).values(expires_at=now_utc() - timedelta(seconds=1)))
+        await db.commit()
+    body["retained_version"] = 2
+    expired = await http.post(endpoint, json=body, headers=csrf)
+    assert expired.status_code == 409 and expired.json()["detail"] == "chat_memory_merge_unavailable"
+
+    _, _, current = await _capture_fixture(http, chat_db, csrf, 1, "Fresh competing setting.", **first)
+    body["retired_id"] = current
+    assert (await http.post(endpoint, json=body, headers=csrf)).status_code == 200
+    async with chat_db() as db:
+        kept = await db.get(UserMemory, retained)
+        assert (kept.status, kept.expires_at) == ("verified", keep_expiry)
+        assert await memory.personal_memory_context(db, scope, "setting") == ["Keep repository setting."]
+    assert (await http.delete(path, headers=csrf)).status_code == 200
+    async with chat_db() as db:
+        assert await memory.personal_memory_context(db, scope, "setting") == []
+
+
+@pytest.mark.asyncio
+async def test_merge_second_cas_failure_rollback_keeps_both_private_revisions(
+    memory_http, chat_db
+):
+    http, csrf = memory_http
+    path, _, retained = await _capture_fixture(
+        http, chat_db, csrf, 1, "First scoped note."
+    )
+    _, _, retired = await _capture_fixture(
+        http, chat_db, csrf, 1, "Second scoped note."
+    )
+    scope = memory.UserMemoryScope(1, None)
+    async with chat_db() as db:
+        await db.execute(
+            text(
+                f"CREATE TRIGGER reject_second_memory_revision BEFORE UPDATE ON user_memories "
+                f"WHEN NEW.id = {retired} AND NEW.status = 'deleted' BEGIN SELECT RAISE(IGNORE); END"
+            )
+        )
+        await db.commit()
+        await db.execute(text("BEGIN"))
+        with pytest.raises(memory.UserMemoryError, match="chat_memory_conflict"):
+            await memory.merge_user_memories(
+                db,
+                scope,
+                conversation_id=path.rsplit("/", 1)[1],
+                retained_id=retained,
+                retained_version=1,
+                retired_id=retired,
+                retired_version=1,
+            )
+        await db.commit()
+    async with chat_db() as db:
+        assert (await db.get(UserMemory, retained)).version == 1
+        assert (await db.get(UserMemory, retired)).version == 1
+        assert (await db.scalars(select(UserMemoryMerge))).all() == []
+        assert set(await db.scalars(select(UserMemoryRevision.version))) == {1}
 
 
 @pytest.mark.asyncio

@@ -25,7 +25,6 @@ class ToolHandler:
         web_search_tool=None,
         git_tool=None,
         search_files_tool=None,
-        sakura_tool=None,
         fetch_url_tool=None,
         diff_tool=None,
     ):
@@ -37,7 +36,6 @@ class ToolHandler:
             web_search_tool: Web 搜索工具处理器（可选）
             git_tool: Git 信息工具处理器（可选）
             search_files_tool: 跨文件搜索工具处理器（可选）
-            sakura_tool: .sakura/ 文档工具处理器（可选）
             fetch_url_tool: URL 抓取工具处理器（可选）
             diff_tool: PR diff 工具处理器（可选）
         """
@@ -46,7 +44,6 @@ class ToolHandler:
         self.web_search_tool = web_search_tool
         self.git_tool = git_tool
         self.search_files_tool = search_files_tool
-        self.sakura_tool = sakura_tool
         self.fetch_url_tool = fetch_url_tool
         self.diff_tool = diff_tool
 
@@ -58,7 +55,6 @@ class ToolHandler:
             self.web_search_tool,
             self.git_tool,
             self.search_files_tool,
-            self.sakura_tool,
             self.fetch_url_tool,
             diff_tool=diff_tool,
         )

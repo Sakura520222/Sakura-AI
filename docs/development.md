@@ -18,10 +18,13 @@ Intel Mac、macOS 13 及更早版本、Alpine/musl，以及 glibc 低于 2.28 �
 git clone https://github.com/Sakura520222/Sakura-AI.git
 cd Sakura-AI
 uv sync
+npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix backend/runtime/pi
 uv run python -m backend.main
 ```
 
 `uv sync` 会创建 `.venv` 并安装项目依赖，包括以 editable 方式安装的 Updater。实际运行应用需要 MySQL 和 Redis；测试会模拟这些外部服务。
+
+直接运行 Python 源码时，AI 工作流使用项目锁定的 Pi 运行时。安装 Node.js 22.19 或更新版本，并用上述 `npm ci` 命令安装运行时依赖。Docker 镜像已经包含 Node.js 和 Pi。
 
 服务默认绑定 `127.0.0.1:8000`（仅本机访问）。监听地址与端口可通过 Setup 向导、「系统核心配置」页或 `APP_HOST`/`APP_PORT` 环境变量修改，也可用 `--host`/`--port` 显式指定；详见[部署指南 · 监听地址与端口](DEPLOYMENT.md#监听地址与端口)。
 
@@ -31,6 +34,7 @@ uv run python -m backend.main
 
 ```bash
 python -m pip install -r requirements-dev.txt
+npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix backend/runtime/pi
 python -m backend.main
 ```
 
@@ -42,6 +46,7 @@ python -m backend.main
 
 ```powershell
 uv sync --locked
+npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix backend/runtime/pi
 uv run python -m backend.main
 ```
 
@@ -61,7 +66,7 @@ pip 环境中去掉 `uv run` 前缀，使用 `python -m pytest -q`、`ruff check
 
 ## WebUI 开发
 
-发布的源码包和 Git checkout 会使用与后端版本匹配的预构建前端资源。一般运行后端不需要安装 Node.js，也不需要手动构建前端。修改 React 前端时，请按[WebUI 开发指南](webui-2.md)安装依赖并运行 Vite；该指南也说明前端构建、API 类型和翻译校验流程。Vite 开发服务器的后端代理默认指向 `127.0.0.1:8000`；后端改用非默认端口时，以 `APP_PORT=9000 npm run dev` 的方式同步代理目标。
+发布的源码包和 Git checkout 可使用与后端版本匹配的预构建前端资源。修改 React 前端时，请按[WebUI 开发指南](webui-2.md)安装依赖并运行 Vite；该指南也说明前端构建、API 类型和翻译校验流程。Vite 开发服务器的后端代理默认指向 `127.0.0.1:8000`；后端改用非默认端口时，以 `APP_PORT=9000 npm run dev` 的方式同步代理目标。
 
 ## 热重载与重启
 
@@ -91,6 +96,6 @@ Sakura AI source development supports Windows 11 x86_64, Linux x86_64/arm64 with
 
 The project stays on Python 3.14 for now. Dependabot ignores Python base-image versions 3.15 and newer under `/docker`, while continuing 3.14 patch and image digest updates. A Python upgrade requires separate dependency and build-chain validation. Use `uv sync` and `uv run python -m backend.main` for the recommended setup; pip users should install `requirements-dev.txt`, which includes the editable Updater and SQLite test driver. Run tests with `uv run python -m pytest -q` and use `uv run ruff check .` or `uv run python run_ruff.py --check` for read-only checks.
 
-Published source packages and Git checkouts use matching prebuilt frontend assets. Contributors changing React should follow the [WebUI development guide](webui-2.md). `python -m backend.main` enables module-level hot reload for eligible `backend/` changes and supervises application restarts. It identifies the child process as `source` only when neither `SAKURA_DEPLOY_MODE` nor `SAKURA_BUILD_CHANNEL` is set.
+Direct source development uses Node.js 22.19 or later and the lockfile-backed Pi dependencies installed by the `npm ci --prefix backend/runtime/pi` command above. Docker ships Node.js and Pi. Published source packages and Git checkouts can use matching prebuilt frontend assets. Contributors changing React should follow the [WebUI development guide](webui-2.md). `python -m backend.main` enables module-level hot reload for eligible `backend/` changes and supervises application restarts. It identifies the child process as `source` only when neither `SAKURA_DEPLOY_MODE` nor `SAKURA_BUILD_CHANNEL` is set.
 
 Running the application requires MySQL and Redis. Open `/setup` on first launch and read the verification token from the private `config/.setup-token` file (`Get-Content config/.setup-token` in PowerShell or `cat config/.setup-token` on POSIX). Tokens never enter application logs. For isolated Setup Wizard debugging, run `python scripts/dev_bootstrap.py`; its connection config and Setup Token stay beside each other under `.sakura/dev/` by default. See the [Deployment Guide](DEPLOYMENT.md) for deployment details and [CONTRIBUTING_EN.md](https://github.com/Sakura520222/Sakura-AI/blob/develop/CONTRIBUTING_EN.md) for the contribution process.

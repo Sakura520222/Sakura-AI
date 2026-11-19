@@ -6,13 +6,13 @@ evidence; historical quoted records require a separate financial adjustment.
 
 import hashlib
 import json
+from copy import deepcopy
 
 from sqlalchemy import select
 
 from backend.models.ai_usage_models import AIUsageRecord
 from backend.models.billing_models import (
     BillingCallAttempt,
-    BillingPriceProfile,
     BillingReconciliationEvent,
     BillingUsageCharge,
 )
@@ -23,7 +23,6 @@ from backend.services.ai_usage_service import (
     safe_usage_snapshot,
     usage_semantics,
 )
-from backend.services.billing_price_identity import canonical_price_call_kind
 from backend.services.billing_pricing import calculate_price
 from backend.services.billing_service import BillingError, BillingService
 from backend.services.service_execution_capacity import (
@@ -109,28 +108,25 @@ async def resolve_billing_call(
             "Quoted Usage is immutable; append a referenced financial adjustment"
         )
     original_profile_id = attempt.price_profile_id
-    # An unquoted pending request can receive an explicitly reviewed correction;
-    # never select today's tariff automatically or rewrite a frozen fee above.
-    profile_id = price_profile_id or original_profile_id
-    profile = await session.get(BillingPriceProfile, profile_id) if profile_id else None
-    if (
-        profile is None
-        or (
-            profile.provider_id,
-            profile.account_id,
-            profile.model_id,
-            canonical_price_call_kind(profile.call_kind),
-        )
-        != (
+    profile_id = original_profile_id
+    price = attempt.price_snapshot
+    if price is None and original_profile_id is None and price_profile_id is not None:
+        profile = await service._price(
             attempt.provider_id,
-            attempt.account_id,
             attempt.model_id,
-            canonical_price_call_kind(attempt.call_kind),
+            attempt.call_kind,
+            account_id=attempt.account_id,
         )
-        or (profile.call_kind == "chat_stream" and profile.id != original_profile_id)
+        if profile is not None and profile.id == price_profile_id:
+            profile_id = profile.id
+            price = deepcopy(profile.config)
+    if (
+        price is None
+        or profile_id is None
+        or (price_profile_id is not None and price_profile_id != profile_id)
     ):
         raise BillingError(
-            "Reconciliation requires an exact matching reviewed price version"
+            "Reconciliation requires the frozen price or an exact reviewed current price"
         )
     counters = extract_provider_usage(
         usage, input_only=attempt.call_kind in {"embedding", "rerank"}
@@ -194,12 +190,14 @@ async def resolve_billing_call(
             )
         ),
     )
-    calculate_price(record, profile.config)
+    calculate_price(record, price)
     session.add(record)
     session.add(event)
     attempt.usage_record_key = record_key
     attempt.state = "usage_known"
-    attempt.price_profile_id = profile_id
+    if original_profile_id is None:
+        attempt.price_profile_id = profile_id
+        attempt.price_snapshot = price
     await session.flush()
     await service.settle_operation(operation.operation_id)
     return event

@@ -65,7 +65,7 @@ async def test_reviewed_recovery_rejects_another_account_price_before_appending(
             "chat",
             account_id="account-b",
         )
-        with pytest.raises(BillingError, match="exact matching"):
+        with pytest.raises(BillingError, match="exact reviewed current price"):
             await resolve_billing_call(
                 db,
                 call_id=call_id,

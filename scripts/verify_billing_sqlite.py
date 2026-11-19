@@ -112,14 +112,12 @@ async def main(path):
     # Exercise actual CLI dry-run handlers against this same isolated database.
     from scripts import (
         billing_maintenance,
-        migrate_legacy_billing,
         reconcile_payment_events,
         reconcile_webhook_executions,
     )
 
     for module in (
         billing_maintenance,
-        migrate_legacy_billing,
         reconcile_payment_events,
         reconcile_webhook_executions,
     ):
@@ -155,17 +153,6 @@ async def main(path):
             after_id=0,
             batch_size=100,
             manifest=None,
-        )
-    )
-    await migrate_legacy_billing.run(
-        SimpleNamespace(
-            apply=False,
-            actor_id=None,
-            manifest=None,
-            redeem_snapshots=None,
-            source_conversions=None,
-            after_id=0,
-            batch_size=100,
         )
     )
     await database.close_async_db()

@@ -211,11 +211,6 @@ class PRAnalyzer:
         total_changes = 0
 
         for file, file_info in zip(file_list, diff_files, strict=True):
-            # 检查是否应该跳过
-            if get_strategy_config().should_skip_file(file.filename):
-                logger.debug(f"跳过文件: {file.filename}")
-                continue
-
             total_additions += file.additions
             total_deletions += file.deletions
             total_changes += file.changes
@@ -246,7 +241,6 @@ class PRAnalyzer:
             info
             for file in scope.pr_files
             if (info := self._file_info(file)).is_code_file
-            and not get_strategy_config().should_skip_file(file.filename)
         ]
         changed_lines_map, hunk_boundaries, original_indent_map = (
             self._extract_changed_lines(net_code_files)
@@ -513,9 +507,6 @@ class PRAnalyzer:
             # 获取仓库的Git树
             tree = repo.get_git_tree(repo.default_branch, recursive=True)
 
-            # 获取跳过路径配置
-            skip_paths = get_strategy_config().get_file_filters().get("skip_paths", [])
-
             structure = []
             file_count = 0
 
@@ -527,16 +518,6 @@ class PRAnalyzer:
                     )
                     break
 
-                # 检查是否应该跳过该路径
-                should_skip = False
-                for skip_path in skip_paths:
-                    if item.path.startswith(skip_path.rstrip("/")):
-                        should_skip = True
-                        break
-
-                if should_skip:
-                    continue
-
                 if item.type == "tree":
                     structure.append(f"📁 {item.path}/")
                 else:
@@ -544,7 +525,7 @@ class PRAnalyzer:
                     file_count += 1
 
             logger.info(
-                f"获取项目结构完成，共 {len(structure)} 个项目（max_files={max_files}，已过滤skip_paths）"
+                f"获取项目结构完成，共 {len(structure)} 个项目（max_files={max_files}）"
             )
             return structure
 

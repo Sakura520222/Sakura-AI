@@ -1,5 +1,6 @@
 """Versioned Agent/Activity APIs preserve resource ACLs and admission owners."""
 
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,6 +16,7 @@ from backend.models.agent_team_models import (
     AgentTeamFeedback,
     AgentTeamIteration,
     AgentTeamPatchFile,
+    AgentTeamSession,
     AgentTeamTask,
 )
 from backend.services.activity_observability.access_service import ActivityNotFoundError
@@ -26,6 +28,7 @@ async def api():
     engine = create_async_engine("sqlite+aiosqlite://")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     app = FastAPI()
+    app.state.agent_test_sessions = sessions
     app.include_router(agent.router, prefix="/api/v1")
     app.include_router(activity.router, prefix="/api/v1")
     user = {"user_id": 7, "sub": "alice", "role": "user"}
@@ -39,6 +42,7 @@ async def api():
     async with engine.begin() as connection:
         for model in (
             AgentTeamTask,
+            AgentTeamSession,
             AgentTeamIteration,
             AgentTeamPatchFile,
             AgentTeamFeedback,
@@ -94,10 +98,94 @@ async def test_agent_lists_only_initiated_tasks_case_insensitively(api):
     detail = await client.get("/api/v1/agent/tasks/1")
     assert detail.status_code == 200
     assert detail.json()["data"]["iterations"] == []
+    assert detail.json()["data"]["runtime_binding"] is None
     assert (await client.get("/api/v1/agent/tasks/2")).status_code == 404
     user["role"] = "admin"
     assert (await client.get("/api/v1/agent/tasks")).json()["data"]["total"] == 2
     assert (await client.get("/api/v1/agent/tasks/2")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_agent_detail_projects_only_verified_fields_under_existing_acl(api):
+    app, client, user = api
+    binding = {
+        "schema": 1,
+        "backend": "pi",
+        "version": "1.5.2",
+        "protocol": 1,
+        "execution_round": 2,
+        "resume_count": 1,
+        "checkpoint_session_id": 42,
+        "operation_id": "private-billing-carrier",
+        "ownership_token": "private-lease-token",
+        "workspace_identity": "private-digest",
+    }
+    async with app.state.agent_test_sessions() as db:
+        for task_id in (1, 2):
+            task = await db.get(AgentTeamTask, task_id)
+            task.execution_round = task_id + 1
+            task.resume_count = 1
+            task.billing_operation_id = binding["operation_id"]
+            db.add(
+                AgentTeamSession(
+                    task_id=task_id,
+                    iteration_number=0,
+                    role_name="harness_control",
+                    status="completed",
+                    result_payload=json.dumps(binding),
+                )
+            )
+        await db.commit()
+
+    owner = await client.get("/api/v1/agent/tasks/1")
+    expected = {
+        "backend": "pi",
+        "version": "1.5.2",
+        "protocol": 1,
+        "execution_round": 2,
+        "state": "current",
+    }
+    assert owner.json()["data"]["runtime_binding"] == expected
+    assert owner.headers["cache-control"] == "no-store"
+    for value in (
+        "private-billing-carrier",
+        "private-lease-token",
+        "private-digest",
+        "checkpoint_session_id",
+        "native_session_id",
+    ):
+        assert value not in owner.text
+    assert (
+        "runtime_binding"
+        not in (await client.get("/api/v1/agent/tasks")).json()["data"]["items"][0]
+    )
+    assert (await client.get("/api/v1/agent/tasks/2")).status_code == 404
+
+    user["role"] = "admin"
+    admin = await client.get("/api/v1/agent/tasks/2")
+    assert admin.json()["data"]["runtime_binding"] == {
+        **expected,
+        "state": "historical",
+    }
+
+    async with app.state.agent_test_sessions() as db:
+        task = await db.get(AgentTeamTask, 1)
+        # A new execution attempt before its verified handshake is historical.
+        task.resume_count = 2
+        await db.commit()
+    awaiting = await client.get("/api/v1/agent/tasks/1")
+    assert awaiting.json()["data"]["runtime_binding"] == {
+        **expected,
+        "state": "historical",
+    }
+
+    async with app.state.agent_test_sessions() as db:
+        control = await db.get(AgentTeamSession, 1)
+        control.result_payload = '{"type":"runtime_selected","backend":"pi"}'
+        await db.commit()
+    unverified = await client.get("/api/v1/agent/tasks/1")
+    assert unverified.status_code == 200
+    assert unverified.json()["data"]["runtime_binding"] is None
 
 
 @pytest.mark.asyncio
@@ -221,7 +309,11 @@ async def test_activity_diagnostics_retain_super_admin_guard(api):
 async def test_new_api_routes_cannot_skip_authentication(api):
     app, client, _ = api
     app.dependency_overrides.pop(require_api_auth)
-    for url in ("/api/v1/agent/tasks", "/api/v1/activity/sessions"):
+    for url in (
+        "/api/v1/agent/tasks",
+        "/api/v1/agent/tasks/1",
+        "/api/v1/activity/sessions",
+    ):
         response = await client.get(url)
         assert response.status_code == 401
         assert response.headers["cache-control"] == "no-store"

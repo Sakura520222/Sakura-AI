@@ -292,7 +292,7 @@ describe("pricing editor", () => {
           items: [
             {
               id: 7,
-              version: 1,
+              updated_at: "2026-01-01T00:00:00Z",
               account_id: "a",
               provider_id: "openai",
               model_id: "m",
@@ -306,7 +306,7 @@ describe("pricing editor", () => {
           limit: 20,
         };
       if (path === "/api/v1/billing/admin/pricing" && init?.method === "POST")
-        return publish(JSON.parse(String(init.body)).config);
+        return publish(JSON.parse(String(init.body)));
       if (path.endsWith("/admin/plans")) return [];
       if (withPaymentEvent && path.includes("/admin/payment-events?"))
         return {
@@ -336,7 +336,7 @@ describe("pricing editor", () => {
     return publish;
   }
 
-  it("leaves commercial fields blank until a published version is loaded", async () => {
+  it("leaves commercial fields blank until a current price is loaded", async () => {
     const user = userEvent.setup();
     const publish = openEditor();
     for (const label of [
@@ -348,9 +348,7 @@ describe("pricing editor", () => {
     ]) {
       expect(await screen.findByLabelText(label)).toHaveValue("");
     }
-    await user.click(
-      screen.getByRole("button", { name: "Use for new version" }),
-    );
+    await user.click(screen.getByRole("button", { name: "Edit price" }));
     expect(screen.getByLabelText("Model")).toHaveValue("m");
     expect(screen.getByLabelText("FX rate")).toHaveValue("7");
     expect(publish).not.toHaveBeenCalled();
@@ -387,9 +385,7 @@ describe("pricing editor", () => {
   it("round-trips the edited decimal strings and leaves unknown optional capabilities absent", async () => {
     const user = userEvent.setup();
     const publish = openEditor();
-    await user.click(
-      await screen.findByRole("button", { name: "Use for new version" }),
-    );
+    await user.click(await screen.findByRole("button", { name: "Edit price" }));
     fireEvent.change(screen.getByLabelText("Input / million tokens"), {
       target: { value: precision },
     });
@@ -412,12 +408,10 @@ describe("pricing editor", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
-  it("keeps an invalid numeric JSON draft visible without publishing or coercing it", async () => {
+  it("keeps an invalid numeric JSON draft visible without saving or coercing it", async () => {
     const user = userEvent.setup();
     const publish = openEditor();
-    await user.click(
-      await screen.findByRole("button", { name: "Use for new version" }),
-    );
+    await user.click(await screen.findByRole("button", { name: "Edit price" }));
     const toggle = screen.getByRole("checkbox", {
       name: "Advanced JSON editor",
     });
@@ -434,57 +428,43 @@ describe("pricing editor", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
-  it("publishes token prices without a legacy usage unit selector", async () => {
+  it("saves token prices without a legacy usage unit selector", async () => {
     const user = userEvent.setup();
     const publish = openEditor();
-    await user.click(
-      await screen.findByRole("button", { name: "Use for new version" }),
-    );
+    await user.click(await screen.findByRole("button", { name: "Edit price" }));
     expect(screen.queryByLabelText("Usage unit")).not.toBeInTheDocument();
     expect(
       screen.queryByLabelText("Reported usage meter"),
     ).not.toBeInTheDocument();
     expect(screen.getByLabelText("Input / million tokens")).toBeRequired();
-    await user.click(
-      screen.getByRole("button", { name: "Publish new version" }),
-    );
-    await user.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Publish",
-      }),
-    );
-    expect(publish).toHaveBeenCalledExactlyOnceWith(stored);
+    await user.click(screen.getByRole("button", { name: "Save price" }));
+    expect(publish).toHaveBeenCalledExactlyOnceWith({
+      expected_price_id: 7,
+      account_id: "a",
+      provider_id: "openai",
+      model_id: "m",
+      call_kind: "chat",
+      config: stored,
+    });
   });
 
-  it("preserves entered prices after a failed publish and retries with the same config", async () => {
+  it("preserves entered prices after a failed save and retries with the same config", async () => {
     const user = userEvent.setup();
     const publish = openEditor();
     publish.mockRejectedValueOnce(new Error("unavailable"));
-    await user.click(
-      await screen.findByRole("button", { name: "Use for new version" }),
-    );
+    await user.click(await screen.findByRole("button", { name: "Edit price" }));
     const input = screen.getByLabelText("Input / million tokens");
     fireEvent.change(input, { target: { value: precision } });
-    const submit = screen.getByRole("button", { name: "Publish new version" });
+    const submit = screen.getByRole("button", { name: "Save price" });
     await user.click(submit);
-    await user.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Publish",
-      }),
-    );
     await screen.findByRole("alert");
     expect(input).toHaveValue(precision);
     expect(submit).toBeEnabled();
     await user.click(submit);
-    await user.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Publish",
-      }),
-    );
     await waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
-    expect(publish.mock.calls).toEqual([
-      [{ ...stored, input_price: precision }],
-      [{ ...stored, input_price: precision }],
+    expect(publish.mock.calls.map(([body]) => body.config)).toEqual([
+      { ...stored, input_price: precision },
+      { ...stored, input_price: precision },
     ]);
   });
 });

@@ -9,6 +9,7 @@ import pytest
 from backend.core.ai_protocol.errors import AIError, ContextOverflowError
 from backend.core.ai_protocol.models import (
     AIErrorCategory,
+    OptionalTransientModelContext,
     StopReason,
     UnifiedMessage,
     UnifiedRequest,
@@ -120,6 +121,42 @@ async def test_context_budget_counts_transient_guidance_before_any_send(monkeypa
     finally:
         await client.aclose()
     assert adapter.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("over_budget", [False, True])
+async def test_optional_reference_preserves_base_request_when_only_reference_exceeds_budget(
+    monkeypatch, over_budget
+):
+    adapter = _RecordingAdapter()
+    _install_stub(monkeypatch, adapter)
+    canonical = [UnifiedMessage(role="user", content="current task")]
+    load = AsyncMock(
+        return_value="reference " * 1200 if over_budget else "Relevant reference only."
+    )
+    client = UnifiedAIClient(fallback_config=FallbackConfig(max_retries=0))
+    try:
+        response = await client.call_with_retry(
+            [_candidate("tiny", context_window_tokens=512)],
+            canonical,
+            model="",
+            role="main",
+            transient_context=OptionalTransientModelContext(load),
+        )
+    finally:
+        await client.aclose()
+    assert response.content == "ok"
+    load.assert_awaited_once()
+    assert len(adapter.requests) == 1
+    expected = (
+        canonical
+        if over_budget
+        else [
+            *canonical,
+            UnifiedMessage(role="user", content="Relevant reference only."),
+        ]
+    )
+    assert adapter.requests[0].messages == expected
 
 
 @pytest.mark.asyncio

@@ -92,3 +92,113 @@ test("admins can verify, publish, revise and revoke a general experience", async
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
 });
+
+test("merge two global practices while retaining the existing publication and both histories", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
+  await page.goto("/app/memory?scope=global");
+  const kept = "Expire stale cache entries before reuse.";
+  const retired = "Use stale cache entries until the next release.";
+  const entries = page.getByRole("navigation", {
+    name: "Global experience entries",
+  });
+
+  async function publish(content: string) {
+    await page
+      .getByRole("button", { name: "Add experience", exact: true })
+      .click();
+    await page
+      .getByRole("textbox", { name: "General experience text" })
+      .fill(content);
+    await page
+      .getByRole("textbox", { name: "Retrieval keywords (comma separated)" })
+      .fill("cache");
+    await page
+      .getByRole("checkbox", {
+        name: "I confirm this source is general text authorized for sharing across projects.",
+      })
+      .check();
+    await page
+      .getByRole("button", { name: "Save candidate", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Verify and publish", exact: true })
+      .click();
+    await page
+      .getByRole("textbox", { name: "Audit reason" })
+      .fill("Reviewed the default cache practice.");
+    await page
+      .getByRole("combobox", { name: "Evidence confidence" })
+      .selectOption("high");
+    await page
+      .getByRole("checkbox", {
+        name: "I reviewed the evidence and confirm that this version can be shared across projects.",
+      })
+      .check();
+    await page
+      .getByRole("button", { name: "Verify and publish", exact: true })
+      .click();
+    await expect(
+      entries.getByRole("button").filter({ hasText: content }),
+    ).toContainText("Published");
+  }
+
+  await publish(kept);
+  await publish(retired);
+  await entries.getByRole("button").filter({ hasText: kept }).click();
+  await page
+    .getByRole("button", { name: "Merge conflicting experience", exact: true })
+    .click();
+  const panel = page.getByRole("region", {
+    name: "Merge conflicting experience",
+  });
+  await panel
+    .getByRole("searchbox", { name: "Find the experience to revoke" })
+    .fill("until the next release");
+  await panel
+    .getByRole("navigation", { name: "Merge candidates" })
+    .getByRole("button")
+    .filter({ hasText: retired })
+    .click();
+  await expect(
+    panel.getByRole("heading", { name: "Retained entry" }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("heading", { name: "Experience to revoke" }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
+  await panel
+    .getByRole("textbox", { name: "Merge reason" })
+    .fill("The current practice requires expiring stale entries.");
+  await panel
+    .getByRole("button", { name: "Merge entries", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByText("Keep this experience and revoke the other?", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(
+    entries.getByRole("button").filter({ hasText: retired }),
+  ).toContainText("Revoked");
+  await expect(
+    entries.getByRole("button").filter({ hasText: kept }),
+  ).toContainText("Published");
+  await page.getByText("Revision history", { exact: true }).click();
+  await expect(
+    page.getByText("The current practice requires expiring stale entries.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: /Experience #\d+, version 3/ }).click();
+  await expect(page.getByText(retired, { exact: true }).last()).toBeVisible();
+  await page.getByText("Revision history", { exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: /Experience #\d+, version 3/ }),
+  ).toBeVisible();
+});

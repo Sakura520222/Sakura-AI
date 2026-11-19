@@ -14,14 +14,11 @@ Config section registry and process-level section store.
   在事务落库后同步本存储，保证单进程内热更新即时生效。
 """
 
-import asyncio
 import json
 from collections import OrderedDict
 from copy import deepcopy
-from pathlib import Path
 from typing import Any
 
-import yaml
 from loguru import logger
 
 from backend.core.config_section_defaults import (
@@ -238,20 +235,6 @@ async def load_section_configs(db: Any) -> None:
     )
 
 
-# ============================================================================
-# 一次性迁移：旧 YAML 文件差异节导入 DB（one-shot migration, §3.4）
-# ============================================================================
-
-# 旧 YAML 文件位置（facade 目标 → 文件路径，相对 cwd；与旧 StrategyConfig/
-# LabelConfig 构造默认值一致）。仅在 DB 无任何节键的过渡期读取，仓库已移除
-# 这两个文件；部署卷内残留副本由迁移逻辑读一次后不再触碰。
-LEGACY_YAML_FILES: OrderedDict[str, str] = OrderedDict(
-    [
-        ("strategy", "config/strategies.yaml"),
-        ("label", "config/labels.yaml"),
-    ]
-)
-
 # 剪枝哨兵：子树与内置默认无差异，无需落库
 _PRUNED = object()
 
@@ -277,112 +260,3 @@ def _prune_default_equal_leaves(defaults: Any, value: Any) -> Any:
     if value == defaults:
         return _PRUNED
     return deepcopy(value)
-
-
-def _load_yaml_mapping(path: Path) -> dict[str, Any] | None:
-    """容错读取旧 YAML 文件；缺失/解析失败/非对象时返回 None（记 warning）。"""
-    try:
-        value = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
-        logger.warning(f"旧配置文件 [{path}] 读取失败，跳过该文件迁移: {exc}")
-        return None
-    if not isinstance(value, dict):
-        logger.warning(f"旧配置文件 [{path}] 顶层不是对象，跳过该文件迁移")
-        return None
-    return value
-
-
-async def migrate_yaml_files_to_db(
-    db: Any,
-    *,
-    strategies_path: str | Path | None = None,
-    labels_path: str | Path | None = None,
-) -> list[str]:
-    """一次性迁移：把旧 YAML 文件中与默认有差异的节导入 app_config 节键。
-
-    语义（docs/plans/2026-08-16-unified-config-store.md §3.4）：
-    - 仅当 DB 无任何 strategy.*/label.* 节键时执行；已迁移过或用户已通过
-      WebUI/API 配置（存在任一节键）则整体跳过，不覆盖已有键（幂等）；
-    - 逐节与内置默认深度比较并叶子级剪枝，仅把存在差异的节写入覆盖键；
-      与默认完全一致的节不插键，保持「无覆盖=用默认」；
-    - 旧文件不存在或解析失败则跳过对应文件，不阻塞启动。
-
-    Args:
-        db: AsyncSession（迁移在函数内单事务提交）。
-        strategies_path: 旧 config/strategies.yaml 路径（默认按 cwd 相对解析，
-            测试可传入 tmp_path 覆盖）。
-        labels_path: 旧 config/labels.yaml 路径。
-
-    Returns:
-        本次导入的节键列表（无导入时为空列表）。
-
-    Note:
-        同步路径 ``init_database`` 不执行本迁移：它仅建表/插默认行，而迁移
-        依赖节注册表与磁盘旧文件；Setup 完成后应用重启必然进入 lifespan
-        异步路径，迁移在此统一执行，避免出现双份实现漂移。
-    """
-    from sqlalchemy import select
-
-    from backend.models.database import AppConfig
-
-    if strategies_path is None:
-        strategies_path = LEGACY_YAML_FILES["strategy"]
-    if labels_path is None:
-        labels_path = LEGACY_YAML_FILES["label"]
-    paths = {"strategy": Path(strategies_path), "label": Path(labels_path)}
-
-    # 1. DB 已有任一节键 → 视为已迁移或用户已配置，整体跳过
-    result = await db.execute(
-        select(AppConfig.key_name).where(AppConfig.key_name.in_(SECTION_REGISTRY))
-    )
-    existing_keys = {row[0] for row in result.all()}
-    if existing_keys:
-        logger.debug(f"检测到已存在节配置键，跳过旧 YAML 迁移: {sorted(existing_keys)}")
-        return []
-
-    # 2. 容错读取旧文件（文件 IO/YAML 解析放线程池，避免阻塞事件循环）
-    file_sections: dict[str, dict[str, Any]] = {}
-    for target, path in paths.items():
-        if path.is_file():
-            mapping = await asyncio.to_thread(_load_yaml_mapping, path)
-            if mapping is not None:
-                file_sections[target] = mapping
-
-    # 3. 逐节剪枝，仅保留与内置默认有差异的节
-    imported_keys: list[str] = []
-    pending: list[AppConfig] = []
-    for section_key, spec in SECTION_REGISTRY.items():
-        mapping = file_sections.get(spec["target"])
-        if mapping is None or spec["section"] not in mapping:
-            continue
-        raw_section = mapping[spec["section"]]
-        if not isinstance(raw_section, dict):
-            logger.warning(
-                f"旧文件节 [{spec['target']}.{spec['section']}] 不是对象，跳过导入"
-            )
-            continue
-        override = _prune_default_equal_leaves(spec["defaults"], raw_section)
-        if override is _PRUNED:
-            continue
-        pending.append(
-            AppConfig(
-                key_name=section_key,
-                key_value=json.dumps(override, ensure_ascii=False, sort_keys=True),
-                description=section_key,
-            )
-        )
-        imported_keys.append(section_key)
-
-    # 4. 单事务提交，失败回滚由调用方决定是否重试（幂等语义保证安全）
-    if pending:
-        try:
-            db.add_all(pending)
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise
-        logger.info(f"旧 YAML 配置迁移完成，导入差异节: {imported_keys}")
-
-    return imported_keys

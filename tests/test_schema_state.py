@@ -1,126 +1,155 @@
-"""Successful Setup is reused; interrupted, changed, or damaged schemas are not."""
+"""Database generation admission and interrupted-bootstrap behavior."""
 
 import asyncio
 import logging
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, event, inspect, select, text
 from sqlalchemy.dialects import mysql
-from sqlalchemy.pool import StaticPool
 
 from backend.models import database, schema_state
 
 
 @pytest.fixture
-def schema_connection(monkeypatch):
+def schema_connection():
     database._ensure_model_modules_imported()
-    engine = create_engine("sqlite://", poolclass=StaticPool)
-    database.Base.metadata.create_all(engine)
-    monkeypatch.setattr(schema_state, "_migration_revision", lambda: "migration-code-1")
+    engine = create_engine("sqlite://", connect_args={"autocommit": False})
     try:
-        with engine.begin() as connection:
+        with engine.connect() as connection:
             yield connection
     finally:
         engine.dispose()
 
 
-def test_completed_schema_has_one_durable_checkpoint(schema_connection):
+def test_fresh_generation_records_schema_and_restart_is_read_only(schema_connection):
     connection = schema_connection
-    assert schema_state._has_checkpoint(connection) is False
-    schema_state._record_checkpoint(connection)
-    assert schema_state._has_checkpoint(connection) is True
-    schema_state._record_checkpoint(connection)
-    assert len(connection.execute(select(database.SchemaMigration.id)).all()) == 1
+    assert schema_state.inspect_schema_generation(connection) == "empty"
+    connection.rollback()
+    schema_state.initialize_schema_connection(connection)
+    assert schema_state.inspect_schema_generation(connection) == "ready"
+    assert connection.execute(select(database.AppConfig.key_name)).scalars().all() == [
+        "app_version"
+    ]
+    assert "sakura_memory_states" not in inspect(connection).get_table_names()
+    connection.rollback()
 
-
-def test_migration_code_change_invalidates_checkpoint(schema_connection, monkeypatch):
-    connection = schema_connection
-    schema_state._record_checkpoint(connection)
-    monkeypatch.setattr(schema_state, "_migration_revision", lambda: "migration-code-2")
-    assert schema_state._has_checkpoint(connection) is False
-
-
-def test_physical_column_change_invalidates_checkpoint(schema_connection):
-    connection = schema_connection
-    schema_state._record_checkpoint(connection)
-    connection.execute(text("ALTER TABLE app_config ADD COLUMN checkpoint_probe TEXT"))
-    assert schema_state._has_checkpoint(connection) is False
-
-
-def test_physical_index_change_invalidates_checkpoint(schema_connection):
-    connection = schema_connection
-    schema_state._record_checkpoint(connection)
-    connection.execute(text("CREATE INDEX checkpoint_probe_idx ON app_config (key_name)"))
-    assert schema_state._has_checkpoint(connection) is False
-
-
-def test_missing_table_cannot_reuse_or_record_checkpoint(schema_connection):
-    connection = schema_connection
-    schema_state._record_checkpoint(connection)
-    connection.execute(text("DROP TABLE app_config"))
-    assert schema_state._has_checkpoint(connection) is False
-    with pytest.raises(RuntimeError, match="incomplete"):
-        schema_state._record_checkpoint(connection)
-
-
-def test_missing_required_column_cannot_be_checkpointed(schema_connection):
-    connection = schema_connection
-    schema_state._record_checkpoint(connection)
-    connection.execute(text("ALTER TABLE app_config DROP COLUMN description"))
-    assert schema_state._has_checkpoint(connection) is False
-    with pytest.raises(RuntimeError, match="incomplete"):
-        schema_state._record_checkpoint(connection)
-
-
-@pytest.mark.asyncio
-async def test_current_schema_skips_setup_ddl_and_defaults(monkeypatch):
-    from backend.core import setup_service as setup
-
-    monkeypatch.setattr(
-        setup,
-        "check_database",
-        AsyncMock(return_value={"success": True, "dialect": "mysql"}),
+    statements = []
+    event.listen(
+        connection,
+        "before_cursor_execute",
+        lambda _c, _cursor, sql, *_other: statements.append(sql),
     )
-    monkeypatch.setattr(database, "async_engine", object())
-    monkeypatch.setattr(schema_state, "schema_is_current", AsyncMock(return_value=True))
-    migrate = AsyncMock()
-    defaults = AsyncMock()
-    record = AsyncMock()
-    monkeypatch.setattr(database, "migrate_schema_async", migrate)
-    monkeypatch.setattr(database, "insert_default_configs_async", defaults)
-    monkeypatch.setattr(schema_state, "record_schema_checkpoint", record)
-    await setup.SetupService().init_database("mysql://u:p@db/test")
-    migrate.assert_not_awaited()
-    defaults.assert_not_awaited()
-    record.assert_not_awaited()
+    schema_state.initialize_schema_connection(connection)
+    assert not any(
+        sql.lstrip()
+        .upper()
+        .startswith(("CREATE", "ALTER", "DROP", "INSERT", "UPDATE", "DELETE"))
+        for sql in statements
+    )
+    assert (
+        connection.execute(select(schema_state._MARKER.c.generation)).scalar_one()
+        == schema_state.GENERATION
+    )
 
 
-@pytest.mark.asyncio
-async def test_default_failure_does_not_record_completed_setup(monkeypatch):
-    from backend.core import setup_service as setup
+def test_full_legacy_database_with_matching_tables_is_rejected_before_any_write(
+    schema_connection,
+):
+    connection = schema_connection
+    database.Base.metadata.create_all(connection)
+    connection.execute(text("CREATE TABLE sakura_memory_states (marker VARCHAR(50))"))
+    connection.execute(
+        text("INSERT INTO sakura_memory_states VALUES ('preserved-legacy-memory')")
+    )
+    connection.execute(
+        database.SchemaMigration.__table__.insert().values(version="setup:legacy")
+    )
+    connection.execute(
+        database.AppConfig.__table__.insert().values(
+            key_name="private", key_value="preserved"
+        )
+    )
+    connection.commit()
 
-    monkeypatch.setattr(
-        setup,
-        "check_database",
-        AsyncMock(return_value={"success": True, "dialect": "mysql"}),
+    with pytest.raises(
+        schema_state.SchemaAdmissionError, match="database_requires_empty_schema"
+    ):
+        schema_state.initialize_schema_connection(connection)
+    assert schema_state._MARKER.name not in inspect(connection).get_table_names()
+    assert (
+        connection.execute(select(database.AppConfig.key_value)).scalar_one()
+        == "preserved"
     )
-    monkeypatch.setattr(database, "async_engine", object())
-    monkeypatch.setattr(
-        schema_state, "schema_is_current", AsyncMock(return_value=False)
+    assert (
+        connection.execute(select(database.SchemaMigration.version)).scalar_one()
+        == "setup:legacy"
     )
-    monkeypatch.setattr(database, "migrate_schema_async", AsyncMock())
-    monkeypatch.setattr(
-        database,
-        "insert_default_configs_async",
-        AsyncMock(side_effect=RuntimeError("defaults unavailable")),
+    assert (
+        connection.execute(text("SELECT marker FROM sakura_memory_states")).scalar_one()
+        == "preserved-legacy-memory"
     )
-    record = AsyncMock()
-    monkeypatch.setattr(schema_state, "record_schema_checkpoint", record)
-    with pytest.raises(setup.DatabaseSetupError):
-        await setup.SetupService().init_database("mysql://u:p@db/test")
-    record.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "ddl",
+    [
+        "ALTER TABLE app_config ADD COLUMN unexpected_probe TEXT",
+        "CREATE INDEX unexpected_probe_idx ON app_config (key_name)",
+        "DROP TABLE app_config",
+    ],
+)
+def test_ready_generation_rejects_physical_drift(schema_connection, ddl):
+    connection = schema_connection
+    schema_state.initialize_schema_connection(connection)
+    connection.execute(text(ddl))
+    connection.commit()
+    with pytest.raises(
+        schema_state.SchemaAdmissionError, match="database_schema_incomplete"
+    ):
+        schema_state.initialize_schema_connection(connection)
+
+
+@pytest.mark.parametrize("marker_only", [True, False])
+def test_reserved_marker_allows_only_its_own_interrupted_initialization(
+    schema_connection, marker_only
+):
+    connection = schema_connection
+    schema_state._MARKER.create(connection)
+    if not marker_only:
+        connection.execute(
+            schema_state._MARKER.insert().values(
+                id=1,
+                generation=schema_state.GENERATION,
+                state="initializing",
+                schema_digest=schema_state._model_digest(
+                    connection, database.Base.metadata
+                ),
+            )
+        )
+        database.AppConfig.__table__.create(connection)
+    connection.commit()
+    schema_state.initialize_schema_connection(connection)
+    assert schema_state.inspect_schema_generation(connection) == "ready"
+
+
+def test_other_generation_cannot_adopt_schema(schema_connection):
+    connection = schema_connection
+    schema_state._MARKER.create(connection)
+    connection.execute(
+        schema_state._MARKER.insert().values(
+            id=1,
+            generation="earlier-generation",
+            state="initializing",
+        )
+    )
+    connection.commit()
+    with pytest.raises(
+        schema_state.SchemaAdmissionError,
+        match="database_schema_generation_incompatible",
+    ):
+        schema_state.initialize_schema_connection(connection)
+    assert inspect(connection).get_table_names() == [schema_state._MARKER.name]
 
 
 class AgentTextConnection:

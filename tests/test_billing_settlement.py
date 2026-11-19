@@ -9,6 +9,7 @@ from backend.core.time_service import now_utc
 from backend.models.ai_usage_models import AIUsageRecord
 from backend.models.billing_models import (
     BillingCallAttempt,
+    BillingPriceProfile,
     BillingTransaction,
     BillingUsageCharge,
 )
@@ -113,15 +114,30 @@ async def test_actual_attempts_same_logical_call_and_cumulative_settlement(db):
 @pytest.mark.asyncio
 async def test_price_is_pinned_before_send_and_history_stays_reproducible(db):
     service = await prepare(db)
-    await add_call(db, service, "actual-old", tokens=1000)
+    original = await add_call(db, service, "actual-old", tokens=1000)
+    current = await service.publish_price(
+        "p1", "m1", "chat", {**PRICE, "input_price": "2"}, actor_id=1
+    )
+    after_save = await add_call(db, service, "actual-new", tokens=1000)
+    assert original.price_profile_id == after_save.price_profile_id == current.id
+    assert original.price_snapshot["input_price"] == "1"
+    assert after_save.price_snapshot["input_price"] == "2"
+    assert (await db.execute(select(BillingPriceProfile))).scalar_one().id == current.id
+
+    result = await service.finish_operation("op-1", "completed")
+    assert result.settled_units == 3000
     await service.publish_price(
         "p1", "m1", "chat", {**PRICE, "input_price": "999"}, actor_id=1
     )
-    await service.finish_operation("op-1", "completed")
-    charge = (await db.execute(select(BillingUsageCharge))).scalar_one()
-    assert charge.provider_cost == "0.001"
-    assert charge.snapshot["price_version"] == 1
-    assert charge.snapshot["input_price"] == "1"
+    assert (await service.settle_operation("op-1")).settled_units == 3000
+    quotes = {
+        row.usage_record_key: row
+        for row in (await db.execute(select(BillingUsageCharge))).scalars()
+    }
+    assert quotes["actual-old"].provider_cost == "0.001"
+    assert quotes["actual-old"].snapshot["input_price"] == "1"
+    assert quotes["actual-new"].provider_cost == "0.002"
+    assert quotes["actual-new"].snapshot["input_price"] == "2"
 
 
 @pytest.mark.asyncio

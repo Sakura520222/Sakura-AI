@@ -23,7 +23,6 @@ from backend.services.config_backup_service import (
     BACKUP_VERSION,
     GLOBAL_SECTION,
     LABEL_SECTION,
-    LEGACY_BACKUP_VERSION,
     STRATEGY_SECTION,
     SYSTEM_SECTION,
     BackupRecord,
@@ -133,48 +132,19 @@ def test_backup_rejects_key_outside_declared_section():
         parse_config_backup(json.dumps(document).encode())
 
 
-@pytest.mark.parametrize("version", [2, BACKUP_VERSION])
-def test_backup_skips_unknown_legacy_keys_instead_of_rejecting(version):
-    """含已移除配置键（如旧版平铺键）的备份可导入，未知键跳过不报错。
-
-    历史 v2 备份在线上存在且携带后来删除的平铺键，恢复必须宽容跳过。
-    """
-    document = {
-        "format": BACKUP_FORMAT,
-        "version": version,
-        "exported_at": "2026-08-12T12:00:00.000000Z",
-        "scope": "global",
-        "sections": {
-            "global": {
-                "count": 5,
-                "configs": [
-                    {
-                        "key": "analysis_min_interval_sec",
-                        "value": "4",
-                        "description": None,
-                    },
-                    {
-                        "key": "issue_max_tool_iterations",
-                        "value": "200",
-                        "description": None,
-                    },
-                    {
-                        "key": "auto_index_pr_changes",
-                        "value": "true",
-                        "description": None,
-                    },
-                    {"key": "review_timeout_seconds", "value": "120", "description": None},
-                    {"key": "ai_api_total_timeout_seconds", "value": "120", "description": None},
-                ],
-            }
-        },
+@pytest.mark.parametrize(
+    "legacy_key",
+    ["fetch_url_domain_policy", "review_timeout_seconds", "ai_api_total_timeout_seconds"],
+)
+def test_current_backup_rejects_removed_config_keys(legacy_key):
+    document = build_backup_document([], "global")
+    document["sections"][GLOBAL_SECTION] = {
+        "count": 1,
+        "configs": [{"key": legacy_key, "value": "legacy", "description": None}],
     }
 
-    parsed = parse_config_backup(json.dumps(document).encode())
-
-    assert {record.key for record in parsed[GLOBAL_SECTION]} == {
-        "analysis_min_interval_sec"
-    }
+    with pytest.raises(ConfigBackupError, match="当前版本不支持的配置项"):
+        parse_config_backup(serialize_config_backup(document))
 
 
 def test_backup_rejects_unsafe_builtin_ai_endpoint():
@@ -264,7 +234,7 @@ def test_system_backup_accepts_system_or_iana_app_timezone():
 @pytest.mark.parametrize(
     "exported_at", [None, "", "2026-08-12 12:00:00", "2026-08-12T12:00:00"]
 )
-def test_v2_backup_rejects_missing_or_naive_exported_at(exported_at):
+def test_backup_rejects_missing_or_naive_exported_at(exported_at):
     document = build_backup_document([], "global")
     if exported_at is None:
         document.pop("exported_at")
@@ -275,42 +245,16 @@ def test_v2_backup_rejects_missing_or_naive_exported_at(exported_at):
         parse_config_backup(serialize_config_backup(document))
 
 
-def test_v1_combined_backup_remains_importable_without_system_section():
-    document = {
-        "format": BACKUP_FORMAT,
-        "version": LEGACY_BACKUP_VERSION,
-        "scope": "all",
-        "sections": {
-            "global": {"count": 0, "configs": []},
-            "ai": {"count": 0, "configs": []},
-        },
-    }
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_previous_config_backup_versions_are_rejected(version):
+    document = build_backup_document([], "all")
+    document["version"] = version
 
-    parsed = parse_config_backup(json.dumps(document).encode())
-
-    assert set(parsed) == {GLOBAL_SECTION, AI_SECTION}
+    with pytest.raises(ConfigBackupError, match="仅支持当前版本"):
+        parse_config_backup(serialize_config_backup(document))
 
 
-def test_v2_backup_without_section_configs_still_imports():
-    # v2 备份（无 strategy/label 节）在 v3 导入端保持可恢复
-    document = {
-        "format": BACKUP_FORMAT,
-        "version": 2,
-        "exported_at": "2026-08-12T12:00:00.000000Z",
-        "scope": "all",
-        "sections": {
-            "global": {"count": 0, "configs": []},
-            "ai": {"count": 0, "configs": []},
-            "system": {"count": 0, "configs": []},
-        },
-    }
-
-    parsed = parse_config_backup(json.dumps(document).encode())
-
-    assert set(parsed) == {GLOBAL_SECTION, AI_SECTION, SYSTEM_SECTION}
-
-
-def test_v3_all_backup_includes_strategy_and_label_sections():
+def test_all_backup_includes_strategy_and_label_sections():
     records = [
         BackupRecord("analysis_min_interval_sec", "4", None),
         BackupRecord(
@@ -393,7 +337,7 @@ async def test_restore_replaces_strategy_section_exactly():
     )
     extra_row = AppConfig(
         key_name="strategy.file_filters",
-        key_value=json.dumps({"skip_paths": [".git/"]}),
+        key_value=json.dumps({"code_extensions": [".py"]}),
         description="strategy.file_filters",
     )
     session = _FakeSession([strategies_row, extra_row])

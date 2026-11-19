@@ -7,6 +7,7 @@ External AI/payment requests must run outside these transactions.
 from __future__ import annotations
 
 import hashlib
+from copy import deepcopy
 from datetime import timedelta
 from decimal import Decimal, localcontext
 
@@ -1016,12 +1017,23 @@ class BillingService:
         return wallet
 
     async def publish_price(
-        self, provider_id, model_id, call_kind, config, *, actor_id, account_id=None
+        self,
+        provider_id,
+        model_id,
+        call_kind,
+        config,
+        *,
+        actor_id,
+        account_id=None,
+        expected_price_id=None,
     ):
         config = validate_price_config(config)
         call_kind = canonical_price_call_kind(call_kind)
         if call_kind in AI_TOKEN_CALL_KINDS and config["unit"] != "tokens":
-            raise BillingError("AI model prices must use provider-reported tokens", "invalid_billing_config")
+            raise BillingError(
+                "AI model prices must use provider-reported tokens",
+                "invalid_billing_config",
+            )
         scope_key = price_scope_key(account_id)
         provider_id = str(provider_id)
         if (
@@ -1034,57 +1046,66 @@ class BillingService:
             or not actor_id
         ):
             raise BillingError("Invalid price identity")
-        # Existing immutable profiles retain the original provider/model/kind
-        # version constraint. Continue its global audit sequence across scopes:
-        # no historic row or guard has to be rewritten for this additive upgrade.
-        latest_version = (
-            await self.session.execute(
-                select(BillingPriceProfile.version)
-                .where(
-                    BillingPriceProfile.provider_id == provider_id,
-                    BillingPriceProfile.model_id == model_id,
-                    BillingPriceProfile.call_kind == call_kind,
+        identity = {
+            "scope_key": scope_key,
+            "provider_id": provider_id,
+            "model_id": model_id,
+            "call_kind": call_kind,
+        }
+        values = {"config": config, "actor_id": actor_id, "updated_at": now_utc()}
+        if expected_price_id is None:
+            # The unique current identity serializes concurrent first saves.
+            dialect = self.session.get_bind().dialect.name
+            if dialect in {"mysql", "mariadb"}:
+                from sqlalchemy.dialects.mysql import insert
+
+                statement = insert(BillingPriceProfile).values(
+                    **identity, account_id=account_id, **values
                 )
-                .order_by(BillingPriceProfile.version.desc())
-                .limit(1)
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
-        profile = BillingPriceProfile(
-            provider_id=provider_id,
-            account_id=account_id,
-            scope_key=scope_key,
-            model_id=model_id,
-            call_kind=call_kind,
-            version=latest_version + 1 if latest_version else 1,
-            config=config,
-            actor_id=actor_id,
+                statement = statement.on_duplicate_key_update(**values)
+            else:
+                if dialect == "postgresql":
+                    from sqlalchemy.dialects.postgresql import insert
+                elif dialect == "sqlite":
+                    from sqlalchemy.dialects.sqlite import insert
+                else:
+                    raise RuntimeError("Unsupported pricing database dialect")
+
+                statement = insert(BillingPriceProfile).values(
+                    **identity, account_id=account_id, **values
+                )
+                statement = statement.on_conflict_do_update(
+                    index_elements=list(identity), set_=values
+                )
+            await self.session.execute(statement)
+
+        profile = await self._find_price(
+            provider_id, model_id, call_kind, account_id=account_id, for_update=True
         )
-        try:
-            async with self.session.begin_nested():
-                self.session.add(profile)
-                await self.session.flush()
-        except IntegrityError:
-            # Multi-worker races are constrained by SQL, rather than a local
-            # lock. The caller can retry after refreshing the transaction.
-            raise BillingConflict() from None
+        if profile is None or (
+            expected_price_id is not None and profile.id != expected_price_id
+        ):
+            raise BillingError("Model price identity changed", "price_identity_changed")
+        if expected_price_id is not None:
+            profile.config = config
+            profile.actor_id = actor_id
+            profile.updated_at = now_utc()
+            await self.session.flush()
         logger.bind(
             price_profile_id=profile.id,
-            price_version=profile.version,
             account_id=account_id,
             provider_id=provider_id,
             model_id=model_id,
             call_kind=call_kind,
             actor_id=actor_id,
-        ).info("Immutable price version staged")
+        ).info("Current model price staged")
         return profile
 
-    async def _price(self, provider_id, model_id, call_kind, *, account_id=None):
+    async def _find_price(
+        self, provider_id, model_id, call_kind, *, account_id=None, for_update=False
+    ):
         scope_key = price_scope_key(account_id)
-        # Only explicitly published unified model tariffs admit new calls.
-        # Legacy stream-only prices remain available through their pinned IDs.
-        call_kind = canonical_price_call_kind(call_kind)
-        profile = (
+        return (
             await self.session.execute(
                 select(BillingPriceProfile)
                 .where(
@@ -1094,12 +1115,21 @@ class BillingService:
                     BillingPriceProfile.scope_key == scope_key,
                     BillingPriceProfile.account_id == account_id,
                 )
-                .order_by(BillingPriceProfile.version.desc())
-                .limit(1)
-                .with_for_update()
+                .with_for_update(read=not for_update)
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
-        if profile and call_kind in AI_TOKEN_CALL_KINDS and profile.config.get("unit") != "tokens":
+
+    async def _price(self, provider_id, model_id, call_kind, *, account_id=None):
+        call_kind = canonical_price_call_kind(call_kind)
+        profile = await self._find_price(
+            provider_id, model_id, call_kind, account_id=account_id
+        )
+        if (
+            profile
+            and call_kind in AI_TOKEN_CALL_KINDS
+            and profile.config.get("unit") != "tokens"
+        ):
             return None
         return profile
 
@@ -1357,7 +1387,9 @@ class BillingService:
             and operation.user_id is not None
             and not token_usage_supported
         ):
-            raise BillingError("The selected model does not support token usage", "missing_price")
+            raise BillingError(
+                "The selected model does not support token usage", "missing_price"
+            )
         profile = await self._price(
             provider_id, model_id, call_kind, account_id=account_id
         )
@@ -1447,6 +1479,7 @@ class BillingService:
             call_kind=call_kind,
             protocol_family=protocol_family,
             price_profile_id=profile.id if profile else None,
+            price_snapshot=deepcopy(profile.config) if profile else None,
             state="started",
         )
         self.session.add(attempt)
@@ -1703,33 +1736,29 @@ class BillingService:
                 else None
             )
             attempt = attempt or by_record.get(usage.record_key)
-            profile = (
-                await self.session.get(BillingPriceProfile, attempt.price_profile_id)
-                if attempt and attempt.price_profile_id
-                else None
-            )
-            # Never reinterpret a historical request using a newly published tariff.
-            if profile is None:
+            if (
+                attempt is None
+                or not attempt.price_profile_id
+                or attempt.price_snapshot is None
+            ):
                 pending = "missing_price"
                 continue
             if (
-                profile.provider_id != usage.provider_id
-                or profile.model_id != usage.model_id
-                or canonical_price_call_kind(profile.call_kind)
-                != canonical_price_call_kind(usage.call_kind)
-                or profile.account_id != usage.account_id
-                or (attempt and attempt.account_id != usage.account_id)
-                or (attempt and attempt.call_kind != usage.call_kind)
+                attempt.operation_id != operation_id
+                or attempt.provider_id != usage.provider_id
+                or attempt.model_id != usage.model_id
+                or attempt.account_id != usage.account_id
+                or attempt.call_kind != usage.call_kind
             ):
                 pending = "price_identity_mismatch"
                 continue
             try:
-                quote = calculate_price(usage, profile.config)
+                quote = calculate_price(usage, attempt.price_snapshot)
             except PricingPending as exc:
                 pending = sanitize_exception_text(exc)[:128]
                 logger.bind(
                     billing_operation_id=operation_id,
-                    price_profile_id=profile.id,
+                    price_profile_id=attempt.price_profile_id,
                     usage_record_key=usage.record_key,
                 ).opt(exception=True).debug("Usage pricing requires reconciliation")
                 continue
@@ -1737,25 +1766,23 @@ class BillingService:
                 BillingUsageCharge(
                     operation_id=operation_id,
                     usage_record_key=usage.record_key,
-                    price_profile_id=profile.id,
+                    price_profile_id=attempt.price_profile_id,
                     provider_cost=str(quote.provider_cost),
-                    provider_currency=profile.config["currency"],
+                    provider_currency=attempt.price_snapshot["currency"],
                     settlement_amount=str(quote.settlement_amount),
-                    settlement_currency=profile.config["settlement_currency"],
+                    settlement_currency=attempt.price_snapshot["settlement_currency"],
                     credits=str(quote.credits),
                     snapshot={
                         **quote.snapshot,
-                        "price_version": profile.version,
                         "usage_record_key": usage.record_key,
                         "provider_id": usage.provider_id,
                         "account_id": usage.account_id,
-                        "price_scope_key": profile.scope_key,
+                        "price_scope_key": price_scope_key(attempt.account_id),
                         "model_id": usage.model_id,
                         "call_kind": usage.call_kind,
                         "pricing_call_kind": canonical_price_call_kind(
-                            profile.call_kind
+                            attempt.call_kind
                         ),
-                        "price_profile_call_kind": profile.call_kind,
                     },
                 )
             )

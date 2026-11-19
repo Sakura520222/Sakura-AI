@@ -17,6 +17,8 @@ from backend.services.agent_team.tools.use_skill_tool import UseSkillTool
 from backend.services.agent_team.tools.write_tool import WriteTool
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 
+pytestmark = pytest.mark.usefixtures("platform_runtime_transport")
+
 
 def put(root, path, content):
     target = root / path
@@ -51,9 +53,10 @@ def test_specificity_is_deterministic_and_siblings_do_not_leak(tmp_path):
     for path in (
         "CLAUDE.md",
         "AGENTS.md",
-        ".sakura/AGENTS.md",
-        ".sakura/rules/b.md",
-        ".sakura/rules/a.md",
+        ".agents/AGENTS.md",
+        ".agents/rules/b.md",
+        ".agents/rules/a.md",
+        ".sakura/rules/old-generated.md",
         "backend/CLAUDE.md",
         "backend/AGENTS.md",
         "backend/services/AGENTS.md",
@@ -65,9 +68,9 @@ def test_specificity_is_deterministic_and_siblings_do_not_leak(tmp_path):
     assert [d.path for d in docs] == [
         "CLAUDE.md",
         "AGENTS.md",
-        ".sakura/AGENTS.md",
-        ".sakura/rules/a.md",
-        ".sakura/rules/b.md",
+        ".agents/AGENTS.md",
+        ".agents/rules/a.md",
+        ".agents/rules/b.md",
         "backend/CLAUDE.md",
         "backend/AGENTS.md",
         "backend/services/AGENTS.md",
@@ -108,16 +111,31 @@ def test_symlink_directory_and_hardlink_indirection_rejected(tmp_path):
     assert repo.diagnostics
 
 
-def test_metadata_only_discovery_and_root_precedence(tmp_path):
+def test_metadata_only_discovery_excludes_legacy_skills(tmp_path):
     skill(tmp_path, ".agents/skills", body="DO NOT LOAD THIS BODY")
     skill(tmp_path, ".sakura/skills", body="OTHER BODY")
     repo = RepositoryContext(tmp_path)
     index = repo.discover_skills()
     assert list(index) == ["docs"]
     assert index["docs"]["source_type"] == "repository"
-    assert ".sakura/skills" in Path(index["docs"]["install_path"]).as_posix()
+    assert ".agents/skills" in Path(index["docs"]["install_path"]).as_posix()
     assert "BODY" not in json.dumps(index)
     assert "BODY" not in repo.skills_summary(index)
+
+
+def test_archived_memory_never_supplies_automatic_repository_context(tmp_path):
+    put(tmp_path, "AGENTS.md", "CURRENT")
+    put(tmp_path, ".sakura/AGENTS.md", "LEGACY")
+    put(tmp_path, ".sakura/rules/AGENTS.md", "LEGACY")
+    put(tmp_path, ".sakura/rules/review.md", "LEGACY")
+    skill(tmp_path, ".sakura/skills")
+
+    repo = RepositoryContext(tmp_path)
+    assert repo.discover_skills() == {}
+    for whole in (False, True):
+        docs = repo.snapshot((".sakura/rules/review.md",), whole=whole)
+        assert [doc.path for doc in docs] == ["AGENTS.md"]
+    assert repo.read_text(".sakura/rules/review.md") == "LEGACY"
 
 
 @pytest.mark.parametrize(

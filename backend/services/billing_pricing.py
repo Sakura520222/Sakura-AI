@@ -158,7 +158,7 @@ def calculate_price(usage: Any, config: dict) -> PriceQuote:
     try:
         config = validate_price_config(config)
     except ValueError:
-        # Immutable historical profiles can outlive supported configuration.
+        # Frozen requests can outlive supported pricing configuration.
         # Do not reinterpret their rates or silently turn them into free usage.
         raise PricingPending("Price configuration requires review") from None
     if config["unit"] == "tokens" and not usage.usage_reported:

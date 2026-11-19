@@ -678,10 +678,12 @@ class ScanWorker:
             scan_result 含 findings / overall_score / summary（协议解析产物）。
             iteration 为实际执行的轮次数。
         """
+        from backend.services.ai_reviewer.constants import TOOL_NAME_TO_DEFINITION
         from backend.services.ai_reviewer.reviewer import AIReviewer
         from backend.services.ai_reviewer.tools.pinned_repo_adapter import (
             PinnedRepoAdapter,
         )
+        from backend.services.global_memory_service import global_experience_for_model
         from backend.services.platform_runtime import (
             TRUNCATED_STOP_REASONS,
             RuntimeReply,
@@ -692,6 +694,7 @@ class ScanWorker:
             run_protocol_repair_loop,
         )
         from backend.services.scan_prompt_builder import (
+            SCAN_CATEGORIES,
             build_sakura_knowledge_section,
             build_scan_context,
             build_scan_system_prompt,
@@ -713,6 +716,9 @@ class ScanWorker:
             file_list=file_list,
             commit_sha=commit_sha,
         )
+        global_reference = global_experience_for_model(
+            " ".join((*SCAN_CATEGORIES, scan_context["languages"]))
+        )
 
         # 2. 构建消息（英文强化 system + 不可信证据边界的 user）
         messages = [
@@ -727,37 +733,11 @@ class ScanWorker:
             {"role": "user", "content": ""},
         ]
 
-        # 3. 获取工具列表（复用 AIReviewer 的工具管理）
-        reviewer = AIReviewer()
-        repo_full_name = repo_name
-        try:
-            enabled_tools = await reviewer.tool_manager.get_enabled_tools(
-                repo_full_name
-            )
-        except Exception as e:
-            logger.warning(f"获取工具列表失败: {e}，使用基础工具")
-            from backend.services.ai_reviewer.constants import (
-                BASE_TOOLS,
-                CODE_INDEX_TOOLS,
-            )
-
-            enabled_tools = []
-            tool_defs = BASE_TOOLS + CODE_INDEX_TOOLS
-            for tool_def in tool_defs:
-                enabled_tools.append(tool_def)
-
         # Repository evidence comes entirely from the selected local commit.
         # Semantic indexes may represent a different snapshot.
-        enabled_tools = [
-            tool
-            for tool in enabled_tools
-            if (tool.get("function") or {}).get("name")
-            in {
-                "read_file",
-                "list_directory",
-                "search_in_files",
-            }
-        ]
+        reviewer = AIReviewer()
+        admitted_tool_names = ("read_file", "list_directory", "search_in_files")
+        enabled_tools = [TOOL_NAME_TO_DEFINITION[name] for name in admitted_tool_names]
         _scan_repo = await asyncio.to_thread(
             PinnedRepoAdapter, repo_path, repo_name, commit_sha
         )
@@ -765,7 +745,7 @@ class ScanWorker:
         # GitHub metadata is only consulted for the scoped database memory ID.
         _owner, _name = repo_name.split("/", 1) if "/" in repo_name else ("", repo_name)
 
-        # 5. 注入 .sakura/ 记忆上下文（放进 user 消息的不可信证据边界内）
+        # 5. 将数据库项目记忆放入证据边界。
         sakura_section = ""
         try:
             from backend.services.sakura_memory_service import get_sakura_memory_service
@@ -781,17 +761,15 @@ class ScanWorker:
             sakura_memory_service = get_sakura_memory_service()
             sakura_context = await sakura_memory_service.get_sakura_context(
                 repo=memory_repo,
-                repo_full_name=repo_full_name,
+                repo_full_name=repo_name,
             )
             if sakura_context:
                 sakura_md = sakura_context.get("sakura_md", "")
                 memory_md = sakura_context.get("memory_md", "")
                 sakura_section = build_sakura_knowledge_section(sakura_md, memory_md)
                 log_sakura_injection(sakura_md, memory_md)
-        except Exception as e:
-            logger.opt(exception=True).warning(
-                f".sakura/ 记忆上下文注入失败（不影响扫描）: {e}",
-            )
+        except Exception:
+            logger.opt(exception=True).warning("项目记忆读取失败，继续仓库扫描")
 
         messages[1]["content"] = build_scan_user_message(
             scan_context, project_knowledge=sakura_section
@@ -830,6 +808,7 @@ class ScanWorker:
 
         for initial_message in messages:
             await _event_callback("message", initial_message)
+        repair_history = list(messages)
 
         # 7. 多轮工具调用（模型由 main 角色绑定解析）
         (
@@ -855,19 +834,20 @@ class ScanWorker:
         # 不设轮次与 token 上限，依赖模型自然停止（无工具调用即交付最终结果）
         iteration = 0
 
-        async def model_turn(_history, tools):
+        async def model_turn(history, tools):
             nonlocal iteration
             iteration += 1
             await self._update_scan(scan_id, progress=min(25 + iteration * 3, 90))
             try:
                 response = await reviewer.api_client.call_with_retry(
                     model="",
-                    messages=messages,
+                    messages=history,
                     tools=tools,
                     tool_choice="auto",
                     role="main",
                     context=invocation_context,
                     observer=observer,
+                    transient_context=global_reference,
                 )
             except Exception:
                 logger.exception("全仓扫描 AI 调用失败")
@@ -888,7 +868,7 @@ class ScanWorker:
                     "role": "user",
                     "content": "Continue from the prior evidence. Reissue complete tool calls or return the scan result.",
                 }
-                messages.extend((message, reminder))
+                repair_history.extend((message, reminder))
                 await _event_callback("message", message)
                 await _event_callback("message", reminder)
             elif calls:
@@ -896,8 +876,6 @@ class ScanWorker:
             return RuntimeReply(
                 message, stop_reason=stop_reason, continue_with=reminder
             )
-
-        admitted_tool_names = {tool["function"]["name"] for tool in enabled_tools}
 
         async def invoke_tool(call):
             name = call["function"]["name"]
@@ -917,13 +895,14 @@ class ScanWorker:
                 {
                     "role": "tool",
                     "tool_call_id": call["id"],
+                    "name": name,
                     "content": _json.dumps(result, ensure_ascii=False),
                 },
                 is_error=isinstance(result, dict) and "error" in result,
             )
 
         async def persist_message(message):
-            messages.append(message)
+            repair_history.append(message)
             await _event_callback("message", message)
 
         async def persist_native_event(event):
@@ -937,46 +916,25 @@ class ScanWorker:
             elif event["type"] == "assistant" and event["message"].get("tool_calls"):
                 await persist_message(event["message"])
 
-        native_runtime = get_platform_runtime()
-        if native_runtime.available():
-            outcome = await native_runtime.run(
-                messages=messages,
-                tools=enabled_tools,
-                invoke_model=model_turn,
-                invoke_tool=invoke_tool,
-                on_event=persist_native_event,
-            )
-            final_message = next(
-                message
-                for message in reversed(outcome.messages)
-                if message["role"] == "assistant"
-            )
-        else:
-            # Source installations without the Pi bundle use the same
-            # model, pinned tools and Activity callbacks.
-            while True:
-                reply = await model_turn(messages, enabled_tools)
-                calls = reply.message.get("tool_calls", [])
-                if calls:
-                    await persist_message(reply.message)
-                    for call in calls:
-                        tool_reply = await invoke_tool(call)
-                        await persist_message(
-                            {
-                                **tool_reply.message,
-                                "name": call["function"]["name"],
-                            }
-                        )
-                elif reply.continue_with is None:
-                    final_message = reply.message
-                    break
+        outcome = await get_platform_runtime().run(
+            messages=messages,
+            tools=enabled_tools,
+            invoke_model=model_turn,
+            invoke_tool=invoke_tool,
+            on_event=persist_native_event,
+        )
+        final_message = next(
+            message
+            for message in reversed(outcome.messages)
+            if message["role"] == "assistant"
+        )
 
         final_text = final_message.get("content") or ""
         await _event_callback("message", {"role": "assistant", "content": final_text})
         result = await run_protocol_repair_loop(
             parse_fn=TaggedScanParser().parse,
             error_type=ScanProtocolError,
-            base_messages=messages,
+            base_messages=repair_history,
             final_text=final_text,
             repair_instruction=SCAN_REPAIR_INSTRUCTION,
             api_client=reviewer.api_client,

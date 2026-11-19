@@ -27,7 +27,6 @@ from backend.services.ai_reviewer.token_tracker import TokenTracker
 from backend.services.ai_reviewer.tools import (
     FileToolHandler,
     GitToolHandler,
-    SakuraToolHandler,
     SearchFilesToolHandler,
     SearchToolHandler,
     ToolHandler,
@@ -50,6 +49,7 @@ from backend.services.issues.relation_analyzer import (
 from backend.services.issues.repository_snapshot import IssueSnapshotUnavailable
 from backend.services.platform_runtime import (
     TRUNCATED_STOP_REASONS,
+    PlatformRuntimeError,
     RuntimeReply,
     RuntimeToolReply,
     get_platform_runtime,
@@ -128,19 +128,11 @@ class IssueAnalyzer:
     def __init__(self):
         settings = get_settings()
         self.api_client = AIApiClient()
-        file_tool = FileToolHandler()
-        search_tool = SearchToolHandler()
-        git_tool = GitToolHandler()
-        search_files_tool = SearchFilesToolHandler()
-        sakura_tool = SakuraToolHandler()
         self.tool_handler = ToolHandler(
-            file_tool,
-            search_tool,
-            None,
-            git_tool,
-            search_files_tool,
-            sakura_tool,
-            None,
+            file_tool=FileToolHandler(),
+            search_tool=SearchToolHandler(),
+            git_tool=GitToolHandler(),
+            search_files_tool=SearchFilesToolHandler(),
         )
         # web_search / fetch_url 按配置动态填充，与 _refresh_runtime_config 复用同一逻辑
         self.tool_handler.apply_web_tool_settings(settings)
@@ -303,7 +295,7 @@ class IssueAnalyzer:
     ) -> str:
         """构建用户消息
 
-        project_knowledge（.sakura/ 项目知识）放在 END 标记之前，作为不可信证据的
+        project_knowledge（数据库项目记忆）放在 END 标记之前，作为不可信证据的
         一部分，避免仓库侧可写文档在标记外注入指令覆盖分析协议或语言规则。
         image_count > 0 时提示模型正文与评论中的图片已按出现顺序作为多模态
         附件附加在本消息上。
@@ -341,8 +333,8 @@ class IssueAnalyzer:
                 else:
                     parts.append(f"\n### @{author}\n{body_text}")
 
-        # .sakura/ 项目知识作为不可信证据放入边界内，避免仓库侧可写文档在标记外
-        # 注入指令覆盖分析协议 / .sakura knowledge goes inside the untrusted boundary
+        # 数据库项目记忆作为不可信证据放入边界内，避免仓库侧可写文档在标记外
+        # 注入指令覆盖分析协议 / repository memory goes inside the untrusted boundary
         # so writable repo docs can't inject instructions outside the marked evidence.
         if project_knowledge:
             parts.append(project_knowledge)
@@ -523,8 +515,9 @@ class IssueAnalyzer:
             issue_info: Issue 信息（来自 webhook）
             repo_owner: 仓库所有者
             repo_name: 仓库名称
-            repo: GitHub 仓库对象（可选，用于工具调用）
+            repo: 可选的已授权 GitHub 仓库元数据
             event_callback: 可选事件回调，用于实时推送工具调用进度到前端。
+            code_snapshot: 惰性加载固定提交的只读仓库工具适配器。
 
         Returns:
             分析结果字典，包含 token 和 cost 信息
@@ -733,13 +726,14 @@ class IssueAnalyzer:
         user_entry: dict[str, Any] = {"role": "user", "content": user_message}
         if images_payload:
             user_entry["images"] = images_payload
-        messages = [
+        initial_messages = [
             {"role": "system", "content": system_prompt},
             user_entry,
         ]
+        analysis_transcript = initial_messages.copy()
         if event_callback:
             # 推送边界脱敏：base64 载荷不进入 SSE 与 Canonical Transcript
-            for initial_message in strip_image_payloads_for_display(messages):
+            for initial_message in strip_image_payloads_for_display(initial_messages):
                 try:
                     await event_callback("message", initial_message)
                 except ReviewCancelledError:
@@ -757,8 +751,7 @@ class IssueAnalyzer:
             ]
         admitted_tool_names = {tool["function"]["name"] for tool in enabled_tools}
 
-        # 多轮对话循环（带工具调用）：不设轮次与时长上限，依赖模型自然停止
-        # （无工具调用即交付最终结果）。
+        # Pi runs until a final reply. The model client enforces stream inactivity.
         iteration = 0
         tracker = TokenTracker()
         tracker.prompt_tokens = relation_context.prompt_tokens
@@ -774,7 +767,7 @@ class IssueAnalyzer:
         async def _complete_analysis(response_text: str) -> dict[str, Any]:
             result = await self._parse_or_repair_analysis(
                 response_text,
-                messages,
+                analysis_transcript,
                 tracker,
                 event_callback=event_callback,
                 publication_coordinator=publication_coordinator,
@@ -846,17 +839,17 @@ class IssueAnalyzer:
             )
 
         async def persist_message(message):
-            messages.append(message)
+            analysis_transcript.append(message)
             await emit("message", message)
 
-        async def model_turn(_history, tools):
+        async def model_turn(history, tools):
             nonlocal iteration, safe_context, context_model
             iteration += 1
             self._raise_if_cancelled(cancel_event)
             try:
                 call_kwargs = {
                     "model": "",
-                    "messages": messages,
+                    "messages": history,
                     "tools": tools,
                     "tool_choice": "auto",
                     "role": "main",
@@ -1058,34 +1051,25 @@ class IssueAnalyzer:
 
         runtime = get_platform_runtime()
         try:
-            if runtime.available():
-                outcome = await runtime.run(
-                    messages=messages,
-                    tools=enabled_tools,
-                    invoke_model=model_turn,
-                    invoke_tool=invoke_tool,
-                    on_event=on_runtime_event,
-                    cancel_event=cancel_event,
-                )
-                answer = next(
+            outcome = await runtime.run(
+                messages=initial_messages,
+                tools=enabled_tools,
+                invoke_model=model_turn,
+                invoke_tool=invoke_tool,
+                on_event=on_runtime_event,
+                cancel_event=cancel_event,
+            )
+            answer = next(
+                (
                     message
                     for message in reversed(outcome.messages)
                     if message["role"] == "assistant"
-                )
-                return await _complete_analysis(answer.get("content") or "")
-
-            # Python-only source installs keep the previous Issue driver.
-            # Model admission, diagnostics, and publication are shared above.
-            while True:
-                reply = await model_turn(messages, enabled_tools)
-                calls = reply.message.get("tool_calls", [])
-                if calls:
-                    await persist_message(reply.message)
-                    for call in calls:
-                        result = await invoke_tool(call)
-                        await persist_message(result.message)
-                elif reply.continue_with is None:
-                    return await _complete_analysis(reply.message["content"])
+                ),
+                None,
+            )
+            if answer is None:
+                raise PlatformRuntimeError("Pi returned no Issue analysis response")
+            return await _complete_analysis(answer.get("content") or "")
         except _IssueAnalysisStopped as exc:
             return exc.result
         except asyncio.CancelledError:

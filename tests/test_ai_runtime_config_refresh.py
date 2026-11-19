@@ -6,7 +6,6 @@ import pytest
 
 from backend.services import embedding_service as embedding_module
 from backend.services import issue_analyzer as issue_analyzer_module
-from backend.services import sakura_memory_service as sakura_memory_module
 from backend.services.ai_reviewer import reviewer as reviewer_module
 from backend.services.ai_reviewer.tools import ToolHandler
 from backend.services.issue_analyzer import IssueAnalyzer
@@ -93,7 +92,6 @@ def test_reviewer_refreshes_runtime_tool_config(monkeypatch):
         web_search_tool=object(),
         git_tool=None,
         search_files_tool=None,
-        sakura_tool=None,
         fetch_url_tool=object(),
     )
 
@@ -120,15 +118,23 @@ class _FakeRerankerClient:
 
 def _embedding_route(settings):
     return retrieval_candidate(
-        "embedding", provider=settings.embedding_provider, key=settings.embedding_api_key,
-        base=settings.embedding_base_url, model=settings.embedding_model, account_id="embedding-account",
+        "embedding",
+        provider=settings.embedding_provider,
+        key=settings.embedding_api_key,
+        base=settings.embedding_base_url,
+        model=settings.embedding_model,
+        account_id="embedding-account",
     )
 
 
 def _rerank_route(settings):
     return retrieval_candidate(
-        "rerank", provider=settings.rerank_provider, key=settings.rerank_api_key,
-        base=settings.rerank_base_url, model=settings.rerank_model, account_id="rerank-account",
+        "rerank",
+        provider=settings.rerank_provider,
+        key=settings.rerank_api_key,
+        base=settings.rerank_base_url,
+        model=settings.rerank_model,
+        account_id="rerank-account",
     )
 
 
@@ -182,15 +188,6 @@ def test_embedding_and_reranker_services_refresh_dynamic_clients(monkeypatch):
     assert embedding.client.timeout.read == reranker.client.timeout.read == 45
 
 
-def test_sakura_memory_refreshes_main_and_summary_credentials():
-    """Sakura memory retains its role-driven compatibility refresh entry point."""
-    service = sakura_memory_module.SakuraMemoryService.__new__(
-        sakura_memory_module.SakuraMemoryService
-    )
-    service._ai_client_config = None
-    assert service._refresh_ai_client() is None
-
-
 def test_reviewer_runtime_config_creates_web_tools_when_enabled(monkeypatch):
     """web_search / fetch_url 启用时按需创建工具，且刷新幂等不重建已有实例。"""
     settings = SimpleNamespace(
@@ -206,7 +203,6 @@ def test_reviewer_runtime_config_creates_web_tools_when_enabled(monkeypatch):
         web_search_tool=None,
         git_tool=None,
         search_files_tool=None,
-        sakura_tool=None,
         fetch_url_tool=None,
     )
 

@@ -48,9 +48,7 @@ from backend.services.two_factor_service import (
 from backend.services.webauthn_service import credential_id_hash
 
 USER_BACKUP_FORMAT = "sakura-ai-user-backup"
-USER_BACKUP_VERSION = 2
-LEGACY_USER_BACKUP_VERSION = 1
-SUPPORTED_USER_BACKUP_VERSIONS = frozenset({LEGACY_USER_BACKUP_VERSION, USER_BACKUP_VERSION})
+USER_BACKUP_VERSION = 3
 USER_BACKUP_SCOPE = "users"
 USER_BACKUP_MAX_BYTES = 5 * 1024 * 1024
 USER_BACKUP_MAX_USERS = 5000
@@ -985,8 +983,8 @@ def parse_user_backup(content: bytes) -> dict[str, Any]:
     if payload.get("format") != USER_BACKUP_FORMAT:
         raise UserBackupError("用户备份文件格式标识不匹配")
     version = payload.get("version")
-    if version not in SUPPORTED_USER_BACKUP_VERSIONS:
-        raise UserBackupError("不支持此用户备份版本")
+    if type(version) is not int or version != USER_BACKUP_VERSION:
+        raise UserBackupError("本次架构升级仅支持当前版本的用户备份")
     if payload.get("scope") != USER_BACKUP_SCOPE:
         raise UserBackupError("用户备份范围无效")
     exported_at = payload.get("exported_at")
@@ -1027,19 +1025,7 @@ def parse_user_backup(content: bytes) -> dict[str, Any]:
     for index, raw_user in enumerate(raw_users):
         if not isinstance(raw_user, dict):
             raise UserBackupError(f"用户 {index + 1} 记录结构无效")
-        # v1 exports used a nested identity object.  Accept early migration
-        # snapshots that put those fields directly on each user record.
         raw_identity = raw_user.get("identity")
-        if raw_identity is None:
-            raw_identity = {
-                key: raw_user.get(key)
-                for key in ("telegram_id", "github_username", "email", "email_verified")
-                if key in raw_user
-            }
-        # v2 users may be represented solely by a stable external identity
-        # (for example a Passkey subject) while the legacy Telegram facade is
-        # empty.  Validate the external records before deciding whether that
-        # legacy identity may be empty.
         identities = _validate_external_identities(raw_user.get("identities"), index)
         endpoints = _validate_notification_endpoints(
             raw_user.get("notification_endpoints"), index

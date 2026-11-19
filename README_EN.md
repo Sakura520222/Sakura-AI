@@ -33,7 +33,7 @@ Use the [hosted service](https://ai.firefly520.top/) with free trial credits aft
 - Review file commit proposals from a repository chat. Inspect each path, proposed contents and exact branch head before approving a commit to that non-default branch with your GitHub authorization. Generate a new proposal if the branch moves.
 - Save excerpts from your own chat messages as private memory candidates. Once verified, relevant memories can inform your future chats in the same repository or general-chat scope. You can search, inspect the source, correct or remove a memory.
   Opt in to automatic suggestions per conversation. The summary model proposes candidates from your own new messages in the background, which may use Chat Credits on installations with billing enabled.
-- Super admins can publish authorized general engineering experience from the repository memory page. Published entries with matching keywords can inform pull request reviews and issue analysis.
+- Super admins can publish authorized general engineering experience from the repository memory page. Active entries can inform relevant pull request reviews, issue analysis, chats, Agent tasks and repository scans.
 
 You can use multiple AI providers or custom compatible endpoints, choose separate models for reviews, summaries and Agent tasks, and reorder fallback chains by dragging. By default, calls try the complete chain in configured order; saved changes apply to the next call. Model capabilities are selected from configured accounts and models. Agents support repository instructions, Skills, MCP and Hooks. Production deployments run commands in a separate Linux container sandbox.
 
@@ -80,7 +80,7 @@ This installs the stable channel with Web, MySQL, Redis, Host Updater and the Ag
 
 During Setup, select an AI provider and verify a model that supports tool calling. Manage accounts, the primary model, and fallback chains in **Settings → AI**. AI account backups use the instance's encryption key material. Restore that key material when moving an existing configuration, or verify a new model during Setup.
 
-Assign embedding and rerank models in **Settings → AI**. One account can serve multiple model capabilities. New model prices apply to provider-reported token usage and existing bills retain their original tariff.
+Assign embedding and rerank models in **Settings → AI**. One account can serve multiple model capabilities. Each model call uses provider-reported tokens and records its tariff at admission. Pricing changes apply immediately to new calls.
 
 See the [deployment guide](https://sakura-ai.pyabunny.com/DEPLOYMENT) for other installation options, the development channel, upgrades and uninstalling. For source development on Windows/macOS, use the [development guide](https://sakura-ai.pyabunny.com/development#english-summary). A Web-only container does not include the Linux Agent sandbox or Host Updater.
 

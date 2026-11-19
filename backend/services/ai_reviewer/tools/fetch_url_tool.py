@@ -9,7 +9,6 @@ import ipaddress
 import re
 import socket
 import unicodedata
-from fnmatch import fnmatch
 from typing import Any
 from urllib.parse import urljoin, urlparse, urlunparse
 
@@ -85,8 +84,6 @@ class FetchUrlToolHandler:
         "fetch_url_timeout",
         "fetch_url_max_content_length",
         "fetch_url_max_download_size",
-        "fetch_url_domain_policy",
-        "fetch_url_domain_list",
         "fetch_url_force_https",
         "fetch_url_allowed_content_types",
         "fetch_url_max_redirects",
@@ -97,8 +94,6 @@ class FetchUrlToolHandler:
         self._timeout: int = settings.fetch_url_timeout
         self._max_content_length: int = settings.fetch_url_max_content_length
         self._max_download_size: int = settings.fetch_url_max_download_size
-        self._domain_policy: str = settings.fetch_url_domain_policy
-        self._domain_list: str = settings.fetch_url_domain_list
         self._force_https: bool = settings.fetch_url_force_https
         self._allowed_content_types: frozenset[str] = self._parse_content_types(
             settings.fetch_url_allowed_content_types
@@ -115,8 +110,6 @@ class FetchUrlToolHandler:
         self._timeout = settings.fetch_url_timeout
         self._max_content_length = settings.fetch_url_max_content_length
         self._max_download_size = settings.fetch_url_max_download_size
-        self._domain_policy = settings.fetch_url_domain_policy
-        self._domain_list = settings.fetch_url_domain_list
         self._force_https = settings.fetch_url_force_https
         self._allowed_content_types = self._parse_content_types(
             settings.fetch_url_allowed_content_types
@@ -148,10 +141,6 @@ class FetchUrlToolHandler:
                 self._max_download_size = int(
                     config_values["fetch_url_max_download_size"]
                 )
-            if "fetch_url_domain_policy" in config_values:
-                self._domain_policy = config_values["fetch_url_domain_policy"]
-            if "fetch_url_domain_list" in config_values:
-                self._domain_list = config_values["fetch_url_domain_list"]
             if "fetch_url_force_https" in config_values:
                 self._force_https = str(
                     config_values["fetch_url_force_https"]
@@ -310,26 +299,6 @@ class FetchUrlToolHandler:
 
         return resolved_ips[0]
 
-    def _check_domain_policy(self, hostname: str) -> None:
-        """根据域名过滤策略检查"""
-        policy = self._domain_policy.lower()
-        if policy == "off":
-            return
-
-        domain_list = [
-            d.strip().lower() for d in self._domain_list.split(",") if d.strip()
-        ]
-        hostname_lower = hostname.lower()
-
-        if policy == "blacklist":
-            for pattern in domain_list:
-                if fnmatch(hostname_lower, pattern):
-                    raise ValueError(f"域名 {hostname} 在黑名单中，禁止访问")
-
-        elif policy == "whitelist":
-            if domain_list and not any(fnmatch(hostname_lower, p) for p in domain_list):
-                raise ValueError(f"域名 {hostname} 不在白名单中，禁止访问")
-
     def _sanitize_url_for_log(self, url: str) -> str:
         """脱敏 URL 中的敏感查询参数"""
         parsed = urlparse(url)
@@ -454,9 +423,6 @@ class FetchUrlToolHandler:
             parsed = urlparse(validated_url)
             hostname = self._normalize_ip_hostname(parsed.hostname or "")
 
-            # Step 2: Domain policy check
-            self._check_domain_policy(hostname)
-
             # Step 3: DNS resolve + SSRF IP check
             resolved_ip = await self._resolve_and_check_ssrf(hostname)
 
@@ -579,7 +545,6 @@ class FetchUrlToolHandler:
                     redirect_hostname = self._normalize_ip_hostname(
                         redirect_parsed.hostname or ""
                     )
-                    self._check_domain_policy(redirect_hostname)
                     await self._resolve_and_check_ssrf(redirect_hostname)
 
                     current_url = redirect_url

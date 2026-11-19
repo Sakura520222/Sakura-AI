@@ -11,10 +11,11 @@ import {
   PageHeader,
   Timestamp,
 } from "../../components/workflow/Workflow";
+import { GlobalExperienceMerge } from "./GlobalExperienceMerge";
 
 type Status = "candidate" | "verified" | "expired" | "revoked";
 type Mode = "create" | "edit" | "publish" | "revoke";
-interface Experience {
+export interface Experience {
   id: number;
   version: number;
   content: string;
@@ -35,6 +36,7 @@ interface Revision {
   content: string;
   reason: string | null;
   created_at: string;
+  merge?: { retained: boolean; other_id: number; other_version: number };
 }
 type Detail = Experience & { history: Revision[] };
 const base = "/api/v1/console/memory/global";
@@ -78,8 +80,8 @@ export function GlobalExperiencePanel() {
       <PageHeader
         title={t("全局经验", "Global experience")}
         description={t(
-          "发布可跨项目复用的通用做法。相关经验会在 PR 审查和 Issue 分析时用作参考。",
-          "Publish general engineering practices. Relevant entries inform pull request reviews and issue analysis.",
+          "发布可跨项目复用的通用做法。相关经验会在 PR 审查、Issue 分析、对话、Agent 任务和仓库扫描时用作参考。",
+          "Publish general engineering practices for relevant pull request reviews, issue analysis, chats, Agent tasks and repository scans.",
         )}
         actions={
           <div className="memory-actions">
@@ -214,7 +216,17 @@ function ExperienceDetail({ id }: { id: string }) {
 function ExperienceReview({ experience }: { experience: Detail }) {
   const { t } = useLocale();
   const labels = useLabels();
-  const [mode, setMode] = useState<Mode | null>(null);
+  const [mode, setMode] = useState<Mode | "merge" | null>(null);
+  if (mode === "merge") {
+    return (
+      <GlobalExperienceMerge
+        base={base}
+        experience={experience}
+        labels={labels}
+        onClose={() => setMode(null)}
+      />
+    );
+  }
   return (
     <div className="memory-editor">
       <p>
@@ -273,13 +285,22 @@ function ExperienceReview({ experience }: { experience: Detail }) {
             {t("核实并发布", "Verify and publish")}
           </button>
           {experience.status !== "revoked" && (
-            <button
-              type="button"
-              className="button danger-text"
-              onClick={() => setMode("revoke")}
-            >
-              {t("撤销经验", "Revoke experience")}
-            </button>
+            <>
+              <button
+                type="button"
+                className="button"
+                onClick={() => setMode("merge")}
+              >
+                {t("合并冲突经验", "Merge conflicting experience")}
+              </button>
+              <button
+                type="button"
+                className="button danger-text"
+                onClick={() => setMode("revoke")}
+              >
+                {t("撤销经验", "Revoke experience")}
+              </button>
+            </>
           )}
         </div>
       )}
@@ -303,6 +324,20 @@ function ExperienceReview({ experience }: { experience: Detail }) {
               )}
               <p>{revision.content}</p>
               {revision.reason && <p className="muted">{revision.reason}</p>}
+              {revision.merge && (
+                <p>
+                  {revision.merge.retained
+                    ? t("已撤销的冲突条目", "Revoked conflicting entry")
+                    : t("保留条目", "Retained entry")}{" "}
+                  ·{" "}
+                  <Link to={`?scope=global&entry=${revision.merge.other_id}`}>
+                    {t("经验 #{0}，版本 {1}", "Experience #{0}, version {1}", [
+                      revision.merge.other_id,
+                      revision.merge.other_version,
+                    ])}
+                  </Link>
+                </p>
+              )}
             </li>
           ))}
         </ol>

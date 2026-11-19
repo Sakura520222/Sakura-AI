@@ -35,6 +35,7 @@ _SKIP_DIRS = frozenset(
         "venv",
         "env",
         ".git",
+        ".sakura",
         ".venv",
         ".mypy_cache",
         ".pytest_cache",
@@ -238,17 +239,19 @@ class RepositoryContext:
     def _instructions(
         self, directories: list[PurePosixPath]
     ) -> list[RepositoryInstruction]:
-        paths = [("CLAUDE.md", "."), ("AGENTS.md", "."), (".sakura/AGENTS.md", ".")]
+        paths = [("CLAUDE.md", "."), ("AGENTS.md", "."), (".agents/AGENTS.md", ".")]
         try:
-            rules = self._entries(PurePosixPath(".sakura/rules"))
+            rules = self._entries(PurePosixPath(".agents/rules"))
             paths.extend(
-                (f".sakura/rules/{name}", ".")
+                (f".agents/rules/{name}", ".")
                 for name, is_dir in rules
                 if not is_dir and name.endswith(".md")
             )
         except RepositoryContextError as exc:
-            self._diagnose(".sakura/rules", exc)
+            self._diagnose(".agents/rules", exc)
         for directory in directories:
+            if any(part.casefold() == ".sakura" for part in directory.parts):
+                continue
             paths.extend(
                 (str(directory / name), str(directory))
                 for name in ("CLAUDE.md", "AGENTS.md")
@@ -287,13 +290,18 @@ class RepositoryContext:
                     if os.name == "nt":
                         info = os.stat(self.root / str(path), follow_symlinks=False)
                     else:
-                        info = os.stat(path.name, dir_fd=descriptor, follow_symlinks=False)
+                        info = os.stat(
+                            path.name, dir_fd=descriptor, follow_symlinks=False
+                        )
                 finally:
                     os.close(descriptor)
-                if stat.S_ISLNK(info.st_mode) or (
-                    getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                ) or not (
-                    stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)
+                if (
+                    stat.S_ISLNK(info.st_mode)
+                    or (
+                        getattr(info, "st_file_attributes", 0)
+                        & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    )
+                    or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
                 ):
                     raise RepositoryContextError("Unsafe target file")
             except FileNotFoundError:
@@ -337,7 +345,11 @@ class RepositoryContext:
             directory = pending.pop()
             children = self._entries(directory)
             for name, is_dir in reversed(children):
-                if is_dir and name not in _SKIP_DIRS and not name.startswith(".env"):
+                if (
+                    is_dir
+                    and name.casefold() not in _SKIP_DIRS
+                    and not name.casefold().startswith(".env")
+                ):
                     child = directory / name
                     directories.append(child)
                     pending.append(child)
@@ -398,26 +410,27 @@ class RepositoryContext:
         return result
 
     def discover_skills(self) -> dict[str, dict[str, Any]]:
+        directory = PurePosixPath(".agents/skills")
+        try:
+            entries = self._entries(directory)
+        except RepositoryContextError as exc:
+            self._diagnose(str(directory), exc)
+            return {}
+
         index = {}
-        for directory in (".agents/skills", ".sakura/skills"):
-            try:
-                entries = self._entries(PurePosixPath(directory))
-            except RepositoryContextError as exc:
-                self._diagnose(directory, exc)
+        for name, is_dir in entries:
+            if not is_dir or not _SLUG.fullmatch(name):
                 continue
-            for name, is_dir in entries:
-                if not is_dir or not _SLUG.fullmatch(name):
-                    continue
-                path = PurePosixPath(directory) / name / "SKILL.md"
-                try:
-                    index[name] = self._metadata(path)
-                except FileNotFoundError:
-                    continue
-                except OSError, RepositoryContextError:
-                    self._diagnose(
-                        str(path),
-                        RepositoryContextError("Unsafe or malformed Skill metadata"),
-                    )
+            path = directory / name / "SKILL.md"
+            try:
+                index[name] = self._metadata(path)
+            except FileNotFoundError:
+                continue
+            except OSError, RepositoryContextError:
+                self._diagnose(
+                    str(path),
+                    RepositoryContextError("Unsafe or malformed Skill metadata"),
+                )
         return index
 
     def load_skill(
@@ -426,7 +439,7 @@ class RepositoryContext:
         main = self.relative(entry["install_path"])
         if (
             len(main.parts) != 4
-            or main.parts[:2] not in ((".agents", "skills"), (".sakura", "skills"))
+            or main.parts[:2] != (".agents", "skills")
             or main.name != "SKILL.md"
         ):
             raise RepositoryContextError("Invalid repository Skill location")
@@ -442,7 +455,7 @@ class RepositoryContext:
         main = self.relative(entry["install_path"])
         if (
             len(main.parts) != 4
-            or main.parts[:2] not in ((".agents", "skills"), (".sakura", "skills"))
+            or main.parts[:2] != (".agents", "skills")
             or main.name != "SKILL.md"
         ):
             raise RepositoryContextError("Invalid repository Skill location")
@@ -534,15 +547,15 @@ class RepositoryContext:
             )
         )
         for doc in self._instructions(directories):
-            # Global Sakura files retain their global scope even when a target
+            # Global project files retain their global scope even when a target
             # also visits that same directory as an ordinary ancestor.
             docs.setdefault(doc.path, doc)
-        global_paths = ["CLAUDE.md", "AGENTS.md", ".sakura/AGENTS.md"]
+        global_paths = ["CLAUDE.md", "AGENTS.md", ".agents/AGENTS.md"]
 
         def order(doc):
             if doc.path in global_paths:
                 return (0, global_paths.index(doc.path), doc.path)
-            if doc.path.startswith(".sakura/rules/"):
+            if doc.path.startswith(".agents/rules/"):
                 return (1, 0, doc.path)
             return (
                 2,

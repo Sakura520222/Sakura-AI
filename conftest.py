@@ -6,6 +6,13 @@ import pytest
 
 
 @pytest.fixture
+def platform_runtime_transport(monkeypatch):
+    from tests.platform_runtime_fixture import install_platform_runtime
+
+    install_platform_runtime(monkeypatch)
+
+
+@pytest.fixture
 def symlink_support(tmp_path):
     """Skip link-dependent cases only when the current account cannot create links."""
     target = tmp_path / ".symlink-probe-target"

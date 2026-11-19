@@ -54,7 +54,6 @@ from .tools import (
     DiffToolHandler,
     FileToolHandler,
     GitToolHandler,
-    SakuraToolHandler,
     SearchFilesToolHandler,
     SearchToolHandler,
     ToolHandler,
@@ -201,22 +200,12 @@ class AIReviewer:
         self.result_parser = ReviewResultParser()
 
         # 初始化工具相关
-        file_tool = FileToolHandler()
-        search_tool = SearchToolHandler()
-        git_tool = GitToolHandler()
-        search_files_tool = SearchFilesToolHandler()
-        sakura_tool = SakuraToolHandler()
-        # PR diff 工具（按需查看文件 diff，用于 prompt 精简模式）
-        # 注意：每次精简模式会创建临时 DiffToolHandler 实例，避免并发安全问题
+        # PR diff 工具在精简模式中按请求创建，避免跨审查共享状态。
         self.tool_handler = ToolHandler(
-            file_tool,
-            search_tool,
-            None,
-            git_tool,
-            search_files_tool,
-            sakura_tool,
-            None,
-            diff_tool=None,
+            file_tool=FileToolHandler(),
+            search_tool=SearchToolHandler(),
+            git_tool=GitToolHandler(),
+            search_files_tool=SearchFilesToolHandler(),
         )
         # web_search / fetch_url 按配置动态填充，与 _refresh_runtime_config 复用同一逻辑
         self.tool_handler.apply_web_tool_settings(settings)
@@ -674,38 +663,21 @@ class AIReviewer:
             elif kind == "assistant" and event["message"].get("tool_calls"):
                 await persist_tool_request(event["message"])
 
-        runtime = get_platform_runtime()
         try:
-            if runtime.available():
-                outcome = await runtime.run(
-                    messages=messages,
-                    tools=enabled_tools,
-                    invoke_model=model_turn,
-                    invoke_tool=invoke_tool,
-                    on_event=on_runtime_event,
-                    cancel_event=cancel_event,
-                )
-                answer = next(
-                    message
-                    for message in reversed(outcome.messages)
-                    if message["role"] == "assistant"
-                )
-                return await finish_review(answer.get("content") or "")
-
-            # Source installs without Pi keep the same model, tool, checkpoint
-            # and publication callbacks through the compatibility driver.
-            while True:
-                reply = await model_turn(messages, enabled_tools)
-                calls = reply.message.get("tool_calls", [])
-                if calls:
-                    await persist_tool_request(reply.message)
-                    for call in calls:
-                        result = await invoke_tool(call)
-                        await persist_tool_result(
-                            result.message, is_error=result.is_error
-                        )
-                elif reply.continue_with is None:
-                    return await finish_review(reply.message["content"])
+            outcome = await get_platform_runtime().run(
+                messages=messages,
+                tools=enabled_tools,
+                invoke_model=model_turn,
+                invoke_tool=invoke_tool,
+                on_event=on_runtime_event,
+                cancel_event=cancel_event,
+            )
+            answer = next(
+                message
+                for message in reversed(outcome.messages)
+                if message["role"] == "assistant"
+            )
+            return await finish_review(answer.get("content") or "")
         except asyncio.CancelledError:
             current = asyncio.current_task()
             if current is None or not current.cancelling():

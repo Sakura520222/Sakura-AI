@@ -73,30 +73,9 @@ _ENV_TO_SETTINGS_KEY: dict[str, str] = {
     "GITHUB_OAUTH_REDIRECT_URI": "github_oauth_redirect_uri",
     "MOBILE_OAUTH_ALLOWED_REDIRECT_URIS": "mobile_oauth_allowed_redirect_uris",
     "PASSKEYS_ALLOWED_ORIGINS": "passkeys_allowed_origins",
-    # 嵌入 & 重排序
-    "EMBEDDING_API_KEY": "embedding_api_key",
-    "EMBEDDING_BASE_URL": "embedding_base_url",
-    "EMBEDDING_MODEL": "embedding_model",
-    "EMBEDDING_PROVIDER": "embedding_provider",
-    "EMBEDDING_DIMENSION": "embedding_dimension",
-    "RERANK_API_KEY": "rerank_api_key",
-    "RERANK_BASE_URL": "rerank_base_url",
-    "RERANK_MODEL": "rerank_model",
-    "RERANK_PROVIDER": "rerank_provider",
 }
 
-_LEGACY_CONFIG_KEYS = frozenset(
-    {
-        "ai_provider",
-        "openai_api_key",
-        "openai_api_base",
-        "openai_model",
-        "summary_provider",
-        "summary_api_key",
-        "summary_api_base",
-        "summary_model",
-    }
-)
+_SETUP_SETTINGS_KEYS = frozenset(_ENV_TO_SETTINGS_KEY.values())
 
 # GitHub App JWT 的有效期上限是 10 分钟。留出 1 分钟裕量，避免本机时钟
 # 略快于 GitHub 时把 exp 判定为“too far in the future”。
@@ -148,12 +127,6 @@ SETUP_BACKUP_PREFILL_KEYS = frozenset(
         "github_oauth_client_secret",
         "github_oauth_redirect_uri",
         "mobile_oauth_allowed_redirect_uris",
-        "embedding_api_key",
-        "embedding_base_url",
-        "embedding_model",
-        "rerank_api_key",
-        "rerank_base_url",
-        "rerank_model",
     }
 )
 
@@ -165,18 +138,13 @@ class SetupService:
     def _collect_config_items(values: Mapping[str, Any]) -> dict[str, str]:
         """Normalize Setup payload keys without touching persistence.
 
-        Setup accepts the historical environment-variable spelling as well as
-        lower-case ``Settings`` names.  Keep this phase side-effect free so it
-        can be run before database initialization and before any Settings
-        singleton update.
+        Resolve current Setup field names before writing or initializing storage.
         """
         items: dict[str, str] = {}
         for env_key, env_value in values.items():
             settings_key = _ENV_TO_SETTINGS_KEY.get(env_key)
-            if settings_key is None:
-                settings_key = env_key if isinstance(env_key, str) and env_key.islower() else None
-            if settings_key in _LEGACY_CONFIG_KEYS:
-                continue
+            if settings_key is None and env_key in _SETUP_SETTINGS_KEYS:
+                settings_key = env_key
             if settings_key is None or env_value is None:
                 continue
             value = str(env_value).strip()
@@ -188,14 +156,7 @@ class SetupService:
     def _validate_config_items(
         cls, values: Mapping[str, Any]
     ) -> dict[str, str]:
-        """Validate Setup's system/notification values as one pure batch.
-
-        Setup also carries non-system fields (for example embedding settings)
-        which are intentionally not part of the system-config page allowlist.
-        Only the overlapping system keys are sent to
-        ``SystemConfigService.validate_updates``; passing the complete Setup
-        payload there would reject valid legacy/non-system Setup fields.
-        """
+        """Validate current Setup system and notification choices together."""
         items = cls._collect_config_items(values)
         if not items:
             return items
@@ -665,22 +626,17 @@ class SetupService:
         from backend.models import database as db_module
         from backend.models.database import (
             init_async_db,
-            insert_default_configs_async,
             migrate_schema_async,
             normalize_database_url,
         )
-        from backend.models.schema_state import (
-            record_schema_checkpoint,
-            schema_is_current,
-        )
+        from backend.models.schema_state import SchemaAdmissionError
 
         normalized_url = normalize_database_url(database_url)
         with sensitive_log_scope(
             database_url, normalized_url, make_url(normalized_url).password
         ):
             async with _database_setup_lock:
-                # This must precede engine replacement, create_all, legacy-table
-                # cleanup, every migration, defaults, and the Setup marker.
+                # Check target/schema before replacing the application engine.
                 report = await check_database(database_url)
                 if not report["success"]:
                     raise DatabaseSetupError(report)
@@ -695,15 +651,7 @@ class SetupService:
                 try:
                     if replacing:
                         init_async_db(database_url)
-                    if await schema_is_current(db_module.async_engine):
-                        logger.info("数据库结构已是当前版本，跳过重复初始化")
-                    else:
-                        stage = "migration"
-                        # migrate_schema_async already creates missing tables.
-                        await migrate_schema_async()
-                        stage = "defaults"
-                        await insert_default_configs_async()
-                        await record_schema_checkpoint(db_module.async_engine)
+                    await migrate_schema_async()
                 except BaseException as exc:
                     if replacing:
                         failed_engine = db_module.async_engine
@@ -716,12 +664,18 @@ class SetupService:
                             await failed_engine.dispose()
                     if not isinstance(exc, Exception):
                         raise
-                    from backend.core.setup_database import _fail
+                    from backend.core.setup_database import (
+                        _fail,
+                        schema_admission_report,
+                    )
+
+                    if isinstance(exc, SchemaAdmissionError):
+                        raise DatabaseSetupError(schema_admission_report(report, exc)) from None
 
                     logger.bind(database_type=report["dialect"], setup_stage=stage).opt(
                         exception=exc
                     ).error("Setup database initialization failed")
-                    report["partial_schema"] = True
+                    report["partial_schema"] = report["dialect"] in {"mysql", "mariadb"}
                     report["schema_changes_started"] = True
                     _fail(
                         report,
@@ -1112,24 +1066,13 @@ class SetupService:
                     or secrets.token_hex(32)
                 )
 
-            # 3. 表单或备份均未配置嵌入 API Key 时自动禁用 RAG。
-            embedding_api_key = str(
-                all_config.get("EMBEDDING_API_KEY", "")
-                or backup_values.get("embedding_api_key")
-                or ""
-            ).strip()
+            # RAG requires a configured embedding role.
             from backend.core.ai_protocol.account_store import _safe_json_loads
 
             restored_bindings = _safe_json_loads(backup_values.get("ai_role_bindings"))
-            has_restored_embedding = isinstance(restored_bindings, dict) and "embedding" in restored_bindings
-            local_embedding = (
-                all_config.get("EMBEDDING_PROVIDER") or backup_values.get("embedding_provider")
-            ) == "ollama"
-            if not embedding_api_key and not has_restored_embedding and not local_embedding:
+            if not isinstance(restored_bindings, dict) or "embedding" not in restored_bindings:
                 all_config["ENABLE_RAG"] = "false"
-                logger.info("未配置嵌入 API Key，自动禁用 RAG 功能")
 
-            # 4. 初始化目标数据库；旧版备份不含系统分类时使用表单中的地址。
             await self.init_database(database_url)
 
             # 5. 先精确恢复备份，再写入本次 Setup 表单值，使部署时的显式修改优先。

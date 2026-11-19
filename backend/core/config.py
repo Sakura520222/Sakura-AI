@@ -711,8 +711,6 @@ class Settings(BaseSettings):
     fetch_url_max_download_size: int = (
         1048576  # 原始 HTML 下载大小限制（字节，默认 1MB）
     )
-    fetch_url_domain_policy: str = "off"  # 域名过滤策略：off / blacklist / whitelist
-    fetch_url_domain_list: str = ""  # 域名列表（逗号分隔）
     fetch_url_force_https: bool = True  # 强制仅允许 HTTPS 协议
     fetch_url_allowed_content_types: str = (
         DEFAULT_FETCH_URL_ALLOWED_CONTENT_TYPES  # 允许抓取的 Content-Type（逗号分隔）
@@ -966,28 +964,6 @@ class StrategyConfig:
         # 如果没有匹配的策略，使用large策略
         return "large"
 
-    def is_path_skipped(self, target_path: str) -> bool:
-        """判断路径是否命中策略配置的 skip_paths。
-
-        Delegates to :func:`path_matches_skip` for whole-segment matching
-        so ``.git/`` no longer over-matches ``.github``.
-        """
-        skip_paths = self.get_file_filters().get("skip_paths", [])
-        return path_matches_skip(target_path, skip_paths)
-
-    def should_skip_file(self, file_path: str) -> bool:
-        """判断是否应该跳过该文件"""
-        filters = self.get_file_filters()
-
-        # 检查扩展名
-        skip_extensions = filters.get("skip_extensions", [])
-        for ext in skip_extensions:
-            if file_path.endswith(ext):
-                return True
-
-        # 检查路径（完整路径段匹配，避免子串误伤）
-        return self.is_path_skipped(file_path)
-
     def is_code_file(self, file_path: str) -> bool:
         """判断是否为代码文件"""
         filters = self.get_file_filters()
@@ -1111,21 +1087,6 @@ def get_sakura_memory_config() -> dict:
     return (
         get_strategy_config().get_context_enhancement_config().get("sakura_memory", {})
     )
-
-
-def path_matches_skip(target_path: str, skip_paths: list) -> bool:
-    """判断路径是否命中 skip_paths 列表。
-
-    Matches by whole path segment: a config entry like ``.git/`` matches
-    ``.git`` and ``.git/...`` but NOT ``.github`` or ``.gitignore``. This
-    avoids the old ``startswith(".git")`` substring trap that silently
-    swallowed the entire ``.github/`` tree.
-    """
-    for skip_path in skip_paths:
-        norm = skip_path.rstrip("/")
-        if target_path == norm or target_path.startswith(norm + "/"):
-            return True
-    return False
 
 
 def reload_strategy_config() -> StrategyConfig:
@@ -1471,8 +1432,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                     "fetch_url_timeout": "抓取超时时间（秒）",
                     "fetch_url_max_content_length": "提取的纯文本最大长度（字符），超出部分截断",
                     "fetch_url_max_download_size": "原始 HTML 最大下载大小（字节），防止内存耗尽",
-                    "fetch_url_domain_policy": "域名过滤策略：off（仅 IP 拦截）/ blacklist（黑名单）/ whitelist（白名单）",
-                    "fetch_url_domain_list": "域名列表（逗号分隔），根据策略用作黑名单或白名单，支持 * 通配符",
                     "fetch_url_force_https": "强制仅允许 HTTPS 协议，拒绝 HTTP 明文传输",
                     "fetch_url_allowed_content_types": "允许抓取的 Content-Type，多个 MIME 类型用逗号分隔",
                     "fetch_url_max_redirects": "单次抓取允许跟随的最大重定向次数",
@@ -1482,8 +1441,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
                     "fetch_url_timeout",
                     "fetch_url_max_content_length",
                     "fetch_url_max_download_size",
-                    "fetch_url_domain_policy",
-                    "fetch_url_domain_list",
                     "fetch_url_force_https",
                     "fetch_url_allowed_content_types",
                     "fetch_url_max_redirects",
@@ -1923,8 +1880,6 @@ DYNAMIC_CONFIG_LABELS: dict[str, str] = {
     "fetch_url_timeout": "抓取超时（秒）",
     "fetch_url_max_content_length": "最大内容长度",
     "fetch_url_max_download_size": "最大下载大小（字节）",
-    "fetch_url_domain_policy": "域名过滤策略",
-    "fetch_url_domain_list": "域名列表",
     "fetch_url_force_https": "强制 HTTPS",
     "fetch_url_allowed_content_types": "允许的 Content-Type",
     "fetch_url_max_redirects": "最大重定向次数",

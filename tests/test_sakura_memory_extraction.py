@@ -1,10 +1,11 @@
-from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
 
 from backend.api.v1 import console_data as route_module
-from backend.services import sakura_memory_service as service_module
+from backend.services.document_service import DocumentService
+from backend.services.vector_store import VectorStore
 
 
 @pytest.mark.asyncio
@@ -15,102 +16,47 @@ async def test_legacy_memory_mutations_are_retired():
 
 
 @pytest.mark.asyncio
-async def test_extract_and_save_knowledge_preserves_explicit_zero_reflection_count(
-    monkeypatch,
-):
-    service = service_module.SakuraMemoryService.__new__(
-        service_module.SakuraMemoryService
-    )
-    repo = object()
-    committed = []
-    updates = []
+async def test_project_document_discovery_excludes_archived_memory(tmp_path):
+    for name in (
+        ".agents/docs/guidance.md",
+        ".agents/rules/conventions.md",
+        ".agents/skills/task/SKILL.md",
+        ".sakura/docs/guidance.md",
+        ".sakura/rules/conventions.md",
+        ".sakura/plans/plan.md",
+        ".sakura/memory/old.md",
+        ".sakura/SAKURA.md",
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# {name}", encoding="utf-8")
 
-    async def fake_get_sakura_branch(repo_arg):
-        assert repo_arg is repo
-        return "sakura-ref"
-
-    async def fake_commit_files(repo_arg, files, commit_msg):
-        committed.append((repo_arg, files, commit_msg))
-
-    async def fail_state_lookup(repo_full_name):
-        raise AssertionError("explicit zero must not trigger state lookup")
-
-    async def fake_update_state(repo_full_name, **kwargs):
-        updates.append((repo_full_name, kwargs))
-
-    class Extractor:
-        async def extract_knowledge(self, **kwargs):
-            assert kwargs["repo"] is repo
-            assert kwargs["repo_full_name"] == "owner/repo"
-            assert kwargs["sakura_ref"] == "sakura-ref"
-            assert kwargs["model"] == "test-model"
-            assert kwargs["reflection_count"] == 0
-            return {"rules/test.md": "content"}
-
-    service.write_service = SimpleNamespace(
-        get_sakura_branch=fake_get_sakura_branch,
-        commit_files=fake_commit_files,
-    )
-    service._get_config = lambda: {"consolidation": {"model": "test-model"}}
-    service._get_or_create_state = fail_state_lookup
-    service._update_state = fake_update_state
-    monkeypatch.setattr(
-        "backend.services.sakura_knowledge_extractor.SakuraKnowledgeExtractor",
-        Extractor,
-    )
-
-    success = await service.extract_and_save_knowledge(
-        repo, "owner/repo", reflection_count=0
-    )
-
-    assert success is True
-    assert updates == [
-        (
-            "owner/repo",
-            {"last_extraction_count": 0, "knowledge_extracted": True},
-        )
+    docs = await DocumentService().scan_project_documents(str(tmp_path))
+    assert [doc["file_path"] for doc in docs] == [
+        ".agents/docs/guidance.md",
+        ".agents/rules/conventions.md",
     ]
-    assert committed == [
-        (
-            repo,
-            {".sakura/rules/test.md": "content"},
-            "chore(sakura): extract structured knowledge from reflections",
-        )
-    ]
+    assert all(".sakura" not in doc["content"] for doc in docs)
 
 
 @pytest.mark.asyncio
-async def test_post_reflection_checks_reuses_loaded_state_for_extraction(monkeypatch):
-    service = service_module.SakuraMemoryService.__new__(
-        service_module.SakuraMemoryService
+async def test_project_rag_never_reuses_legacy_index():
+    current = Mock()
+    current.count.return_value = 0
+    legacy = Mock()
+    legacy.count.return_value = 3
+    store = VectorStore.__new__(VectorStore)
+    store.client = Mock()
+    store.client.get_or_create_collection.side_effect = lambda name, **_: (
+        legacy if name == "owner_repo" else current
     )
-    state = SimpleNamespace(
-        last_consolidation_count=99,
-        consolidation_interval=10,
-        last_extraction_count=3,
-    )
-    config = {
-        "consolidation": {"interval": 10},
-        "knowledge_extraction": {"min_reflections": 2},
-    }
-    repo = object()
-    extracted = []
 
-    async def fake_consolidate(repo_arg, repo_full_name, new_count):
-        raise AssertionError("consolidation should not run")
-
-    async def fail_state_lookup(repo_full_name):
-        raise AssertionError("periodic extraction should reuse loaded state")
-
-    async def fake_extract(repo_arg, repo_full_name, reflection_count=None):
-        extracted.append((repo_arg, repo_full_name, reflection_count))
-        return True
-
-    service.consolidate = fake_consolidate
-    service._get_or_create_state = fail_state_lookup
-    service._get_config = lambda: config
-    service.extract_and_save_knowledge = fake_extract
-
-    await service._post_reflection_checks(repo, "owner/repo", 5, state, config)
-
-    assert extracted == [(repo, "owner/repo", 5)]
+    assert await store.get_collection_count("Owner/Repo") == 0
+    assert await store.get_collection_count("owner/repo") == 0
+    names = [
+        call.kwargs["name"]
+        for call in store.client.get_or_create_collection.call_args_list
+    ]
+    assert names[0] == names[1]
+    assert names[0].startswith("project_docs_")
+    legacy.count.assert_not_called()

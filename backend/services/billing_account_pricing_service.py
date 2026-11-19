@@ -11,7 +11,7 @@ from backend.core.ai_protocol.role_config import (
 from backend.core.time_service import monotonic
 
 # Discovery is a metadata request, never a completion or billable AI probe.
-# Reuse results briefly during multi-version editing; invalidate on account edits.
+# Reuse results briefly during price editing; invalidate on account edits.
 _MODEL_CACHE = OrderedDict()
 _MODEL_CACHE_SECONDS = 60
 _MODEL_CACHE_LIMIT = 128

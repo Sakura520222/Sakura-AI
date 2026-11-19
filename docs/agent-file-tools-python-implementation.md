@@ -69,13 +69,10 @@ Agent Team 当前内置工具覆盖代码阅读、编辑、验证、审查和项
 | `list_directory` | 列出工作区目录 |
 | `glob` | 按 glob 模式查找文件 |
 | `search_in_files` | 在工作区内搜索文件内容 |
-| `run_command` | 在工作区内运行 shell 命令，并拦截黑名单高危命令 |
+| `run_command` | 在工作区内运行经沙箱约束的命令 |
 | `check_changes` | 查看当前工作区 Git diff 和状态摘要 |
 | `detect_project` | 识别项目类型、依赖文件和候选验证命令 |
 | `revert_file` | 将指定文件回退到基线版本 |
-| `read_sakura_docs` | 读取 `.sakura/` 下的项目知识文档 |
-| `list_sakura_directory` | 浏览 `.sakura/` 目录结构 |
-| `read_sakura_memory` | 读取 `.sakura/memory/` 下的历史反思 |
 | `use_skill` | 加载已启用 Agent Skill 的完整说明 |
 | `finish_task` | 结束实现任务并提交总结 |
 | `submit_review` | 专业审查 Agent 提交审查结论 |
@@ -375,11 +372,11 @@ Sakura Agent Team 在此基础上增加了面向自动修复任务的边界：
 - 工具上下文绑定到 `agent_team_workspace_root` 下的隔离工作区。
 - 文件工具只能访问当前任务工作区内路径。
 - 搜索与 glob 会排除依赖目录、构建产物和常见缓存目录，减少噪声与大输出。
-- Shell 命令必须在工作区内执行，并受默认黑名单与 `agent_team_test_command_blocklist` 控制。
+- Shell 命令在工作区内执行，受任务权限和实际沙箱约束。
 - `detect_project` 可给出候选依赖安装和验证命令，但不能绕过命令安全策略。
 - `check_changes` 使用 Git diff/status 帮助 Agent 和审查 Agent 理解累计变更。
 - `revert_file` 用于撤销单文件错误修改，降低自动编辑风险。
-- Sakura docs/memory 工具只读访问仓库 `.sakura/` 知识，不提供写入能力。
+- 项目记忆由数据库服务提供。仓库指令和 Skills 的内容按工作流权限读取。
 
 ### 5.2 Python 权限模型
 

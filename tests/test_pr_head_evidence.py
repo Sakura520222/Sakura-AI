@@ -19,6 +19,7 @@ from backend.services.pr_repository_snapshot import (
     PRSnapshotUnavailable,
     open_pr_snapshot,
 )
+from tests.platform_runtime_fixture import install_platform_runtime
 
 
 def _git(path, *args):
@@ -266,11 +267,7 @@ async def test_model_tool_turn_uses_one_repository_and_diff_head(monkeypatch):
             assert kwargs["messages"][-1]["content"] == "new head admitted"
         return reply(turn)
 
-    monkeypatch.setattr(
-        reviewer_module,
-        "get_platform_runtime",
-        lambda: SimpleNamespace(available=lambda: False),
-    )
+    install_platform_runtime(monkeypatch)
     reviewer = reviewer_module.AIReviewer.__new__(reviewer_module.AIReviewer)
     reviewer.api_client = SimpleNamespace(
         resolve_role_model_context=AsyncMock(return_value=("fixture", 100000)),

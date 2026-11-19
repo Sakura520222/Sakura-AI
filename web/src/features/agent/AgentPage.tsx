@@ -531,6 +531,7 @@ function AgentDetail({ id }: { id: string }) {
   const cloud = task.source_type === "cloud";
   const publicationUnknown = task.failed_phase === "publication_unknown";
   const pr = safeExternalUrl(task.pr_url);
+  const runtime = task.runtime_binding;
   return (
     <div>
       <Link className="agent-back" to={cloud ? "/cloud-tasks" : "/agent"}>
@@ -556,6 +557,21 @@ function AgentDetail({ id }: { id: string }) {
         <span>
           {t("迭代", "Iteration")} {task.iteration_count} /{" "}
           {task.max_iterations}
+        </span>
+        <span>
+          {runtime
+            ? runtime.state === "current"
+              ? t(
+                  "已验证运行时 Pi {0} · 协议 {1} · 当前第 {2} 轮",
+                  "Verified runtime Pi {0} · protocol {1} · current round {2}",
+                  [runtime.version, runtime.protocol, runtime.execution_round],
+                )
+              : t(
+                  "已验证运行时 Pi {0} · 协议 {1} · 第 {2} 轮（历史记录）",
+                  "Verified runtime Pi {0} · protocol {1} · round {2} (historical)",
+                  [runtime.version, runtime.protocol, runtime.execution_round],
+                )
+            : t("尚无已验证的运行时记录", "No verified runtime recorded")}
         </span>
         {pr && (
           <a className="button" href={pr} target="_blank" rel="noreferrer">

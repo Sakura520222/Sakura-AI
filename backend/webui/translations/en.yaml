@@ -575,8 +575,6 @@ config:
     fetch_url_timeout: "Fetch Timeout (seconds)"
     fetch_url_max_content_length: "Max Content Length"
     fetch_url_max_download_size: "Max Download Size (bytes)"
-    fetch_url_domain_policy: "Domain Filter Policy"
-    fetch_url_domain_list: "Domain List"
     fetch_url_force_https: "Force HTTPS"
     fetch_url_allowed_content_types: "Allowed Content-Type"
     fetch_url_max_redirects: "Max Redirects"
@@ -671,8 +669,6 @@ config:
     fetch_url_timeout: "Fetch timeout in seconds"
     fetch_url_max_content_length: "Max extracted plain text length (characters), truncated if exceeded"
     fetch_url_max_download_size: "Max raw HTML download size (bytes) to prevent memory exhaustion"
-    fetch_url_domain_policy: "Domain filter policy: off (IP block only) / blacklist / whitelist"
-    fetch_url_domain_list: "Domain list (comma-separated), used as blacklist or whitelist per policy, supports * wildcard"
     fetch_url_force_https: "Force HTTPS only, reject HTTP plain text"
     fetch_url_allowed_content_types: "Allowed Content-Type values for fetching, separated by commas"
     fetch_url_max_redirects: "Maximum redirects allowed for a single fetch"
@@ -859,7 +855,7 @@ billing:
     scale_1: "Per token"
     scale_1000: "Per 1,000 tokens"
     scale_1000000: "Per 1,000,000 tokens"
-    scale_help: "All entered token prices use this denominator. The published version stores exact prices per million tokens."
+    scale_help: "All token prices are per million tokens."
     input_price: "Input price"
     output_price: "Output price"
     cached_input_price: "Cached input / cache read price"
@@ -882,10 +878,6 @@ billing:
     rerank: "Rerank"
     config: "Advanced price configuration"
     exact_help: "Use decimal strings and a dot as the decimal separator. No floating-point price calculation is used."
-    new_version: "Publish a new price version"
-    load_version: "Load into editor"
-    editing_version: "Loaded version {version}. Publishing creates a new version and keeps this version and historical bills unchanged."
-    version_not_found: "The selected price version no longer exists. Choose a version from the pricing history."
     identity_required: "{field_key} is required and must fit the supported ID length."
     invalid_currency: "Choose a supported currency for {field_key}."
     positive_decimal: "{field_key} must be an explicit positive decimal value."
@@ -982,12 +974,10 @@ billing:
   pricing_help: "Publish immutable price versions per provider, model and call type. Historical bills retain their prices. Configure every price and conversion before enabling charges."
   pricing_config: "Pricing configuration (JSON)"
   pricing_units_help: "Use quoted decimal strings for prices and conversion factors. Token prices are per million tokens; other units require unit_price and an explicit meter. No default commercial prices are supplied."
-  publish_price: "Publish price version"
   price_history: "Published price versions"
   provider_id: "Provider ID"
   model_id: "Model ID"
   call_kind: "Call type"
-  price_version: "Price version"
   view_config: "View configuration"
   no_prices: "No pricing configured"
   price_published: "Price version published"
@@ -1952,6 +1942,11 @@ agent_plugins:
       servers: "Servers"
       hooks: "Lifecycle hooks"
       mcp_repository_scopes: "MCP repository scopes"
+      mcp_chat_grants: "Chat read-only MCP grants"
+      server_id: "MCP server ID"
+      user_id: "Chat user ID"
+      repository_id: "GitHub repository ID"
+      tool_names: "Granted read-only tool names"
       id: "ID"
       url: "Service URL"
       timeout_seconds: "I/O inactivity timeout (seconds)"
@@ -2535,6 +2530,7 @@ webui_v2:
   m_020ebe4f8941: Create task
   m_022099c05b4b: Discovered {0} models.
   m_022dd37ccbd1: Public repository
+  m_0244fb85fcf4: Keep this entry's text, publication status and expiry. Revoke the other entry and record the decision in both histories.
   m_02ac11b0cd74: Reason for banning or disabling (optional)
   m_02f4bb7a6f3b: Reconnecting
   m_02fb8f5b981c: AI & models
@@ -2611,6 +2607,7 @@ webui_v2:
   m_0c2a784cd0d0: Delete permanently
   m_0c385a622d2f: More usage details
   m_0c6ad484fe0c: Expired
+  m_0c80faef541e: Verified runtime Pi {0} · protocol {1} · current round {2}
   m_0c8ba1f38680: New analysis task
   m_0c9115f03b39: Inbox
   m_0cbafaf9fd46: No operation charges
@@ -2712,6 +2709,7 @@ webui_v2:
   m_193de33db975: Completed
   m_19a9a3754657: Notification view
   m_19f8b38e2f60: Enable vector retrieval and manage the ChromaDB storage directory.
+  m_1a08888e80c3: Experience to revoke
   m_1a1acc4e750b: Backups may contain service credentials and account security information. Store them securely. Restoring a running deployment preserves its database and Redis connections.
   m_1a3fbfdd1cf3: Delete notification preference?
   m_1a8befd4d2c3: Backup restored
@@ -2728,6 +2726,7 @@ webui_v2:
   m_1b62a7128019: Test database/Redis connections, look up App slugs, restart the service or reset the database.
   m_1b68a8d2d2f0: Indexes and scans
   m_1b73774ba1c0: All users
+  m_1b754e0de25d: Cancel editing
   m_1baaef267f6b: All entries
   m_1bae08ecd973: Skipped {0}
   m_1bb415ea7c70: Announcement management
@@ -2742,6 +2741,7 @@ webui_v2:
   m_1d9d43e49daa: Usage completeness
   m_1d9edfd26d89: Archive
   m_1dfd94c411a1: UI language, theme appearance, account security and notifications
+  m_1e0ff16d05c8: Keep this entry's text, verification status and expiry. The other memory will be deleted, and the merge recorded in revision history.
   m_1e18fc052cec: Verify delivery channel
   m_1e202de4e83a: Delete this code?
   m_1e2b81834e89: Cloud tasks
@@ -2766,7 +2766,6 @@ webui_v2:
   m_209fb815f51b: Candidate
   m_20c8d48f791b: Check again
   m_2118cb5fbcff: Select at least one workflow.
-  m_2122e3cdadac: Specify skipped paths, ignored extensions and recognized source code extensions.
   m_2131711c8ec4: No matching entries.
   m_213511b228a8: Verification failed. Try again or sign in with GitHub again.
   m_214b4fc1e896: Operations
@@ -2805,7 +2804,7 @@ webui_v2:
   m_24f8e6373d61: Major
   m_25150bc22a65: Project links
   m_2519e76e7e19: Usage
-  m_2575a4b82c8c: Publish new version
+  m_255c36e6625d: Save price
   m_25c247e62289: No matching feedback
   m_25c66e736041: Arguments and result
   m_25d536e565fc: Publication history
@@ -2828,11 +2827,13 @@ webui_v2:
   m_27e4cbebb19b: Replay event
   m_280f6532c667: Add a tool-capable model and assign it to the primary role to start PR reviews and Issue analysis.
   m_2814bbcc4de5: Read
+  m_283dbe9caab1: Close MCP settings
   m_28478e383d3a: Code from your email
   m_287f8e1cb999: Searching…
   m_288d680147c1: Model usage
   m_288f9ea8d0ea: Verify and sign in
   m_28be8b877799: No usage records
+  m_293d5083ec3d: This conversation can use the read-only MCP tools your administrator granted you for this repository. You can revoke access while a reply is running.
   m_294be1dcee8a: Model test failed. Check the model capability, endpoint, and credentials.
   m_29665382ccbf: Time
   m_29775c3ba4e8: Setup will verify your existing primary model before finishing.
@@ -2894,6 +2895,7 @@ webui_v2:
   m_30cdf415a947: Disable user
   m_30f3c444989e: Automatic label recommendation
   m_313742ee5aa5: Memory entries
+  m_31585a9c1bd7: Future tasks will stop retrieving the revoked entry.
   m_318a310f3e14: Order ID
   m_319abd6af1d2: Create branch
   m_319c413da254: Quick access
@@ -2961,7 +2963,6 @@ webui_v2:
   m_38a31d01833f: Delegate an issue and follow its plan, changes, and reviews.
   m_38d57dd614fe: Warning and above
   m_38ed249e843f: All invocations
-  m_38f86cb19b89: Publish this price version?
   m_39009718d93a: '{0} items'
   m_3921d943d1a0: Reserved
   m_392d2394f660: Submitted for background processing.
@@ -2993,6 +2994,7 @@ webui_v2:
   m_3ce3637e6926: This memory will be removed from future chats.
   m_3d24bc21a7b8: Skipped
   m_3d28304d7552: Useful links
+  m_3d2a958deac8: Source file types
   m_3d86f5101586: Configuration saved, but the audit record could not be written.
   m_3d9c33d3a666: Development builds may contain unstable changes. Deployment checks must pass before an update can run.
   m_3df0d6e6a6be: Startup failed. Check the installed version and runtime environment.
@@ -3005,6 +3007,7 @@ webui_v2:
   m_3f148072a090: The operation failed. Try again shortly.
   m_3f4d6cbde5b6: Default
   m_3f575503beca: Pending changes & save results
+  m_3f667fae4aed: Choose which file extensions are recognized as source during review.
   m_3f74058b964b: GitHub did not confirm the result. Check the repository before trying again.
   m_3fb2517a80c0: Add AI account
   m_3fd708ab4ba3: Model calls
@@ -3046,6 +3049,8 @@ webui_v2:
   m_44500e72453d: Could not refresh release history.
   m_4451b4465994: Could not update the skill. Refresh and try again.
   m_446239bbdb4d: General experience text
+  m_4465b59489ec: Memory to remove
+  m_44a03f816eb9: Could not update read-only MCP access. Try again.
   m_44c5b7d68c83: PR dependency graph prompts
   m_44d386341d17: Payment status
   m_453299d9362d: Grant a plan
@@ -3081,12 +3086,14 @@ webui_v2:
   m_494ef696f725: This deletes queue records in the selected state. Generated review results are retained.
   m_498cf31a226b: Reading update status
   m_498da6e0e885: Cancel scan
+  m_49a72549e90d: Model price saved
   m_49b802380ede: Context
   m_49bb5618b651: User
   m_49c4e81ff7ba: API key
   m_49ea33ef68a7: No findings match this filter
   m_4a6d17c96f57: Triage, priorities and next steps
   m_4a942fd98407: Save account
+  m_4a9889a02cfc: Set model price
   m_4ae76d182cc7: Set the minimum relevance score for retaining reranked results.
   m_4af05344a3bb: Clear protected content
   m_4af6a4122086: records
@@ -3125,7 +3132,6 @@ webui_v2:
   m_4e9786a564da: Pending
   m_4e9e2cbaa0b6: Continue to payment
   m_4f1d396e5512: Strategy
-  m_4f38922a1f88: New price version published
   m_4f4dc3946204: Create and queue
   m_4f5d279137c7: Turn off authenticator
   m_4f749d394e48: Database URL
@@ -3147,6 +3153,7 @@ webui_v2:
   m_519d2ec35639: Reset all verification methods
   m_51c0be93621b: Too many attempts. Please try again later.
   m_51fc63dc9cc7: This content was not captured.
+  m_52475a0440a2: 'Experience #{0}, version {1}'
   m_5270b61cd4bf: Test
   m_52b41daa300e: AI account
   m_52c64f9cf671: Extracted from task
@@ -3224,6 +3231,7 @@ webui_v2:
   m_5cd757a93d8e: Authorize repositories
   m_5cddb3352dc1: Inspect repository copies and task worktrees, and clean up files after tasks finish.
   m_5d1242b2498a: Amount
+  m_5d243659826c: MCP access
   m_5d30dee368e8: Files
   m_5dc8a31d6515: Disabled
   m_5dd5a9b915eb: files
@@ -3240,6 +3248,7 @@ webui_v2:
   m_5efb120c2c0e: Manage {0}
   m_5efb82c4d6f8: Refresh
   m_5efd7d233c27: Recent reviews
+  m_5f0fa13389a4: Revoked conflicting entry
   m_5f2841af5735: You will no longer be able to sign in with this key.
   m_5f32a0870b4a: Configure global Star community switch, scheduler intervals, daily limits and summaries.
   m_5fff2dd95dc1: Suggested title
@@ -3302,6 +3311,8 @@ webui_v2:
   m_6872a7a896ff: Published
   m_687d91fc8373: Calls
   m_6880b5f37372: Conversation title
+  m_688dc949894f: Choose another memory
+  m_68913eca37ed: Keep this memory and remove the other?
   m_68c1ce795077: Positive adds Credits; negative deducts Credits.
   m_69111a804bd0: Probe active database/Redis connections, look up GitHub App slugs, restart Sakura AI or reset the database.
   m_6939a2ad1767: Minor
@@ -3310,6 +3321,7 @@ webui_v2:
   m_6963be794989: Change the channel, clear the search or refresh the list.
   m_696f801f328d: Setup steps
   m_6977b6061875: Retry
+  m_69982a93808e: The removed memory will no longer be used in future chats.
   m_69aea807aa0d: Ban member?
   m_69df7cb46492: Delete passkey {0}?
   m_6a18c1b7e5a3: Code review
@@ -3361,6 +3373,7 @@ webui_v2:
   m_70f297fbb035: The complete deployment outcome is not verified. Check Host Updater and the running version.
   m_7116eb963cce: Restart Sakura AI?
   m_712da14e1299: Showing the latest 100 sessions you can access.
+  m_715b456d3d73: Edit price
   m_7161bc9b15d6: Select plan {0}
   m_716fc9ccde94: Plans & pricing
   m_719761aca7bb: Approval & blocking policy
@@ -3373,7 +3386,6 @@ webui_v2:
   m_7280e9792fed: Self-reviewing
   m_728c4324da7a: Billing source
   m_7292c852ecc7: Checking task status…
-  m_72d59c5ebbaf: Price versions
   m_72d6956497fc: Settings
   m_7302976e3d0b: Delete this memory?
   m_7341ed10a607: Current phase
@@ -3444,6 +3456,7 @@ webui_v2:
   m_7d8f6ff6d8ef: Continue
   m_7dad0bc8578e: No announcements
   m_7db93b761c14: Super administrator access required
+  m_7dfb56c8d9cc: Find the experience to revoke
   m_7e09b47e2d72: An entry has changed or is unavailable. Load the latest versions and compare again.
   m_7e09ba0c6e85: Merged
   m_7e4dab0aa5ed: The model returned no tool call. Choose a model that supports tool calling.
@@ -3485,6 +3498,7 @@ webui_v2:
   m_8215932376c4: FX rate
   m_823e99577ac9: Input / million tokens
   m_8246013af6e7: Submission could not be confirmed. Refresh your records before trying again.
+  m_8248ba81d78c: Could not merge experience. Check that the reason contains only shareable information.
   m_825acb0868c9: Repository scans
   m_829566cc8913: Delete collection?
   m_82ad22155d81: Chat
@@ -3497,6 +3511,7 @@ webui_v2:
   m_83554ef6b87d: Could not confirm the reset outcome. Check service status before trying again.
   m_8369b221ac61: Version view
   m_836ae5716d11: Cache read / million tokens (optional)
+  m_83a85824162f: Compare this memory
   m_83dd274bceb9: Configure TOTP authenticator apps, recovery codes and WebAuthn passkeys.
   m_83e0b025008a: 'Type the following confirmation:'
   m_8430ece8ee51: Search contents
@@ -3546,7 +3561,6 @@ webui_v2:
   m_88f3191a69e3: Could not update memory suggestions.
   m_89008ab5317f: Reviews will appear here when your GitHub App receives a pull request.
   m_891db4eff48c: Choose a valid JSON backup exported by Sakura AI.
-  m_8958a5748a0c: Use for new version
   m_895edfb232f3: Discard unsaved changes?
   m_8987b3644c19: PR reviews per day
   m_899a6dea9518: Expired
@@ -3561,6 +3575,7 @@ webui_v2:
   m_8a975cab6608: Community projects
   m_8aa728c443fe: Tool call
   m_8aab9f95a7ed: Your Agent quota has been used.
+  m_8ab4c906a051: No repository MCP grant is currently available. You can still turn off access for this conversation.
   m_8ace5496a9d8: Preparing repository
   m_8b3f64a6ec24: Retry
   m_8b5b2861739e: Filter transactions
@@ -3591,6 +3606,7 @@ webui_v2:
   m_8edc716fb19d: Configure execution leases and GitHub Check Runs.
   m_8f480380bd5a: My shared repositories
   m_8f5d7d9d582b: Redis URL
+  m_8fa0b288b3a7: Edit model price
   m_8fa3c728f12a: Cache read support
   m_8fcc0c4d8cc1: Execution
   m_8ff2a3e14649: Could not start a scan. Check repository access, cooldowns and scan settings.
@@ -3612,7 +3628,6 @@ webui_v2:
   m_921160999ed6: Retry this scan?
   m_922aa9e6d222: Search members…
   m_925538222947: The requester will see this decision.
-  m_925d3aaaa100: Publish general engineering practices. Relevant entries inform pull request reviews and issue analysis.
   m_926c334d2657: Configure mutually exclusive label groups.
   m_926e26a15b07: Administrator Telegram ID (optional)
   m_92925c1224bf: decimal places
@@ -3653,12 +3668,12 @@ webui_v2:
   m_979c39a688a5: JSON is incomplete. Correct it before saving.
   m_97a1d546d0bf: Context tools & repository memory
   m_97b40f6249ca: In progress
+  m_97c249b8f874: Last updated
   m_97d44bc52c21: Export configuration backup & import restore
   m_97f334dd9041: You do not have permission to view this content.
   m_97fba9d228a3: GitHub label definitions
   m_97ffe22da2d3: Start cloud task
   m_98339735049d: Configure primary model
-  m_983e15563fba: File filter rules
   m_9855e963248b: Critical only
   m_9857aabae342: Download backup
   m_986421599659: Reviews
@@ -3673,6 +3688,7 @@ webui_v2:
   m_9989753b65f3: Provider currency
   m_99d989e71465: Your balance is below the alert threshold
   m_99efa9d0c3de: Scans use the current AI configuration, quotas and charging policy.
+  m_99f59a11f7a2: No verified runtime recorded
   m_99fb3e894170: This deletes all local copies and worktrees for {0}. The remote repository is unaffected.
   m_9a11ab757c04: Sign in with your device fingerprint, face recognition, or security key.
   m_9a11febac58e: Connect AI accounts, assign task models & fallbacks, and tune request policy
@@ -3737,11 +3753,11 @@ webui_v2:
   m_9ff92dd84e64: Comment
   m_a01d95c3015c: Personal
   m_a01d96e16b7a: No matching reviews
+  m_a03bc118218e: Could not merge the memories. Try again.
   m_a04f5000f7d6: Application restarting
   m_a05fce72293a: This content already exists.
   m_a0603e6d31ab: Copied
   m_a09e5ff43932: Use reported usage semantics
-  m_a0eb56e54ce8: Publish model pricing
   m_a12072d8117e: Refunds
   m_a129259c0ea5: Reasoning tokens
   m_a14e3d816416: Manage MCP services, lifecycle hooks and tool permissions. Saved header credentials stay hidden; re-enter them after changing the service address.
@@ -3769,6 +3785,7 @@ webui_v2:
   m_a4680af1e270: Saved {0} item(s) ({1} pending runtime sync)
   m_a4817887f916: Tool results
   m_a4d1179d3d59: Reserved Credits
+  m_a4d6995943d7: This database contains data from another architecture. Use an empty database to complete setup.
   m_a4d92183aee2: Submitted cloud tasks appear here.
   m_a5272ab60378: Download scoped JSON backups or upload a backup file to restore configuration and users.
   m_a52747668624: Retrieval-augmented generation (RAG)
@@ -3776,6 +3793,7 @@ webui_v2:
   m_a543b977fca0: Sender address
   m_a59fd504e163: Confirm creation
   m_a5d002294b72: The action did not complete. Refresh the queue and try again.
+  m_a5e000679a0b: Current model prices
   m_a62dfce21cf9: Message
   m_a6598d012d65: Signing secret
   m_a65ef6d11a21: Organization
@@ -3839,6 +3857,7 @@ webui_v2:
   m_adc04e3440c3: Queue updated
   m_adcd3ba602a2: Search history
   m_addce7efe157: Submitted {0} repository scans
+  m_ae3432d31dc5: New model calls use the current price as soon as you save.
   m_ae522b5b46c8: No matching skills
   m_ae52342a2436: Security
   m_ae5519560e68: Delete skill?
@@ -3941,6 +3960,7 @@ webui_v2:
   m_babe142e148a: Unnamed version
   m_bad85bee2685: Close
   m_bb3c6aa16182: Refactor
+  m_bb5291b32897: Keep this experience and revoke the other?
   m_bb592def8e88: Could not load settings.
   m_bb7bddf3312f: Submit evidence
   m_bbc0d2bbb472: Update requirements are not met
@@ -3974,6 +3994,7 @@ webui_v2:
   m_c09852f4f2cb: Object ({0} entries)
   m_c0cc39e830a9: Define Issue categories, priority rules and bilingual comment templates.
   m_c0ce9858bf3e: Expand summary
+  m_c0dd44e29fec: A memory changed or became unavailable. Reload and compare again.
   m_c12f18bf2f18: Self-registration quota multiplier
   m_c140b96d11df: Start deployment update?
   m_c155b062d6e8: Backup type
@@ -3981,6 +4002,7 @@ webui_v2:
   m_c1b393d16a47: My passkey
   m_c1b91ab0d3f2: Inspect pending work, retry failures and manage queue history.
   m_c1b9eb617313: Back
+  m_c1cbc916c682: Memory to keep
   m_c21301ae1c17: Edit
   m_c23140a52186: All statuses
   m_c3273b243bb4: Try again
@@ -4067,6 +4089,7 @@ webui_v2:
   m_ceccd72fb60d: All queue records
   m_ced4a6c0425b: Install the GitHub App for your account or organization, then refresh this page.
   m_cee213838184: Verify and publish
+  m_cefca36cb7cf: Allow read-only MCP tools
   m_cf1f93877d34: Check database connection
   m_cf46de558e9d: Labels & scans
   m_cf6f93797fbb: Toggle enabled
@@ -4104,6 +4127,7 @@ webui_v2:
   m_d30d2fa6d77b: Save candidate
   m_d314cc991966: Settled Credits
   m_d332f9374510: '{0} reviews need attention'
+  m_d339f93faf3c: 'Replaced memory #{0}, version {1}'
   m_d33a88af425f: No plans yet
   m_d3654fc05d6e: PR dependency graph
   m_d380333e180f: Add passkey
@@ -4115,7 +4139,6 @@ webui_v2:
   m_d44aa977abf2: Low
   m_d4654751052a: Per-model context window, capabilities & reasoning
   m_d465584b46b0: Cancel this scan?
-  m_d46dbe6e0da7: Future calls use the new version. Existing calls and historical bills keep their frozen prices.
   m_d47442d32ce3: Detailed content was not captured
   m_d4972957d8bc: Create pull request
   m_d49cb96248e0: Read only
@@ -4134,6 +4157,7 @@ webui_v2:
   m_d5abd6db3e8c: No credential → Will set new credential (hidden)
   m_d611074485e1: Issue analyses per month
   m_d68736a683b6: No matching repositories
+  m_d688c42ac4f0: Publish general engineering practices for relevant pull request reviews, issue analysis, chats, Agent tasks and repository scans.
   m_d6e45500970e: No transactions
   m_d709347950c8: Awaiting approval
   m_d7234fe8fcc1: Waiting for service recovery. Do not submit another restart.
@@ -4210,6 +4234,7 @@ webui_v2:
   m_df8b25bdbd59: Use a new model
   m_dfa6b16b199a: View pricing
   m_dfaaf950a641: minutes
+  m_dfade6a5aa4b: Reload memories
   m_dfe2123ed0ac: Dismiss search banner
   m_e00201add187: Star community global policy
   m_e032d507a97e: No worktrees
@@ -4275,6 +4300,7 @@ webui_v2:
   m_e861c71d8b10: This task is not accepting feedback in its current state.
   m_e87609faf7c0: Target branch
   m_e90388073b23: Select an experience entry
+  m_e912606fb06e: Merge conflicting experience
   m_e9331d22c2c6: This conversation already has a reply in progress.
   m_e979dca1aeec: Could not save this memory. Check the content and repository access.
   m_e9a85b6c66ae: Grant access
@@ -4292,6 +4318,7 @@ webui_v2:
   m_eb113a5f77c8: Repository scanning
   m_eb39d25f5c79: System
   m_eb7949090b88: Capture a memory
+  m_eb8933f81ed8: An experience changed or cannot be merged. Reload and compare again.
   m_eb9005291d5d: Save shared repositories?
   m_eb943af0cd67: Documents
   m_ebb0eb8bd427: Order created
@@ -4316,7 +4343,9 @@ webui_v2:
   m_ee560dd61f3f: Repository (optional)
   m_eeabc92e4fd8: Search results
   m_eeb154b39866: Execution was interrupted. Continue from the available checkpoint.
+  m_eeb507b19419: Merge memories
   m_eecf453445e6: Build time
+  m_eed6244b4e1c: Saving
   m_ef1195d46d5b: Details
   m_ef403320985d: Branch
   m_efc016afbf49: Grant this plan?
@@ -4334,7 +4363,6 @@ webui_v2:
   m_f1531b1eaeb6: Could not preview this issue. Check the reference and access.
   m_f1764bac98e1: Read-only
   m_f17b418bd665: Could not delete. Remove role bindings and check billing configuration first.
-  m_f18c1911d114: New price from version {0}
   m_f18eb8303612: Merge candidates
   m_f1b72c45450f: Restart required {0}
   m_f1db6ad31828: The server preserves codes linked to redemption history.
@@ -4357,6 +4385,7 @@ webui_v2:
   m_f4a9d208875d: Administrator note
   m_f4bafe36d89a: There are no unsaved setting changes.
   m_f4d509b48cb8: Connect GitHub
+  m_f4e03411951f: Merge conflicting memories
   m_f4e28a6a12a3: Refund policy
   m_f52a759476c4: Default branch
   m_f538dce8806c: No matching queue records
@@ -4371,6 +4400,7 @@ webui_v2:
   m_f6684186983a: Apply
   m_f68f1c3a1eb2: Settings unavailable
   m_f69039679280: Test chat
+  m_f70cb18e1543: Verified runtime Pi {0} · protocol {1} · round {2} (historical)
   m_f70e5eb0a78e: Needs attention
   m_f721113932ae: Publication days
   m_f728949e790e: Read announcement
@@ -4398,6 +4428,7 @@ webui_v2:
   m_f917a29c1f6b: The task status could not be confirmed. Check before trying again.
   m_f93e5d0d5476: Start analysis
   m_f94c71d5992b: Balance adjustment
+  m_f95ff1d8e776: Find the memory to replace
   m_f968c43bee14: Evidence confidence
   m_f9815978b5f1: Load issue & preview
   m_f9b93925d63f: Select account
@@ -4423,7 +4454,6 @@ webui_v2:
   m_fd560b7e2a76: Advanced JSON editor
   m_fd583de610b9: Cancel
   m_fd78d0dc9a94: Usage & billing
-  m_fdb532c774f5: Enter prices and conversion parameters explicitly. Publishing creates a new version and preserves historical pricing.
   m_fde32be91e77: Save as a candidate
   m_fe0599d9ebd3: No matching conversations.
   m_fe5936843c5f: Merge another memory

@@ -275,16 +275,12 @@ class PRDependencyGraphService:
 
         strategy_config = get_strategy_config()
         if analysis.pr_files is not None:
-            return [
-                file
-                for file in analysis.pr_files
-                if file.is_code_file and not strategy_config.should_skip_file(file.path)
-            ], len(analysis.pr_files)
+            return [file for file in analysis.pr_files if file.is_code_file], len(
+                analysis.pr_files
+            )
         pr_files = list(pr.get_files())
         code_files: list[PRFileInfo] = []
         for file in pr_files:
-            if strategy_config.should_skip_file(file.filename):
-                continue
             if not strategy_config.is_code_file(file.filename):
                 continue
             code_files.append(

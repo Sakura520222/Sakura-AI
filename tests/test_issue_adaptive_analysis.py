@@ -16,6 +16,7 @@ from backend.services.issue_analyzer import IssueAnalyzer
 from backend.services.issue_protocol import IssueProtocolError
 from backend.services.issue_service import IssueService
 from backend.services.issues.relation_analyzer import IssueRelationResult
+from tests.platform_runtime_fixture import install_platform_runtime
 
 CASES = [
     pytest.param(
@@ -192,6 +193,7 @@ def test_adaptive_rules_apply_to_defaults_empty_and_historical_focus(
 async def test_scripted_issue_types_support_tool_free_and_deep_analysis(
     monkeypatch, language, title, body, category, priority, tools, en, zh
 ):
+    install_platform_runtime(monkeypatch)
     summary, advice = zh if language == "zh-CN" else en
     responses = []
     for index, name in enumerate(tools):
@@ -342,9 +344,16 @@ async def test_scripted_issue_types_support_tool_free_and_deep_analysis(
     assert all(call.args[1] is snapshot for call in handler.await_args_list)
     assert client.call_with_retry.await_count == len(tools) + 1
     assert all(
-        call.kwargs["tool_choice"] == "auto"
+        call.kwargs["role"] == "main"
+        and call.kwargs["model"] == ""
+        and call.kwargs["tool_choice"] == "auto"
+        and call.kwargs["context"] is invocation
         for call in client.call_with_retry.await_args_list
     )
+    final_request = client.call_with_retry.await_args.kwargs["messages"]
+    assert [m["tool_call_id"] for m in final_request if m["role"] == "tool"] == [
+        f"call-{index}" for index in range(len(tools))
+    ]
     assert [call.args[0].function.name for call in handler.await_args_list] == list(
         tools
     )

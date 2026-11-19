@@ -223,46 +223,6 @@ class TestContentType:
         assert content_types == expected_content_types
 
 
-# ── 域名策略 ────────────────────────────────────────────────────
-
-
-class TestDomainPolicy:
-    def setup_method(self):
-        self.handler = FetchUrlToolHandler()
-
-    def test_off_allows_all(self):
-        self.handler._domain_policy = "off"
-        self.handler._check_domain_policy("internal.corp")
-
-    def test_blacklist_blocks_match(self):
-        self.handler._domain_policy = "blacklist"
-        self.handler._domain_list = "*.internal.com,evil.com"
-        with pytest.raises(ValueError, match="黑名单"):
-            self.handler._check_domain_policy("corp.internal.com")
-
-    def test_blacklist_allows_non_match(self):
-        self.handler._domain_policy = "blacklist"
-        self.handler._domain_list = "*.internal.com,evil.com"
-        self.handler._check_domain_policy("example.com")
-
-    def test_whitelist_blocks_non_match(self):
-        self.handler._domain_policy = "whitelist"
-        self.handler._domain_list = "docs.python.org,*.github.com"
-        with pytest.raises(ValueError, match="白名单"):
-            self.handler._check_domain_policy("evil.com")
-
-    def test_whitelist_allows_match(self):
-        self.handler._domain_policy = "whitelist"
-        self.handler._domain_list = "docs.python.org,*.github.com"
-        self.handler._check_domain_policy("docs.github.com")
-
-    def test_wildcard_star(self):
-        self.handler._domain_policy = "blacklist"
-        self.handler._domain_list = "*.local"
-        with pytest.raises(ValueError, match="黑名单"):
-            self.handler._check_domain_policy("api.local")
-
-
 # ── 可疑文本检测 ────────────────────────────────────────────────
 
 

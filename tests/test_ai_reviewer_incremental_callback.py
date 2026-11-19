@@ -5,6 +5,7 @@ import pytest
 from backend.services.ai_reviewer.result_parser import ReviewResultParser
 from backend.services.ai_reviewer.reviewer import AIReviewer
 from backend.services.ai_reviewer.token_tracker import TokenTracker
+from tests.platform_runtime_fixture import install_platform_runtime
 
 VALID_REVIEW = """<SAKURA_REVIEW>
 <VERSION>1</VERSION>
@@ -35,6 +36,11 @@ class _FakeApiClient:
         choice = SimpleNamespace(message=message)
         usage = SimpleNamespace(prompt_tokens=10, completion_tokens=20)
         return SimpleNamespace(choices=[choice], usage=usage)
+
+
+@pytest.fixture(autouse=True)
+def platform_runtime_transport(monkeypatch):
+    install_platform_runtime(monkeypatch)
 
 
 @pytest.mark.asyncio

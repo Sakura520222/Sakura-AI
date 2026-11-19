@@ -49,7 +49,7 @@
 | [安全与 MFA](SECURITY_MFA_GUIDE.md) | TOTP、恢复码、Passkey |
 | [配额系统](QUOTA_SYSTEM_GUIDE.md) | 配额统计与重置 |
 | [Billing 2.0](billing-2.md) | 价格、权益、对账与迁移 |
-| [旧权益迁移](billing-legacy-migration.md) | 历史权益和支付恢复 |
+| [旧版本计费记录](billing-legacy-migration.md) | 历史账单查阅与本次空库切换 |
 
 ## 开发者参考
 

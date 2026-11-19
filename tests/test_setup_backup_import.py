@@ -47,11 +47,7 @@ def _setup_backup_content() -> str:
             BackupRecord("github_app_id", "123456", "github_app_id"),
             BackupRecord("github_private_key", "private-key", "github_private_key"),
             BackupRecord("webui_secret_key", "session-secret", "webui_secret_key"),
-            BackupRecord(
-                "embedding_api_key",
-                "embedding-secret",
-                "embedding_api_key",
-            ),
+            BackupRecord("analysis_min_interval_sec", "4", None),
         ],
         "all",
     )
@@ -75,7 +71,6 @@ async def test_setup_backup_inspection_prefills_only_wizard_fields(monkeypatch):
     assert response.status_code == 200
     payload = _response_json(response)
     assert payload["success"] is True
-    # v3 备份的 all 范围包含 strategy/label 两节
     assert payload["sections"] == [
         GLOBAL_SECTION,
         AI_SECTION,
@@ -87,7 +82,7 @@ async def test_setup_backup_inspection_prefills_only_wizard_fields(monkeypatch):
     assert payload["setup_values"]["database_url"].startswith("mysql+asyncmy://")
     assert payload["setup_values"]["redis_url"] == "redis://redis:6379/0"
     assert payload["setup_values"]["github_private_key"] == "private-key"
-    assert payload["setup_values"]["embedding_api_key"] == "embedding-secret"
+    assert "analysis_min_interval_sec" not in payload["setup_values"]
     assert "webui_secret_key" not in payload["setup_values"]
     assert payload["backup_has_connection"] is True
     # 备份已提供 database_url，无需手动填写。
@@ -284,10 +279,23 @@ async def test_complete_setup_restores_backup_before_explicit_setup_values(monke
     service = SetupService()
     database_url = "mysql+asyncmy://backup:secret@db/sakura"
     sections = {
-        GLOBAL_SECTION: [
-            BackupRecord("embedding_api_key", "embedding-secret", None),
+        GLOBAL_SECTION: [],
+        AI_SECTION: [
+            BackupRecord(
+                "ai_role_bindings",
+                json.dumps(
+                    {
+                        "embedding": {
+                            "primary": {
+                                "account_id": "acc_fixture",
+                                "model_id": "embedding-fixture",
+                            }
+                        }
+                    }
+                ),
+                None,
+            ),
         ],
-        AI_SECTION: [],
         SYSTEM_SECTION: [
             BackupRecord("database_url", database_url, None),
             BackupRecord("webui_secret_key", "backup-session-secret", None),
@@ -380,7 +388,7 @@ async def test_complete_setup_restores_backup_before_explicit_setup_values(monke
 
 
 @pytest.mark.asyncio
-async def test_legacy_backup_without_database_url_requires_manual_database(monkeypatch):
+async def test_current_backup_without_database_url_requires_manual_database(monkeypatch):
     service = SetupService()
     init_database = AsyncMock()
     monkeypatch.setattr(service, "init_database", init_database)

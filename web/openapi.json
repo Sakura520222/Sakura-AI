@@ -4238,6 +4238,68 @@
         }
       }
     },
+    "/api/v1/console/memory/global/entries/{experience_id}/merge": {
+      "post": {
+        "tags": [
+          "Console Data",
+          "Global experience"
+        ],
+        "summary": "Merge Records",
+        "operationId": "merge_records_api_v1_console_memory_global_entries__experience_id__merge_post",
+        "parameters": [
+          {
+            "name": "experience_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "exclusiveMinimum": 0,
+              "title": "Experience Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeExperience"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/console/memory": {
       "get": {
         "tags": [
@@ -7900,7 +7962,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PriceProfilesPage"
+                }
               }
             }
           },
@@ -7920,8 +7984,8 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Publish Price Profile",
-        "operationId": "publish_price_profile_api_v1_billing_admin_pricing_post",
+        "summary": "Save Price Profile",
+        "operationId": "save_price_profile_api_v1_billing_admin_pricing_post",
         "requestBody": {
           "required": true,
           "content": {
@@ -7937,7 +8001,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PriceProfileSaved"
+                }
               }
             }
           },
@@ -12874,6 +12940,77 @@
         }
       }
     },
+    "/api/v1/chat/conversations/{conversation_id}/memories/{memory_id}/merge": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Merge Records",
+        "operationId": "merge_records_api_v1_chat_conversations__conversation_id__memories__memory_id__merge_post",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "exclusiveMinimum": 0,
+              "title": "Memory Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeMemories"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/chat/capabilities": {
       "get": {
         "tags": [
@@ -13052,7 +13189,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChatConversationDetailResponse"
+                }
               }
             }
           },
@@ -13989,6 +14128,44 @@
         ],
         "title": "AgentPrompt"
       },
+      "AgentRuntimeBinding": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "const": "pi",
+            "title": "Backend"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "protocol": {
+            "type": "integer",
+            "title": "Protocol"
+          },
+          "execution_round": {
+            "type": "integer",
+            "title": "Execution Round"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "current",
+              "historical"
+            ],
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "backend",
+          "version",
+          "protocol",
+          "execution_round",
+          "state"
+        ],
+        "title": "AgentRuntimeBinding"
+      },
       "AgentRuntimeStatus": {
         "properties": {
           "backend": {
@@ -14649,6 +14826,16 @@
             },
             "type": "array",
             "title": "Feedback"
+          },
+          "runtime_binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRuntimeBinding"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -15359,6 +15546,110 @@
         ],
         "title": "CatalogView"
       },
+      "ChatConversationDetailResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository"
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "memory_suggestions_enabled": {
+            "type": "boolean",
+            "title": "Memory Suggestions Enabled"
+          },
+          "mcp_reads_enabled": {
+            "type": "boolean",
+            "title": "Mcp Reads Enabled"
+          },
+          "mcp_reads_granted": {
+            "type": "boolean",
+            "title": "Mcp Reads Granted"
+          },
+          "turns": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Turns"
+          },
+          "actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Actions"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "repository",
+          "archived_at",
+          "updated_at",
+          "running",
+          "memory_suggestions_enabled",
+          "mcp_reads_enabled",
+          "mcp_reads_granted",
+          "turns",
+          "actions",
+          "next"
+        ],
+        "title": "ChatConversationDetailResponse"
+      },
       "CompleteSetupRequest": {
         "properties": {
           "DATABASE_URL": {
@@ -15679,105 +15970,6 @@
               }
             ],
             "title": "Github Oauth Redirect Uri"
-          },
-          "EMBEDDING_API_KEY": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Embedding Api Key"
-          },
-          "EMBEDDING_BASE_URL": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Embedding Base Url"
-          },
-          "EMBEDDING_MODEL": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Embedding Model"
-          },
-          "EMBEDDING_PROVIDER": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Embedding Provider"
-          },
-          "EMBEDDING_DIMENSION": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Embedding Dimension"
-          },
-          "RERANK_API_KEY": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rerank Api Key"
-          },
-          "RERANK_BASE_URL": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rerank Base Url"
-          },
-          "RERANK_MODEL": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rerank Model"
-          },
-          "RERANK_PROVIDER": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rerank Provider"
           },
           "AI_ACCOUNT": {
             "title": "Ai Account"
@@ -16252,6 +16444,17 @@
               }
             ],
             "title": "Archived"
+          },
+          "mcp_reads_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Reads Enabled"
           }
         },
         "additionalProperties": false,
@@ -16761,6 +16964,83 @@
         ],
         "title": "MergeCandidates"
       },
+      "MergeExperience": {
+        "properties": {
+          "retained_version": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retained Version"
+          },
+          "retired_id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retired Id"
+          },
+          "retired_version": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retired Version"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "retained_version",
+          "retired_id",
+          "retired_version",
+          "reason",
+          "confirmed"
+        ],
+        "title": "MergeExperience"
+      },
+      "MergeMemories": {
+        "properties": {
+          "retained_version": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retained Version"
+          },
+          "retired_id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retired Id"
+          },
+          "retired_version": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retired Version"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "retained_version",
+          "retired_id",
+          "retired_version",
+          "confirmed"
+        ],
+        "title": "MergeMemories"
+      },
       "MergeMemory": {
         "properties": {
           "repository_id": {
@@ -17052,6 +17332,11 @@
               }
             ],
             "title": "Repository"
+          },
+          "mcp_reads_enabled": {
+            "type": "boolean",
+            "title": "Mcp Reads Enabled",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -17727,8 +18012,86 @@
         ],
         "title": "PreviewIssueTask"
       },
+      "PriceProfileItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "provider_id": {
+            "type": "string",
+            "title": "Provider Id"
+          },
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "scope_key": {
+            "type": "string",
+            "title": "Scope Key"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "call_kind": {
+            "type": "string",
+            "title": "Call Kind"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "actor_id": {
+            "type": "integer",
+            "title": "Actor Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "updated_at",
+          "provider_id",
+          "account_id",
+          "scope_key",
+          "model_id",
+          "call_kind",
+          "config",
+          "created_at",
+          "actor_id"
+        ],
+        "title": "PriceProfileItem"
+      },
       "PriceProfileRequest": {
         "properties": {
+          "expected_price_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Price Id"
+          },
           "account_id": {
             "anyOf": [
               {
@@ -17773,6 +18136,55 @@
           "config"
         ],
         "title": "PriceProfileRequest"
+      },
+      "PriceProfileSaved": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "updated_at"
+        ],
+        "title": "PriceProfileSaved"
+      },
+      "PriceProfilesPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PriceProfileItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "offset",
+          "limit"
+        ],
+        "title": "PriceProfilesPage"
       },
       "RedeemCodeUpdateRequest": {
         "properties": {

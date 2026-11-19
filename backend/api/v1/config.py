@@ -138,13 +138,13 @@ def _mask_sensitive(value: str, key: str) -> str:
     if key == "agent_team_harness_plugins":
         from backend.services.agent_team.plugin_config import (
             PluginConfigError,
-            parse_harness_plugins,
             public_plugin_config,
+            read_stored_plugins,
         )
 
         try:
             return json.dumps(
-                public_plugin_config(parse_harness_plugins(value)), ensure_ascii=False
+                public_plugin_config(read_stored_plugins(value)), ensure_ascii=False
             )
         except PluginConfigError:
             return "****"

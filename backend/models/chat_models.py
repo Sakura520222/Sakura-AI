@@ -5,6 +5,7 @@ from sqlalchemy import (
     Boolean,
     Column,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -37,6 +38,9 @@ class ChatConversation(Base):
     deleted_at = Column(UTCDateTime, nullable=True)
     active_turn_id = Column(String(36), nullable=True)
     active_until = Column(UTCDateTime, nullable=True)
+    mcp_reads_enabled = Column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     memory_suggestions_enabled = Column(
         Boolean, nullable=False, default=False, server_default=false()
     )
@@ -135,6 +139,29 @@ class UserMemoryRevision(Base):
     status = Column(String(16), nullable=False)
     created_at = Column(UTCDateTime, nullable=False, default=now_utc)
     expires_at = Column(UTCDateTime, nullable=True)
+
+
+class UserMemoryMerge(Base):
+    """Links the two existing digest-only revisions of an owner decision."""
+
+    __tablename__ = "user_memory_merges"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["retained_id", "retained_version"],
+            ["user_memory_revisions.memory_id", "user_memory_revisions.version"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["retired_id", "retired_version"],
+            ["user_memory_revisions.memory_id", "user_memory_revisions.version"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    retained_id = Column(Integer, primary_key=True)
+    retained_version = Column(Integer, primary_key=True)
+    retired_id = Column(Integer, unique=True, nullable=False)
+    retired_version = Column(Integer, nullable=False)
 
 
 class ChatAction(Base):

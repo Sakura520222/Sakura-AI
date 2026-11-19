@@ -11,6 +11,7 @@ import pytest
 
 from backend.services.issue_analyzer import IssueAnalyzer
 from backend.services.issue_service import IssueService
+from tests.platform_runtime_fixture import install_platform_runtime
 
 
 async def value(v):
@@ -19,6 +20,7 @@ async def value(v):
 
 @pytest.fixture
 def main_analyzer(monkeypatch):
+    install_platform_runtime(monkeypatch)
     module = importlib.import_module("backend.services.issue_analyzer")
     monkeypatch.setattr(module, "get_user_dynamic_config", lambda *a: value("en"))
     monkeypatch.setattr(module, "get_dynamic_config", lambda key, **k: value(False))

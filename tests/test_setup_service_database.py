@@ -17,17 +17,6 @@ from sqlalchemy import create_engine, inspect, text
 from backend.core.setup_service import SetupService
 
 
-@pytest.fixture(autouse=True)
-def isolate_schema_checkpoints(monkeypatch):
-    monkeypatch.setattr(
-        "backend.models.schema_state.schema_is_current",
-        AsyncMock(return_value=False),
-    )
-    monkeypatch.setattr(
-        "backend.models.schema_state.record_schema_checkpoint", AsyncMock()
-    )
-
-
 def _fake_engine_ok():
     """构造一个连接成功的假引擎，避免真实数据库连接。"""
     conn = MagicMock()

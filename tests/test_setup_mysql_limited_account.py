@@ -9,16 +9,15 @@ and never use deployment configuration.
 
 import os
 import uuid
-from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select, text
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from backend.core.setup_database import check_database
+from backend.core.setup_database import DatabaseSetupError, check_database
 from backend.core.setup_service import SetupService
 from backend.models import database as db_module
 from backend.models.billing_models import BillingPriceProfile
@@ -131,7 +130,6 @@ async def test_real_setup_completes_without_trigger_privilege(
                         provider_id="fixture-provider",
                         model_id="fixture-model",
                         call_kind="chat",
-                        version=1,
                         config={},
                         actor_id=1,
                     )
@@ -154,7 +152,7 @@ async def test_real_setup_completes_without_trigger_privilege(
 
 
 @pytest.mark.asyncio
-async def test_real_partial_schema_resumes_through_application_migrations(
+async def test_real_unmarked_database_is_refused_without_touching_old_data(
     native_database, monkeypatch
 ):
     native = native_database
@@ -165,40 +163,18 @@ async def test_real_partial_schema_resumes_through_application_migrations(
     monkeypatch.setattr(db_module, "async_session", None)
     try:
         async with admin_engine.begin() as connection:
-            await connection.run_sync(BillingPriceProfile.__table__.create)
             await connection.execute(
-                BillingPriceProfile.__table__.insert().values(
-                    provider_id="historical",
-                    model_id="historical",
-                    call_kind="chat",
-                    version=1,
-                    config={},
-                    actor_id=1,
-                )
+                text("CREATE TABLE sakura_memory_states (marker VARCHAR(30))")
             )
-        # A partially created schema resumes directly through the application
-        # account; no guard installation or repair step exists anymore.
-        await SetupService().init_database(native["app_url"])
-        repeat = AsyncMock(side_effect=AssertionError("Completed schema migrated again"))
-        monkeypatch.setattr(db_module, "migrate_schema_async", repeat)
-        await SetupService().init_database(native["app_url"])
-        repeat.assert_not_awaited()
-        async with db_module.async_engine.connect() as connection:
-            assert (
-                await connection.execute(
-                    select(BillingPriceProfile.version).where(
-                        BillingPriceProfile.provider_id == "historical"
-                    )
-                )
-            ).scalar_one() == 1
-            completed = (
-                await connection.execute(
-                    text(
-                        "SELECT key_value FROM app_config WHERE key_name = 'setup_completed'"
-                    )
-                )
-            ).scalar_one_or_none()
-            assert completed not in {"true", "True", "1"}
+            await connection.execute(text("INSERT INTO sakura_memory_states VALUES ('retained')"))
+        with pytest.raises(DatabaseSetupError) as rejected:
+            await SetupService().init_database(native["app_url"])
+        assert rejected.value.report["code"] == "database_requires_empty_schema"
+        assert rejected.value.report["schema_changes_started"] is False
+        assert db_module.async_engine is None
+        async with admin_engine.connect() as connection:
+            assert await connection.run_sync(lambda conn: inspect(conn).get_table_names()) == ["sakura_memory_states"]
+            assert (await connection.execute(text("SELECT marker FROM sakura_memory_states"))).scalar_one() == "retained"
     finally:
         if db_module.async_engine is not None:
             await db_module.async_engine.dispose()

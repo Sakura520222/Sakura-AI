@@ -66,10 +66,8 @@ from backend.models.database import (
     ReviewQueue,
     UserConfig,
     close_async_db,
-    create_tables_async,
     init_async_db,
     init_database,
-    insert_default_configs_async,
     migrate_schema_async,
 )
 from backend.models.identity_models import (
@@ -251,14 +249,8 @@ async def init_db():
         # 1. 先初始化异步数据库引擎
         init_async_db(settings.database_url)
 
-        # 2. 异步创建所有表
-        await create_tables_async()
-
-        # 3. 自动迁移（检测缺失列并添加）
+        # 2. 原子创建或验证当前架构代际，启动路径不迁移历史库。
         await migrate_schema_async()
-
-        # 4. 异步插入默认配置
-        await insert_default_configs_async()
 
         logger.info("数据库初始化成功")
 

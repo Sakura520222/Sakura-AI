@@ -1,10 +1,10 @@
 """Owner-only Chat memory API."""
 
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -58,6 +58,15 @@ class UpdateMemory(BaseModel):
     version: int = Field(gt=0, lt=2**31 - 1)
     status: Literal["candidate", "verified", "deleted"]
     content: MemoryContent | None = Field(default=None, repr=False)
+
+
+class MergeMemories(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    retained_version: int = Field(gt=0, lt=2**31 - 1)
+    retired_id: int = Field(gt=0, le=2**31 - 1)
+    retired_version: int = Field(gt=0, lt=2**31 - 1)
+    confirmed: bool
 
 
 class SearchMemories(BaseModel):
@@ -170,17 +179,23 @@ async def read_record(
 ):
     async with _scope(db, conversation_id, user) as scope:
         row, revisions = await memory.read_memory(db, scope, memory_id)
-        return {
-            **_serialize(row),
-            "history": [
-                {
-                    "version": item.version,
-                    "status": item.status,
-                    "created_at": _date(item.created_at),
+        merges = await memory.read_merge_history(
+            db, scope, memory_id, [item.version for item in revisions]
+        )
+        history = []
+        for item in revisions:
+            revision = {
+                "version": item.version,
+                "status": item.status,
+                "created_at": _date(item.created_at),
+            }
+            if (merge := merges.get(item.version)) is not None:
+                revision["replaced"] = {
+                    "id": merge.retired_id,
+                    "version": merge.retired_version,
                 }
-                for item in revisions
-            ],
-        }
+            history.append(revision)
+        return {**_serialize(row), "history": history}
 
 
 @router.patch("/{memory_id}", dependencies=[Depends(require_csrf_header)])
@@ -199,3 +214,27 @@ async def revise_record(
         )
         await db.commit()
         return {"id": memory_id, "version": body.version + 1}
+
+
+@router.post("/{memory_id}/merge", dependencies=[Depends(require_csrf_header)])
+async def merge_records(
+    conversation_id: UUID,
+    memory_id: Annotated[int, Path(gt=0, le=2**31 - 1)],
+    body: MergeMemories,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    async with _scope(db, conversation_id, user) as scope:
+        if not body.confirmed:
+            raise memory.UserMemoryError(422, "chat_memory_merge_confirmation_required")
+        await memory.merge_user_memories(
+            db,
+            scope,
+            conversation_id=str(conversation_id),
+            retained_id=memory_id,
+            retained_version=body.retained_version,
+            retired_id=body.retired_id,
+            retired_version=body.retired_version,
+        )
+        await db.commit()
+        return {"id": memory_id, "version": body.retained_version + 1}

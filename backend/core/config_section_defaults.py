@@ -6,14 +6,8 @@ Built-in defaults for the unified config store (single source of truth).
 strategy.* / label.* 十个配置节的默认值来源；用户自定义存于 app_config 表
 的节键中，读取时经叶子级深度合并覆盖此处默认。
 
-sakura_memory 死配置验证结论（grep backend/ 全量验证）：
-context_enhancement.sakura_memory 并非死配置，存在 4 个运行时消费方，整块
-保留且值维持 yaml 原值：
-- backend/services/sakura_memory_service.py（_get_config 读取 reflection/
-  issue_reflection/consolidation/initialization/directory_convention 子键）
-- backend/services/sakura_knowledge_extractor.py
-- backend/services/ai_reviewer/tools/sakura_tool.py
-- backend/services/agent_team/tools/sakura_docs_tool.py
+项目记忆使用数据库。PR/Issue 工作流仍读取此节中的启用和提炼选项。
+旧文件记忆的初始化、模板、合并和目录选项保留用于历史配置与备份兼容。
 
 注意 / NOTE:
 - 本模块常量是共享默认值，禁止任何调用方原地修改（读取请经
@@ -152,24 +146,6 @@ coverage limitations in the summary without inventing findings.
     },
     # ---- 文件过滤规则 ----
     "file_filters": {
-        # 跳过的文件类型
-        "skip_extensions": [
-            ".lock",
-            ".gitignore",
-            ".dockerignore",
-            "LICENSE",
-        ],
-        # 跳过的文件路径
-        "skip_paths": [
-            "node_modules/",
-            "vendor/",
-            ".git/",
-            "dist/",
-            "build/",
-            "__pycache__/",
-            ".venv/",
-            "venv/",
-        ],
         # 代码文件扩展名（文档与配置类文本文件自 3.0.0 重构起长期纳入审查范围）
         "code_extensions": [
             ".py",
@@ -270,7 +246,7 @@ coverage limitations in the summary without inventing findings.
             # 单条失败最多展示的 annotations 数（超出部分计数提示，不截断文本）
             "max_annotations_per_record": 8,
         },
-        # .sakura/ 记忆系统配置（有运行时消费方，保留 yaml 原值，见模块 docstring）
+        # 项目记忆配置及旧文件记忆的兼容默认值，见模块说明
         "sakura_memory": {
             # 是否启用记忆系统
             "enabled": True,

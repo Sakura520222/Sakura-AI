@@ -97,18 +97,27 @@ def test_empty_defaults_and_explicit_timeout():
 
 
 @pytest.mark.asyncio
-async def test_scope_uses_trusted_task_and_no_task_is_unscoped(monkeypatch):
-    value = payload(mcp_repository_scopes={"docs": ["owner/repo"]})
+async def test_unscoped_loader_projects_only_hooks(monkeypatch):
+    value = payload(
+        hooks=[{"id": "fixture", "event": "session_start", "kind": "audit"}]
+    )
     monkeypatch.setattr(
         plugins, "get_dynamic_config_fresh", AsyncMock(return_value=json.dumps(value))
     )
-    monkeypatch.setattr(
-        plugins, "_task_repository", AsyncMock(return_value="owner/other")
+    scoped = await plugins.load_harness_plugins()
+    assert not scoped.mcp.servers
+    assert [hook.id for hook in scoped.hooks] == ["fixture"]
+
+
+def test_inline_headers_use_secret_service_for_durable_storage():
+    config = plugins.parse_harness_plugins(
+        payload(
+            mcp={"servers": [server(headers={"Authorization": "plain-inline-fixture"})]}
+        )
     )
-    assert not (await plugins.load_harness_plugins()).mcp.servers
-    assert not (await plugins.load_harness_plugins(task_id=1)).mcp.servers
-    plugins._task_repository.return_value = "owner/repo"
-    assert (await plugins.load_harness_plugins(task_id=1)).mcp.servers
-    plugins._task_repository.return_value = None
-    with pytest.raises(plugins.PluginConfigError):
-        await plugins.load_harness_plugins(task_id=99)
+    encoded = plugins._encode_stored_plugins(config)
+    assert "plain-inline-fixture" not in encoded
+    assert plugins.read_stored_plugins(encoded) == config
+    assert plugins.read_stored_plugins(config.model_dump_json()) == config
+    public = plugins.public_plugin_config(plugins.read_stored_plugins(encoded))
+    assert public["mcp"]["servers"][0]["headers"]["Authorization"] == plugins.MASK

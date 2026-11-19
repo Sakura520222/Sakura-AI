@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Plus, Send, Square } from "lucide-react";
 import { api, apiResponse, ApiError } from "../../api/client";
+import type { components } from "../../api/generated";
 import { useLocale } from "../../app/locale";
 import { useConfirm } from "../../components/ui/ConfirmProvider";
 import {
@@ -15,21 +16,15 @@ import {
   safeExternalUrl,
 } from "../../components/workflow/Workflow";
 import { ChatMemoryPanel } from "./ChatMemoryPanel";
+import { ChatMcpPanel } from "./ChatMcpPanel";
 import "./chat.css";
 
 const base = "/api/v1/chat";
 const pathFor = (id: string) =>
   `${base}/conversations/${encodeURIComponent(id)}`;
 
-interface Conversation {
-  id: string;
-  title: string;
-  repository: string | null;
-  archived_at: string | null;
-  updated_at: string;
-  running: boolean;
-  memory_suggestions_enabled: boolean;
-}
+type Conversation = Omit<components["schemas"]["ChatConversationDetailResponse"],
+  "mcp_reads_granted" | "turns" | "actions" | "next">;
 interface ToolEvent {
   name: string;
   status: string;
@@ -54,10 +49,9 @@ interface Action {
   status: string;
   result: { url?: string; error?: string; task_id?: number } | null;
 }
-interface History extends Conversation {
+interface History extends Omit<components["schemas"]["ChatConversationDetailResponse"], "turns" | "actions"> {
   turns: Turn[];
   actions: Action[];
-  next: number | null;
 }
 interface ImageAttachment {
   name: string;
@@ -255,6 +249,7 @@ export default function ChatPage() {
     conversation: string;
     source?: Pick<Turn, "id" | "message">;
   } | null>(null);
+  const [mcpPanel, setMcpPanel] = useState<string | null>(null);
   const [notice, setNotice] = useState<unknown>(null);
   const [live, setLive] = useState<LiveTurn | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -348,6 +343,7 @@ export default function ChatPage() {
     setNotice(null);
     setEditing(null);
     setMemoryPanel(null);
+    setMcpPanel(null);
     follow.current = true;
     setParams(id ? { id } : {});
   }
@@ -440,6 +436,10 @@ export default function ChatPage() {
 
   const active = detail.data;
   const preview = live?.conversation === selected ? live : null;
+  const showMcpSettings =
+    active?.repository &&
+    !active.archived_at &&
+    (active.mcp_reads_granted || active.mcp_reads_enabled);
   const unavailable =
     capabilities.data &&
     (!capabilities.data.runtime_available ||
@@ -592,16 +592,30 @@ export default function ChatPage() {
                       type="button"
                       className="button"
                       aria-expanded={memoryPanel?.conversation === selected}
-                      onClick={() =>
+                      onClick={() => {
+                        setMcpPanel(null);
                         setMemoryPanel(
                           memoryPanel?.conversation === selected
                             ? null
                             : { conversation: selected },
-                        )
-                      }
+                        );
+                      }}
                     >
                       {t("记忆", "Memories")}
                     </button>
+                    {showMcpSettings && (
+                      <button
+                        type="button"
+                        className="button"
+                        aria-expanded={mcpPanel === selected}
+                        onClick={() => {
+                          setMemoryPanel(null);
+                          setMcpPanel(mcpPanel === selected ? null : selected);
+                        }}
+                      >
+                        {t("MCP 访问", "MCP access")}
+                      </button>
+                    )}
                     <button
                       className="button"
                       disabled={!!live || active.running}
@@ -660,6 +674,17 @@ export default function ChatPage() {
                   onCaptured={() => setMemoryPanel({ conversation: selected })}
                 />
               )}
+              {active && showMcpSettings && mcpPanel === selected && (
+                <ChatMcpPanel
+                  key={selected}
+                  conversationId={selected}
+                  conversationPath={pathFor(selected)}
+                  enabled={active.mcp_reads_enabled}
+                  granted={active.mcp_reads_granted}
+                  running={!!live || active.running}
+                  onClose={() => setMcpPanel(null)}
+                />
+              )}
               <div
                 className="chat-transcript"
                 ref={transcript}
@@ -713,6 +738,7 @@ export default function ChatPage() {
                       onRemember={
                         turn.status === "completed" && turn.message.trim()
                           ? () => {
+                              setMcpPanel(null);
                               setMemoryPanel({
                                 conversation: selected,
                                 source: turn,

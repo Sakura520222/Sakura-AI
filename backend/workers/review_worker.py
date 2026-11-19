@@ -900,7 +900,7 @@ class ReviewWorker:
                             import tempfile
 
                             logger.info(
-                                f"[{task_id}] 仓库尚无文档索引，开始自动索引 .sakura/ 文档..."
+                                "[{}] 仓库尚无索引，开始索引项目维护的文档", task_id
                             )
                             temp_dir = tempfile.mkdtemp()
                             try:
@@ -1763,7 +1763,7 @@ class ReviewWorker:
                 )
                 await self._notify_agent_team_review_completed(review_id, task_id)
 
-                # 11.5 异步触发 .sakura/ 反思 / Trigger .sakura/ reflection async
+                # 11.5 异步触发项目记忆提炼 / Schedule repository memory extraction
                 try:
                     sm_config = get_sakura_memory_config()
                     if _reflection_is_admissible(sm_config):
@@ -1815,10 +1815,10 @@ class ReviewWorker:
                             raise
                         self._background_tasks.add(task)
                         task.add_done_callback(self._background_tasks.discard)
-                        logger.info("[{}] 已触发 .sakura/ 反思任务", task_id)
+                        logger.info("[{}] 已触发项目记忆提炼任务", task_id)
                 except Exception as e:
                     logger.warning(
-                        "[{}] 触发 .sakura/ 反思失败（不影响审查）: {}",
+                        "[{}] 触发项目记忆提炼失败（不影响审查）: {}",
                         task_id,
                         str(e),
                     )
@@ -1995,7 +1995,7 @@ class ReviewWorker:
         pr_info: dict[str, Any],
         task_id: str,
     ) -> str | None:
-        """为 .sakura/ 反思获取增量历史摘要。
+        """为项目记忆提炼获取增量历史摘要。
 
         审查会话已经恢复完整历史消息，不再把摘要注入 prompt；反思是独立任务，
         需要单独获取历史摘要作为上下文。失败时返回 None，不影响主审查或反思流程。

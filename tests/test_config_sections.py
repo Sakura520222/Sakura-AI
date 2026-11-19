@@ -8,7 +8,6 @@ import json
 from copy import deepcopy
 
 import pytest
-import yaml
 
 from backend.core import config_sections
 from backend.core.config import LabelConfig, Settings, StrategyConfig
@@ -153,7 +152,7 @@ def test_builtin_strategy_defaults_contain_four_tiers():
 
 def test_builtin_file_filters_contain_three_lists():
     filters = STRATEGY_SECTION_DEFAULTS["file_filters"]
-    assert set(filters) == {"skip_extensions", "skip_paths", "code_extensions"}
+    assert set(filters) == {"code_extensions"}
     for key, value in filters.items():
         assert isinstance(value, list) and value, key
 
@@ -371,49 +370,6 @@ async def test_load_section_configs_replaces_previous_store():
     assert get_section_config("label.definitions") == LABEL_SECTION_DEFAULTS["labels"]
 
 
-# ============================================================================
-# 一次性迁移：migrate_yaml_files_to_db（旧 YAML 差异节导入 DB）
-# ============================================================================
-
-
-class _ExecRows:
-    """模拟单列 select 的 execute 结果。"""
-
-    def __init__(self, rows):
-        self._rows = rows
-
-    def all(self):
-        return self._rows
-
-
-class _MigrationSession:
-    """迁移所需最小 AsyncSession：节键存在性查询 + add_all + commit/rollback。"""
-
-    def __init__(self, existing_key_names=()):
-        self.existing_rows = [(name,) for name in existing_key_names]
-        self.added = []
-        self.committed = False
-        self.rolled_back = False
-
-    async def execute(self, _stmt):
-        return _ExecRows(self.existing_rows)
-
-    def add_all(self, items) -> None:
-        self.added.extend(items)
-
-    async def commit(self) -> None:
-        self.committed = True
-
-    async def rollback(self) -> None:
-        self.rolled_back = True
-
-
-def _write_yaml(path, data) -> None:
-    path.write_text(
-        yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8"
-    )
-
-
 def test_prune_default_equal_leaves_semantics():
     prune = config_sections._prune_default_equal_leaves
     sentinel = config_sections._PRUNED
@@ -431,156 +387,3 @@ def test_prune_default_equal_leaves_semantics():
     assert prune(defaults, {"extra": "mine"}) == {"extra": "mine"}
     # 类型不匹配（dict → 标量）保留整体值
     assert prune(defaults, {"a": "scalar"}) == {"a": "scalar"}
-
-
-@pytest.mark.asyncio
-async def test_migrate_imports_only_diff_sections_and_prunes_default_leaves(tmp_path):
-    strategies = deepcopy(STRATEGY_SECTION_DEFAULTS)
-    strategies["strategies"]["standard"]["prompt"] = "custom standard prompt"
-    # 与默认完全一致的节 → 不导入
-    strategies["file_filters"] = deepcopy(STRATEGY_SECTION_DEFAULTS["file_filters"])
-    # 值等价子集节（只含与默认相同的 system_prompt）→ 不导入
-    strategies["pr_summary"] = {
-        "system_prompt": STRATEGY_SECTION_DEFAULTS["pr_summary"]["system_prompt"]
-    }
-    strategies_path = tmp_path / "strategies.yaml"
-    _write_yaml(strategies_path, strategies)
-
-    labels = deepcopy(LABEL_SECTION_DEFAULTS)
-    labels["labels"]["bug"]["color"] = "000000"
-    labels_path = tmp_path / "labels.yaml"
-    _write_yaml(labels_path, labels)
-
-    session = _MigrationSession()
-    imported = await config_sections.migrate_yaml_files_to_db(
-        session, strategies_path=strategies_path, labels_path=labels_path
-    )
-
-    assert imported == ["strategy.strategies", "label.definitions"]
-    assert session.committed is True
-    assert session.rolled_back is False
-    rows = {row.key_name: json.loads(row.key_value) for row in session.added}
-    # 叶子级剪枝：DB 只存用户差异，不物化与默认相同的叶子
-    assert rows["strategy.strategies"] == {
-        "standard": {"prompt": "custom standard prompt"}
-    }
-    assert rows["label.definitions"] == {"bug": {"color": "000000"}}
-    # 写入的覆盖经 deep_merge 能还原出完整节值
-    restored = deep_merge(
-        STRATEGY_SECTION_DEFAULTS["strategies"], rows["strategy.strategies"]
-    )
-    assert restored["standard"]["prompt"] == "custom standard prompt"
-    assert restored["quick"] == STRATEGY_SECTION_DEFAULTS["strategies"]["quick"]
-
-
-@pytest.mark.asyncio
-async def test_migrate_keeps_user_keys_missing_from_defaults(tmp_path):
-    strategies = {
-        "strategies": {
-            "custom": {"name": "X", "prompt": "Y", "conditions": {"max_files": 1}}
-        }
-    }
-    strategies_path = tmp_path / "strategies.yaml"
-    _write_yaml(strategies_path, strategies)
-
-    session = _MigrationSession()
-    imported = await config_sections.migrate_yaml_files_to_db(
-        session,
-        strategies_path=strategies_path,
-        labels_path=tmp_path / "labels.yaml",
-    )
-
-    assert imported == ["strategy.strategies"]
-    stored = json.loads(session.added[0].key_value)
-    # 默认中不存在的用户自定义键整体保留
-    assert stored == strategies["strategies"]
-
-
-@pytest.mark.asyncio
-async def test_migrate_skips_when_any_section_key_already_in_db(tmp_path):
-    strategies_path = tmp_path / "strategies.yaml"
-    _write_yaml(strategies_path, deepcopy(STRATEGY_SECTION_DEFAULTS))
-
-    session = _MigrationSession(existing_key_names=("label.definitions",))
-    imported = await config_sections.migrate_yaml_files_to_db(
-        session,
-        strategies_path=strategies_path,
-        labels_path=tmp_path / "labels.yaml",
-    )
-
-    assert imported == []
-    assert session.added == []
-    assert session.committed is False
-
-
-@pytest.mark.asyncio
-async def test_migrate_skips_when_files_missing(tmp_path):
-    session = _MigrationSession()
-    imported = await config_sections.migrate_yaml_files_to_db(
-        session,
-        strategies_path=tmp_path / "strategies.yaml",
-        labels_path=tmp_path / "labels.yaml",
-    )
-
-    assert imported == []
-    assert session.added == []
-    assert session.committed is False
-
-
-@pytest.mark.asyncio
-async def test_migrate_is_idempotent_on_repeated_calls(tmp_path):
-    strategies = deepcopy(STRATEGY_SECTION_DEFAULTS)
-    strategies["strategies"]["standard"]["prompt"] = "custom standard prompt"
-    strategies_path = tmp_path / "strategies.yaml"
-    _write_yaml(strategies_path, strategies)
-
-    first = _MigrationSession()
-    imported_first = await config_sections.migrate_yaml_files_to_db(
-        first, strategies_path=strategies_path, labels_path=tmp_path / "labels.yaml"
-    )
-    assert imported_first == ["strategy.strategies"]
-
-    # 第二次调用时 DB 已有节键（模拟首次落库后的重启），整体跳过
-    second = _MigrationSession(existing_key_names=imported_first)
-    imported_second = await config_sections.migrate_yaml_files_to_db(
-        second, strategies_path=strategies_path, labels_path=tmp_path / "labels.yaml"
-    )
-    assert imported_second == []
-    assert second.added == []
-
-
-@pytest.mark.asyncio
-async def test_migrate_skips_invalid_yaml_file(tmp_path):
-    # 损坏的 strategies.yaml → 跳过该文件；正常的 labels.yaml 继续导入
-    (tmp_path / "strategies.yaml").write_text(
-        "strategies: [unterminated\n", encoding="utf-8"
-    )
-    labels = deepcopy(LABEL_SECTION_DEFAULTS)
-    labels["recommendation"]["enabled"] = False
-    labels_path = tmp_path / "labels.yaml"
-    _write_yaml(labels_path, labels)
-
-    session = _MigrationSession()
-    imported = await config_sections.migrate_yaml_files_to_db(
-        session,
-        strategies_path=tmp_path / "strategies.yaml",
-        labels_path=labels_path,
-    )
-
-    assert imported == ["label.recommendation"]
-
-
-@pytest.mark.asyncio
-async def test_migrate_skips_section_with_non_dict_value(tmp_path):
-    strategies_path = tmp_path / "strategies.yaml"
-    _write_yaml(strategies_path, {"file_filters": "oops"})
-
-    session = _MigrationSession()
-    imported = await config_sections.migrate_yaml_files_to_db(
-        session,
-        strategies_path=strategies_path,
-        labels_path=tmp_path / "labels.yaml",
-    )
-
-    assert imported == []
-    assert session.added == []

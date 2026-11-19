@@ -15,6 +15,7 @@ from backend.core.config import StrategyConfig
 from backend.services.ai_reviewer.result_parser import ReviewResultParser
 from backend.services.ai_reviewer.reviewer import AIReviewer
 from backend.services.ai_reviewer.token_tracker import TokenTracker
+from tests.platform_runtime_fixture import install_platform_runtime
 
 VALID_REVIEW = """<SAKURA_REVIEW>
 <VERSION>1</VERSION>
@@ -133,6 +134,7 @@ def _build_reviewer(fake_client) -> AIReviewer:
 
 
 def _patch_strategy_config(monkeypatch):
+    install_platform_runtime(monkeypatch)
     strategy_config = SimpleNamespace(
         get_context_enhancement_config=dict,
         is_model_supports_reasoning_content=StrategyConfig()
@@ -153,7 +155,7 @@ async def _run_single_tool_round(reviewer) -> list[dict]:
         messages=messages,
         system_prompt="system",
         strategy="standard",
-        enabled_tools=[],
+        enabled_tools=[{"type": "function", "function": {"name": "get_file_diff"}}],
         repo=None,
         pr=None,
         tracker=TokenTracker(),

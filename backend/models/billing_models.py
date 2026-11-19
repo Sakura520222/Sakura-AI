@@ -128,26 +128,17 @@ class BillingPriceProfile(Base):
     __tablename__ = "billing_price_profiles"
     __table_args__ = (
         UniqueConstraint(
-            "provider_id",
-            "model_id",
-            "call_kind",
-            "version",
-            name="uq_billing_price_version",
-        ),
-        Index(
-            "uq_billing_price_scope_version",
             "scope_key",
             "provider_id",
             "model_id",
             "call_kind",
-            "version",
-            unique=True,
+            name="uq_billing_current_price",
         ),
     )
     id = Column(Integer, primary_key=True, autoincrement=True)
     provider_id = Column(PricingIdentityString(128), nullable=False)
     # The provider remains the actual upstream, while account identity selects
-    # a tariff. A non-NULL discriminator also constrains legacy/provider scopes
+    # a tariff. A non-NULL discriminator also constrains unbound provider scopes
     # on databases where nullable UNIQUE columns allow repeated NULL values.
     account_id = Column(PricingIdentityString(128), nullable=True)
     scope_key = Column(
@@ -158,10 +149,10 @@ class BillingPriceProfile(Base):
     )
     model_id = Column(PricingIdentityString(255), nullable=False)
     call_kind = Column(PricingIdentityString(32), nullable=False)
-    version = Column(Integer, nullable=False)
     config = Column(JSON, nullable=False)
     actor_id = Column(Integer, nullable=False)
     created_at = Column(UTCDateTime, nullable=False, default=utc_now)
+    updated_at = Column(UTCDateTime, nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class BillingCallAttempt(Base):
@@ -184,6 +175,7 @@ class BillingCallAttempt(Base):
     price_profile_id = Column(
         Integer, ForeignKey("billing_price_profiles.id"), nullable=True
     )
+    price_snapshot = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(UTCDateTime, nullable=False, default=utc_now)
     updated_at = Column(UTCDateTime, nullable=False, default=utc_now, onupdate=utc_now)
 

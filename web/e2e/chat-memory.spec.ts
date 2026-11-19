@@ -72,3 +72,72 @@ test("chat memory can be captured, verified, corrected and removed", async ({
   await expect(memories.getByText("No matching memories.")).toBeVisible();
   await expect(page.getByText(source, { exact: true }).first()).toBeVisible();
 });
+
+test("replace a conflicting private memory and retain its revision history", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
+  await page.goto("/app/chat");
+  const keep = "Use four spaces for the sample.";
+  const remove = "Use two spaces for the sample.";
+  const memories = page.getByRole("region", { name: "My memories" });
+
+  async function remember(text: string) {
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill(text);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    const turn = page.getByRole("article").filter({ hasText: text });
+    await turn
+      .getByRole("button", { name: "Remember message", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Save candidate", exact: true })
+      .click();
+    await expect(
+      memories.getByRole("paragraph").filter({ hasText: text }),
+    ).toBeVisible();
+  }
+
+  await remember(keep);
+  await remember(remove);
+  const keepItem = memories.getByRole("listitem").filter({
+    has: page.getByRole("paragraph").filter({ hasText: keep }),
+  });
+  await keepItem
+    .getByRole("button", { name: "Merge conflicting memories", exact: true })
+    .click();
+  const merge = page.getByRole("region", {
+    name: "Merge conflicting memories",
+  });
+  await merge
+    .getByRole("searchbox", { name: "Find the memory to replace" })
+    .fill("two spaces");
+  await merge
+    .getByRole("button", { name: "Compare this memory", exact: true })
+    .click();
+  await expect(
+    merge.getByRole("heading", { name: "Memory to keep" }),
+  ).toBeVisible();
+  await expect(
+    merge.getByRole("heading", { name: "Memory to remove" }),
+  ).toBeVisible();
+  await merge
+    .getByRole("button", { name: "Merge memories", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByRole("heading", { name: "Keep this memory and remove the other?" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(memories.getByText(remove, { exact: true })).toHaveCount(0);
+  await expect(keepItem.getByText("Candidate", { exact: true })).toBeVisible();
+  await keepItem
+    .getByRole("button", { name: "Review candidate", exact: true })
+    .click();
+  await memories.getByText("Revision history", { exact: true }).click();
+  await expect(
+    memories.getByText(/Replaced memory #\d+, version 2/),
+  ).toBeVisible();
+});

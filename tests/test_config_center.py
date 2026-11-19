@@ -709,7 +709,7 @@ async def test_two_sessions_and_aba_reset_keep_durable_versions(config_db):
         ("global/analysis_min_interval_sec", 0),
         ("global/web_search_provider", "invalid"),
         ("global/service_execution_lease_seconds", float("inf")),
-        ("section/strategy.file_filters/skip_extensions", [1]),
+        ("section/strategy.file_filters/code_extensions", [1]),
         ("section/strategy.context_enhancement/enable_ai_tools", 1),
     ],
 )
@@ -722,6 +722,26 @@ async def test_invalid_types_and_domains_do_not_persist(config_db, field_id, val
             await service.mutate(
                 db, ADMIN, field_id, value=value, version=initial["version"]
             )
+        assert not (await db.execute(select(AppConfig))).scalars().all()
+
+
+@pytest.mark.parametrize(
+    "field_id",
+    [
+        "global/fetch_url_domain_policy",
+        "global/fetch_url_domain_list",
+        "section/strategy.file_filters/skip_paths",
+        "section/strategy.file_filters/skip_extensions",
+    ],
+)
+@pytest.mark.asyncio
+async def test_removed_exclusions_are_neither_described_nor_writable(config_db, field_id):
+    service = ConfigCenterService()
+    async with config_db() as db:
+        fields = await service.describe(db, ADMIN)
+        assert field_id not in {item["id"] for item in fields}
+        with pytest.raises(ConfigError, match="unknown_field"):
+            await service.mutate(db, ADMIN, field_id, version="x", value="legacy")
         assert not (await db.execute(select(AppConfig))).scalars().all()
 
 

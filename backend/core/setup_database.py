@@ -1,12 +1,8 @@
 """Setup-only database connection checks.
 
 Connections here are short lived and never replace the application's engine.
-Setup verifies connectivity and that a database is selected; every schema
-capability question is answered by the application's own engine when it runs
-its ordinary CREATE/ALTER/INDEX migrations, and any real error is reported
-with its actual stage. Historical note: the former Billing Guard preflight
-(probe tables, DEFINER/binlog/TRIGGER checks, admin repair flow) was removed
-entirely (issue #715).
+Setup verifies connectivity and checks the schema generation through a read-only
+preflight. The initializer repeats admission while holding the database lock.
 """
 
 from contextlib import asynccontextmanager
@@ -149,10 +145,22 @@ async def setup_connection(database_url, *, username=None, password=None):
 
 
 async def check_database(database_url):
+    from backend.models.schema_state import (
+        SchemaAdmissionError,
+        inspect_schema_generation,
+    )
+
     with sensitive_log_scope(database_url):
         try:
             async with setup_connection(database_url) as connection:
                 result = await connection.run_sync(preflight_database)
+                if result["success"]:
+                    try:
+                        state = await connection.run_sync(inspect_schema_generation)
+                    except SchemaAdmissionError as exc:
+                        return schema_admission_report(result, exc)
+                    result["schema_ready"] = state == "ready"
+                    result["checks"].append({"code": "schema_generation", "status": "passed"})
             logger.bind(
                 database_type=result["dialect"],
                 setup_stage=result["stage"],
@@ -166,3 +174,11 @@ async def check_database(database_url):
             report = _report("unknown")
             report["connected"] = False
             return _fail(report, "database_preflight_failed", error=exc)
+
+
+def schema_admission_report(report, error):
+    _fail(report, error.code)
+    report["message"] = error.message
+    report["schema_changes_started"] = False
+    report["retryable"] = error.code == "database_schema_busy"
+    return report

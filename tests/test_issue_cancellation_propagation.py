@@ -11,7 +11,10 @@ import backend.services.protocol_repair as protocol_repair_module
 from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.services.issue_analyzer import IssueAnalyzer
 from backend.services.issue_protocol import IssueProtocolError
+from backend.services.platform_runtime import PlatformRuntimeUnavailable
 from backend.services.protocol_repair import run_protocol_repair_loop
+from tests.platform_runtime_fixture import install_platform_runtime
+from tests.test_issue_analysis_protocol import _issue_analysis
 
 
 async def _async_result(value):
@@ -19,6 +22,8 @@ async def _async_result(value):
 
 
 def _configure_analyzer(monkeypatch, analyzer, client):
+    install_platform_runtime(monkeypatch)
+
     class _Settings:
         ai_temperature = 0.2
         issue_price_per_1k_prompt = 1
@@ -136,8 +141,6 @@ async def test_native_issue_preserves_business_and_task_cancellation(
     monkeypatch,
     external_task_cancel,
 ):
-    if not issue_analyzer_module.get_platform_runtime().available():
-        pytest.skip("the Pi runtime is not installed")
     started = asyncio.Event()
     drained = asyncio.Event()
     event = asyncio.Event()
@@ -175,6 +178,110 @@ async def test_native_issue_preserves_business_and_task_cancellation(
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_issue_surfaces_native_dependency_failure_without_running_model(
+    monkeypatch,
+):
+    from backend.services import platform_runtime
+
+    analyzer = IssueAnalyzer.__new__(IssueAnalyzer)
+    model = AsyncMock()
+    _configure_analyzer(
+        monkeypatch,
+        analyzer,
+        SimpleNamespace(
+            resolve_role_candidates=AsyncMock(return_value=[]), call_with_retry=model
+        ),
+    )
+    monkeypatch.setattr(platform_runtime.PiRuntime, "available", lambda _: False)
+    monkeypatch.setattr(
+        platform_runtime, "shutil", SimpleNamespace(which=lambda _: None)
+    )
+    publish = AsyncMock()
+    with pytest.raises(
+        PlatformRuntimeUnavailable, match="The pinned Pi runtime is not installed"
+    ):
+        await analyzer.analyze_issue(
+            _issue_info(),
+            "owner",
+            "repo",
+            publication_coordinator=SimpleNamespace(publish_issue_analysis=publish),
+            invocation_context=object(),
+        )
+    model.assert_not_awaited()
+    publish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_issue_native_continuation_omits_partial_tool_and_repairs_final_protocol(
+    monkeypatch,
+):
+    def reply(text, *, calls=None, stop_reason=None):
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(message=SimpleNamespace(content=text, tool_calls=calls))
+            ],
+            stop_reason=stop_reason,
+            usage=None,
+        )
+
+    partial_call = SimpleNamespace(
+        id="partial-read",
+        function=SimpleNamespace(name="read_file", arguments='{ "path":'),
+    )
+    model = AsyncMock(
+        side_effect=[
+            reply("Partial evidence", calls=[partial_call], stop_reason="max_tokens"),
+            reply("Malformed Issue analysis"),
+            reply(_issue_analysis()),
+        ]
+    )
+    analyzer = IssueAnalyzer.__new__(IssueAnalyzer)
+    _configure_analyzer(
+        monkeypatch,
+        analyzer,
+        SimpleNamespace(
+            resolve_role_candidates=AsyncMock(return_value=[]), call_with_retry=model
+        ),
+    )
+    analyzer.tool_manager.get_enabled_tools = AsyncMock(
+        return_value=[
+            {
+                "type": "function",
+                "function": {"name": "read_file", "parameters": {"type": "object"}},
+            }
+        ]
+    )
+    monkeypatch.setattr(protocol_repair_module, "publish_event", AsyncMock())
+    event_callback = AsyncMock()
+    snapshot = AsyncMock()
+    result = await analyzer.analyze_issue(
+        _issue_info(),
+        "owner",
+        "repo",
+        event_callback=event_callback,
+        code_snapshot=snapshot,
+    )
+
+    assert result["parse_source"] == "tagged_issue"
+    snapshot.assert_not_awaited()
+    first, continued, repair = [call.kwargs for call in model.await_args_list]
+    assert len(first["messages"]) == 2
+    assert continued["messages"][-2] == {
+        "role": "assistant",
+        "content": "Partial evidence",
+    }
+    reminder = continued["messages"][-1]
+    assert (
+        reminder["role"] == "user" and "only complete tool calls" in reminder["content"]
+    )
+    assert repair["attempt_kind"] == "protocol_repair"
+    assert repair["messages"][:4] == continued["messages"]
+    assert not any(
+        "partial-read" in str(event) for event in event_callback.await_args_list
+    )
 
 
 @pytest.mark.asyncio

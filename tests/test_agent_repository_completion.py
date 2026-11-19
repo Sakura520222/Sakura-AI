@@ -22,6 +22,7 @@ from tests.test_agent_harness_runtime import response
 from tests.test_agent_repository_context import call, context, put, skill
 
 pytest_plugins = ["tests.test_agent_harness_checkpoint"]
+pytestmark = pytest.mark.usefixtures("platform_runtime_transport")
 
 
 def admin_context(root, allowed='["read_file"]', content="BODY"):
@@ -536,14 +537,14 @@ async def test_runtime_scope_and_result_rollback_together(
     assert len(history) == 1  # neither successful result nor ceiling committed
 
 
-def test_global_priority_remains_global_for_sakura_targets(tmp_path):
+def test_global_priority_remains_global_for_repository_skill_paths(tmp_path):
     put(tmp_path, "AGENTS.md", "ROOT")
-    put(tmp_path, ".sakura/AGENTS.md", "GLOBAL")
-    put(tmp_path, ".sakura/skills/docs/AGENTS.md", "SPECIFIC")
+    put(tmp_path, ".agents/AGENTS.md", "GLOBAL")
+    put(tmp_path, ".agents/skills/docs/AGENTS.md", "SPECIFIC")
     repo = RepositoryContext(tmp_path)
-    docs = repo.snapshot((".sakura/skills/docs/SKILL.md",))
-    assert [doc.path for doc in docs].count(".sakura/AGENTS.md") == 1
-    assert next(doc.scope for doc in docs if doc.path == ".sakura/AGENTS.md") == "."
+    docs = repo.snapshot((".agents/skills/docs/SKILL.md",))
+    assert [doc.path for doc in docs].count(".agents/AGENTS.md") == 1
+    assert next(doc.scope for doc in docs if doc.path == ".agents/AGENTS.md") == "."
 
 
 @pytest.mark.asyncio
@@ -679,7 +680,9 @@ def test_context_secret_casing_follows_native_filesystem(tmp_path, path):
     alias = path.swapcase()
     if os.name == "nt":
         assert target.samefile(tmp_path / alias)
-        with pytest.raises(RepositoryContextError, match="Secret context path rejected"):
+        with pytest.raises(
+            RepositoryContextError, match="Secret context path rejected"
+        ):
             repo.read_text(alias)
     else:
         # Preserve admission of distinct mixed-case names on POSIX.
@@ -689,7 +692,7 @@ def test_context_secret_casing_follows_native_filesystem(tmp_path, path):
 
 @pytest.mark.skipif(os.name != "nt", reason="Native Windows casing aliases")
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", [".agents/skills", ".sakura/skills", "admin", "admin-fallback"])
+@pytest.mark.parametrize("source", [".agents/skills", "admin", "admin-fallback"])
 @pytest.mark.parametrize(
     ("canonical", "alias"),
     [
@@ -698,7 +701,9 @@ def test_context_secret_casing_follows_native_filesystem(tmp_path, path):
         ("credentials/notes.md", "CREDENTIALS/Notes.MD"),
     ],
 )
-async def test_windows_skill_casing_rejects_secret_attachments(tmp_path, source, canonical, alias):
+async def test_windows_skill_casing_rejects_secret_attachments(
+    tmp_path, source, canonical, alias
+):
     if source.startswith("."):
         skill(tmp_path, source)
         repo = RepositoryContext(tmp_path)
@@ -719,7 +724,10 @@ async def test_windows_skill_casing_rejects_secret_attachments(tmp_path, source,
     assert not rejected.success and rejected.error_code == "SKILL_CONTENT_REJECTED"
     assert "SECRET_CANARY" not in str(rejected)
     listed = await tool.execute({"slug": "docs", "list_files": True}, ctx)
-    assert listed.success and target.relative_to(directory).as_posix() not in listed.output["files"]
+    assert (
+        listed.success
+        and target.relative_to(directory).as_posix() not in listed.output["files"]
+    )
     for name in ("Guide.MD", "credentials.md", "secret.pem.md", "资料/说明.md"):
         put(directory, name, "ORDINARY_ATTACHMENT")
         loaded = await tool.execute({"slug": "docs", "file": name.swapcase()}, ctx)

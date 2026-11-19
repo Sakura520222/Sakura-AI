@@ -2,7 +2,8 @@
 
 import base64
 import json
-from typing import Literal
+from contextlib import aclosing
+from typing import Literal, TypedDict
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -10,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.types import Receive, Scope, Send
 
 from backend.api.v1.chat_memory import router as memory_router
 from backend.api.v1.deps import require_api_auth
@@ -18,6 +20,7 @@ from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_co
 from backend.core.time_service import format_rfc3339, now_utc
 from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
 from backend.services import chat_service, chat_tools
+from backend.services.chat_mcp import chat_mcp_reads_granted
 from backend.services.platform_runtime import get_platform_runtime
 from backend.webui.deps import get_db, require_csrf_header
 
@@ -32,11 +35,13 @@ class ChatInput(BaseModel):
 class NewConversation(ChatInput):
     title: str = Field(min_length=1, max_length=160)
     repository: str | None = Field(default=None, min_length=3, max_length=201)
+    mcp_reads_enabled: bool = Field(default=False, strict=True)
 
 
 class EditConversation(ChatInput):
     title: str | None = Field(default=None, min_length=1, max_length=160)
     archived: bool | None = None
+    mcp_reads_enabled: bool | None = Field(default=None, strict=True)
 
 
 class SendTurn(ChatInput):
@@ -60,11 +65,55 @@ class DecideAction(ChatInput):
     approve: bool = Field(strict=True)
 
 
+class _ChatTurnStream(StreamingResponse):
+    def __init__(self, admission: chat_service.TurnAdmission):
+        super().__init__(
+            (), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+        )
+        self.admission = admission
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        started = False
+        async with aclosing(chat_service.stream_turn(self.admission)) as stream:
+
+            async def events():
+                nonlocal started
+                started = True
+                async for event in stream:
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+            self.body_iterator = events()
+            try:
+                await super().__call__(scope, receive, send)
+            finally:
+                # A failed response header can prevent the first iteration.
+                if not started:
+                    await chat_service.cancel_unstarted_turn(self.admission)
+
+
+class ChatConversationResponse(TypedDict):
+    id: str
+    title: str
+    repository: str | None
+    archived_at: str | None
+    updated_at: str | None
+    running: bool
+    memory_suggestions_enabled: bool
+    mcp_reads_enabled: bool
+
+
+class ChatConversationDetailResponse(ChatConversationResponse):
+    mcp_reads_granted: bool
+    turns: list[dict]
+    actions: list[dict]
+    next: int | None
+
+
 def _date(value):
     return format_rfc3339(value) if value else None
 
 
-def _conversation(row: ChatConversation) -> dict:
+def _conversation(row: ChatConversation) -> ChatConversationResponse:
     return {
         "id": row.id,
         "title": row.title,
@@ -73,6 +122,7 @@ def _conversation(row: ChatConversation) -> dict:
         "updated_at": _date(row.updated_at),
         "running": bool(row.active_until and row.active_until > now_utc()),
         "memory_suggestions_enabled": row.memory_suggestions_enabled,
+        "mcp_reads_enabled": row.mcp_reads_enabled,
     }
 
 
@@ -146,6 +196,8 @@ async def create_conversation(
 ):
     repository = body.repository
     repository_id = None
+    if body.mcp_reads_enabled and not repository:
+        raise HTTPException(422, "chat_mcp_repository_required")
     if repository:
         try:
             repo = await chat_tools.open_repository(repository, user["sub"])
@@ -158,6 +210,7 @@ async def create_conversation(
         title=body.title,
         repository=repository,
         repository_id=repository_id,
+        mcp_reads_enabled=body.mcp_reads_enabled,
     )
     db.add(row)
     await db.flush()
@@ -166,7 +219,9 @@ async def create_conversation(
     return result
 
 
-@router.get("/conversations/{conversation_id}")
+@router.get(
+    "/conversations/{conversation_id}", response_model=ChatConversationDetailResponse
+)
 async def conversation(
     conversation_id: UUID,
     offset: int = Query(default=0, ge=0, le=100_000),
@@ -207,6 +262,12 @@ async def conversation(
     ).all()
     return {
         **_conversation(row),
+        "mcp_reads_granted": not row.archived_at
+        and await chat_mcp_reads_granted(
+            user_id=row.owner_id,
+            repository=row.repository,
+            repository_id=row.repository_id,
+        ),
         "turns": [_turn(turn, row) for turn in reversed(turns[:50])],
         "actions": [_action(action) for action in actions],
         "next": offset + 50 if len(turns) > 50 else None,
@@ -229,6 +290,7 @@ async def edit_conversation(
             user["user_id"],
             title=body.title,
             archived=body.archived,
+            mcp_reads_enabled=body.mcp_reads_enabled,
         )
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc
@@ -275,16 +337,7 @@ async def send_turn(
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc
 
-    async def events():
-        from contextlib import aclosing
-
-        async with aclosing(chat_service.stream_turn(admission)) as stream:
-            async for event in stream:
-                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(
-        events(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
-    )
+    return _ChatTurnStream(admission)
 
 
 @router.get("/conversations/{conversation_id}/turns/{turn_id}/image")

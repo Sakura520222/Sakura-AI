@@ -34,6 +34,7 @@ from backend.core.ai_protocol.errors import (
 )
 from backend.core.ai_protocol.models import (
     AIErrorCategory,
+    OptionalTransientModelContext,
     ResolvedModel,
     TransientModelContext,
     UnifiedMessage,
@@ -321,6 +322,7 @@ def _tools_from_legacy(
                     parameters=function.get("parameters")
                     or {"type": "object", "properties": {}},
                     strict=bool(function.get("strict", False)),
+                    runtime_only=tool.get("runtime_only") is True,
                 )
             )
         else:
@@ -1458,18 +1460,24 @@ class UnifiedAIClient:
                         tools=request.tools,
                         stream=request.stream,
                     )
-                    if not transient_policy.fits_context:
+                    if transient_policy.fits_context:
+                        wire_request = replace(
+                            request,
+                            messages=outgoing,
+                            max_tokens=transient_policy.max_output_tokens,
+                        )
+                    elif isinstance(
+                        call_state.transient_context, OptionalTransientModelContext
+                    ):
+                        transient_text = None
+                        transient_policy = None
+                    else:
                         raise ContextOverflowError(
                             "Transient model context does not fit the candidate",
                             estimated_tokens=transient_policy.estimated_input_tokens,
                             model=candidate.model.model_id,
                             provider=candidate.provider.id,
                         )
-                    wire_request = replace(
-                        request,
-                        messages=outgoing,
-                        max_tokens=transient_policy.max_output_tokens,
-                    )
                 if cancel_event is not None and cancel_event.is_set():
                     raise ReviewCancelledError()
                 async with ProviderUsageMeter.for_candidate(

@@ -10,10 +10,10 @@ from backend.core.ai_protocol.models import (
     StopReason,
     UnifiedMessage,
 )
-from backend.services.ai_reviewer import reviewer as reviewer_module
 from backend.services.ai_reviewer.result_parser import ReviewResultParser
 from backend.services.ai_reviewer.reviewer import AIReviewer
 from backend.services.ai_reviewer.token_tracker import TokenTracker
+from tests.platform_runtime_fixture import install_platform_runtime
 
 VALID_REVIEW = """<SAKURA_REVIEW>
 <VERSION>1</VERSION>
@@ -80,19 +80,10 @@ class _FakeToolHandler:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("backend", ["pi", "source"])
 async def test_tool_loop_applies_winner_effective_messages_before_new_turn(
     monkeypatch,
-    backend,
 ):
-    if backend == "pi" and not reviewer_module.get_platform_runtime().available():
-        pytest.skip("the Pi runtime is not installed")
-    if backend == "source":
-        monkeypatch.setattr(
-            reviewer_module,
-            "get_platform_runtime",
-            lambda: SimpleNamespace(available=lambda: False),
-        )
+    install_platform_runtime(monkeypatch)
     reviewer = AIReviewer.__new__(AIReviewer)
     reviewer.api_client = _CompressingApiClient()
     reviewer.result_parser = ReviewResultParser()
@@ -150,7 +141,9 @@ async def test_tool_loop_applies_winner_effective_messages_before_new_turn(
 
 
 @pytest.mark.asyncio
-async def test_truncated_review_response_leaves_no_tool_request_to_recover():
+async def test_truncated_review_response_leaves_no_tool_request_to_recover(monkeypatch):
+    install_platform_runtime(monkeypatch)
+
     class TruncatingClient(_CompressingApiClient):
         async def call_with_retry(self, **kwargs):
             response = await super().call_with_retry(**kwargs)

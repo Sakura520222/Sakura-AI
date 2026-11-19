@@ -10,9 +10,6 @@ from backend.core.ai_protocol.errors import AllCandidatesFailedError
 from backend.services import (
     history_context_service,
     issue_embedding_service,
-    sakura_consolidation_agent,
-    sakura_knowledge_extractor,
-    sakura_memory_service,
     star_aid_summary_service,
 )
 from backend.workers import scan_worker
@@ -20,49 +17,6 @@ from backend.workers import scan_worker
 
 class _Response:
     choices = [SimpleNamespace(message=SimpleNamespace(content="summary"))]
-
-
-@pytest.mark.asyncio
-async def test_sakura_memory_uses_summary_role_and_ignores_legacy_model(monkeypatch):
-    service = sakura_memory_service.SakuraMemoryService.__new__(
-        sakura_memory_service.SakuraMemoryService
-    )
-    client = MagicMock()
-    client.call_with_retry = AsyncMock(return_value=_Response())
-    service.api_client = client
-    service._default_model = "legacy-model-must-not-be-used"
-    monkeypatch.setattr(service, "_refresh_ai_client", lambda: None)
-
-    result = await service._call_llm("prompt", model="legacy-override")
-
-    assert result == "summary"
-    kwargs = client.call_with_retry.await_args.kwargs
-    assert kwargs["role"] == "summary"
-    assert kwargs["model"] == ""
-
-
-def test_sakura_agents_create_unconfigured_clients_and_no_model_override(monkeypatch):
-    calls = []
-
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            calls.append((args, kwargs))
-
-    monkeypatch.setattr(sakura_knowledge_extractor, "AIApiClient", FakeClient)
-    monkeypatch.setattr(sakura_consolidation_agent, "AIApiClient", FakeClient)
-    monkeypatch.setattr(
-        sakura_knowledge_extractor, "get_strategy_config", lambda: object()
-    )
-    monkeypatch.setattr(sakura_consolidation_agent, "AIApiClient", FakeClient)
-
-    extractor = sakura_knowledge_extractor.SakuraKnowledgeExtractor()
-    extractor._ensure_client()
-    consolidator = sakura_consolidation_agent.SakuraConsolidationAgent()
-    consolidator._ensure_client()
-
-    assert calls == [((), {}), ((), {})]
-    assert extractor._default_model == ""
-    assert consolidator._default_model == ""
 
 
 def test_scan_worker_does_not_keep_legacy_direct_sdk_path():

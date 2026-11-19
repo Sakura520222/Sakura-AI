@@ -1722,6 +1722,23 @@ export interface paths {
         patch: operations["change_record_api_v1_console_memory_global_entries__experience_id__patch"];
         trace?: never;
     };
+    "/api/v1/console/memory/global/entries/{experience_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge Records */
+        post: operations["merge_records_api_v1_console_memory_global_entries__experience_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/memory": {
         parameters: {
             query?: never;
@@ -2984,8 +3001,8 @@ export interface paths {
         /** List Price Profiles */
         get: operations["list_price_profiles_api_v1_billing_admin_pricing_get"];
         put?: never;
-        /** Publish Price Profile */
-        post: operations["publish_price_profile_api_v1_billing_admin_pricing_post"];
+        /** Save Price Profile */
+        post: operations["save_price_profile_api_v1_billing_admin_pricing_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4658,6 +4675,23 @@ export interface paths {
         patch: operations["revise_record_api_v1_chat_conversations__conversation_id__memories__memory_id__patch"];
         trace?: never;
     };
+    "/api/v1/chat/conversations/{conversation_id}/memories/{memory_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge Records */
+        post: operations["merge_records_api_v1_chat_conversations__conversation_id__memories__memory_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/capabilities": {
         parameters: {
             query?: never;
@@ -4977,6 +5011,25 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** AgentRuntimeBinding */
+        AgentRuntimeBinding: {
+            /**
+             * Backend
+             * @constant
+             */
+            backend: "pi";
+            /** Version */
+            version: string;
+            /** Protocol */
+            protocol: number;
+            /** Execution Round */
+            execution_round: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "current" | "historical";
+        };
         /** AgentRuntimeStatus */
         AgentRuntimeStatus: {
             /** Backend */
@@ -5152,6 +5205,7 @@ export interface components {
             iterations: components["schemas"]["AgentIteration"][];
             /** Feedback */
             feedback: components["schemas"]["AgentFeedback"][];
+            runtime_binding?: components["schemas"]["AgentRuntimeBinding"] | null;
         };
         /** AgentTaskListResponse */
         AgentTaskListResponse: {
@@ -5425,6 +5479,37 @@ export interface components {
             /** Next Before */
             next_before: number | null;
         };
+        /** ChatConversationDetailResponse */
+        ChatConversationDetailResponse: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Repository */
+            repository: string | null;
+            /** Archived At */
+            archived_at: string | null;
+            /** Updated At */
+            updated_at: string | null;
+            /** Running */
+            running: boolean;
+            /** Memory Suggestions Enabled */
+            memory_suggestions_enabled: boolean;
+            /** Mcp Reads Enabled */
+            mcp_reads_enabled: boolean;
+            /** Mcp Reads Granted */
+            mcp_reads_granted: boolean;
+            /** Turns */
+            turns: {
+                [key: string]: unknown;
+            }[];
+            /** Actions */
+            actions: {
+                [key: string]: unknown;
+            }[];
+            /** Next */
+            next: number | null;
+        };
         /**
          * CompleteSetupRequest
          * @description 完成 Setup 请求；未知旧字段必须被忽略而不是写入 AppConfig。
@@ -5488,24 +5573,6 @@ export interface components {
             GITHUB_OAUTH_CLIENT_SECRET?: string | null;
             /** Github Oauth Redirect Uri */
             GITHUB_OAUTH_REDIRECT_URI?: string | null;
-            /** Embedding Api Key */
-            EMBEDDING_API_KEY?: string | null;
-            /** Embedding Base Url */
-            EMBEDDING_BASE_URL?: string | null;
-            /** Embedding Model */
-            EMBEDDING_MODEL?: string | null;
-            /** Embedding Provider */
-            EMBEDDING_PROVIDER?: string | null;
-            /** Embedding Dimension */
-            EMBEDDING_DIMENSION?: string | null;
-            /** Rerank Api Key */
-            RERANK_API_KEY?: string | null;
-            /** Rerank Base Url */
-            RERANK_BASE_URL?: string | null;
-            /** Rerank Model */
-            RERANK_MODEL?: string | null;
-            /** Rerank Provider */
-            RERANK_PROVIDER?: string | null;
             /** Ai Account */
             AI_ACCOUNT?: unknown;
         };
@@ -5744,6 +5811,8 @@ export interface components {
             title?: string | null;
             /** Archived */
             archived?: boolean | null;
+            /** Mcp Reads Enabled */
+            mcp_reads_enabled?: boolean | null;
         };
         /** EndpointCreate */
         EndpointCreate: {
@@ -5969,6 +6038,30 @@ export interface components {
              */
             q: string;
         };
+        /** MergeExperience */
+        MergeExperience: {
+            /** Retained Version */
+            retained_version: number;
+            /** Retired Id */
+            retired_id: number;
+            /** Retired Version */
+            retired_version: number;
+            /** Reason */
+            reason: string;
+            /** Confirmed */
+            confirmed: boolean;
+        };
+        /** MergeMemories */
+        MergeMemories: {
+            /** Retained Version */
+            retained_version: number;
+            /** Retired Id */
+            retired_id: number;
+            /** Retired Version */
+            retired_version: number;
+            /** Confirmed */
+            confirmed: boolean;
+        };
         /** MergeMemory */
         MergeMemory: {
             /** Repository Id */
@@ -6051,6 +6144,11 @@ export interface components {
             title: string;
             /** Repository */
             repository?: string | null;
+            /**
+             * Mcp Reads Enabled
+             * @default false
+             */
+            mcp_reads_enabled: boolean;
         };
         /**
          * OAuthCallbackRequest
@@ -6266,8 +6364,35 @@ export interface components {
             issue_ref: string;
             draft?: components["schemas"]["TaskEdits"] | null;
         };
+        /** PriceProfileItem */
+        PriceProfileItem: {
+            /** Id */
+            id: number;
+            /** Updated At */
+            updated_at: string;
+            /** Provider Id */
+            provider_id: string;
+            /** Account Id */
+            account_id: string | null;
+            /** Scope Key */
+            scope_key: string;
+            /** Model Id */
+            model_id: string;
+            /** Call Kind */
+            call_kind: string;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Created At */
+            created_at: string;
+            /** Actor Id */
+            actor_id: number;
+        };
         /** PriceProfileRequest */
         PriceProfileRequest: {
+            /** Expected Price Id */
+            expected_price_id?: number | null;
             /** Account Id */
             account_id?: string | null;
             /**
@@ -6283,6 +6408,24 @@ export interface components {
             config: {
                 [key: string]: unknown;
             };
+        };
+        /** PriceProfileSaved */
+        PriceProfileSaved: {
+            /** Id */
+            id: number;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** PriceProfilesPage */
+        PriceProfilesPage: {
+            /** Items */
+            items: components["schemas"]["PriceProfileItem"][];
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
         };
         /** RedeemCodeUpdateRequest */
         RedeemCodeUpdateRequest: {
@@ -9938,6 +10081,43 @@ export interface operations {
             };
         };
     };
+    merge_records_api_v1_console_memory_global_entries__experience_id__merge_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                experience_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeExperience"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     memory_repositories_api_v1_console_memory_get: {
         parameters: {
             query?: never;
@@ -12299,7 +12479,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PriceProfilesPage"];
                 };
             };
             /** @description Validation Error */
@@ -12313,7 +12493,7 @@ export interface operations {
             };
         };
     };
-    publish_price_profile_api_v1_billing_admin_pricing_post: {
+    save_price_profile_api_v1_billing_admin_pricing_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -12332,7 +12512,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PriceProfileSaved"];
                 };
             };
             /** @description Validation Error */
@@ -15653,6 +15833,44 @@ export interface operations {
             };
         };
     };
+    merge_records_api_v1_chat_conversations__conversation_id__memories__memory_id__merge_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                conversation_id: string;
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeMemories"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     capabilities_api_v1_chat_capabilities_get: {
         parameters: {
             query?: never;
@@ -15761,7 +15979,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ChatConversationDetailResponse"];
                 };
             };
             /** @description Validation Error */

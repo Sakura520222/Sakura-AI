@@ -267,7 +267,7 @@ settings. Account and model storage formats remain compatible.
 
 **strategy.file_filters** — `section`
 
-`skip_extensions`, `skip_paths`, `code_extensions`。
+`code_extensions`。
 
 **strategy.context_enhancement** — `section`
 
@@ -298,7 +298,7 @@ settings. Account and model storage formats remain compatible.
 
 **fetch_url** — `app`
 
-`fetch_url_enabled`, `fetch_url_timeout`, `fetch_url_max_content_length`, `fetch_url_max_download_size`, `fetch_url_domain_policy`, `fetch_url_domain_list`, `fetch_url_force_https`, `fetch_url_allowed_content_types`, `fetch_url_max_redirects`。
+`fetch_url_enabled`, `fetch_url_timeout`, `fetch_url_max_content_length`, `fetch_url_max_download_size`, `fetch_url_force_https`, `fetch_url_allowed_content_types`, `fetch_url_max_redirects`。
 
 
 ### AI 与模型

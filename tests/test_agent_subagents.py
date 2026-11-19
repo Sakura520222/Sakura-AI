@@ -50,7 +50,7 @@ def response(*calls, text=""):
 
 
 @pytest.fixture
-def persistence(monkeypatch, tmp_path):
+def persistence(monkeypatch, tmp_path, platform_runtime_transport):
     # Billing settings use a separate session; file-backed SQL keeps that read
     # from rolling back the provider meter's active write on a shared connection.
     engine = create_engine(f"sqlite:///{tmp_path / 'agent.sqlite'}")
@@ -239,7 +239,7 @@ async def test_spawn_rejects_uncheckpointed_or_changed_tool_arguments(persistenc
 
 
 @pytest.fixture
-def model_factory(monkeypatch):
+def model_factory(monkeypatch, platform_runtime_transport):
     from backend.services.agent_team.network_policy import AgentTeamNetworkPolicy
     from backend.services.agent_team.tools import registry
 

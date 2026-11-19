@@ -293,7 +293,10 @@ class BillingViewService:
             (
                 await self.session.execute(
                     select(BillingPriceProfile)
-                    .order_by(BillingPriceProfile.id.desc())
+                    .order_by(
+                        BillingPriceProfile.updated_at.desc(),
+                        BillingPriceProfile.id.desc(),
+                    )
                     .offset(offset)
                     .limit(limit)
                 )
@@ -310,9 +313,9 @@ class BillingViewService:
                     "scope_key": row.scope_key,
                     "model_id": row.model_id,
                     "call_kind": row.call_kind,
-                    "version": row.version,
                     "config": row.config,
                     "created_at": format_rfc3339(row.created_at),
+                    "updated_at": format_rfc3339(row.updated_at),
                     "actor_id": row.actor_id,
                 }
                 for row in rows

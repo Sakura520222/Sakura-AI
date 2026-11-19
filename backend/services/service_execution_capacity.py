@@ -59,6 +59,24 @@ _task_holds: ContextVar[tuple[_TaskHold, ...]] = ContextVar(
 )
 
 
+def current_service_execution_ownership(feature: str) -> ExecutionOwnership | None:
+    """Return the active worker lease for an ownership check in a child callback."""
+    context = get_billing_context()
+    if context is None:
+        return None
+    return next(
+        (
+            hold.ownership
+            for hold in reversed(_task_holds.get())
+            if hold.feature == feature
+            and hold.operation_id == context.operation_id
+            and hold.failure is None
+            and hold.ownership is not None
+        ),
+        None,
+    )
+
+
 def current_service_execution_failure() -> BaseException | None:
     """Let the worker distinguish coordination loss before catching cancel.
 

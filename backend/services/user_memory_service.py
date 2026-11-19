@@ -14,6 +14,7 @@ from backend.models.chat_models import (
     ChatConversation,
     ChatTurn,
     UserMemory,
+    UserMemoryMerge,
     UserMemoryRevision,
 )
 from backend.services import chat_tools
@@ -139,6 +140,25 @@ async def read_memory(db: AsyncSession, scope: UserMemoryScope, memory_id: int):
         )
     ).all()
     return row, revisions
+
+
+async def read_merge_history(
+    db: AsyncSession, scope: UserMemoryScope, memory_id: int, versions: list[int]
+) -> dict[int, UserMemoryMerge]:
+    if not versions:
+        return {}
+    merge = UserMemoryMerge
+    rows = await db.scalars(
+        select(merge)
+        .join(UserMemory, UserMemory.id == merge.retired_id)
+        .where(
+            merge.retained_id == memory_id,
+            merge.retained_version.in_(versions),
+            UserMemory.owner_id == scope.owner_id,
+            UserMemory.scope_key == scope.key,
+        )
+    )
+    return {item.retained_version: item for item in rows}
 
 
 def _revision(
@@ -272,8 +292,96 @@ async def revise_user_memory(
     await _write_decision(db, record, scope.owner_id, decision, revised)
 
 
+async def merge_user_memories(
+    db: AsyncSession,
+    scope: UserMemoryScope,
+    *,
+    conversation_id: str,
+    retained_id: int,
+    retained_version: int,
+    retired_id: int,
+    retired_version: int,
+) -> None:
+    if retained_id == retired_id:
+        raise UserMemoryError(422, "chat_memory_merge_same_entry")
+    versions = {retained_id: retained_version, retired_id: retired_version}
+    async with db.begin_nested():
+        sources = (
+            await db.scalars(
+                select(UserMemory.source_conversation_id).where(
+                    UserMemory.id.in_(versions),
+                    UserMemory.owner_id == scope.owner_id,
+                    UserMemory.scope_key == scope.key,
+                )
+            )
+        ).all()
+        if len(sources) != 2:
+            raise UserMemoryError(404, "chat_memory_missing")
+        conversations = {conversation_id, *sources}
+        # Source/anchor locks precede memory locks, as in correction and erasure.
+        locked = await db.scalars(
+            select(ChatConversation.id)
+            .where(
+                ChatConversation.id.in_(conversations),
+                ChatConversation.owner_id == scope.owner_id,
+                ChatConversation.repository_id == scope.repository_id,
+                ChatConversation.deleted_at.is_(None),
+            )
+            .order_by(ChatConversation.id)
+            .with_for_update()
+        )
+        if set(locked) != conversations:
+            raise UserMemoryError(404, "chat_memory_missing")
+        records = (
+            await db.scalars(
+                _memory_in_scope(scope)
+                .where(UserMemory.id.in_(versions))
+                .order_by(UserMemory.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        if len(records) != 2:
+            raise UserMemoryError(404, "chat_memory_missing")
+        now = now_utc()
+        for record in records:
+            if record.version != versions[record.id]:
+                raise UserMemoryError(409, "chat_memory_conflict")
+            if record.status not in ("verified", "candidate") or (
+                record.expires_at is not None and record.expires_at <= now
+            ):
+                raise UserMemoryError(409, "chat_memory_merge_unavailable")
+        for record in records:
+            if record.id == retained_id:
+                await _write_decision(
+                    db,
+                    record,
+                    scope.owner_id,
+                    record.status,
+                    record.content,
+                    preserve_expiry=True,
+                )
+            else:
+                await _write_decision(db, record, scope.owner_id, "deleted", "")
+        await db.flush()
+        db.add(
+            UserMemoryMerge(
+                retained_id=retained_id,
+                retained_version=retained_version + 1,
+                retired_id=retired_id,
+                retired_version=retired_version + 1,
+            )
+        )
+
+
 async def _write_decision(
-    db, record, actor: int, decision: MemoryDecision, content: str
+    db,
+    record,
+    actor: int,
+    decision: MemoryDecision,
+    content: str,
+    *,
+    preserve_expiry: bool = False,
 ) -> None:
     version = record.version + 1
     now = now_utc()
@@ -282,8 +390,13 @@ async def _write_decision(
         content = ""
         evidence = ""
     else:
-        expiry = now + timedelta(
-            days=_VERIFIED_DAYS if decision == "verified" else _CANDIDATE_DAYS
+        expiry = (
+            record.expires_at
+            if preserve_expiry
+            else now
+            + timedelta(
+                days=_VERIFIED_DAYS if decision == "verified" else _CANDIDATE_DAYS
+            )
         )
         evidence = record.evidence
     written = await db.execute(

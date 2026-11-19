@@ -39,6 +39,8 @@ from backend.services.agent_team.billing_admission import (
 )
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
+    NativeExecutionAdmission,
+    RuntimeBindingConflict,
 )
 from backend.services.agent_team.execution import ExecutionRunner, LocalExecutionRunner
 from backend.services.agent_team.git_workspace_service import (
@@ -55,7 +57,10 @@ from backend.services.agent_team.submission_context import (
     load_skills_context,
 )
 from backend.services.billing_context import billable_record, get_billing_context
-from backend.services.service_execution_capacity import service_execution_scope
+from backend.services.service_execution_capacity import (
+    current_service_execution_ownership,
+    service_execution_scope,
+)
 
 
 def _agent_execution_capacity(function):
@@ -142,6 +147,31 @@ def _runtime_failure_fields(outcome) -> dict[str, str]:
         "failed_phase": state,
         "error_message": outcome.reason or state,
     }
+
+
+def _native_checkpoint(
+    task: AgentTeamTask, workspace_path: str, *, fresh: bool = False, cloning: bool = False
+) -> ConversationCheckpointService:
+    ownership = current_service_execution_ownership("agent")
+    if ownership is None:
+        if get_billing_context() is not None:
+            raise RuntimeBindingConflict("Agent worker ownership is unavailable")
+        return ConversationCheckpointService(task.id)
+    execution_round = task.execution_round or 0
+    if not execution_round and cloning and task.status in {"queued", "candidate"}:
+        # The existing task admission hook allocates a first round when an
+        # unfinished pre-upgrade task transitions from queued to cloning.
+        execution_round = 1
+    return ConversationCheckpointService(
+        task.id,
+        native_admission=NativeExecutionAdmission(
+            execution_round,
+            task.resume_count or 0,
+            workspace_path,
+            fresh,
+            ownership,
+        ),
+    )
 
 
 _DIRECT_PR_NOOP_MESSAGE = (
@@ -493,7 +523,7 @@ class AgentTeamWorker:
                 else await self._load_task_reference_context(task)
             )
 
-            checkpoint = ConversationCheckpointService(task_id)
+            checkpoint = _native_checkpoint(task, str(workspace), fresh=not resume, cloning=True)
             resume_cursor = await checkpoint.get_resume_cursor() if resume else None
             loop_service = IterationLoopService(
                 workspace,
@@ -1075,7 +1105,7 @@ class AgentTeamWorker:
             task_context = build_agent_task_summary(task.summary or "")
             reference_context = await self._load_task_reference_context(task)
 
-            checkpoint = ConversationCheckpointService(task_id)
+            checkpoint = _native_checkpoint(task, task.workspace_path)
             loop_service = IterationLoopService(
                 workspace_info.workspace,
                 workspace_service=git_service.workspace_service,
@@ -1379,7 +1409,7 @@ class AgentTeamWorker:
             task_context = build_agent_task_summary(task.summary or "")
             reference_context = await self._load_task_reference_context(task)
 
-            checkpoint = ConversationCheckpointService(task_id)
+            checkpoint = _native_checkpoint(task, task.workspace_path)
             loop_service = IterationLoopService(
                 workspace_info.workspace,
                 workspace_service=git_service.workspace_service,

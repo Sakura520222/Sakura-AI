@@ -10,9 +10,10 @@ import {
   LoadingState,
   Timestamp,
 } from "../../components/workflow/Workflow";
+import { ChatMemoryMerge } from "./ChatMemoryMerge";
 
 type Decision = "candidate" | "verified" | "deleted";
-interface Entry {
+export interface Entry {
   id: number;
   version: number;
   status: Decision | "expired";
@@ -28,6 +29,7 @@ interface Revision {
   version: number;
   status: Decision;
   created_at: string;
+  replaced?: { id: number; version: number };
 }
 
 export function ChatMemoryPanel({
@@ -53,6 +55,7 @@ export function ChatMemoryPanel({
   const [query, setQuery] = useState("");
   const [before, setBefore] = useState<number | null>(null);
   const [editing, setEditing] = useState<Entry | null>(null);
+  const [merging, setMerging] = useState<Entry | null>(null);
   const [content, setContent] = useState("");
   const [pendingConsent, setPendingConsent] = useState<boolean | null>(null);
   const results = useQuery({
@@ -200,6 +203,16 @@ export function ChatMemoryPanel({
             {t("保存候选", "Save candidate")}
           </button>
         </form>
+      ) : merging ? (
+        <ChatMemoryMerge
+          path={path}
+          retained={merging}
+          statusText={statusText}
+          onClose={() => setMerging(null)}
+          onRefresh={async () =>
+            client.invalidateQueries({ queryKey: ["chat-memories", path] })
+          }
+        />
       ) : (
         <>
           <label className="chat-memory-consent">
@@ -360,6 +373,15 @@ export function ChatMemoryPanel({
                               <li key={item.version}>
                                 #{item.version} · {statusText(item.status)} ·{" "}
                                 <Timestamp value={item.created_at} />
+                                {item.replaced && (
+                                  <p className="muted">
+                                    {t(
+                                      "已替代记忆 #{0} 的版本 {1}",
+                                      "Replaced memory #{0}, version {1}",
+                                      [item.replaced.id, item.replaced.version],
+                                    )}
+                                  </p>
+                                )}
                               </li>
                             ))}
                           </ul>
@@ -384,6 +406,20 @@ export function ChatMemoryPanel({
                             ? t("审核候选", "Review candidate")
                             : t("编辑记忆", "Edit memory")}
                         </button>
+                        {(entry.status === "candidate" ||
+                          entry.status === "verified") && (
+                          <button
+                            type="button"
+                            className="button"
+                            disabled={mutation.isPending || editing !== null}
+                            onClick={() => {
+                              mutation.reset();
+                              setMerging(entry);
+                            }}
+                          >
+                            {t("合并冲突记忆", "Merge conflicting memories")}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="button danger-text"
