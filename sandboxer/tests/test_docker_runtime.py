@@ -1447,12 +1447,15 @@ def test_runner_image_and_context_are_immutable_and_secret_free():
         encoding="utf-8"
     )
     assert re.search(
-        r"^FROM python:3\.14-slim-trixie@sha256:[0-9a-f]{64}$",
+        r"^FROM python:3\.14-slim-trixie@sha256:[0-9a-f]{64} AS python-base$",
         dockerfile,
         flags=re.MULTILINE,
     )
     assert "python:3.13" not in dockerfile
-    assert "\nCOPY " not in dockerfile.upper()
+    assert re.findall(r"^COPY [^\n]+$", dockerfile, flags=re.MULTILINE) == [
+        "COPY --from=toolchain-fetch /usr/local/go /usr/local/go",
+        "COPY --from=toolchain-fetch /usr/local/rustup/toolchains /usr/local/rustup/toolchains",
+    ]
     assert "\nADD " not in dockerfile.upper()
     pyproject = (repo / "sandboxer" / "pyproject.toml").read_text(encoding="utf-8")
     assert 'requires-python = ">=3.14"' in pyproject

@@ -1,5 +1,5 @@
-# The runner Dockerfile has no COPY/ADD.  Keep the build context empty by
-# default so application source and deployment state cannot enter the image.
+# The runner Dockerfile only copies installed tools from an internal stage.
+# Keep the build context empty to exclude source and deployment state.
 *
 .*
 

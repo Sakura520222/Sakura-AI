@@ -1,23 +1,39 @@
 # Dedicated, non-root runner for the host-side sandboxd.
 #
-# This image is deliberately separate from the Web image.  It contains no
-# Sakura source/configuration, deployment state, Docker client, or credentials.
-# The daemon supplies the task workspace and bounded tmpfs mounts at runtime.
-# It carries the full multi-language Agent toolchain (C/C++, OpenJDK 25 LTS,
-# Node.js 24 LTS, Go 1.27, Rust stable) so the Web image stays lean.
-#
-# Runtime contract (sandboxer DockerRuntimeAdapter): commands run as
-# `bash --noprofile --norc -lc` under a server-owned fixed PATH, with a
-# read-only root filesystem and an empty tmpfs over /home/agent.  Every
-# toolchain binary must therefore live on the fixed PATH (or be linked into
-# /usr/local/bin) and must not depend on /home/agent or profile scripts.
+# The daemon supplies the task workspace and bounded tmpfs mounts. The runner
+# includes language toolchains and system utilities without application files.
+# Tools are available on the daemon's fixed PATH with an empty /home/agent.
 
-ARG SAKURA_BUILD_CHANNEL=unknown
-ARG SAKURA_BUILD_VERSION=unknown
-ARG SAKURA_BUILD_REVISION=unknown
-ARG SAKURA_BUILD_CREATED=1970-01-01T00:00:00Z
+FROM python:3.14-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS python-base
 
-FROM python:3.14-slim-trixie@sha256:51dafde81dbdb6ebde285137a295cf18a47ca95234fe388a343719cb97305b3d
+FROM python-base AS toolchain-fetch
+
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y bash binutils ca-certificates curl \
+    && curl -fsSL https://deb.nodesource.com/setup_24.x -o /tmp/setup-node.sh \
+    && bash /tmp/setup-node.sh \
+    && mkdir -p /node-source \
+    && cp --parents /etc/apt/sources.list.d/nodesource.sources \
+        /usr/share/keyrings/nodesource.gpg /etc/apt/preferences.d/nodejs /node-source
+
+# Strip development symbols from the distribution's executable tools. Leave
+# standard library sources and test data so projects can build normally.
+RUN set -eu; \
+    arch=$(dpkg --print-architecture); \
+    curl -fsSL "https://go.dev/dl/go1.27.1.linux-${arch}.tar.gz" -o /tmp/go.tar.gz; \
+    tar -C /usr/local -xzf /tmp/go.tar.gz; \
+    rm /tmp/go.tar.gz; \
+    rm -rf /usr/local/go/test; \
+    find /usr/local/go/bin /usr/local/go/pkg/tool -type f -exec strip --strip-debug {} +
+
+# The final stage copies the installed release only. Installer metadata and
+# rustup's proxy binaries are unnecessary because the daemon calls real tools.
+RUN curl -fsSL https://sh.rustup.rs -o /tmp/rustup.sh \
+    && CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup \
+        sh /tmp/rustup.sh -y --profile minimal --default-toolchain stable --no-modify-path \
+    && rm /tmp/rustup.sh
+
+FROM python-base
 
 ARG SAKURA_BUILD_CHANNEL=unknown
 ARG SAKURA_BUILD_VERSION=unknown
@@ -31,12 +47,9 @@ LABEL org.opencontainers.image.source="https://github.com/Sakura520222/Sakura-AI
       com.sakura-ai.build.channel="${SAKURA_BUILD_CHANNEL}" \
       com.sakura-ai.component="agent-runner"
 
-# CARGO_HOME stays inside the agent home so runtime cargo caches live on the
-# writable tmpfs; the toolchain itself is installed system-wide (see below).
-# GOTMPDIR redirects Go's build/test scratch binaries into HOME, which the
-# daemon mounts as an exec-permitted tmpfs; /tmp is noexec.
-ENV DEBIAN_FRONTEND=noninteractive \
-    HOME=/home/agent \
+# The daemon mounts HOME as writable scratch. Go's go run/go test binaries
+# need an executable temporary directory, whereas daemon /tmp is noexec.
+ENV HOME=/home/agent \
     GOTMPDIR=/home/agent \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
@@ -46,64 +59,115 @@ ENV DEBIAN_FRONTEND=noninteractive \
     CARGO_HOME=/home/agent/.cargo \
     PATH=/opt/npm-global/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-# C/C++ toolchain and utilities from trixie, plus OpenJDK 25 LTS.  Node.js 24
-# LTS comes from NodeSource (its "nodistro" suite serves every Debian release;
-# the setup script auto-detects the architecture).
-RUN apt-get update \
-    && apt-get install --no-install-recommends -y \
-        bash \
-        build-essential \
-        ca-certificates \
-        coreutils \
-        curl \
-        git \
-        grep \
-        gzip \
-        jq \
-        libffi-dev \
-        openjdk-25-jdk-headless \
-        pkg-config \
-        tar \
-        unzip \
-        xz-utils \
-        zip \
-    && curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
-    && apt-get install --no-install-recommends -y nodejs \
-    && rm -rf /var/lib/apt/lists/*
+# Clean package material before ending this layer. The Node repository setup
+# runs in the fetch stage, so the final image needs neither GnuPG nor its cache.
+RUN --mount=type=bind,from=toolchain-fetch,source=/node-source,target=/tmp/node-source,readonly <<'INSTALL'
+set -eu
+export DEBIAN_FRONTEND=noninteractive
+cp -a /tmp/node-source/. /
+printf '%s\n' \
+    'path-exclude=/usr/share/man/*' \
+    'path-exclude=/usr/share/info/*' \
+    'path-exclude=/usr/share/doc/*/changelog*' \
+    >/etc/dpkg/dpkg.cfg.d/sakura-runner-minimize
+apt-get update
+apt-get install --no-install-recommends -y \
+    bash \
+    build-essential \
+    ca-certificates \
+    coreutils \
+    curl \
+    git \
+    grep \
+    gzip \
+    jq \
+    libffi-dev \
+    nodejs \
+    openjdk-25-jdk-headless \
+    pkg-config \
+    tar \
+    unzip \
+    xz-utils \
+    zip
+rm -f /etc/apt/sources.list.d/nodesource.sources \
+    /etc/apt/preferences.d/nodejs /usr/share/keyrings/nodesource.gpg
+rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
-# Go 1.27 — official tarball; the architecture is detected for amd64/arm64.
-# The binaries are linked into /usr/local/bin so the daemon's fixed PATH
-# finds them without any profile script.
-RUN ARCH=$(dpkg --print-architecture) \
-    && curl -fsSL "https://go.dev/dl/go1.27.1.linux-${ARCH}.tar.gz" \
-       | tar -C /usr/local -xzf - \
-    && ln -s /usr/local/go/bin/go /usr/local/bin/go \
-    && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+# The Debian JMODs include separate native debugger symbols, particularly
+# libjvm.debuginfo. Keep the modules, native libraries, headers and licenses
+# required by jlink. Filter the sidecar entries without editing module classes.
+jdk=$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")
+python - "$jdk/jmods" <<'PY'
+import copy
+import shutil
+import sys
+import zipfile
+from pathlib import Path
 
-# Rust stable via rustup (minimal profile = rustc + std + cargo).  The
-# toolchain lives in system directories because /home/agent is an ephemeral
-# tmpfs at runtime; the real toolchain binaries (not the rustup shims) are
-# linked onto the fixed PATH, so RUSTUP_HOME is never needed at runtime.
-# The env prefix must sit on the piped sh: in a pipeline it binds only to
-# the command it precedes, so prefixing the curl would leave rustup's
-# homes at their defaults under /home/agent.
-RUN curl -fsSL https://sh.rustup.rs \
-    | CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup \
-      sh -s -- -y --profile minimal --default-toolchain stable \
+for module in sorted(Path(sys.argv[1]).glob("*.jmod")):
+    with zipfile.ZipFile(module) as source:
+        entries = source.infolist()
+        kept = [
+            entry for entry in entries
+            if not (
+                entry.filename.startswith(("lib/", "bin/"))
+                and entry.filename.endswith(".debuginfo")
+            )
+        ]
+        if len(kept) == len(entries):
+            continue
+        replacement = module.with_suffix(".jmod.slim")
+        with module.open("rb") as original, replacement.open("wb") as output:
+            header = original.read(4)
+            if header != b"JM\x01\x00":
+                raise ValueError("Unrecognized JMOD header")
+            output.write(header)
+            with zipfile.ZipFile(output, mode="w") as target:
+                for entry in kept:
+                    with source.open(entry) as data, target.open(copy.copy(entry), "w") as dest:
+                        shutil.copyfileobj(data, dest)
+        replacement.chmod(module.stat().st_mode & 0o777)
+    replacement.replace(module)
+PY
+"$jdk/bin/jmod" describe "$jdk/jmods/java.base.jmod" >/dev/null
+
+# Link the full module set with compressed resources. Regenerate the distro's
+# CDS variants against the new module image so JVM startup still uses sharing.
+linked=$(mktemp -d)
+"$jdk/bin/jlink" --module-path "$jdk/jmods" --add-modules ALL-MODULE-PATH \
+    --compress=zip-9 --output "$linked/runtime"
+cp "$linked/runtime/lib/modules" "$jdk/lib/modules"
+rm -rf "$linked"
+for archive in "$jdk"/lib/server/classes*.jsa; do
+    [ -f "$archive" ] || continue
+    case "${archive##*/}" in
+        classes.jsa) oops=+; coh=- ;;
+        classes_coh.jsa) oops=+; coh=+ ;;
+        classes_nocoops.jsa) oops=-; coh=- ;;
+        classes_nocoops_coh.jsa) oops=-; coh=+ ;;
+        *) echo "Unknown JDK class sharing archive: ${archive##*/}" >&2; exit 1 ;;
+    esac
+    "$jdk/bin/java" -Xmx384m -Xshare:dump \
+        "-XX:${oops}UseCompressedOops" "-XX:${coh}UseCompactObjectHeaders" \
+        "-XX:SharedArchiveFile=$archive"
+done
+"$jdk/bin/java" -Xshare:on -version
+INSTALL
+
+COPY --from=toolchain-fetch /usr/local/go /usr/local/go
+COPY --from=toolchain-fetch /usr/local/rustup/toolchains /usr/local/rustup/toolchains
+
+RUN ln -s /usr/local/go/bin/go /usr/local/bin/go \
+    && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
     && ln -s /usr/local/rustup/toolchains/stable-*/bin/cargo /usr/local/bin/cargo \
     && ln -s /usr/local/rustup/toolchains/stable-*/bin/rustc /usr/local/bin/rustc \
-    && ln -s /usr/local/rustup/toolchains/stable-*/bin/rustdoc /usr/local/bin/rustdoc
-
-# Python QA tools and the non-root account.
-RUN python -m pip install --no-cache-dir --disable-pip-version-check \
-        pytest \
-        ruff \
+    && ln -s /usr/local/rustup/toolchains/stable-*/bin/rustdoc /usr/local/bin/rustdoc \
+    && python -m pip install --no-cache-dir --no-compile --disable-pip-version-check pytest ruff \
     && groupadd --gid 65532 agent \
-    && useradd --uid 65532 --gid 65532 --create-home --home-dir /home/agent \
+    && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /home/agent \
         --shell /bin/bash agent \
-    && mkdir -p /opt/npm-global /home/agent/.cargo /workspace \
-    && chown -R 65532:65532 /opt/npm-global /home/agent /workspace \
-    && chmod 0700 /home/agent
+    && install -d -m 0700 -o 65532 -g 65532 /home/agent \
+    && install -d -m 0755 -o 65532 -g 65532 /opt/npm-global /workspace
 
 USER 65532:65532
 WORKDIR /workspace

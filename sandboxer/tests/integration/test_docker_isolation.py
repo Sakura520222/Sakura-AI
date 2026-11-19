@@ -807,6 +807,76 @@ async def test_real_docker_go_toolchain_runs_from_home_tmpfs_within_default_limi
     assert not adapter._active
 
 
+@pytest.mark.asyncio
+async def test_real_runner_compiles_and_links_with_empty_home(tmp_path: Path):
+    config, key = _integration_config(tmp_path)
+    config = dataclasses.replace(config, timeout_seconds=90.0, max_timeout_seconds=90.0)
+    adapter = DockerRuntimeAdapter(config)
+    request = ExecutionRequest(
+        request_id="integration-runner-toolchains",
+        workspace_key=key,
+        command=r"""set -eu
+test "$(id -u):$(id -g)" = 65532:65532
+test -z "$(ls -A "$HOME")"
+test ! -w /usr/bin
+test ! -e /usr/local/cargo/bin/rustup
+test ! -e /var/run/docker.sock
+
+printf '#include <stdio.h>\nint main(void) { puts("c-ok"); }\n' > smoke.c
+cc -g -o smoke-c smoke.c
+test "$(./smoke-c)" = c-ok
+printf '#include <iostream>\nint main() { std::cout << "cxx-ok"; }\n' > smoke.cc
+c++ -g -o smoke-cxx smoke.cc
+test "$(./smoke-cxx)" = cxx-ok
+pkg-config --exists libffi
+
+printf 'class Hello { public static void main(String[] args) { System.out.print("java-ok"); } }\n' > Hello.java
+javac -g Hello.java
+jar --create --file hello.jar --main-class Hello Hello.class
+test "$(java -Xshare:on -jar hello.jar)" = java-ok
+jlink --add-modules java.base,java.logging --output linked --no-man-pages --no-header-files
+test "$(linked/bin/java -jar hello.jar)" = java-ok
+jdk=$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")
+jmod list "$jdk/jmods/java.base.jmod" > jmod-files
+grep -F 'lib/server/libjvm.so' jmod-files
+if grep -F '.debuginfo' jmod-files; then exit 1; fi
+
+printf '{"name":"runner-smoke","version":"1.0.0","files":["smoke.js"],"scripts":{"test":"node smoke.js"}}\n' > package.json
+printf 'require("node:assert").equal(2 + 2, 4);\n' > smoke.js
+npm test --offline
+npm pack --offline --ignore-scripts --quiet
+
+python -c 'import sys; assert sys.version_info[:2] == (3, 14)'
+python -m venv --system-site-packages .venv
+printf 'def test_runner():\n    assert 2 + 2 == 4\n' > test_smoke.py
+.venv/bin/python -m pytest -q test_smoke.py
+ruff check test_smoke.py
+
+cargo init --lib --name runner_smoke --vcs none rust-smoke
+printf '#[test]\nfn smoke() { assert_eq!(2 + 2, 4); }\n' > rust-smoke/src/lib.rs
+(cd rust-smoke && cargo test --offline --quiet && cargo doc --offline --no-deps --quiet)
+
+git init -q
+git add smoke.c
+git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture
+test "$(git log -1 --format=%s)" = fixture
+echo complete-toolchain-ok
+""",
+        profile=ExecutionProfile.AGENT,
+        network_mode=NetworkMode.NONE,
+        timeout_seconds=85,
+    )
+    result = await _execute_with_docker_diagnostics(
+        adapter,
+        request,
+        tmp_path=tmp_path,
+        deadline=asyncio.get_running_loop().time() + 90,
+    )
+    assert result.exit_code == 0, result.stderr
+    assert "complete-toolchain-ok" in result.stdout, result.stderr
+    assert not adapter._active
+
+
 def test_docker_create_defers_bind_source_resolution_until_start(tmp_path: Path):
     """Document Docker's start-time bind source resolution independently.
 
