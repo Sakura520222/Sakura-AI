@@ -12,6 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from fastapi import Request
+
 from backend.api.v1 import (
     agent,
     agent_management,
@@ -21,6 +23,7 @@ from backend.api.v1 import (
     notifications,
     personal_security,
     queue,
+    runtime_catalog,
     scans,
     settings_webui,
     webui,
@@ -61,6 +64,7 @@ from backend.models.global_memory_models import (
     GlobalExperienceRevision,
 )
 from backend.models.notification_models import NotificationLockoutRound
+from backend.models.runtime_catalog_models import RuntimeArtifact, RuntimeSelection
 from backend.models.scan_models import RepoScan, ScanFinding
 from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.services import (
@@ -74,6 +78,7 @@ from backend.services.agent_team.workspace_service import AgentTeamWorkspaceServ
 from backend.webui.routes import spa
 from tests import config_center_app as fixture
 from tests.config_center_app import admin, app, user
+from tests.test_runtime_catalog import FakeHostRegistry, identity
 
 _real_list_skills = AgentSkillService.list_skills
 _COMMIT_CHAT = "b25efb6a-d31e-4cdf-93fa-daad5c823249"
@@ -250,6 +255,8 @@ async def browser_lifespan(application):
                         ChatAction.__table__,
                         ServiceExecutionOwnership.__table__,
                         NotificationLockoutRound.__table__,
+                        RuntimeArtifact.__table__,
+                        RuntimeSelection.__table__,
                     ],
                 )
             )
@@ -379,6 +386,19 @@ async def browser_lifespan(application):
             Path(fixture.temporary.name) / "workspaces"
         )
         chat_runtime = BrowserChatRuntime()
+        catalog_host = FakeHostRegistry()
+        catalog_host.allow(identity("0.124.0", "a"))
+        catalog_host.allow(identity("0.125.0", "b"))
+        catalog_host.allow(identity("0.126.0", "c"), routable=False)
+
+        def runtime_inventory(request: Request):
+            if request.cookies.get("test-runtime-host") == "fixture":
+                return catalog_host
+            return None
+
+        application.dependency_overrides[runtime_catalog.runtime_host_registry] = (
+            runtime_inventory
+        )
         chat_role = SimpleNamespace(
             candidates=[
                 SimpleNamespace(

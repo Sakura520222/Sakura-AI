@@ -8,11 +8,12 @@ The catalog never changes an existing sandboxd session or the Pi default.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.time_service import now_utc
@@ -60,6 +61,9 @@ class VerifiedArtifact:
 
 
 class RuntimeHostRegistry(Protocol):
+    async def list_candidates(self, backend: Backend) -> Sequence[ArtifactIdentity]:
+        """List exact identities from the trusted host's release inventory."""
+
     async def verify(self, identity: ArtifactIdentity) -> VerifiedArtifact | None:
         """Authenticate source provenance, exact bytes, version and protocol."""
 
@@ -156,8 +160,8 @@ async def _verified(
 
 async def _require_route(
     registry: RuntimeHostRegistry | None, identity: ArtifactIdentity
-) -> None:
-    await _verified(registry, identity)
+) -> VerifiedArtifact:
+    proof = await _verified(registry, identity)
     assert registry is not None
     try:
         routable = await registry.can_route(identity)
@@ -165,6 +169,7 @@ async def _require_route(
         routable = False
     if routable is not True:
         raise CatalogError("runtime_artifact_not_routable", 409)
+    return proof
 
 
 async def can_select(
@@ -175,6 +180,44 @@ async def can_select(
     except CatalogError:
         return False
     return True
+
+
+async def registration_candidates(
+    db: AsyncSession, backend: Backend, registry: RuntimeHostRegistry | None
+) -> tuple[bool, list[VerifiedArtifact]]:
+    """Offer only unregistered releases the host can verify and start."""
+    if registry is None:
+        return False, []
+    try:
+        offered = await registry.list_candidates(backend)
+        if not isinstance(offered, Sequence):
+            return False, []
+        identities = {
+            item: (item.version, item.protocol, item.digest)
+            for item in offered[:25]
+            if isinstance(item, ArtifactIdentity) and item.backend == backend
+        }
+    except Exception:
+        return False, []
+    if not identities:
+        return True, []
+    fields = (RuntimeArtifact.version, RuntimeArtifact.protocol, RuntimeArtifact.digest)
+    rows = await db.execute(
+        select(*fields).where(
+            RuntimeArtifact.backend == backend,
+            tuple_(*fields).in_(list(identities.values())),
+        )
+    )
+    existing = {tuple(row) for row in rows}
+    candidates = []
+    for identity, key in identities.items():
+        if key in existing:
+            continue
+        try:
+            candidates.append(await _require_route(registry, identity))
+        except CatalogError:
+            continue
+    return True, candidates
 
 
 def _expect(control: ConfigRevision, revision: int) -> None:
@@ -210,8 +253,11 @@ async def register_artifact(
     actor: int,
     expected_revision: int,
     registry: RuntimeHostRegistry | None,
+    require_routable: bool = False,
 ) -> tuple[RuntimeArtifact, int]:
-    proof = await _verified(registry, identity)
+    proof = await (_require_route if require_routable else _verified)(
+        registry, identity
+    )
     async with db.begin_nested():
         control = await lock_config(db, _key(identity.backend))
         existing = await db.scalar(

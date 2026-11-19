@@ -1,12 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated";
 import { useLocale } from "../../app/locale";
+import { RuntimeBackendCatalog } from "./RuntimeBackendCatalog";
 
 type RuntimeStatus = components["schemas"]["AgentRuntimeStatus"];
 
 export function RuntimePanel({ id }: { id: string }) {
   const { t } = useLocale();
+  const client = useQueryClient();
+  const checkingCatalog = useIsFetching({ queryKey: ["runtime-catalog"] });
   const runtime = useQuery({
     queryKey: ["agent-runtime"],
     queryFn: ({ signal }) =>
@@ -36,7 +39,9 @@ export function RuntimePanel({ id }: { id: string }) {
         <div>
           <h3 tabIndex={-1}>{title}</h3>
           <p role="status">
-            {info?.backend === "pi" ? "Pi" : info?.backend}
+            {info?.backend === "pi"
+              ? t("Pi（默认）", "Pi (default)")
+              : info?.backend}
             {info ? ` · ${status}` : status}
           </p>
           {info && (
@@ -55,12 +60,23 @@ export function RuntimePanel({ id }: { id: string }) {
         <button
           type="button"
           className="button button-secondary"
-          disabled={runtime.isFetching}
-          onClick={() => void runtime.refetch()}
+          disabled={runtime.isFetching || checkingCatalog > 0}
+          onClick={() => {
+            void runtime.refetch();
+            void client.invalidateQueries({ queryKey: ["runtime-catalog"] });
+          }}
         >
           {t("重新检查", "Check again")}
         </button>
       </header>
+      <div className="settings-runtime-catalog">
+        <RuntimeBackendCatalog
+          backend="codex_app_server"
+          name="Codex App Server"
+        />
+        <RuntimeBackendCatalog backend="claude_code" name="Claude Code" />
+        <RuntimeBackendCatalog backend="opencode" name="OpenCode" />
+      </div>
     </section>
   );
 }

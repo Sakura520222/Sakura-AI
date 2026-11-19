@@ -419,6 +419,10 @@
     "接收此通知",
     "Receive this notification"
   ],
+  "[\"加载较早版本\",\"Load older versions\"]": [
+    "加载较早版本",
+    "Load older versions"
+  ],
   "[\"凭据未设\",\"Not set\"]": [
     "凭据未设",
     "Not set"
@@ -1491,6 +1495,10 @@
     "重新授权",
     "Reauthorize"
   ],
+  "[\"制品详情\",\"Artifact details\"]": [
+    "制品详情",
+    "Artifact details"
+  ],
   "[\"永久清空数据库\",\"Permanently erase the database\"]": [
     "永久清空数据库",
     "Permanently erase the database"
@@ -1647,9 +1655,17 @@
     "暂无使用记录",
     "No usage yet"
   ],
+  "[\"无法读取版本目录。\",\"Could not load the version catalog.\"]": [
+    "无法读取版本目录。",
+    "Could not load the version catalog."
+  ],
   "[\"缓存创建能力\",\"Cache write support\"]": [
     "缓存创建能力",
     "Cache write support"
+  ],
+  "[\"登记 {0}\",\"Register {0}\"]": [
+    "登记 {0}",
+    "Register {0}"
   ],
   "[\"最低通知级别\",\"Minimum severity\"]": [
     "最低通知级别",
@@ -1830,6 +1846,10 @@
   "[\"不足\",\"Exceeded\"]": [
     "不足",
     "Exceeded"
+  ],
+  "[\"Pi（默认）\",\"Pi (default)\"]": [
+    "Pi（默认）",
+    "Pi (default)"
   ],
   "[\"有未保存的修改。放弃修改并离开？\",\"You have unsaved changes. Discard them and leave?\"]": [
     "有未保存的修改。放弃修改并离开？",
@@ -2431,6 +2451,10 @@
     "推理状态",
     "Reasoning status"
   ],
+  "[\"受信任的制品仓库\",\"Trusted registry\"]": [
+    "受信任的制品仓库",
+    "Trusted registry"
+  ],
   "[\"配额权益\",\"Quota benefits\"]": [
     "配额权益",
     "Quota benefits"
@@ -2783,6 +2807,10 @@
     "拒绝",
     "Rejected"
   ],
+  "[\"当前无法启动\",\"Cannot start\"]": [
+    "当前无法启动",
+    "Cannot start"
+  ],
   "[\"选择厂商和协议，可发现模型或手动输入模型 ID。\",\"Choose a provider and protocol. Discover models or enter a model ID manually.\"]": [
     "选择厂商和协议，可发现模型或手动输入模型 ID。",
     "Choose a provider and protocol. Discover models or enter a model ID manually."
@@ -2955,6 +2983,10 @@
     "GitHub 仓库（可选）",
     "GitHub repository (optional)"
   ],
+  "[\"已选版本 {0}\",\"Selected version {0}\"]": [
+    "已选版本 {0}",
+    "Selected version {0}"
+  ],
   "[\"暂无扫描记录\",\"No scans yet\"]": [
     "暂无扫描记录",
     "No scans yet"
@@ -3115,6 +3147,10 @@
     "范围：{0} – {1}",
     "Range: {0}–{1}"
   ],
+  "[\"所选版本 {0} 当前无法启动。\",\"Selected version {0} cannot start.\"]": [
+    "所选版本 {0} 当前无法启动。",
+    "Selected version {0} cannot start."
+  ],
   "[\"调整自注册新用户相对基础额度的初始倍率。\",\"Adjust initial quota multiplier for self-registered users.\"]": [
     "调整自注册新用户相对基础额度的初始倍率。",
     "Adjust initial quota multiplier for self-registered users."
@@ -3235,9 +3271,17 @@
     "代码审查",
     "Code review"
   ],
+  "[\"已登记版本\",\"Registered versions\"]": [
+    "已登记版本",
+    "Registered versions"
+  ],
   "[\"2. 分配任务模型与回退链\",\"2. Task models & fallback chains\"]": [
     "2. 分配任务模型与回退链",
     "2. Task models & fallback chains"
+  ],
+  "[\"停用后，此版本将从新任务中移除。\",\"Disabling removes this version from new tasks.\"]": [
+    "停用后，此版本将从新任务中移除。",
+    "Disabling removes this version from new tasks."
   ],
   "[\"收起说明\",\"Hide notes\"]": [
     "收起说明",
@@ -4679,6 +4723,10 @@
     "成本币种",
     "Provider currency"
   ],
+  "[\"可登记版本\",\"Versions available to register\"]": [
+    "可登记版本",
+    "Versions available to register"
+  ],
   "[\"余额已低于提醒阈值\",\"Your balance is below the alert threshold\"]": [
     "余额已低于提醒阈值",
     "Your balance is below the alert threshold"
@@ -4986,6 +5034,10 @@
   "[\"管理员 #{0}\",\"Administrator #{0}\"]": [
     "管理员 #{0}",
     "Administrator #{0}"
+  ],
+  "[\"回滚到 {0}\",\"Roll back to {0}\"]": [
+    "回滚到 {0}",
+    "Roll back to {0}"
   ],
   "[\"已有订单和已购买权益将保留。\",\"Existing orders and purchased benefits will be retained.\"]": [
     "已有订单和已购买权益将保留。",
@@ -5335,6 +5387,10 @@
     "兑换码",
     "Codes"
   ],
+  "[\"无法更新版本目录。\",\"Could not refresh the version catalog.\"]": [
+    "无法更新版本目录。",
+    "Could not refresh the version catalog."
+  ],
   "[\"Agent 任务\",\"Agent task\"]": [
     "Agent 任务",
     "Agent task"
@@ -5446,6 +5502,10 @@
   "[\"两步验证\",\"Two-step verification\"]": [
     "两步验证",
     "Two-step verification"
+  ],
+  "[\"可启动\",\"Ready to start\"]": [
+    "可启动",
+    "Ready to start"
   ],
   "[\"检查结果\",\"Check result\"]": [
     "检查结果",
@@ -5562,6 +5622,10 @@
   "[\"站内通知默认开启。验证外部渠道后，选择希望接收的事件。\",\"Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive.\"]": [
     "站内通知默认开启。验证外部渠道后，选择希望接收的事件。",
     "Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive."
+  ],
+  "[\"正在检查可用版本…\",\"Checking available versions…\"]": [
+    "正在检查可用版本…",
+    "Checking available versions…"
   ],
   "[\"删除记忆\",\"Delete memory\"]": [
     "删除记忆",
@@ -5782,6 +5846,10 @@
   "[\"无法加载设置索引。\",\"Could not load settings.\"]": [
     "无法加载设置索引。",
     "Could not load settings."
+  ],
+  "[\"版本状态已变化，请核对当前目录后重试。\",\"The version state changed. Review the current catalog and try again.\"]": [
+    "版本状态已变化，请核对当前目录后重试。",
+    "The version state changed. Review the current catalog and try again."
   ],
   "[\"提交核对\",\"Submit evidence\"]": [
     "提交核对",
@@ -6150,6 +6218,10 @@
   "[\"没有匹配的记忆。\",\"No matching memories.\"]": [
     "没有匹配的记忆。",
     "No matching memories."
+  ],
+  "[\"此部署未提供可用的运行时制品。\",\"This deployment has no available runtime artifacts.\"]": [
+    "此部署未提供可用的运行时制品。",
+    "This deployment has no available runtime artifacts."
   ],
   "[\"订单\",\"Order\"]": [
     "订单",
@@ -6538,6 +6610,10 @@
   "[\"应用监听、GitHub 接入、通知渠道、计费配额与实例维护\",\"Listener runtime, GitHub access, notification channels, billing quotas and maintenance\"]": [
     "应用监听、GitHub 接入、通知渠道、计费配额与实例维护",
     "Listener runtime, GitHub access, notification channels, billing quotas and maintenance"
+  ],
+  "[\"激活 {0}\",\"Activate {0}\"]": [
+    "激活 {0}",
+    "Activate {0}"
   ],
   "[\"已提交，等待结果\",\"Submitted, awaiting result\"]": [
     "已提交，等待结果",
@@ -6963,6 +7039,10 @@
     "允许的工具",
     "Allowed tools"
   ],
+  "[\"版本变更已保存。\",\"Version change saved.\"]": [
+    "版本变更已保存。",
+    "Version change saved."
+  ],
   "[\"区域\",\"Region\"]": [
     "区域",
     "Region"
@@ -7323,6 +7403,10 @@
     "查看详情",
     "Details"
   ],
+  "[\"停用版本 {0}？\",\"Disable version {0}?\"]": [
+    "停用版本 {0}？",
+    "Disable version {0}?"
+  ],
   "[\"分支\",\"Branch\"]": [
     "分支",
     "Branch"
@@ -7398,6 +7482,10 @@
   "[\"已使用的兑换码会由服务器保护。\",\"The server preserves codes linked to redemption history.\"]": [
     "已使用的兑换码会由服务器保护。",
     "The server preserves codes linked to redemption history."
+  ],
+  "[\"已选中\",\"Selected\"]": [
+    "已选中",
+    "Selected"
   ],
   "[\"命中别名 / 双语\",\"Alias / bilingual match\"]": [
     "命中别名 / 双语",
@@ -7619,6 +7707,10 @@
     "停用 {0}",
     "Disable {0}"
   ],
+  "[\"版本变更未保存，请检查当前目录后重试。\",\"The version change could not be saved. Check the catalog and try again.\"]": [
+    "版本变更未保存，请检查当前目录后重试。",
+    "The version change could not be saved. Check the catalog and try again."
+  ],
   "[\"恢复码只显示这一次。请将它们保存到安全的地方，每个恢复码只能使用一次。\",\"These codes are shown only once. Save them somewhere safe. Each code can be used once.\"]": [
     "恢复码只显示这一次。请将它们保存到安全的地方，每个恢复码只能使用一次。",
     "These codes are shown only once. Save them somewhere safe. Each code can be used once."
@@ -7654,6 +7746,10 @@
   "[\"证据置信度\",\"Evidence confidence\"]": [
     "证据置信度",
     "Evidence confidence"
+  ],
+  "[\"没有可启动的已验证版本。\",\"No verified version can start.\"]": [
+    "没有可启动的已验证版本。",
+    "No verified version can start."
   ],
   "[\"读取 Issue 与预览\",\"Load issue & preview\"]": [
     "读取 Issue 与预览",
@@ -7774,6 +7870,10 @@
   "[\"放弃修改？\",\"Discard changes?\"]": [
     "放弃修改？",
     "Discard changes?"
+  ],
+  "[\"有可启动的已验证版本。\",\"Verified versions are available.\"]": [
+    "有可启动的已验证版本。",
+    "Verified versions are available."
   ],
   "[\"管理员\",\"Administrator\"]": [
     "管理员",

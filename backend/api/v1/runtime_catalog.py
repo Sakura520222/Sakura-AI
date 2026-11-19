@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.api.v1.deps import require_api_super_admin
 from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.core.time_service import format_rfc3339
+from backend.models.runtime_catalog_models import RuntimeArtifact
 from backend.services import runtime_catalog as catalog
 from backend.webui.deps import get_db, require_csrf_header
 
@@ -59,12 +60,20 @@ class ArtifactView(catalog.ArtifactIdentity):
     selectable: bool
 
 
+class RegistrationCandidate(catalog.ArtifactIdentity):
+    source: catalog.Source
+
+
 class CatalogView(BaseModel):
     backend: catalog.Backend
     default_backend: Literal["pi"] = "pi"
     revision: int
     active_id: int | None
     previous_id: int | None
+    active: ArtifactView | None
+    previous: ArtifactView | None
+    host_inventory_available: bool
+    registration_candidates: list[RegistrationCandidate]
     items: list[ArtifactView]
     next_before: int | None
 
@@ -74,6 +83,7 @@ class RegisterArtifact(BaseModel):
 
     identity: catalog.ArtifactIdentity
     expected_revision: Revision
+    require_routable: bool = False
 
 
 class SelectionCommand(BaseModel):
@@ -110,6 +120,22 @@ class RegisteredArtifact(CatalogChange):
     artifact_id: int
 
 
+async def _artifact_view(
+    item: RuntimeArtifact, registry: catalog.RuntimeHostRegistry | None
+) -> ArtifactView:
+    identity = catalog.artifact_identity(item)
+    enabled = item.disabled_at is None
+    return ArtifactView(
+        **identity.model_dump(),
+        id=item.id,
+        source=item.source,
+        state="registered" if enabled else "disabled",
+        registered_at=format_rfc3339(item.registered_at),
+        disabled_at=None if enabled else format_rfc3339(item.disabled_at),
+        selectable=enabled and await catalog.can_select(registry, identity),
+    )
+
+
 @router.get("/{backend}", response_model=CatalogView)
 async def get_catalog(
     backend: catalog.Backend,
@@ -119,28 +145,26 @@ async def get_catalog(
     registry: catalog.RuntimeHostRegistry | None = Depends(runtime_host_registry),
 ):
     page = await catalog.list_artifacts(db, backend, before=before)
-    items = []
-    for item in page.artifacts:
-        identity = catalog.artifact_identity(item)
-        enabled = item.disabled_at is None
-        items.append(
-            ArtifactView(
-                **identity.model_dump(),
-                id=item.id,
-                source=item.source,
-                state="registered" if enabled else "disabled",
-                registered_at=format_rfc3339(item.registered_at),
-                disabled_at=format_rfc3339(item.disabled_at)
-                if item.disabled_at is not None
-                else None,
-                selectable=enabled and await catalog.can_select(registry, identity),
-            )
-        )
+    items = [await _artifact_view(item, registry) for item in page.artifacts]
+    by_id = {item.id: item for item in items}
+    for artifact_id in (page.active_id, page.previous_id):
+        if artifact_id is not None and artifact_id not in by_id:
+            item = await db.get(RuntimeArtifact, artifact_id)
+            if item is not None and item.backend == backend:
+                by_id[artifact_id] = await _artifact_view(item, registry)
+    available, candidates = await catalog.registration_candidates(db, backend, registry)
     return CatalogView(
         backend=backend,
         revision=page.revision,
         active_id=page.active_id,
         previous_id=page.previous_id,
+        active=by_id.get(page.active_id),
+        previous=by_id.get(page.previous_id),
+        host_inventory_available=available,
+        registration_candidates=[
+            RegistrationCandidate(**item.identity.model_dump(), source=item.source)
+            for item in candidates
+        ],
         items=items,
         next_before=page.next_before,
     )
@@ -163,6 +187,7 @@ async def register(
         actor=user["user_id"],
         expected_revision=body.expected_revision,
         registry=registry,
+        require_routable=body.require_routable,
     )
     artifact_id = result.id
     await db.commit()

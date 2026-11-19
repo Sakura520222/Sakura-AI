@@ -2621,6 +2621,7 @@ webui_v2:
   m_0dd8ccbb93f8: Live
   m_0dd9358a739f: Goal (optional)
   m_0e6cb4d42965: Receive this notification
+  m_0e7a4713e8e0: Load older versions
   m_0e7f62706aed: Not set
   m_0e9d1e9c783f: Host Updater reports no active job, but the previous request outcome remains unconfirmed. After checking the deployment, unlock this page and run preflight again.
   m_0ec4a41e798a: Grants take effect when the skill is enabled.
@@ -2889,6 +2890,7 @@ webui_v2:
   m_2ff4fa9c93ad: Channel type
   m_3009ded95d14: Backup & restore
   m_3020bdef65bf: Reauthorize
+  m_3067311892da: Artifact details
   m_3073867631ac: Permanently erase the database
   m_3096b3a9dcec: Your workspace is ready. Sign in to get started.
   m_30ac847128e0: Enter a nonnegative amount with at most six decimal places.
@@ -2928,7 +2930,9 @@ webui_v2:
   m_349f43d80b07: The reply reached its execution limit.
   m_34c6e3e1a6ba: Enable channel
   m_34fdd5f8460c: No usage yet
+  m_34ffc7de9aeb: Could not load the version catalog.
   m_350776c06f06: Cache write support
+  m_351bd30e0f4c: Register {0}
   m_35214eb32ecf: Minimum severity
   m_354b126bc2a6: Try another search or clear your filters.
   m_355229ef7800: Continue to sign in
@@ -2974,6 +2978,7 @@ webui_v2:
   m_39fa27275064: Setup did not complete
   m_3a259c803a1b: Leave and remove stars added by this feature?
   m_3a2d8766587f: Exceeded
+  m_3a40299ce07b: Pi (default)
   m_3a62d40c7c9d: You have unsaved changes. Discard them and leave?
   m_3b04fa6d2099: Update sensitive setting?
   m_3b110dfdcd8f: Submitting…
@@ -3124,6 +3129,7 @@ webui_v2:
   m_4d2f7a9780ac: Send
   m_4d3c328a6052: Use a verification method set up for your account.
   m_4d6361706cc2: Reasoning status
+  m_4d7d75a6cab0: Trusted registry
   m_4da2ea455576: Quota benefits
   m_4e16a93bbb6b: Documentation
   m_4e304926fcf1: Check the active database connection
@@ -3212,6 +3218,7 @@ webui_v2:
   m_5af584822dc5: Approved
   m_5b302f5893c2: Plugins & permissions
   m_5b404d0244b7: Rejected
+  m_5b4061737ccc: Cannot start
   m_5b4505c4826b: Choose a provider and protocol. Discover models or enter a model ID manually.
   m_5b5b00425e67: System
   m_5b794f23b482: An automatic or manual update check failed. Try again later.
@@ -3255,6 +3262,7 @@ webui_v2:
   m_601cd773c0a3: Export CSV
   m_603e47cbbcf5: Plugins
   m_6063a080689c: GitHub repository (optional)
+  m_6064a031a705: Selected version {0}
   m_608276e92a6c: No scans yet
   m_609eafb10865: Bug
   m_60ec8b185805: Last push
@@ -3295,6 +3303,7 @@ webui_v2:
   m_665bf084bfbf: GitHub App private key
   m_66afb44c6959: In progress
   m_66ba85303d60: 'Range: {0}–{1}'
+  m_6702a9484465: Selected version {0} cannot start.
   m_6728f850b2b1: Adjust initial quota multiplier for self-registered users.
   m_6740ac6c4885: Repository {0}
   m_674b6d2db8fc: Delete all application data and users, then return to initial setup. This cannot be undone.
@@ -3325,7 +3334,9 @@ webui_v2:
   m_69aea807aa0d: Ban member?
   m_69df7cb46492: Delete passkey {0}?
   m_6a18c1b7e5a3: Code review
+  m_6a2ee5149cbb: Registered versions
   m_6a398e613822: 2. Task models & fallback chains
+  m_6a3e1b6cda53: Disabling removes this version from new tasks.
   m_6a4c688b7d1c: Hide notes
   m_6a6c335c6a3e: This will delete the conversation “{0}” and memories sourced from it.
   m_6aae064d8519: Refresh this page after the service returns. A database reset returns to initial setup.
@@ -3686,6 +3697,7 @@ webui_v2:
   m_997a12bf5a9a: Current quota benefits
   m_998286e93513: Runtime permissions
   m_9989753b65f3: Provider currency
+  m_99c52710aab3: Versions available to register
   m_99d989e71465: Your balance is below the alert threshold
   m_99efa9d0c3de: Scans use the current AI configuration, quotas and charging policy.
   m_99f59a11f7a2: No verified runtime recorded
@@ -3763,6 +3775,7 @@ webui_v2:
   m_a14e3d816416: Manage MCP services, lifecycle hooks and tool permissions. Saved header credentials stay hidden; re-enter them after changing the service address.
   m_a191dbc2216d: Choose a payment method
   m_a1f30a4d3ba1: 'Administrator #{0}'
+  m_a20126c52334: Roll back to {0}
   m_a25f5c52cd93: Existing orders and purchased benefits will be retained.
   m_a26c047b8dea: Redeem
   m_a290d5147baf: This removes local worktrees not used by active tasks, including uncommitted files.
@@ -3850,6 +3863,7 @@ webui_v2:
   m_ac9552fa58a3: Device name
   m_accb2ac206a7: Could not load earlier entries. Try again.
   m_ad0592800b96: Codes
+  m_ad1f3a48ab1b: Could not refresh the version catalog.
   m_ad40710a4457: Agent task
   m_ad5cb83a0376: Choose currency
   m_adae835b35cf: The target will be checked again before Host Updater applies it. The connection may briefly be interrupted.
@@ -3878,6 +3892,7 @@ webui_v2:
   m_b09513d63a09: Triggered by
   m_b0acd684cf5e: API key needs replacement
   m_b0b6963ec1b0: Two-step verification
+  m_b0cfdf6b61ac: Ready to start
   m_b0f2efb4b14c: Check result
   m_b0f5cc0b4c9f: MCP servers, hooks & runtime permission profile
   m_b102991b6ca0: Suggested assignees
@@ -3907,6 +3922,7 @@ webui_v2:
   m_b41429271638: Payment events requiring reconciliation
   m_b415dfefb400: Supported
   m_b44ce9c36f3b: Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive.
+  m_b4a5b7aabf9f: Checking available versions…
   m_b4aa334b62d1: Delete memory
   m_b4b7157917c3: GitHub rejected the commit. Check branch rules and current write access.
   m_b4cbd0af117d: Verify that the installed Pi can start and report its protocol version.
@@ -3962,6 +3978,7 @@ webui_v2:
   m_bb3c6aa16182: Refactor
   m_bb5291b32897: Keep this experience and revoke the other?
   m_bb592def8e88: Could not load settings.
+  m_bb6dd2f45130: The version state changed. Review the current catalog and try again.
   m_bb7bddf3312f: Submit evidence
   m_bbc0d2bbb472: Update requirements are not met
   m_bbc7228fda18: hours
@@ -4054,6 +4071,7 @@ webui_v2:
   m_c97680a03660: Usage and files
   m_c99a859bad7b: Delete memory?
   m_c9ed028eff75: No matching memories.
+  m_c9ff5c19a2a2: This deployment has no available runtime artifacts.
   m_ca508dd3844d: Order
   m_ca7018465b00: Update target
   m_ca97a036b892: Passkeys
@@ -4151,6 +4169,7 @@ webui_v2:
   m_d4ffd45302c5: Delete selected
   m_d501d8c27412: Discard all unsaved setting changes?
   m_d50f636d1dc0: Listener runtime, GitHub access, notification channels, billing quotas and maintenance
+  m_d519f059a889: Activate {0}
   m_d570932e9014: Submitted, awaiting result
   m_d5725bbf4ad4: Review summary
   m_d573d023e310: Resume from checkpoint
@@ -4257,6 +4276,7 @@ webui_v2:
   m_e2d3d402c2c1: Execution rounds
   m_e359157e73bd: Maximum upload size
   m_e389a3905d50: Allowed tools
+  m_e3aa6b85287e: Version change saved.
   m_e3f5ec711cfa: Region
   m_e3f9a4f371e2: Medium
   m_e4002ed85285: Two-factor authentication & Passkeys
@@ -4347,6 +4367,7 @@ webui_v2:
   m_eecf453445e6: Build time
   m_eed6244b4e1c: Saving
   m_ef1195d46d5b: Details
+  m_ef35e69fc9f3: Disable version {0}?
   m_ef403320985d: Branch
   m_efc016afbf49: Grant this plan?
   m_f0370fafb527: Check the repository, branch, and issue.
@@ -4366,6 +4387,7 @@ webui_v2:
   m_f18eb8303612: Merge candidates
   m_f1b72c45450f: Restart required {0}
   m_f1db6ad31828: The server preserves codes linked to redemption history.
+  m_f1fd00f001dd: Selected
   m_f26ca26e2ac5: Alias / bilingual match
   m_f27217101c50: Telegram notification bot
   m_f2934f35a54f: Historical orders and purchased benefits are retained. Referenced plans cannot be permanently deleted.
@@ -4421,6 +4443,7 @@ webui_v2:
   m_f8c158ce0fe7: Scan progress
   m_f8d3061b1be2: Read notes
   m_f8da7b70ea93: Disable {0}
+  m_f8ea7f0bc31a: The version change could not be saved. Check the catalog and try again.
   m_f8f467e66879: These codes are shown only once. Save them somewhere safe. Each code can be used once.
   m_f90563d06210: '{0} waiting'
   m_f90817b66da9: Task runtime, sandbox & network policy, web tools and plugin permissions
@@ -4430,6 +4453,7 @@ webui_v2:
   m_f94c71d5992b: Balance adjustment
   m_f95ff1d8e776: Find the memory to replace
   m_f968c43bee14: Evidence confidence
+  m_f96c0ac61197: No verified version can start.
   m_f9815978b5f1: Load issue & preview
   m_f9b93925d63f: Select account
   m_f9fe2520677c: Task submitted
@@ -4460,6 +4484,7 @@ webui_v2:
   m_fe6f9d7d35d1: Create Agent task
   m_fe8b12cb211d: Reasoning / million tokens (optional)
   m_feb20f545078: Discard changes?
+  m_fed25ca37d94: Verified versions are available.
   m_fef4e2eb8600: Administrator
   m_ff03d84fe261: Disable
   m_ff24fd17b90c: This skill needs attention. Check its installed files.

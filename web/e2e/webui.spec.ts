@@ -56,7 +56,7 @@ test('Agent runtime diagnostics show the installed runtime and can recheck it', 
   expect(result.ok()).toBeTruthy();
   const runtime = await result.json();
   if (runtime.state === 'ready') {
-    await expect(section.getByRole('status')).toHaveText('Pi · 已就绪');
+    await expect(section.locator('header').getByRole('status')).toHaveText('Pi（默认） · 已就绪');
     await expect(section.getByText(`版本 ${runtime.version} · 协议 ${runtime.protocol}`)).toBeVisible();
   } else {
     await expect(section.getByText(`需要版本 ${runtime.expected_version}`)).toBeVisible();

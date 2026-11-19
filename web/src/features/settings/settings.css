@@ -250,6 +250,52 @@
   font-weight: 620;
   outline: none;
 }
+.settings-runtime-catalog {
+  padding: 0 20px;
+}
+.settings-runtime-backend {
+  display: grid;
+  gap: 8px;
+  padding: 14px 0;
+  min-width: 0;
+}
+.settings-runtime-backend + .settings-runtime-backend,
+.settings-runtime-versions > li + li {
+  border-top: 1px solid var(--border);
+}
+.settings-runtime-backend h4,
+.settings-runtime-backend p {
+  margin: 0;
+}
+.settings-runtime-backend p,
+.settings-runtime-identity summary {
+  font-size: 13px;
+  color: var(--muted);
+}
+.settings-runtime-line,
+.settings-runtime-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.settings-runtime-line {
+  justify-content: space-between;
+}
+.settings-runtime-versions {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.settings-runtime-versions > li {
+  padding: 10px 0;
+}
+.settings-runtime-identity {
+  min-width: 0;
+}
+.settings-runtime-identity code {
+  overflow-wrap: anywhere;
+}
 .settings-section > header p {
   margin: 4px 0 0;
   color: var(--muted);

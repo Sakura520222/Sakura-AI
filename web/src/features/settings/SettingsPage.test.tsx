@@ -74,6 +74,21 @@ it.each(["/settings/review", "/settings/agent?q=runtime"])(
   "asks before losing a plugin draft on navigation to %s and retains shared drafts",
   async (destination) => {
     vi.mocked(api).mockImplementation(async (path) => {
+      if (path.startsWith("/api/v1/agent/runtime/catalog/")) {
+        return {
+          backend: path.split("/").at(-1),
+          default_backend: "pi",
+          revision: 0,
+          active_id: null,
+          previous_id: null,
+          active: null,
+          previous: null,
+          host_inventory_available: false,
+          registration_candidates: [],
+          items: [],
+          next_before: null,
+        };
+      }
       if (path.startsWith("/api/v1/webui/plugins?"))
         return {
           plugins: {},

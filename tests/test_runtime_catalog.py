@@ -36,6 +36,14 @@ class FakeHostRegistry:
         self.proofs = {}
         self.routes = set()
         self.pending_routes = None
+        self.offered = None
+
+    async def list_candidates(self, backend):
+        return (
+            self.offered
+            if self.offered is not None
+            else [row for row in self.proofs if row.backend == backend]
+        )
 
     async def verify(self, identity):
         return self.proofs.get(identity)
@@ -130,6 +138,10 @@ async def test_default_catalog_cannot_register_or_route_and_pi_is_immutable(
         "previous_id": None,
         "items": [],
         "next_before": None,
+        "active": None,
+        "previous": None,
+        "host_inventory_available": False,
+        "registration_candidates": [],
     }
     assert response.headers["cache-control"] == "no-store"
     proposal = {
@@ -208,6 +220,49 @@ async def test_registration_requires_exact_host_proof_and_does_not_imply_routabi
 
 
 @pytest.mark.asyncio
+async def test_catalog_offers_only_exact_verified_routable_unregistered_releases(
+    catalog_api,
+):
+    http, app, sessions, csrf = catalog_api
+    host = installed_host(app)
+    eligible = identity("0.124.0", "a")
+    no_factory = identity("0.124.1", "b")
+    mismatched = identity("0.124.2", "c")
+    cross_backend = identity("1.19.6", "d", backend="opencode")
+    host.allow(eligible)
+    host.allow(no_factory, routable=False)
+    host.allow(mismatched)
+    host.proofs[mismatched] = runtime_catalog.VerifiedArtifact(eligible, "sandboxd")
+    host.allow(cross_backend)
+    host.offered = [eligible, eligible, no_factory, mismatched, cross_backend]
+
+    view = (await http.get(f"{BASE}/{BACKEND}")).json()
+    assert view["host_inventory_available"]
+    assert view["registration_candidates"] == [
+        {**eligible.model_dump(), "source": "sandboxd"}
+    ]
+    body = {
+        "identity": eligible.model_dump(),
+        "expected_revision": 0,
+        "require_routable": True,
+    }
+    host.routes.remove(eligible)
+    denied = await http.post(BASE + "/artifacts", headers=csrf, json=body)
+    assert (
+        denied.status_code == 409
+        and denied.json()["detail"] == "runtime_artifact_not_routable"
+    )
+    async with sessions() as db:
+        assert (await db.scalars(select(RuntimeArtifact))).all() == []
+    host.routes.add(eligible)
+    saved = await http.post(BASE + "/artifacts", headers=csrf, json=body)
+    assert saved.status_code == 200, saved.text
+    view = (await http.get(f"{BASE}/{BACKEND}")).json()
+    assert view["registration_candidates"] == []
+    assert view["items"][0]["selectable"]
+
+
+@pytest.mark.asyncio
 async def test_switch_disable_and_rollback_preserve_an_admitted_exact_pin(catalog_api):
     http, app, sessions, csrf = catalog_api
     host = installed_host(app)
@@ -229,7 +284,12 @@ async def test_switch_disable_and_rollback_preserve_an_admitted_exact_pin(catalo
     ).status_code == 404
     host.routes.remove(current)
     assert (await change(http, csrf, "rollback", 4)).status_code == 409
-    assert (await http.get(f"{BASE}/{BACKEND}")).json()["active_id"] == second
+    view = (await http.get(f"{BASE}/{BACKEND}")).json()
+    assert view["active"]["id"] == second and view["active"]["selectable"]
+    assert view["previous"]["id"] == first and not view["previous"]["selectable"]
+    paged = (await http.get(f"{BASE}/{BACKEND}?before={first}")).json()
+    assert paged["items"] == [] and paged["active"] == view["active"]
+    assert paged["previous"] == view["previous"]
     host.routes.add(current)
     assert (await change(http, csrf, "rollback", 4)).json() == {"revision": 5}
     assert (await change(http, csrf, "disable", 5, first)).json() == {"revision": 6}

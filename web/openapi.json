@@ -15516,6 +15516,37 @@
             ],
             "title": "Previous Id"
           },
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host_inventory_available": {
+            "type": "boolean",
+            "title": "Host Inventory Available"
+          },
+          "registration_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/RegistrationCandidate"
+            },
+            "type": "array",
+            "title": "Registration Candidates"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ArtifactView"
@@ -15541,6 +15572,10 @@
           "revision",
           "active_id",
           "previous_id",
+          "active",
+          "previous",
+          "host_inventory_available",
+          "registration_candidates",
           "items",
           "next_before"
         ],
@@ -18308,6 +18343,11 @@
             "exclusiveMaximum": 2147483647.0,
             "minimum": 0.0,
             "title": "Expected Revision"
+          },
+          "require_routable": {
+            "type": "boolean",
+            "title": "Require Routable",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -18361,6 +18401,57 @@
           "artifact_id"
         ],
         "title": "RegisteredArtifact"
+      },
+      "RegistrationCandidate": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "enum": [
+              "codex_app_server",
+              "claude_code",
+              "opencode"
+            ],
+            "title": "Backend"
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[0-9]+(?:\\.[0-9]+){2}(?:-[a-z0-9.-]+)?(?:\\+[a-z0-9.-]+)?$",
+            "title": "Version"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "jsonl",
+              "claude-agent-sdk",
+              "acp-v1"
+            ],
+            "title": "Protocol"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Digest"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "sandboxd",
+              "trusted_registry"
+            ],
+            "title": "Source"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "backend",
+          "version",
+          "protocol",
+          "digest",
+          "source"
+        ],
+        "title": "RegistrationCandidate"
       },
       "ResetRequest": {
         "properties": {

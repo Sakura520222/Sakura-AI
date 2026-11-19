@@ -5474,6 +5474,12 @@ export interface components {
             active_id: number | null;
             /** Previous Id */
             previous_id: number | null;
+            active: components["schemas"]["ArtifactView"] | null;
+            previous: components["schemas"]["ArtifactView"] | null;
+            /** Host Inventory Available */
+            host_inventory_available: boolean;
+            /** Registration Candidates */
+            registration_candidates: components["schemas"]["RegistrationCandidate"][];
             /** Items */
             items: components["schemas"]["ArtifactView"][];
             /** Next Before */
@@ -6466,6 +6472,11 @@ export interface components {
             identity: components["schemas"]["ArtifactIdentity"];
             /** Expected Revision */
             expected_revision: number;
+            /**
+             * Require Routable
+             * @default false
+             */
+            require_routable: boolean;
         };
         /** RegisterPasskey */
         RegisterPasskey: {
@@ -6487,6 +6498,28 @@ export interface components {
             revision: number;
             /** Artifact Id */
             artifact_id: number;
+        };
+        /** RegistrationCandidate */
+        RegistrationCandidate: {
+            /**
+             * Backend
+             * @enum {string}
+             */
+            backend: "codex_app_server" | "claude_code" | "opencode";
+            /** Version */
+            version: string;
+            /**
+             * Protocol
+             * @enum {string}
+             */
+            protocol: "jsonl" | "claude-agent-sdk" | "acp-v1";
+            /** Digest */
+            digest: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "sandboxd" | "trusted_registry";
         };
         /** ResetRequest */
         ResetRequest: {
