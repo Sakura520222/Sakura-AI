@@ -4948,6 +4948,25 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** AgentRuntimeBinding */
+        AgentRuntimeBinding: {
+            /**
+             * Backend
+             * @constant
+             */
+            backend: "pi";
+            /** Version */
+            version: string;
+            /** Protocol */
+            protocol: number;
+            /** Execution Round */
+            execution_round: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "current" | "historical";
+        };
         /** AgentRuntimeStatus */
         AgentRuntimeStatus: {
             /** Backend */
@@ -5121,6 +5140,7 @@ export interface components {
             iterations: components["schemas"]["AgentIteration"][];
             /** Feedback */
             feedback: components["schemas"]["AgentFeedback"][];
+            runtime_binding?: components["schemas"]["AgentRuntimeBinding"] | null;
         };
         /** AgentTaskListResponse */
         AgentTaskListResponse: {

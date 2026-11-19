@@ -21,6 +21,9 @@ from backend.services.agent_team.cloud_tasks import (
     create_cloud_task,
     pause_cloud_task,
 )
+from backend.services.agent_team.conversation_checkpoint import (
+    ConversationCheckpointService,
+)
 from backend.webui.deps import get_db, paginate, require_csrf_header
 
 router = APIRouter(prefix="/agent", tags=["Agent"], route_class=PrivateAPIRoute)
@@ -107,9 +110,18 @@ class AgentFeedback(BaseModel):
     created_at: datetime
 
 
+class AgentRuntimeBinding(BaseModel):
+    backend: Literal["pi"]
+    version: str
+    protocol: int
+    execution_round: int
+    state: Literal["current", "historical"]
+
+
 class AgentTaskDetail(AgentTask):
     iterations: list[AgentIteration]
     feedback: list[AgentFeedback]
+    runtime_binding: AgentRuntimeBinding | None = None
 
 
 class AgentTaskPage(BaseModel):
@@ -295,6 +307,9 @@ async def get_task(
     if task is None:
         raise HTTPException(404, "Task not found")
     data = AgentTaskDetail.model_validate(task)
+    binding = await ConversationCheckpointService.public_runtime_binding(db, task)
+    if binding is not None:
+        data.runtime_binding = AgentRuntimeBinding.model_validate(binding)
     data.iterations.sort(key=lambda item: item.iteration_number)
     data.feedback.sort(key=lambda item: item.created_at, reverse=True)
     for iteration in data.iterations:

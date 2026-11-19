@@ -2617,6 +2617,7 @@ webui_v2:
   m_0c2a784cd0d0: Delete permanently
   m_0c385a622d2f: More usage details
   m_0c6ad484fe0c: Expired
+  m_0c80faef541e: Verified runtime Pi {0} · protocol {1} · current round {2}
   m_0c8ba1f38680: New analysis task
   m_0c9115f03b39: Inbox
   m_0cbafaf9fd46: No operation charges
@@ -3695,6 +3696,7 @@ webui_v2:
   m_9989753b65f3: Provider currency
   m_99d989e71465: Your balance is below the alert threshold
   m_99efa9d0c3de: Scans use the current AI configuration, quotas and charging policy.
+  m_99f59a11f7a2: No verified runtime recorded
   m_99fb3e894170: This deletes all local copies and worktrees for {0}. The remote repository is unaffected.
   m_9a11ab757c04: Sign in with your device fingerprint, face recognition, or security key.
   m_9a11febac58e: Connect AI accounts, assign task models & fallbacks, and tune request policy
@@ -4406,6 +4408,7 @@ webui_v2:
   m_f6684186983a: Apply
   m_f68f1c3a1eb2: Settings unavailable
   m_f69039679280: Test chat
+  m_f70cb18e1543: Verified runtime Pi {0} · protocol {1} · round {2} (historical)
   m_f70e5eb0a78e: Needs attention
   m_f721113932ae: Publication days
   m_f728949e790e: Read announcement

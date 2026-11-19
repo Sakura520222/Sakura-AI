@@ -13890,6 +13890,44 @@
         ],
         "title": "AgentPrompt"
       },
+      "AgentRuntimeBinding": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "const": "pi",
+            "title": "Backend"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "protocol": {
+            "type": "integer",
+            "title": "Protocol"
+          },
+          "execution_round": {
+            "type": "integer",
+            "title": "Execution Round"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "current",
+              "historical"
+            ],
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "backend",
+          "version",
+          "protocol",
+          "execution_round",
+          "state"
+        ],
+        "title": "AgentRuntimeBinding"
+      },
       "AgentRuntimeStatus": {
         "properties": {
           "backend": {
@@ -14543,6 +14581,16 @@
             },
             "type": "array",
             "title": "Feedback"
+          },
+          "runtime_binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRuntimeBinding"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

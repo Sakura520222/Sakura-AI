@@ -5,6 +5,7 @@ External providers and deployment operations remain disabled by the base fixture
 """
 
 import asyncio
+import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from backend.api.v1 import (
+    agent,
     agent_management,
     auth_webui,
     chat,
@@ -28,6 +30,16 @@ from backend.core.ai_protocol.models import StopReason, UnifiedStreamEvent
 from backend.core.config import get_settings
 from backend.core.time_service import monotonic
 from backend.models.agent_skill_models import AgentSkill
+from backend.models.agent_team_models import (
+    AgentTeamFeedback,
+    AgentTeamIteration,
+    AgentTeamMessage,
+    AgentTeamPatchFile,
+    AgentTeamSession,
+    AgentTeamTask,
+    AgentTeamToolCall,
+    AgentTeamUserPrompt,
+)
 from backend.models.chat_models import (
     ChatAction,
     ChatConversation,
@@ -112,6 +124,7 @@ app.include_router(auth_webui.router, prefix="/api/v1")
 app.include_router(personal_security.router, prefix="/api/v1")
 app.include_router(notifications.router, prefix="/api/v1")
 app.include_router(settings_webui.router, prefix="/api/v1")
+app.include_router(agent.router, prefix="/api/v1")
 app.include_router(agent_management.router, prefix="/api/v1")
 app.include_router(scans.router, prefix="/api/v1")
 app.include_router(queue.router, prefix="/api/v1")
@@ -152,6 +165,57 @@ async def release_chat_reply():
     _release_chat_reply.set()
 
 
+def _agent_runtime_rows():
+    rows = []
+    for ident, title, owner, current_round, verified_round in (
+        (74511, "Verified cloud task", "USER", 2, 2),
+        (74512, "Cloud task awaiting verification", "another-owner", 3, 2),
+        (74513, "Legacy agent task", "user", 0, None),
+    ):
+        rows.append(
+            AgentTeamTask(
+                id=ident,
+                title=title,
+                source_type="manual_issue" if verified_round is None else "cloud",
+                status="queued"
+                if verified_round is not None and current_round > verified_round
+                else "completed",
+                started_by=owner,
+                execution_round=current_round,
+                repo_full_name="owner/browser-fixture",
+                repo_owner="owner",
+                repo_name="browser-fixture",
+                base_branch="main",
+                billing_operation_id="browser-private-operation",
+                workspace_path="browser-private-workspace",
+            )
+        )
+        if verified_round is not None:
+            rows.append(
+                AgentTeamSession(
+                    task_id=ident,
+                    iteration_number=0,
+                    role_name="harness_control",
+                    status="completed",
+                    result_payload=json.dumps(
+                        {
+                            "schema": 1,
+                            "backend": "pi",
+                            "version": "1.5.2",
+                            "protocol": 1,
+                            "execution_round": verified_round,
+                            "resume_count": 0,
+                            "checkpoint_session_id": ident,
+                            "operation_id": "browser-private-operation",
+                            "ownership_token": "browser-private-lease",
+                            "workspace_identity": "browser-private-fingerprint",
+                        }
+                    ),
+                )
+            )
+    return rows
+
+
 @asynccontextmanager
 async def browser_lifespan(application):
     async with _base_lifespan(application):
@@ -161,6 +225,14 @@ async def browser_lifespan(application):
                     conn,
                     tables=[
                         AgentSkill.__table__,
+                        AgentTeamTask.__table__,
+                        AgentTeamSession.__table__,
+                        AgentTeamMessage.__table__,
+                        AgentTeamToolCall.__table__,
+                        AgentTeamIteration.__table__,
+                        AgentTeamPatchFile.__table__,
+                        AgentTeamFeedback.__table__,
+                        AgentTeamUserPrompt.__table__,
                         RepoScan.__table__,
                         ScanFinding.__table__,
                         ReviewQueue.__table__,
@@ -182,6 +254,7 @@ async def browser_lifespan(application):
                 )
             )
         async with fixture.sessions() as db:
+            db.add_all(_agent_runtime_rows())
             from backend.services.repository_memory_service import (
                 Candidate,
                 save_candidate,

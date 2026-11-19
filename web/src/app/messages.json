@@ -363,6 +363,10 @@
     "已到期",
     "Expired"
   ],
+  "[\"已验证运行时 Pi {0} · 协议 {1} · 当前第 {2} 轮\",\"Verified runtime Pi {0} · protocol {1} · current round {2}\"]": [
+    "已验证运行时 Pi {0} · 协议 {1} · 当前第 {2} 轮",
+    "Verified runtime Pi {0} · protocol {1} · current round {2}"
+  ],
   "[\"新的分析任务\",\"New analysis task\"]": [
     "新的分析任务",
     "New analysis task"
@@ -4675,6 +4679,10 @@
     "扫描将使用现有 AI 配置，并按当前配额与计费规则执行。",
     "Scans use the current AI configuration, quotas and charging policy."
   ],
+  "[\"尚无已验证的运行时记录\",\"No verified runtime recorded\"]": [
+    "尚无已验证的运行时记录",
+    "No verified runtime recorded"
+  ],
   "[\"将删除 {0} 的所有本地副本与工作树。不会删除远程仓库。\",\"This deletes all local copies and worktrees for {0}. The remote repository is unaffected.\"]": [
     "将删除 {0} 的所有本地副本与工作树。不会删除远程仓库。",
     "This deletes all local copies and worktrees for {0}. The remote repository is unaffected."
@@ -7518,6 +7526,10 @@
   "[\"测试对话\",\"Test chat\"]": [
     "测试对话",
     "Test chat"
+  ],
+  "[\"已验证运行时 Pi {0} · 协议 {1} · 第 {2} 轮（历史记录）\",\"Verified runtime Pi {0} · protocol {1} · round {2} (historical)\"]": [
+    "已验证运行时 Pi {0} · 协议 {1} · 第 {2} 轮（历史记录）",
+    "Verified runtime Pi {0} · protocol {1} · round {2} (historical)"
   ],
   "[\"校验或保存未通过\",\"Needs attention\"]": [
     "校验或保存未通过",

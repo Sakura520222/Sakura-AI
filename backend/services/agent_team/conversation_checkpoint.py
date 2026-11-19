@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -193,6 +194,49 @@ class ConversationCheckpointService:
         except ValueError:
             raise RuntimeBindingConflict("Agent runtime binding is invalid") from None
         return binding
+
+    @classmethod
+    async def _load_runtime_binding(cls, db: AsyncSession, task_id: int) -> dict | None:
+        result = await db.execute(
+            select(AgentTeamSession.result_payload).where(
+                AgentTeamSession.task_id == task_id,
+                AgentTeamSession.role_name == "harness_control",
+            )
+        )
+        return cls._parse_runtime_binding(result.scalar_one_or_none())
+
+    @classmethod
+    async def public_runtime_binding(
+        cls, db: AsyncSession, task: AgentTeamTask
+    ) -> dict | None:
+        """Project only verified, display-safe fields from an authorized task."""
+        try:
+            binding = await cls._load_runtime_binding(db, task.id)
+        except RuntimeBindingConflict:
+            return None
+        if (
+            binding is None
+            or binding["backend"] != "pi"
+            or len(binding["version"]) > 64
+            or not re.fullmatch(
+                r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.\-+]+)?", binding["version"]
+            )
+            or binding["protocol"] <= 0
+            or binding["execution_round"] > task.execution_round
+        ):
+            return None
+        current = (
+            binding["execution_round"] == task.execution_round
+            and binding["resume_count"] == task.resume_count
+            and binding["operation_id"] == task.billing_operation_id
+        )
+        return {
+            "backend": binding["backend"],
+            "version": binding["version"],
+            "protocol": binding["protocol"],
+            "execution_round": binding["execution_round"],
+            "state": "current" if current else "historical",
+        }
 
     @staticmethod
     async def _runtime_lease_live(
@@ -754,13 +798,7 @@ class ConversationCheckpointService:
 
     async def get_resume_cursor(self) -> ResumeCursor | None:
         async with db_module.async_session() as session:
-            controls = await session.execute(
-                select(AgentTeamSession.result_payload).where(
-                    AgentTeamSession.task_id == self.task_id,
-                    AgentTeamSession.role_name == "harness_control",
-                )
-            )
-            binding = self._parse_runtime_binding(controls.scalar_one_or_none())
+            binding = await self._load_runtime_binding(session, self.task_id)
             if binding is not None:
                 bound_session = await session.get(
                     AgentTeamSession, binding["checkpoint_session_id"]
