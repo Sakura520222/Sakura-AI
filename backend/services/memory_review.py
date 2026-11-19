@@ -49,7 +49,6 @@ async def run_memory_review(
                 role="summary",
                 model="",
                 messages=transcript,
-                output_token_cap=800,
             )
             if not response.choices:
                 raise RuntimeError("Memory model returned no choices")

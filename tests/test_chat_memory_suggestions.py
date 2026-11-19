@@ -317,6 +317,7 @@ async def test_shared_native_memory_review_validates_quotes_and_uses_no_tools(
     )
     assert result == Candidate(content="Use tabs.", evidence="I prefer tabs")
     assert send.await_args.kwargs["role"] == "summary"
+    assert "output_token_cap" not in send.await_args.kwargs
     assert send.await_args.kwargs["messages"][-1] == {
         "role": "user",
         "content": "I prefer tabs.",
