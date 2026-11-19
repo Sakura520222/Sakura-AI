@@ -8,7 +8,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI, Request
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.api.v1 import deps
@@ -18,6 +18,7 @@ from backend.models import database
 from backend.models.database import RepositoryMemory
 from backend.models.global_memory_models import (
     GlobalExperience,
+    GlobalExperienceMerge,
     GlobalExperienceRevision,
 )
 from backend.services import global_memory_service as memory
@@ -32,9 +33,16 @@ NOTE = "Keep measured retry usage scoped to the original attempt."
 
 @pytest_asyncio.fixture
 async def experience_api(monkeypatch):
-    engine = create_async_engine("sqlite+aiosqlite://")
+    engine = create_async_engine(
+        "sqlite+aiosqlite://", connect_args={"autocommit": False}
+    )
     async with engine.begin() as conn:
-        for model in (RepositoryMemory, GlobalExperience, GlobalExperienceRevision):
+        for model in (
+            RepositoryMemory,
+            GlobalExperience,
+            GlobalExperienceRevision,
+            GlobalExperienceMerge,
+        ):
             await conn.run_sync(model.__table__.create)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(database, "async_session", sessions)
@@ -47,7 +55,7 @@ async def experience_api(monkeypatch):
 
     async def user(request: Request):
         return {
-            "user_id": 7,
+            "user_id": int(request.headers.get("x-actor", "7")),
             "sub": "fixture",
             "role": request.headers.get("x-role", "super_admin"),
         }
@@ -80,6 +88,201 @@ async def change(http, csrf, identity, version, decision="publish", **fields):
         headers=csrf,
         json={"version": version, "decision": decision, **fields},
     )
+
+
+async def publish(http, csrf, identity, *, days=180):
+    result = await change(
+        http,
+        csrf,
+        identity,
+        1,
+        confirmed=True,
+        confidence="high",
+        reason="Reviewed general evidence.",
+        days=days,
+    )
+    assert result.status_code == 200, result.text
+    return result.json()["version"]
+
+
+async def merge(
+    http, csrf, kept, retired, *, kept_version=2, retired_version=2, **fields
+):
+    return await http.post(
+        f"{BASE}/entries/{kept}/merge",
+        headers=csrf,
+        json={
+            "retained_version": kept_version,
+            "retired_id": retired,
+            "retired_version": retired_version,
+            "reason": "The retained practice reflects the current evidence.",
+            "confirmed": True,
+            **fields,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_merge_links_both_versions_without_changing_publication_authority(
+    experience_api,
+):
+    http, sessions, csrf = experience_api
+    obsolete = "Keep aggregate retry totals across disconnected operations."
+    kept = (await add(http, csrf)).json()["id"]
+    retired = (await add(http, csrf, source=obsolete)).json()["id"]
+    await publish(http, csrf, kept, days=28)
+    await publish(http, csrf, retired, days=60)
+    kept_url = f"{BASE}/entries/{kept}"
+    snapshot = (await http.get(kept_url)).json()
+    for role in ("user", "admin"):
+        assert (
+            await merge(http, {**csrf, "x-role": role}, kept, retired)
+        ).status_code == 403
+        assert (await http.get(kept_url, headers={"x-role": role})).status_code == 403
+    assert (await merge(http, {}, kept, retired)).status_code == 422
+    assert (await merge(http, csrf, kept, kept)).status_code == 422
+    assert (await merge(http, csrf, kept, retired, confirmed=False)).status_code == 422
+    private = "Authorization: Bearer opaque-fixture-value"
+    bad_reason = await merge(http, csrf, kept, retired, reason=private)
+    assert bad_reason.status_code == 422 and private not in bad_reason.text
+    for stale in ({"kept_version": 1}, {"retired_version": 1}):
+        result = await merge(http, csrf, kept, retired, **stale)
+        assert (
+            result.status_code == 409
+            and result.json()["detail"] == "global_memory_conflict"
+        )
+    accepted = await merge(http, {**csrf, "x-actor": "11"}, kept, retired)
+    assert accepted.status_code == 200 and accepted.json() == {"id": kept, "version": 3}
+    assert accepted.headers["cache-control"] == "no-store"
+    assert (await merge(http, csrf, kept, retired)).status_code == 409
+    current = (await http.get(kept_url)).json()
+    revoked = (await http.get(f"{BASE}/entries/{retired}")).json()
+    preserved = (
+        "content",
+        "keywords",
+        "confidence",
+        "attested_by",
+        "attested_at",
+        "evidence",
+        "published_by",
+        "published_at",
+        "expires_at",
+    )
+    assert {key: current[key] for key in preserved} == {
+        key: snapshot[key] for key in preserved
+    }
+    assert current["status"] == "verified" and revoked["status"] == "revoked"
+    assert current["history"][0]["merge"] == {
+        "retained": True,
+        "other_id": retired,
+        "other_version": 3,
+    }
+    assert revoked["history"][0]["merge"] == {
+        "retained": False,
+        "other_id": kept,
+        "other_version": 3,
+    }
+    assert (
+        current["history"][0]["actor_user_id"]
+        == revoked["history"][0]["actor_user_id"]
+        == 11
+    )
+    assert current["history"][0]["reason"] == revoked["history"][0]["reason"]
+    assert revoked["history"][1]["status"] == "verified"
+    assert (
+        revoked["published_by"]
+        is revoked["published_at"]
+        is revoked["expires_at"]
+        is None
+    )
+    async with sessions() as db:
+        assert (await db.get(GlobalExperience, kept)).published_version == 3
+        assert (await db.get(GlobalExperience, retired)).published_version is None
+        assert await memory.global_experience_context(db, "retry") == "- " + NOTE
+    assert obsolete not in (await memory.load_global_experience_reference("retry"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "state", ["candidate", "expired", "unattested", "stale_pointer", "private_source"]
+)
+async def test_merge_cannot_promote_unpublished_or_inadmissible_experience(
+    experience_api, state
+):
+    http, sessions, csrf = experience_api
+    kept = (await add(http, csrf)).json()["id"]
+    retired = (await add(http, csrf, source="Keep separate retry records.")).json()[
+        "id"
+    ]
+    await publish(http, csrf, retired)
+    kept_version = 1
+    if state in ("expired", "stale_pointer"):
+        kept_version = await publish(http, csrf, kept)
+    overrides = {
+        "expired": {"expires_at": now_utc()},
+        "unattested": {"attested_by": 0},
+        "stale_pointer": {
+            "published_version": 3
+        },  # Must not become current after increment.
+        "private_source": {"evidence": "https://github.com/owner/private-fixture"},
+    }
+    if state in overrides:
+        async with sessions() as db:
+            await db.execute(
+                update(GlobalExperience)
+                .where(GlobalExperience.id == kept)
+                .values(**overrides[state])
+            )
+            await db.commit()
+    result = await merge(http, csrf, kept, retired, kept_version=kept_version)
+    assert "private-fixture" not in result.text
+    if state in ("candidate", "expired"):
+        assert result.status_code == 200
+        detail = (await http.get(f"{BASE}/entries/{kept}")).json()
+        assert detail["status"] == state
+        assert await memory.load_global_experience_reference("retry") is None
+    else:
+        assert result.status_code == (422 if state == "private_source" else 409)
+        async with sessions() as db:
+            assert (await db.get(GlobalExperience, kept)).version == kept_version
+            assert (await db.get(GlobalExperience, retired)).status == "verified"
+            assert (await db.scalars(select(GlobalExperienceMerge))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_global_merge_rolls_back_first_update_if_second_cas_fails(experience_api):
+    http, sessions, csrf = experience_api
+    kept = (await add(http, csrf)).json()["id"]
+    retired = (await add(http, csrf, source="A competing retry practice.")).json()["id"]
+    async with sessions() as db:
+        await db.execute(
+            text(
+                f"CREATE TRIGGER ignore_merge_update BEFORE UPDATE ON global_experiences WHEN NEW.id = {retired} AND NEW.status = 'revoked' BEGIN SELECT RAISE(IGNORE); END"
+            )
+        )
+        await db.commit()
+        with pytest.raises(
+            memory.GlobalExperienceError, match="global_memory_conflict"
+        ):
+            await memory.merge_experiences(
+                db,
+                retained_id=kept,
+                retained_version=1,
+                retired_id=retired,
+                retired_version=1,
+                actor=7,
+                reason="Checked the retained practice.",
+            )
+        await db.commit()  # The caller can continue without saving a partial merge.
+    async with sessions() as db:
+        assert [
+            (row.id, row.status, row.version)
+            for row in await db.scalars(
+                select(GlobalExperience).order_by(GlobalExperience.id)
+            )
+        ] == [(kept, "candidate", 1), (retired, "candidate", 1)]
+        assert (await db.scalars(select(GlobalExperienceMerge))).all() == []
+        assert set(await db.scalars(select(GlobalExperienceRevision.version))) == {1}
 
 
 @pytest.mark.asyncio

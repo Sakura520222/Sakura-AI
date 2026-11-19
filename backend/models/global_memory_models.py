@@ -1,6 +1,15 @@
 """Explicitly shared generic experience and its publication audit."""
 
-from sqlalchemy import Column, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    Column,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 
 from backend.core.time_service import now_utc
 from backend.models.database import Base
@@ -47,3 +56,33 @@ class GlobalExperienceRevision(Base):
     reason = Column(String(400), nullable=True)
     expires_at = Column(UTCDateTime, nullable=True)
     created_at = Column(UTCDateTime, nullable=False, default=now_utc)
+
+
+class GlobalExperienceMerge(Base):
+    """Links the authoritative and revoked revisions without copying their text."""
+
+    __tablename__ = "global_experience_merges"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["retained_id", "retained_version"],
+            [
+                "global_experience_revisions.experience_id",
+                "global_experience_revisions.version",
+            ],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["retired_id", "retired_version"],
+            [
+                "global_experience_revisions.experience_id",
+                "global_experience_revisions.version",
+            ],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("retired_id", "retired_version"),
+    )
+
+    retained_id = Column(Integer, primary_key=True)
+    retained_version = Column(Integer, primary_key=True)
+    retired_id = Column(Integer, nullable=False)
+    retired_version = Column(Integer, nullable=False)

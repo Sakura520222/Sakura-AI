@@ -45,6 +45,7 @@ from backend.models.database import (
 )
 from backend.models.global_memory_models import (
     GlobalExperience,
+    GlobalExperienceMerge,
     GlobalExperienceRevision,
 )
 from backend.models.notification_models import NotificationLockoutRound
@@ -168,6 +169,7 @@ async def browser_lifespan(application):
                         RepositoryMemoryMerge.__table__,
                         GlobalExperience.__table__,
                         GlobalExperienceRevision.__table__,
+                        GlobalExperienceMerge.__table__,
                         ChatConversation.__table__,
                         ChatTurn.__table__,
                         UserMemory.__table__,

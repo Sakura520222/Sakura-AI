@@ -55,6 +55,10 @@
     "公开仓库",
     "Public repository"
   ],
+  "[\"保留所选经验的正文、发布状态与到期时间。撤销另一条经验，并在双方版本历史中记录本次决定。\",\"Keep this entry's text, publication status and expiry. Revoke the other entry and record the decision in both histories.\"]": [
+    "保留所选经验的正文、发布状态与到期时间。撤销另一条经验，并在双方版本历史中记录本次决定。",
+    "Keep this entry's text, publication status and expiry. Revoke the other entry and record the decision in both histories."
+  ],
   "[\"封禁或停用原因（可选）\",\"Reason for banning or disabling (optional)\"]": [
     "封禁或停用原因（可选）",
     "Reason for banning or disabling (optional)"
@@ -762,6 +766,10 @@
   "[\"启用向量知识检索并管理 ChromaDB 持久化目录。\",\"Enable vector retrieval and manage the ChromaDB storage directory.\"]": [
     "启用向量知识检索并管理 ChromaDB 持久化目录。",
     "Enable vector retrieval and manage the ChromaDB storage directory."
+  ],
+  "[\"将撤销的经验\",\"Experience to revoke\"]": [
+    "将撤销的经验",
+    "Experience to revoke"
   ],
   "[\"备份可能包含服务凭据和账户安全信息，请妥善保管。恢复运行中的系统不会替换当前数据库与 Redis 的部署连接。\",\"Backups may contain service credentials and account security information. Store them securely. Restoring a running deployment preserves its database and Redis connections.\"]": [
     "备份可能包含服务凭据和账户安全信息，请妥善保管。恢复运行中的系统不会替换当前数据库与 Redis 的部署连接。",
@@ -1502,6 +1510,10 @@
   "[\"记忆条目\",\"Memory entries\"]": [
     "记忆条目",
     "Memory entries"
+  ],
+  "[\"后续任务将停止检索被撤销的条目。\",\"Future tasks will stop retrieving the revoked entry.\"]": [
+    "后续任务将停止检索被撤销的条目。",
+    "Future tasks will stop retrieving the revoked entry."
   ],
   "[\"订单 ID\",\"Order ID\"]": [
     "订单 ID",
@@ -2523,6 +2535,10 @@
     "此内容未被记录。",
     "This content was not captured."
   ],
+  "[\"经验 #{0}，版本 {1}\",\"Experience #{0}, version {1}\"]": [
+    "经验 #{0}，版本 {1}",
+    "Experience #{0}, version {1}"
+  ],
   "[\"测试\",\"Test\"]": [
     "测试",
     "Test"
@@ -2898,6 +2914,10 @@
   "[\"最近的审查\",\"Recent reviews\"]": [
     "最近的审查",
     "Recent reviews"
+  ],
+  "[\"已撤销的冲突条目\",\"Revoked conflicting entry\"]": [
+    "已撤销的冲突条目",
+    "Revoked conflicting entry"
   ],
   "[\"删除后将无法再用这把密钥登录。\",\"You will no longer be able to sign in with this key.\"]": [
     "删除后将无法再用这把密钥登录。",
@@ -3727,6 +3747,10 @@
     "此页面需要超级管理员权限",
     "Super administrator access required"
   ],
+  "[\"查找要撤销的经验\",\"Find the experience to revoke\"]": [
+    "查找要撤销的经验",
+    "Find the experience to revoke"
+  ],
   "[\"条目已更新或无法合并。请加载最新版本后重新比对。\",\"An entry has changed or is unavailable. Load the latest versions and compare again.\"]": [
     "条目已更新或无法合并。请加载最新版本后重新比对。",
     "An entry has changed or is unavailable. Load the latest versions and compare again."
@@ -3890,6 +3914,10 @@
   "[\"无法确认任务是否已提交。请刷新记录后再决定是否重试。\",\"Submission could not be confirmed. Refresh your records before trying again.\"]": [
     "无法确认任务是否已提交。请刷新记录后再决定是否重试。",
     "Submission could not be confirmed. Refresh your records before trying again."
+  ],
+  "[\"无法合并经验。请检查理由是否只包含可共享信息。\",\"Could not merge experience. Check that the reason contains only shareable information.\"]": [
+    "无法合并经验。请检查理由是否只包含可共享信息。",
+    "Could not merge experience. Check that the reason contains only shareable information."
   ],
   "[\"仓库扫描\",\"Repository scans\"]": [
     "仓库扫描",
@@ -5723,6 +5751,10 @@
     "重构",
     "Refactor"
   ],
+  "[\"保留此经验并撤销另一条？\",\"Keep this experience and revoke the other?\"]": [
+    "保留此经验并撤销另一条？",
+    "Keep this experience and revoke the other?"
+  ],
   "[\"无法加载设置索引。\",\"Could not load settings.\"]": [
     "无法加载设置索引。",
     "Could not load settings."
@@ -7083,6 +7115,10 @@
     "选择经验条目",
     "Select an experience entry"
   ],
+  "[\"合并冲突经验\",\"Merge conflicting experience\"]": [
+    "合并冲突经验",
+    "Merge conflicting experience"
+  ],
   "[\"此会话有一条正在生成的回复。\",\"This conversation already has a reply in progress.\"]": [
     "此会话有一条正在生成的回复。",
     "This conversation already has a reply in progress."
@@ -7150,6 +7186,10 @@
   "[\"保存记忆候选\",\"Capture a memory\"]": [
     "保存记忆候选",
     "Capture a memory"
+  ],
+  "[\"经验已变更或不再符合合并条件。请刷新后重新比对。\",\"An experience changed or cannot be merged. Reload and compare again.\"]": [
+    "经验已变更或不再符合合并条件。请刷新后重新比对。",
+    "An experience changed or cannot be merged. Reload and compare again."
   ],
   "[\"保存展示仓库？\",\"Save shared repositories?\"]": [
     "保存展示仓库？",

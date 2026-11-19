@@ -2540,6 +2540,7 @@ webui_v2:
   m_020ebe4f8941: Create task
   m_022099c05b4b: Discovered {0} models.
   m_022dd37ccbd1: Public repository
+  m_0244fb85fcf4: Keep this entry's text, publication status and expiry. Revoke the other entry and record the decision in both histories.
   m_02ac11b0cd74: Reason for banning or disabling (optional)
   m_02f4bb7a6f3b: Reconnecting
   m_02fb8f5b981c: AI & models
@@ -2717,6 +2718,7 @@ webui_v2:
   m_193de33db975: Completed
   m_19a9a3754657: Notification view
   m_19f8b38e2f60: Enable vector retrieval and manage the ChromaDB storage directory.
+  m_1a08888e80c3: Experience to revoke
   m_1a1acc4e750b: Backups may contain service credentials and account security information. Store them securely. Restoring a running deployment preserves its database and Redis connections.
   m_1a3fbfdd1cf3: Delete notification preference?
   m_1a8befd4d2c3: Backup restored
@@ -2902,6 +2904,7 @@ webui_v2:
   m_30cdf415a947: Disable user
   m_30f3c444989e: Automatic label recommendation
   m_313742ee5aa5: Memory entries
+  m_31585a9c1bd7: Future tasks will stop retrieving the revoked entry.
   m_318a310f3e14: Order ID
   m_319abd6af1d2: Create branch
   m_319c413da254: Quick access
@@ -3157,6 +3160,7 @@ webui_v2:
   m_519d2ec35639: Reset all verification methods
   m_51c0be93621b: Too many attempts. Please try again later.
   m_51fc63dc9cc7: This content was not captured.
+  m_52475a0440a2: 'Experience #{0}, version {1}'
   m_5270b61cd4bf: Test
   m_52b41daa300e: AI account
   m_52c64f9cf671: Extracted from task
@@ -3251,6 +3255,7 @@ webui_v2:
   m_5efb120c2c0e: Manage {0}
   m_5efb82c4d6f8: Refresh
   m_5efd7d233c27: Recent reviews
+  m_5f0fa13389a4: Revoked conflicting entry
   m_5f2841af5735: You will no longer be able to sign in with this key.
   m_5f32a0870b4a: Configure global Star community switch, scheduler intervals, daily limits and summaries.
   m_5fff2dd95dc1: Suggested title
@@ -3458,6 +3463,7 @@ webui_v2:
   m_7d8f6ff6d8ef: Continue
   m_7dad0bc8578e: No announcements
   m_7db93b761c14: Super administrator access required
+  m_7dfb56c8d9cc: Find the experience to revoke
   m_7e09b47e2d72: An entry has changed or is unavailable. Load the latest versions and compare again.
   m_7e09ba0c6e85: Merged
   m_7e4dab0aa5ed: The model returned no tool call. Choose a model that supports tool calling.
@@ -3499,6 +3505,7 @@ webui_v2:
   m_8215932376c4: FX rate
   m_823e99577ac9: Input / million tokens
   m_8246013af6e7: Submission could not be confirmed. Refresh your records before trying again.
+  m_8248ba81d78c: Could not merge experience. Check that the reason contains only shareable information.
   m_825acb0868c9: Repository scans
   m_829566cc8913: Delete collection?
   m_82ad22155d81: Chat
@@ -3957,6 +3964,7 @@ webui_v2:
   m_babe142e148a: Unnamed version
   m_bad85bee2685: Close
   m_bb3c6aa16182: Refactor
+  m_bb5291b32897: Keep this experience and revoke the other?
   m_bb592def8e88: Could not load settings.
   m_bb7bddf3312f: Submit evidence
   m_bbc0d2bbb472: Update requirements are not met
@@ -4297,6 +4305,7 @@ webui_v2:
   m_e861c71d8b10: This task is not accepting feedback in its current state.
   m_e87609faf7c0: Target branch
   m_e90388073b23: Select an experience entry
+  m_e912606fb06e: Merge conflicting experience
   m_e9331d22c2c6: This conversation already has a reply in progress.
   m_e979dca1aeec: Could not save this memory. Check the content and repository access.
   m_e9a85b6c66ae: Grant access
@@ -4314,6 +4323,7 @@ webui_v2:
   m_eb113a5f77c8: Repository scanning
   m_eb39d25f5c79: System
   m_eb7949090b88: Capture a memory
+  m_eb8933f81ed8: An experience changed or cannot be merged. Reload and compare again.
   m_eb9005291d5d: Save shared repositories?
   m_eb943af0cd67: Documents
   m_ebb0eb8bd427: Order created

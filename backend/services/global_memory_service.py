@@ -17,6 +17,7 @@ from backend.core.time_service import now_utc
 from backend.models import database
 from backend.models.global_memory_models import (
     GlobalExperience,
+    GlobalExperienceMerge,
     GlobalExperienceRevision,
 )
 from backend.services.billing_context import billable_platform
@@ -170,6 +171,30 @@ async def read_experience(db: AsyncSession, experience_id: int) -> GlobalExperie
     return entry
 
 
+async def _write_revision(
+    db: AsyncSession, revision: GlobalExperienceRevision, **updates
+) -> None:
+    stored = await db.execute(
+        update(GlobalExperience)
+        .where(
+            GlobalExperience.id == revision.experience_id,
+            GlobalExperience.version == revision.version - 1,
+        )
+        .values(
+            version=revision.version,
+            content=revision.content,
+            keywords=revision.keywords,
+            status=revision.status,
+            confidence=revision.confidence,
+            expires_at=revision.expires_at,
+            **updates,
+        )
+    )
+    if stored.rowcount != 1:
+        raise GlobalExperienceError(409, "global_memory_conflict")
+    db.add(revision)
+
+
 async def revise_experience(
     db: AsyncSession,
     *,
@@ -214,29 +239,8 @@ async def revise_experience(
     fingerprint = memory_fingerprint(value)
     try:
         async with db.begin_nested():
-            changed = await db.execute(
-                update(GlobalExperience)
-                .where(
-                    GlobalExperience.id == experience_id,
-                    GlobalExperience.version == version,
-                )
-                .values(
-                    fingerprint=fingerprint,
-                    content=value,
-                    keywords=encoded,
-                    status=status,
-                    version=revision,
-                    updated_at=now,
-                    confidence=approved,
-                    published_version=revision if published_at else None,
-                    published_by=actor if published_at else None,
-                    published_at=published_at,
-                    expires_at=expires_at,
-                )
-            )
-            if changed.rowcount != 1:
-                raise GlobalExperienceError(409, "global_memory_conflict")
-            db.add(
+            await _write_revision(
+                db,
                 GlobalExperienceRevision(
                     experience_id=experience_id,
                     version=revision,
@@ -247,13 +251,106 @@ async def revise_experience(
                     confidence=approved,
                     reason=reason,
                     expires_at=expires_at,
-                )
+                ),
+                fingerprint=fingerprint,
+                updated_at=now,
+                published_version=revision if published_at else None,
+                published_by=actor if published_at else None,
+                published_at=published_at,
             )
     except IntegrityError:
         if await db.scalar(_duplicate(fingerprint, exclude=experience_id)) is not None:
             raise GlobalExperienceError(409, "global_memory_duplicate") from None
         raise
     return revision
+
+
+def _check_merge_admission(entry: GlobalExperience) -> None:
+    if (
+        entry.status not in {"candidate", "verified"}
+        or not entry.attested_by
+        or entry.attested_by < 1
+        or entry.attested_at is None
+        or entry.origin not in {"manual", "assisted"}
+    ):
+        raise GlobalExperienceError(409, "global_memory_merge_unavailable")
+    if entry.status == "verified" and (
+        entry.published_version != entry.version
+        or not entry.published_by
+        or entry.published_by < 1
+        or entry.published_at is None
+        or entry.expires_at is None
+        or entry.confidence not in {"moderate", "high"}
+    ):
+        raise GlobalExperienceError(409, "global_memory_merge_unavailable")
+    shared_prose(entry.content)
+    shared_prose(entry.evidence)
+    _encode_keywords(experience_keywords(entry.keywords))
+
+
+async def merge_experiences(
+    db: AsyncSession,
+    *,
+    retained_id: int,
+    retained_version: int,
+    retired_id: int,
+    retired_version: int,
+    actor: int,
+    reason: str,
+) -> int:
+    if retained_id == retired_id:
+        raise GlobalExperienceError(422, "global_memory_merge_same_entry")
+    reason = shared_prose(reason)
+    versions = {retained_id: retained_version, retired_id: retired_version}
+    async with db.begin_nested():
+        records = (
+            await db.scalars(
+                select(GlobalExperience)
+                .where(GlobalExperience.id.in_(versions))
+                .order_by(GlobalExperience.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        if len(records) != 2:
+            raise GlobalExperienceError(404, "global_memory_missing")
+        for entry in records:
+            if entry.version != versions[entry.id]:
+                raise GlobalExperienceError(409, "global_memory_conflict")
+            _check_merge_admission(entry)
+        now = now_utc()
+        for entry in records:
+            keep = entry.id == retained_id
+            version = versions[entry.id] + 1
+            carries_publication = keep and entry.status == "verified"
+            await _write_revision(
+                db,
+                GlobalExperienceRevision(
+                    experience_id=entry.id,
+                    version=version,
+                    actor_user_id=actor,
+                    content=entry.content,
+                    keywords=entry.keywords,
+                    status=entry.status if keep else "revoked",
+                    confidence=entry.confidence if keep else None,
+                    reason=reason,
+                    expires_at=entry.expires_at if keep else None,
+                ),
+                updated_at=now,
+                published_version=version if carries_publication else None,
+                published_by=entry.published_by if carries_publication else None,
+                published_at=entry.published_at if carries_publication else None,
+            )
+        await db.flush()
+        db.add(
+            GlobalExperienceMerge(
+                retained_id=retained_id,
+                retained_version=retained_version + 1,
+                retired_id=retired_id,
+                retired_version=retired_version + 1,
+            )
+        )
+    return retained_version + 1
 
 
 async def global_experience_context(db: AsyncSession, query: str) -> str:

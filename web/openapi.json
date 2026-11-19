@@ -4238,6 +4238,68 @@
         }
       }
     },
+    "/api/v1/console/memory/global/entries/{experience_id}/merge": {
+      "post": {
+        "tags": [
+          "Console Data",
+          "Global experience"
+        ],
+        "summary": "Merge Records",
+        "operationId": "merge_records_api_v1_console_memory_global_entries__experience_id__merge_post",
+        "parameters": [
+          {
+            "name": "experience_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "exclusiveMinimum": 0,
+              "title": "Experience Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeExperience"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/console/memory": {
       "get": {
         "tags": [
@@ -16423,6 +16485,48 @@
           "repository_id"
         ],
         "title": "MergeCandidates"
+      },
+      "MergeExperience": {
+        "properties": {
+          "retained_version": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retained Version"
+          },
+          "retired_id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retired Id"
+          },
+          "retired_version": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retired Version"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "retained_version",
+          "retired_id",
+          "retired_version",
+          "reason",
+          "confirmed"
+        ],
+        "title": "MergeExperience"
       },
       "MergeMemories": {
         "properties": {

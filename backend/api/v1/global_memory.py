@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.deps import require_api_super_admin
@@ -14,6 +14,7 @@ from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.core.time_service import format_rfc3339, now_utc
 from backend.models.global_memory_models import (
     GlobalExperience,
+    GlobalExperienceMerge,
     GlobalExperienceRevision,
 )
 from backend.services import global_memory_service as memory
@@ -80,6 +81,16 @@ class ReviseExperience(BaseModel):
     reason: str | None = Field(default=None, min_length=1, max_length=400, repr=False)
     days: int = Field(default=180, ge=1, le=365)
     confirmed: bool = False
+
+
+class MergeExperience(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+    retained_version: int = Field(gt=0, lt=2**31 - 1)
+    retired_id: int = Field(gt=0, le=2**31 - 1)
+    retired_version: int = Field(gt=0, lt=2**31 - 1)
+    reason: str = Field(min_length=1, max_length=400, repr=False)
+    confirmed: bool
 
 
 class SearchExperience(BaseModel):
@@ -190,29 +201,55 @@ async def experience(
     db: AsyncSession = Depends(get_db),
 ):
     row = await memory.read_experience(db, experience_id)
-    revisions = await db.scalars(
-        select(GlobalExperienceRevision)
-        .where(GlobalExperienceRevision.experience_id == experience_id)
-        .order_by(GlobalExperienceRevision.version.desc())
-        .limit(50)
+    revisions = (
+        await db.scalars(
+            select(GlobalExperienceRevision)
+            .where(GlobalExperienceRevision.experience_id == experience_id)
+            .order_by(GlobalExperienceRevision.version.desc())
+            .limit(50)
+        )
+    ).all()
+    versions = [item.version for item in revisions]
+    merge = GlobalExperienceMerge
+    linked = await db.scalars(
+        select(merge).where(
+            or_(
+                and_(
+                    merge.retained_id == experience_id,
+                    merge.retained_version.in_(versions),
+                ),
+                and_(
+                    merge.retired_id == experience_id,
+                    merge.retired_version.in_(versions),
+                ),
+            )
+        )
     )
-    return {
-        **_serialize(row),
-        "history": [
-            {
-                "version": item.version,
-                "status": item.status,
-                "confidence": item.confidence,
-                "actor_user_id": item.actor_user_id,
-                "reason": item.reason,
-                "content": item.content,
-                "keywords": memory.experience_keywords(item.keywords),
-                "created_at": _date(item.created_at),
-                "expires_at": _date(item.expires_at),
-            }
-            for item in revisions
-        ],
-    }
+    merges_by_version = {}
+    for item in linked:
+        kept = item.retained_id == experience_id
+        merges_by_version[item.retained_version if kept else item.retired_version] = {
+            "retained": kept,
+            "other_id": item.retired_id if kept else item.retained_id,
+            "other_version": item.retired_version if kept else item.retained_version,
+        }
+    history = []
+    for item in revisions:
+        entry = {
+            "version": item.version,
+            "status": item.status,
+            "confidence": item.confidence,
+            "actor_user_id": item.actor_user_id,
+            "reason": item.reason,
+            "content": item.content,
+            "keywords": memory.experience_keywords(item.keywords),
+            "created_at": _date(item.created_at),
+            "expires_at": _date(item.expires_at),
+        }
+        if item.version in merges_by_version:
+            entry["merge"] = merges_by_version[item.version]
+        history.append(entry)
+    return {**_serialize(row), "history": history}
 
 
 @router.patch("/entries/{experience_id}", dependencies=[Depends(require_csrf_header)])
@@ -235,6 +272,32 @@ async def change_record(
         confidence=body.confidence,
         reason=body.reason,
         days=body.days,
+    )
+    await db.commit()
+    return {"id": experience_id, "version": version}
+
+
+@router.post(
+    "/entries/{experience_id}/merge", dependencies=[Depends(require_csrf_header)]
+)
+async def merge_records(
+    experience_id: Annotated[int, Path(gt=0, le=2**31 - 1)],
+    body: MergeExperience,
+    user=Depends(require_api_super_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    if not body.confirmed:
+        raise memory.GlobalExperienceError(
+            422, "global_memory_merge_confirmation_required"
+        )
+    version = await memory.merge_experiences(
+        db,
+        retained_id=experience_id,
+        retained_version=body.retained_version,
+        retired_id=body.retired_id,
+        retired_version=body.retired_version,
+        actor=user["user_id"],
+        reason=body.reason,
     )
     await db.commit()
     return {"id": experience_id, "version": version}

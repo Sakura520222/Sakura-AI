@@ -1722,6 +1722,23 @@ export interface paths {
         patch: operations["change_record_api_v1_console_memory_global_entries__experience_id__patch"];
         trace?: never;
     };
+    "/api/v1/console/memory/global/entries/{experience_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge Records */
+        post: operations["merge_records_api_v1_console_memory_global_entries__experience_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/memory": {
         parameters: {
             query?: never;
@@ -5836,6 +5853,19 @@ export interface components {
              */
             q: string;
         };
+        /** MergeExperience */
+        MergeExperience: {
+            /** Retained Version */
+            retained_version: number;
+            /** Retired Id */
+            retired_id: number;
+            /** Retired Version */
+            retired_version: number;
+            /** Reason */
+            reason: string;
+            /** Confirmed */
+            confirmed: boolean;
+        };
         /** MergeMemories */
         MergeMemories: {
             /** Retained Version */
@@ -9775,6 +9805,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ReviseExperience"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_records_api_v1_console_memory_global_entries__experience_id__merge_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                experience_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeExperience"];
             };
         };
         responses: {
