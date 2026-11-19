@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "../../api/client";
+import type { components } from "../../api/generated";
 import { useLocale } from "../../app/locale";
 import { useConfirm } from "../../components/ui/ConfirmProvider";
 import {
@@ -49,16 +50,7 @@ interface PricingContext {
   units: string[];
   currencies: string[];
 }
-interface Price {
-  id: number;
-  account_id: string | null;
-  provider_id: string;
-  model_id: string;
-  call_kind: string;
-  version: number;
-  config: Record<string, string | boolean>;
-  created_at: string;
-}
+type Price = components["schemas"]["PriceProfileItem"];
 interface PaymentEvent {
   id: number;
   provider: string;
@@ -86,7 +78,7 @@ export default function PricingAdmin() {
   const prices = useQuery({
     queryKey: ["prices", offset],
     queryFn: ({ signal }) =>
-      api<OffsetPage<Price>>(
+      api<components["schemas"]["PriceProfilesPage"]>(
         `/api/v1/billing/admin/pricing?offset=${offset}&limit=${limit}`,
         { signal },
       ),
@@ -99,23 +91,22 @@ export default function PricingAdmin() {
       <Section
         title={
           editing
-            ? t("基于版本 {0} 新建报价", "New price from version {0}", [
-                editing.version,
-              ])
-            : t("发布模型报价", "Publish model pricing")
+            ? t("编辑模型价格", "Edit model price")
+            : t("设置模型价格", "Set model price")
         }
       >
         <PriceEditor
           key={editing?.id ?? "new"}
           context={context.data}
           price={editing}
+          onCancel={() => setEditing(undefined)}
           onComplete={() => {
             setEditing(undefined);
             void prices.refetch();
           }}
         />
       </Section>
-      <Section title={t("价格版本", "Price versions")}>
+      <Section title={t("当前模型价格", "Current model prices")}>
         {prices.isPending ? (
           <LoadingState />
         ) : prices.isError ? (
@@ -130,8 +121,7 @@ export default function PricingAdmin() {
                       <tr>
                         <th>{t("账号 / 模型", "Account / model")}</th>
                         <th>{t("调用类型", "Call kind")}</th>
-                        <th>{t("版本", "Version")}</th>
-                        <th>{t("创建时间", "Created")}</th>
+                        <th>{t("最后更新", "Last updated")}</th>
                         <th>{t("操作", "Action")}</th>
                       </tr>
                     </thead>
@@ -147,13 +137,22 @@ export default function PricingAdmin() {
                             </div>
                           </td>
                           <td>{price.call_kind}</td>
-                          <td>{price.version}</td>
                           <td>
-                            <Timestamp value={price.created_at} />
+                            <Timestamp value={price.updated_at} />
                           </td>
                           <td>
                             <button
                               className="wf-button"
+                              disabled={
+                                price.config.unit !== "tokens" ||
+                                (price.account_id !== null &&
+                                  !context.data.accounts.some(
+                                    (item) =>
+                                      item.id === price.account_id &&
+                                      item.enabled &&
+                                      item.provider_id === price.provider_id,
+                                  ))
+                              }
                               onClick={() => {
                                 setEditing(price);
                                 window.scrollTo({
@@ -162,7 +161,7 @@ export default function PricingAdmin() {
                                 });
                               }}
                             >
-                              {t("载入为新版本", "Use for new version")}
+                              {t("编辑价格", "Edit price")}
                             </button>
                             <details>
                               <summary>{t("查看报价", "View pricing")}</summary>
@@ -193,26 +192,21 @@ export default function PricingAdmin() {
 function PriceEditor({
   context,
   price,
+  onCancel,
   onComplete,
 }: {
   context: PricingContext;
   price?: Price;
+  onCancel: () => void;
   onComplete: () => void;
 }) {
   const { t } = useLocale();
   const client = useQueryClient();
-  const confirm = useConfirm();
   const [source, setSource] = useState(
-    price?.account_id
-      ? `account:${price.account_id}`
-      : price
-        ? `auxiliary:${price.call_kind}`
-        : "",
+    price?.account_id ? `account:${price.account_id}` : price ? "unbound" : "",
   );
   const [model, setModel] = useState(price?.model_id ?? "");
-  const [kind, setKind] = useState(
-    price?.call_kind === "chat_stream" ? "chat" : (price?.call_kind ?? "chat"),
-  );
+  const [kind, setKind] = useState(price?.call_kind ?? "chat");
   const [advanced, setAdvanced] = useState(false);
   const [fieldDefaults, setFieldDefaults] = useState<Record<string, unknown>>(
     price?.config.unit === "tokens" ? price.config : {},
@@ -251,13 +245,16 @@ function PriceEditor({
     ]),
   ];
   const mutation = useMutation({
-    mutationFn: (body: Record<string, unknown>) =>
-      api("/api/v1/billing/admin/pricing", {
-        method: "POST",
-        body: JSON.stringify(body),
-      }),
+    mutationFn: (body: components["schemas"]["PriceProfileRequest"]) =>
+      api<components["schemas"]["PriceProfileSaved"]>(
+        "/api/v1/billing/admin/pricing",
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      ),
     onSuccess: () => {
-      toast.success(t("新价格版本已发布", "New price version published"));
+      toast.success(t("模型价格已保存", "Model price saved"));
       onComplete();
     },
   });
@@ -338,31 +335,30 @@ function PriceEditor({
     }
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
       const config = advanced ? parseDraft(rawDraft) : readFields(form);
-      if ((!account?.enabled && !auxiliary) || (!auxiliary && !model))
+      const provider =
+        price?.provider_id ?? account?.provider_id ?? auxiliary?.provider_id;
+      if (
+        !provider ||
+        (!price &&
+          ((!account?.enabled && !auxiliary) || (!auxiliary && !model)))
+      )
         throw new Error("invalid");
       const body = {
-        account_id: account?.id ?? auxiliary?.account_id ?? null,
-        provider_id: account?.provider_id ?? auxiliary?.provider_id,
-        model_id: auxiliary?.model_id ?? model,
-        call_kind: auxiliary?.feature ?? kind,
+        expected_price_id: price?.id,
+        account_id: price
+          ? price.account_id
+          : (account?.id ?? auxiliary?.account_id ?? null),
+        provider_id: provider,
+        model_id: price?.model_id ?? auxiliary?.model_id ?? model,
+        call_kind: price?.call_kind ?? auxiliary?.feature ?? kind,
         config,
       };
-      if (
-        await confirm({
-          title: t("发布新价格版本？", "Publish this price version?"),
-          description: t(
-            "后续调用使用新版本；已有调用与历史账单继续使用冻结的报价。",
-            "Future calls use the new version. Existing calls and historical bills keep their frozen prices.",
-          ),
-          confirmLabel: t("发布", "Publish"),
-        })
-      )
-        mutation.mutate(body);
+      mutation.mutate(body);
       setInvalid(false);
     } catch {
       setInvalid(true);
@@ -385,17 +381,23 @@ function PriceEditor({
     <form className="billing-form" onSubmit={(event) => void submit(event)}>
       <p className="wf-muted">
         {t(
-          "所有价格和换算参数需明确填写。发布会新增版本，不覆盖历史报价。",
-          "Enter prices and conversion parameters explicitly. Publishing creates a new version and preserves historical pricing.",
+          "保存后，新模型调用立即采用当前价格。",
+          "New model calls use the current price as soon as you save.",
         )}
       </p>
       <div className="billing-form-grid">
         <Field label={t("计费来源", "Billing source")}>
           <select
             required
+            disabled={Boolean(price)}
             value={source}
             onChange={(event) => changeSource(event.target.value)}
           >
+            {source === "unbound" && (
+              <option value="unbound">
+                {t("独立定价", "Unbound pricing")} · {price?.provider_id}
+              </option>
+            )}
             <option value="">
               {t(
                 "选择账号或独立服务",
@@ -422,13 +424,15 @@ function PriceEditor({
         <Field label={t("模型", "Model")}>
           <select
             required
-            disabled={Boolean(auxiliary)}
+            disabled={Boolean(price || auxiliary)}
             value={auxiliary?.model_id ?? model}
             onChange={(event) => setModel(event.target.value)}
           >
             <option value="">{t("选择模型", "Choose model")}</option>
             {auxiliary ? (
               <option value={auxiliary.model_id}>{auxiliary.model_id}</option>
+            ) : price && !account ? (
+              <option value={price.model_id}>{price.model_id}</option>
             ) : (
               modelChoices.map((value) => <option key={value}>{value}</option>)
             )}
@@ -437,9 +441,12 @@ function PriceEditor({
         <Field label={t("调用类型", "Call kind")}>
           <select
             value={auxiliary?.feature ?? kind}
-            disabled={Boolean(auxiliary)}
+            disabled={Boolean(price || auxiliary)}
             onChange={(event) => setKind(event.target.value)}
           >
+            {price && !context.call_kinds.includes(price.call_kind) && (
+              <option>{price.call_kind}</option>
+            )}
             {context.call_kinds.map((value) => (
               <option key={value}>{value}</option>
             ))}
@@ -567,12 +574,24 @@ function PriceEditor({
       )}
       <MutationError error={mutation.error} />
       <MutationError error={refreshModels.error} />
-      <button
-        className="wf-button wf-button-primary"
-        disabled={mutation.isPending}
-      >
-        {t("发布新版本", "Publish new version")}
-      </button>
+      <div className="wf-actions">
+        <button
+          className="wf-button wf-button-primary"
+          disabled={mutation.isPending}
+        >
+          {t("保存价格", "Save price")}
+        </button>
+        {price && (
+          <button
+            type="button"
+            className="wf-button"
+            onClick={onCancel}
+            disabled={mutation.isPending}
+          >
+            {t("取消编辑", "Cancel editing")}
+          </button>
+        )}
+      </div>
     </form>
   );
 }

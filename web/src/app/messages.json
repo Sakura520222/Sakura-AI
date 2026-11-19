@@ -839,6 +839,10 @@
     "所有用户",
     "All users"
   ],
+  "[\"取消编辑\",\"Cancel editing\"]": [
+    "取消编辑",
+    "Cancel editing"
+  ],
   "[\"全部内容\",\"All entries\"]": [
     "全部内容",
     "All entries"
@@ -1147,9 +1151,9 @@
     "使用次数",
     "Usage"
   ],
-  "[\"发布新版本\",\"Publish new version\"]": [
-    "发布新版本",
-    "Publish new version"
+  "[\"保存价格\",\"Save price\"]": [
+    "保存价格",
+    "Save price"
   ],
   "[\"没有匹配的意见\",\"No matching feedback\"]": [
     "没有匹配的意见",
@@ -1783,10 +1787,6 @@
     "全部执行",
     "All invocations"
   ],
-  "[\"发布新价格版本？\",\"Publish this price version?\"]": [
-    "发布新价格版本？",
-    "Publish this price version?"
-  ],
   "[\"共 {0} 项\",\"{0} items\"]": [
     "共 {0} 项",
     "{0} items"
@@ -2279,6 +2279,10 @@
     "取消扫描",
     "Cancel scan"
   ],
+  "[\"模型价格已保存\",\"Model price saved\"]": [
+    "模型价格已保存",
+    "Model price saved"
+  ],
   "[\"上下文\",\"Context\"]": [
     "上下文",
     "Context"
@@ -2302,6 +2306,10 @@
   "[\"保存账号\",\"Save account\"]": [
     "保存账号",
     "Save account"
+  ],
+  "[\"设置模型价格\",\"Set model price\"]": [
+    "设置模型价格",
+    "Set model price"
   ],
   "[\"设定保留重排结果所需的最低相关度。\",\"Set the minimum relevance score for retaining reranked results.\"]": [
     "设定保留重排结果所需的最低相关度。",
@@ -2454,10 +2462,6 @@
   "[\"策略\",\"Strategy\"]": [
     "策略",
     "Strategy"
-  ],
-  "[\"新价格版本已发布\",\"New price version published\"]": [
-    "新价格版本已发布",
-    "New price version published"
   ],
   "[\"创建并排队运行\",\"Create and queue\"]": [
     "创建并排队运行",
@@ -3423,6 +3427,10 @@
     "显示最近 100 个有权访问的会话。",
     "Showing the latest 100 sessions you can access."
   ],
+  "[\"编辑价格\",\"Edit price\"]": [
+    "编辑价格",
+    "Edit price"
+  ],
   "[\"选择套餐 {0}\",\"Select plan {0}\"]": [
     "选择套餐 {0}",
     "Select plan {0}"
@@ -3470,10 +3478,6 @@
   "[\"正在确认任务状态…\",\"Checking task status…\"]": [
     "正在确认任务状态…",
     "Checking task status…"
-  ],
-  "[\"价格版本\",\"Price versions\"]": [
-    "价格版本",
-    "Price versions"
   ],
   "[\"设置\",\"Settings\"]": [
     "设置",
@@ -4175,10 +4179,6 @@
     "请选择 Sakura AI 导出的有效 JSON 备份。",
     "Choose a valid JSON backup exported by Sakura AI."
   ],
-  "[\"载入为新版本\",\"Use for new version\"]": [
-    "载入为新版本",
-    "Use for new version"
-  ],
   "[\"放弃未保存的修改？\",\"Discard unsaved changes?\"]": [
     "放弃未保存的修改？",
     "Discard unsaved changes?"
@@ -4358,6 +4358,10 @@
   "[\"Redis 连接地址\",\"Redis URL\"]": [
     "Redis 连接地址",
     "Redis URL"
+  ],
+  "[\"编辑模型价格\",\"Edit model price\"]": [
+    "编辑模型价格",
+    "Edit model price"
   ],
   "[\"缓存读取能力\",\"Cache read support\"]": [
     "缓存读取能力",
@@ -4602,6 +4606,10 @@
   "[\"正在处理\",\"In progress\"]": [
     "正在处理",
     "In progress"
+  ],
+  "[\"最后更新\",\"Last updated\"]": [
+    "最后更新",
+    "Last updated"
   ],
   "[\"导出配置备份与导入恢复\",\"Export configuration backup & import restore\"]": [
     "导出配置备份与导入恢复",
@@ -4959,10 +4967,6 @@
     "沿用用量语义",
     "Use reported usage semantics"
   ],
-  "[\"发布模型报价\",\"Publish model pricing\"]": [
-    "发布模型报价",
-    "Publish model pricing"
-  ],
   "[\"退款审核\",\"Refunds\"]": [
     "退款审核",
     "Refunds"
@@ -5098,6 +5102,10 @@
   "[\"操作未完成，请刷新队列状态后重试。\",\"The action did not complete. Refresh the queue and try again.\"]": [
     "操作未完成，请刷新队列状态后重试。",
     "The action did not complete. Refresh the queue and try again."
+  ],
+  "[\"当前模型价格\",\"Current model prices\"]": [
+    "当前模型价格",
+    "Current model prices"
   ],
   "[\"消息\",\"Message\"]": [
     "消息",
@@ -5350,6 +5358,10 @@
   "[\"已提交 {0} 个仓库扫描\",\"Submitted {0} repository scans\"]": [
     "已提交 {0} 个仓库扫描",
     "Submitted {0} repository scans"
+  ],
+  "[\"保存后，新模型调用立即采用当前价格。\",\"New model calls use the current price as soon as you save.\"]": [
+    "保存后，新模型调用立即采用当前价格。",
+    "New model calls use the current price as soon as you save."
   ],
   "[\"没有匹配的技能\",\"No matching skills\"]": [
     "没有匹配的技能",
@@ -6475,10 +6487,6 @@
     "取消扫描？",
     "Cancel this scan?"
   ],
-  "[\"后续调用使用新版本；已有调用与历史账单继续使用冻结的报价。\",\"Future calls use the new version. Existing calls and historical bills keep their frozen prices.\"]": [
-    "后续调用使用新版本；已有调用与历史账单继续使用冻结的报价。",
-    "Future calls use the new version. Existing calls and historical bills keep their frozen prices."
-  ],
   "[\"详细内容未能记录\",\"Detailed content was not captured\"]": [
     "详细内容未能记录",
     "Detailed content was not captured"
@@ -7375,10 +7383,6 @@
     "无法删除。请先移除此账号的模型绑定，并检查计费配置。",
     "Could not delete. Remove role bindings and check billing configuration first."
   ],
-  "[\"基于版本 {0} 新建报价\",\"New price from version {0}\"]": [
-    "基于版本 {0} 新建报价",
-    "New price from version {0}"
-  ],
   "[\"可合并条目\",\"Merge candidates\"]": [
     "可合并条目",
     "Merge candidates"
@@ -7742,10 +7746,6 @@
   "[\"用量与账单\",\"Usage & billing\"]": [
     "用量与账单",
     "Usage & billing"
-  ],
-  "[\"所有价格和换算参数需明确填写。发布会新增版本，不覆盖历史报价。\",\"Enter prices and conversion parameters explicitly. Publishing creates a new version and preserves historical pricing.\"]": [
-    "所有价格和换算参数需明确填写。发布会新增版本，不覆盖历史报价。",
-    "Enter prices and conversion parameters explicitly. Publishing creates a new version and preserves historical pricing."
   ],
   "[\"保存为候选任务\",\"Save as a candidate\"]": [
     "保存为候选任务",

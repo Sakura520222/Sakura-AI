@@ -671,11 +671,35 @@ class CreditAdjustmentRequest(BaseModel):
 
 
 class PriceProfileRequest(BaseModel):
+    expected_price_id: int | None = Field(None, gt=0)
     account_id: str | None = Field(None, min_length=1, max_length=128)
     provider_id: str = Field("", max_length=128)
     model_id: str = Field(..., min_length=1, max_length=255)
     call_kind: str = Field(..., min_length=1, max_length=32)
     config: dict
+
+
+class PriceProfileSaved(BaseModel):
+    id: int
+    updated_at: str
+
+
+class PriceProfileItem(PriceProfileSaved):
+    provider_id: str
+    account_id: str | None
+    scope_key: str
+    model_id: str
+    call_kind: str
+    config: dict
+    created_at: str
+    actor_id: int
+
+
+class PriceProfilesPage(BaseModel):
+    items: list[PriceProfileItem]
+    total: int
+    offset: int
+    limit: int
 
 
 @router.get("/wallet")
@@ -748,7 +772,7 @@ async def list_billing_operations(
     )
 
 
-@router.get("/admin/pricing")
+@router.get("/admin/pricing", response_model=PriceProfilesPage)
 async def list_price_profiles(
     db: AsyncSession = Depends(get_db),
     user: dict = Depends(require_api_super_admin),
@@ -758,8 +782,8 @@ async def list_price_profiles(
     return await BillingViewService(db).prices(offset=offset, limit=limit)
 
 
-@router.post("/admin/pricing")
-async def publish_price_profile(
+@router.post("/admin/pricing", response_model=PriceProfileSaved)
+async def save_price_profile(
     req: PriceProfileRequest,
     db: AsyncSession = Depends(get_db),
     user: dict = Depends(require_api_super_admin),
@@ -782,11 +806,12 @@ async def publish_price_profile(
             req.config,
             actor_id=user["user_id"],
             account_id=req.account_id,
+            expected_price_id=req.expected_price_id,
         )
         add_billing_admin_audit(
             db,
             actor_id=user["user_id"],
-            action="billing_publish_price",
+            action="billing_save_price",
             target_id=str(profile.id),
             detail={
                 "provider_id": provider_id,
@@ -794,15 +819,19 @@ async def publish_price_profile(
                 "model_id": req.model_id,
                 "call_kind": profile.call_kind,
                 "requested_call_kind": req.call_kind,
-                "version": profile.version,
             },
         )
+        result = PriceProfileSaved(
+            id=profile.id, updated_at=format_rfc3339(profile.updated_at)
+        )
         await db.commit()
-        return {"id": profile.id, "version": profile.version}
+        return result
     except (BillingError, ValueError) as exc:
         await db.rollback()
         raise HTTPException(
-            status_code=400,
+            status_code=409
+            if getattr(exc, "code", None) == "price_identity_changed"
+            else 400,
             detail={
                 "code": getattr(exc, "code", "invalid_billing_config"),
                 "message": str(exc),
@@ -927,7 +956,8 @@ async def list_pending_payment_events(
 
 
 @router.post(
-    "/admin/payment-events/{event_id}/replay", dependencies=[Depends(require_cookie_csrf)]
+    "/admin/payment-events/{event_id}/replay",
+    dependencies=[Depends(require_cookie_csrf)],
 )
 async def replay_payment_event(
     event_id: int,

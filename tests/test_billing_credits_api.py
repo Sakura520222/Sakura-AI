@@ -334,7 +334,7 @@ async def test_only_super_admin_can_publish_price_or_adjust_wallet(billing_clien
             (
                 await db.execute(
                     select(AdminActionLog).where(
-                        AdminActionLog.action == "billing_publish_price"
+                        AdminActionLog.action == "billing_save_price"
                     )
                 )
             )

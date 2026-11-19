@@ -4,7 +4,22 @@
 > （MySQL/PostgreSQL/SQLite 触发器、Setup 预检、管理员修复流程、
 > `billing-mysql-guards.sql` 与离线导出脚本）已按 Issue #715 彻底移除，
 > 相关章节仅作历史证据保留；文中指向已删除文件的链接不再有效。
-> 当前行为见 `docs/billing-2.md`。
+> Issue #745 采用空库初始化。下文的旧权益转换工具、启动迁移及价格版本
+> 仅供查阅此前的验收记录。当前行为见 [Billing 2.0](billing-2.md)。
+
+## Issue #745 当前价格验收
+
+- `test_billing_pricing_editor` 验证管理员连续保存后的当前记录保持同一 ID，
+  校验价格身份冲突，并核对保存审计。
+- `test_billing_settlement` 与 `test_billing_reconciliation` 验证保存前后的两次
+  调用按各自费率结算，已结算账本可重复核对，待核对调用仍使用原费率。
+- `test_billing_price_identity_live_db` 用独立 SQL 连接覆盖首次并发保存、
+  读取新价格和精确标识。SQLite 默认运行，原生 MySQL/PostgreSQL 由隔离 CI
+  数据库启用。
+- WebUI 的 `Billing.test.tsx` 验证保存当前价、绑定待编辑价格身份、十进制
+  输入及保存失败时保留草稿。
+
+## Issue #621 历史验收
 
 验证日期：2026-10-08。当前工作区 `develop`，基线
 `5e4a1032fcc6eaca1d66a4a55f5925246083b5ca`。补丁未提交、推送或部署。
@@ -31,7 +46,7 @@
 | 购买后跨日/周/月重置 | test_billing_entitlements：daily上限保持基础值、一次性remaining只消耗不生成 |
 | 支付/兑换/周期重复与并发 | test_billing_entitlements、test_billing_payment_events：唯一订单来源、grant/receipt/refund引用、一次财务效果 |
 | 多用户PR/Issue/Agent | test_billing_usage_attribution、test_billing_worker_entrypoints：异步上下文隔离、队列付款人不继承上次执行 |
-| 主调用/压缩/RAG/Fallback | test_billing_usage_attribution：顶层feature保持、actual_call_id每请求不同、实际模型价格版本 |
+| 主调用/压缩/RAG/Fallback | test_billing_usage_attribution：顶层feature保持、actual_call_id每请求不同、实际尝试的模型费率快照 |
 | 缓存/reasoning协议差别 | test_billing_pricing、test_billing_usage_attribution：包含与独立维度分别计算，null与0区别 |
 | 无Usage/无价格/流式取消/超时 | test_billing_usage_attribution、test_billing_reconciliation、test_billing_auxiliary_errors：unknown/pending，不伪造零；已报告失败成本保留 |
 | 恢复与用户重跑 | test_billing_settlement、test_billing_worker_entrypoints：恢复沿用原ID累计delta；人工retry新ID及可信付款人 |

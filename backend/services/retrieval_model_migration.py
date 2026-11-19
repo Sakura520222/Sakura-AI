@@ -25,8 +25,6 @@ from backend.core.ai_providers import get_builtin_provider
 from backend.core.config import Settings, get_settings
 from backend.core.time_service import now_utc
 from backend.models.database import AppConfig
-from backend.services.billing_pricing import validate_price_config
-from backend.services.billing_service import BillingService
 from backend.services.config_store import lock_config
 
 LEGACY_RETRIEVAL_KEYS = frozenset(
@@ -108,7 +106,6 @@ async def migrate_retrieval_model_config(
         if key.startswith(_ACCOUNT_PREFIX)
     ]
     bindings = read_object(_BINDING_KEY)
-    billing = BillingService(db)
     audit = read_object(_MIGRATION_KEY)
     updates = {}
     for role in AUXILIARY_ROLES:
@@ -205,17 +202,11 @@ async def migrate_retrieval_model_config(
         )
         await write(f"{_ACCOUNT_PREFIX}{account.id}", json.loads(protected))
 
-        legacy_price = await billing._price(provider_id, model_id, role)
-        if legacy_price:
-            try:
-                validate_price_config(legacy_price.config)
-            except ValueError, ArithmeticError:
-                legacy_price = None
         override = read_object(override_key)
         capabilities = override.setdefault("capabilities", {})
         capabilities.setdefault(
             "token_usage",
-            legacy_price is not None or provider_id in {"openai", "siliconflow"},
+            provider_id in {"openai", "siliconflow"},
         )
         capabilities[role] = True
         # Reuse existing chat models with unrelated names or explicitly enabled capabilities.
@@ -237,23 +228,6 @@ async def migrate_retrieval_model_config(
             "account_id": account.id,
             "model_id": model_id,
         }
-        if (
-            legacy_price is not None
-            and await billing._price(provider, model_id, role, account_id=account.id)
-            is None
-        ):
-            price = await billing.publish_price(
-                provider,
-                model_id,
-                role,
-                legacy_price.config,
-                actor_id=legacy_price.actor_id,
-                account_id=account.id,
-            )
-            updates[role].update(
-                legacy_price_profile_id=legacy_price.id,
-                account_price_profile_id=price.id,
-            )
 
     if any(item["state"] == "migrated" for item in updates.values()):
         await write(_BINDING_KEY, bindings)

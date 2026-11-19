@@ -3001,8 +3001,8 @@ export interface paths {
         /** List Price Profiles */
         get: operations["list_price_profiles_api_v1_billing_admin_pricing_get"];
         put?: never;
-        /** Publish Price Profile */
-        post: operations["publish_price_profile_api_v1_billing_admin_pricing_post"];
+        /** Save Price Profile */
+        post: operations["save_price_profile_api_v1_billing_admin_pricing_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6199,8 +6199,35 @@ export interface components {
             issue_ref: string;
             draft?: components["schemas"]["TaskEdits"] | null;
         };
+        /** PriceProfileItem */
+        PriceProfileItem: {
+            /** Id */
+            id: number;
+            /** Updated At */
+            updated_at: string;
+            /** Provider Id */
+            provider_id: string;
+            /** Account Id */
+            account_id: string | null;
+            /** Scope Key */
+            scope_key: string;
+            /** Model Id */
+            model_id: string;
+            /** Call Kind */
+            call_kind: string;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Created At */
+            created_at: string;
+            /** Actor Id */
+            actor_id: number;
+        };
         /** PriceProfileRequest */
         PriceProfileRequest: {
+            /** Expected Price Id */
+            expected_price_id?: number | null;
             /** Account Id */
             account_id?: string | null;
             /**
@@ -6216,6 +6243,24 @@ export interface components {
             config: {
                 [key: string]: unknown;
             };
+        };
+        /** PriceProfileSaved */
+        PriceProfileSaved: {
+            /** Id */
+            id: number;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** PriceProfilesPage */
+        PriceProfilesPage: {
+            /** Items */
+            items: components["schemas"]["PriceProfileItem"][];
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
         };
         /** RedeemCodeUpdateRequest */
         RedeemCodeUpdateRequest: {
@@ -12246,7 +12291,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PriceProfilesPage"];
                 };
             };
             /** @description Validation Error */
@@ -12260,7 +12305,7 @@ export interface operations {
             };
         };
     };
-    publish_price_profile_api_v1_billing_admin_pricing_post: {
+    save_price_profile_api_v1_billing_admin_pricing_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -12279,7 +12324,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PriceProfileSaved"];
                 };
             };
             /** @description Validation Error */

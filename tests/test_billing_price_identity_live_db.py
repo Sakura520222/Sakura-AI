@@ -1,17 +1,15 @@
-"""Native exact pricing lookups and an idempotent, history-preserving MySQL upgrade."""
+"""Native exact current price lookup and concurrent first saves."""
 
+import asyncio
 import os
-from copy import deepcopy
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import MetaData, select
-from sqlalchemy.dialects.mysql import VARCHAR
+from sqlalchemy import select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.models.billing_models import BillingPriceProfile
-from backend.models.billing_schema import ensure_billing_schema
 from backend.services.billing_service import BillingService
 
 PRICE = {
@@ -26,24 +24,29 @@ PRICE = {
 }
 
 
-@pytest_asyncio.fixture
-async def native_prices():
-    url = os.environ.get("BILLING_IDENTITY_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("No isolated native pricing database configured")
-    parsed = make_url(url)
-    if parsed.database != "sakura_notification_test" or parsed.host not in {
-        "localhost",
-        "127.0.0.1",
-    }:
-        pytest.fail("Pricing identity tests require the isolated localhost CI database")
+@pytest_asyncio.fixture(params=["sqlite", "native"])
+async def price_sessions(request, tmp_path):
+    if request.param == "sqlite":
+        url = f"sqlite+aiosqlite:///{(tmp_path / 'prices.db').as_posix()}"
+    else:
+        url = os.environ.get("BILLING_IDENTITY_TEST_DATABASE_URL")
+        if not url:
+            pytest.skip("No isolated native pricing database configured")
+        parsed = make_url(url)
+        if parsed.database != "sakura_notification_test" or parsed.host not in {
+            "localhost",
+            "127.0.0.1",
+        }:
+            pytest.fail(
+                "Pricing identity tests require the isolated localhost CI database"
+            )
     engine = create_async_engine(url)
     table = BillingPriceProfile.__table__
     async with engine.begin() as connection:
         await connection.run_sync(lambda db: table.drop(db, checkfirst=True))
         await connection.run_sync(lambda db: table.create(db))
     try:
-        yield engine, async_sessionmaker(engine, expire_on_commit=False)
+        yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
         async with engine.begin() as connection:
             await connection.run_sync(lambda db: table.drop(db, checkfirst=True))
@@ -61,8 +64,8 @@ async def native_prices():
         ("model", "Módel-A"),
     ],
 )
-async def test_native_price_selection_is_exact(native_prices, dimension, other):
-    _, sessions = native_prices
+async def test_price_selection_is_exact(price_sessions, dimension, other):
+    sessions = price_sessions
     first = {"provider": "Provider-A", "account": "Account-A", "model": "Model-A"}
     second = {**first, dimension: other}
     async with sessions() as db:
@@ -103,76 +106,44 @@ async def test_native_price_selection_is_exact(native_prices, dimension, other):
 
 
 @pytest.mark.asyncio
-async def test_mysql_identity_upgrade_preserves_quotes_and_existing_rows(
-    native_prices,
+async def test_concurrent_first_saves_share_one_current_price(price_sessions):
+    sessions = price_sessions
+
+    async def save(value):
+        async with sessions() as db:
+            profile = await BillingService(db).publish_price(
+                "provider",
+                "model",
+                "chat",
+                {**PRICE, "input_price": value},
+                account_id="first-save",
+                actor_id=1,
+            )
+            await db.commit()
+            return profile.id
+
+    assert len(set(await asyncio.gather(save("2"), save("3")))) == 1
+    async with sessions() as db:
+        profile = (await db.scalars(select(BillingPriceProfile))).one()
+        assert profile.config["input_price"] in {"2", "3"}
+
+
+@pytest.mark.asyncio
+async def test_existing_session_refreshes_current_price_after_admin_saves(
+    price_sessions,
 ):
-    engine, sessions = native_prices
-    if engine.dialect.name not in {"mysql", "mariadb"}:
-        pytest.skip("MySQL collation upgrade does not apply to PostgreSQL")
-    legacy = BillingPriceProfile.__table__.to_metadata(MetaData())
-    for name in ("provider_id", "account_id", "scope_key", "model_id", "call_kind"):
-        legacy.c[name].type = VARCHAR(
-            legacy.c[name].type.length,
-            charset="utf8mb4",
-            collation="utf8mb4_unicode_ci",
-        )
-    async with engine.begin() as connection:
-        await connection.run_sync(lambda db: legacy.drop(db, checkfirst=True))
-        await connection.run_sync(lambda db: legacy.create(db))
-        await connection.execute(
-            legacy.insert(),
-            [
-                {
-                    "id": 1,
-                    "provider_id": "Provider-A",
-                    "account_id": None,
-                    "scope_key": "provider",
-                    "model_id": "Model-A",
-                    "call_kind": "chat",
-                    "version": 1,
-                    "config": PRICE,
-                    "actor_id": 1,
-                },
-                {
-                    "id": 2,
-                    "provider_id": "Provider-A",
-                    "account_id": None,
-                    "scope_key": "provider",
-                    "model_id": "model-a",
-                    "call_kind": "chat",
-                    "version": 2,
-                    "config": {**PRICE, "input_price": "9"},
-                    "actor_id": 1,
-                },
-            ],
-        )
-    async with sessions() as db:
-        wrong = await BillingService(db)._price("Provider-A", "Model-A", "chat")
-        assert (
-            wrong.id == 2
-        )  # Reproduce the old database's case-insensitive tariff selection.
-        before = deepcopy(
-            [
-                dict(row)
-                for row in (await db.execute(select(legacy).order_by(legacy.c.id)))
-                .mappings()
-                .all()
-            ]
-        )
-        await db.commit()
-    async with engine.begin() as connection:
-        assert await connection.run_sync(ensure_billing_schema)
-    async with engine.begin() as connection:
-        assert not await connection.run_sync(ensure_billing_schema)
-    async with sessions() as db:
-        after = [
-            dict(row)
-            for row in (await db.execute(select(legacy).order_by(legacy.c.id)))
-            .mappings()
-            .all()
-        ]
-        assert after == before
-        billing = BillingService(db)
-        assert (await billing._price("Provider-A", "Model-A", "chat")).id == 1
-        assert (await billing._price("Provider-A", "model-a", "chat")).id == 2
-        await db.commit()
+    sessions = price_sessions
+    identity = ("Provider-A", "Model-A", "chat")
+    async with sessions() as reader:
+        billing = BillingService(reader)
+        first = await billing.publish_price(*identity, PRICE, actor_id=1)
+        await reader.commit()
+        assert first.config["input_price"] == "1"
+        assert await reader.scalar(select(BillingPriceProfile.id)) == first.id
+        async with sessions() as writer:
+            await BillingService(writer).publish_price(
+                *identity, {**PRICE, "input_price": "9"}, actor_id=1
+            )
+            await writer.commit()
+        updated = await billing._price(*identity)
+        assert updated is first and first.config["input_price"] == "9"

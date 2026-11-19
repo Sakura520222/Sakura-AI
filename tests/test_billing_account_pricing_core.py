@@ -3,12 +3,11 @@
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, inspect, select
 
 from backend.models.ai_usage_models import AIUsageRecord
 from backend.models.billing_models import BillingPriceProfile, BillingUsageCharge
 from backend.models.billing_schema import ensure_billing_schema
-from backend.models.database import _build_add_column_sql
 from backend.services.billing_configuration_service import (
     validate_billing_configuration,
 )
@@ -80,7 +79,7 @@ async def test_same_provider_model_prices_are_isolated_by_actual_account(db):
     charges = (await db.execute(select(BillingUsageCharge))).scalars().all()
     assert [row.provider_cost for row in charges] == ["1", "3"]
     assert [row.snapshot["account_id"] for row in charges] == ["direct", "reseller"]
-    assert first.config["input_price"] == "1" and second.config["input_price"] == "3"
+    assert first.config["input_price"] == "9" and second.config["input_price"] == "3"
 
 
 @pytest.mark.asyncio
@@ -227,58 +226,28 @@ async def test_activation_requires_every_actual_fallback_account(db, monkeypatch
     assert {row.account_id for row in rows} == {"primary", "fallback"}
 
 
-def test_additive_scope_migration_preserves_immutable_legacy_prices():
+def test_fresh_schema_has_one_exact_current_price_key():
     engine = create_engine("sqlite:///:memory:", connect_args={"autocommit": False})
     with engine.begin() as connection:
-        connection.execute(
-            text("""
-            CREATE TABLE billing_price_profiles (
-                id INTEGER PRIMARY KEY, provider_id VARCHAR(128) NOT NULL,
-                model_id VARCHAR(255) NOT NULL, call_kind VARCHAR(32) NOT NULL,
-                version INTEGER NOT NULL, config JSON NOT NULL,
-                actor_id INTEGER NOT NULL, created_at DATETIME NOT NULL,
-                CONSTRAINT uq_billing_price_version UNIQUE
-                    (provider_id, model_id, call_kind, version)
-            )
-        """)
-        )
-        connection.execute(
-            text("""
-            INSERT INTO billing_price_profiles
-            (id,provider_id,model_id,call_kind,version,config,actor_id,created_at)
-            VALUES(7,'p','m','chat',4,'{"input_price":"17"}',1,'2026-10-07')
-        """)
-        )
-        before = connection.execute(
-            text("SELECT config,version FROM billing_price_profiles")
-        ).one()
-        for name in ("account_id", "scope_key"):
-            connection.execute(
-                text(
-                    _build_add_column_sql(
-                        connection.dialect,
-                        "billing_price_profiles",
-                        BillingPriceProfile.__table__.c[name],
-                    )
-                )
-            )
-        assert ensure_billing_schema(connection)
+        BillingPriceProfile.__table__.create(connection)
         assert not ensure_billing_schema(connection)
-        row = connection.execute(
-            text(
-                "SELECT config,version,account_id,scope_key FROM billing_price_profiles"
-            )
-        ).one()
-        assert row[:2] == before and row[2:] == (None, "provider")
-        index = next(
-            item
-            for item in inspect(connection).get_indexes("billing_price_profiles")
-            if item["name"] == "uq_billing_price_scope_version"
-        )
-        assert index["unique"] and "scope_key" in index["column_names"]
-        triggers = connection.execute(
-            text("SELECT name FROM sqlite_master WHERE type = 'trigger'")
-        ).scalars().all()
-        # Billing Guard 触发器已移除（issue #715）：迁移不创建任何触发器。
-        assert triggers == []
+        assert not ensure_billing_schema(connection)
+        inspector = inspect(connection)
+        assert {
+            item["name"] for item in inspector.get_columns("billing_price_profiles")
+        } >= {
+            "updated_at",
+            "scope_key",
+            "account_id",
+        }
+        constraints = inspector.get_unique_constraints("billing_price_profiles")
+        assert [(item["name"], item["column_names"]) for item in constraints] == [
+            (
+                "uq_billing_current_price",
+                ["scope_key", "provider_id", "model_id", "call_kind"],
+            ),
+        ]
+        assert "version" not in {
+            item["name"] for item in inspector.get_columns("billing_price_profiles")
+        }
     engine.dispose()

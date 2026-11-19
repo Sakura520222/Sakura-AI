@@ -67,7 +67,6 @@ async def test_legacy_models_share_one_encrypted_account_and_keep_original_price
         await session.commit()
         assert changes["embedding"]["state"] == "migrated"
         assert changes["rerank"]["account_id"] == changes["embedding"]["account_id"]
-        assert changes["embedding"]["legacy_price_profile_id"] == original.id
         assert await migrate_retrieval_model_config(session) == {}
         assert (await session.get(BillingPriceProfile, original.id)).account_id is None
         price = await service._price(
@@ -76,8 +75,7 @@ async def test_legacy_models_share_one_encrypted_account_and_keep_original_price
             "embedding",
             account_id=changes["embedding"]["account_id"],
         )
-        assert price.config == original.config
-        assert price.id != original.id
+        assert price is None
         configs = {
             row.key_name: row.key_value
             for row in (await session.scalars(select(database.AppConfig))).all()
@@ -98,7 +96,7 @@ async def test_legacy_models_share_one_encrypted_account_and_keep_original_price
 
 
 @pytest.mark.asyncio
-async def test_historical_non_token_rate_remains_readable_without_admitting_new_model_calls(
+async def test_invalid_non_token_row_cannot_admit_a_model_call(
     catalog_db,
 ):
     config = {**PRICE, "unit": "documents", "unit_price": "0.25"}
@@ -108,7 +106,6 @@ async def test_historical_non_token_rate_remains_readable_without_admitting_new_
             account_id=None,
             model_id="historical-model",
             call_kind="rerank",
-            version=1,
             config=config,
             actor_id=1,
         )

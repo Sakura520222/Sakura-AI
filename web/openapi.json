@@ -7962,7 +7962,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PriceProfilesPage"
+                }
               }
             }
           },
@@ -7982,8 +7984,8 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Publish Price Profile",
-        "operationId": "publish_price_profile_api_v1_billing_admin_pricing_post",
+        "summary": "Save Price Profile",
+        "operationId": "save_price_profile_api_v1_billing_admin_pricing_post",
         "requestBody": {
           "required": true,
           "content": {
@@ -7999,7 +8001,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PriceProfileSaved"
+                }
               }
             }
           },
@@ -17582,8 +17586,86 @@
         ],
         "title": "PreviewIssueTask"
       },
+      "PriceProfileItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "provider_id": {
+            "type": "string",
+            "title": "Provider Id"
+          },
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "scope_key": {
+            "type": "string",
+            "title": "Scope Key"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "call_kind": {
+            "type": "string",
+            "title": "Call Kind"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "actor_id": {
+            "type": "integer",
+            "title": "Actor Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "updated_at",
+          "provider_id",
+          "account_id",
+          "scope_key",
+          "model_id",
+          "call_kind",
+          "config",
+          "created_at",
+          "actor_id"
+        ],
+        "title": "PriceProfileItem"
+      },
       "PriceProfileRequest": {
         "properties": {
+          "expected_price_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Price Id"
+          },
           "account_id": {
             "anyOf": [
               {
@@ -17628,6 +17710,55 @@
           "config"
         ],
         "title": "PriceProfileRequest"
+      },
+      "PriceProfileSaved": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "updated_at"
+        ],
+        "title": "PriceProfileSaved"
+      },
+      "PriceProfilesPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PriceProfileItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "offset",
+          "limit"
+        ],
+        "title": "PriceProfilesPage"
       },
       "RedeemCodeUpdateRequest": {
         "properties": {

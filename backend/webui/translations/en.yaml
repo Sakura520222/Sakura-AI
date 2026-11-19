@@ -855,7 +855,7 @@ billing:
     scale_1: "Per token"
     scale_1000: "Per 1,000 tokens"
     scale_1000000: "Per 1,000,000 tokens"
-    scale_help: "All entered token prices use this denominator. The published version stores exact prices per million tokens."
+    scale_help: "All token prices are per million tokens."
     input_price: "Input price"
     output_price: "Output price"
     cached_input_price: "Cached input / cache read price"
@@ -878,10 +878,6 @@ billing:
     rerank: "Rerank"
     config: "Advanced price configuration"
     exact_help: "Use decimal strings and a dot as the decimal separator. No floating-point price calculation is used."
-    new_version: "Publish a new price version"
-    load_version: "Load into editor"
-    editing_version: "Loaded version {version}. Publishing creates a new version and keeps this version and historical bills unchanged."
-    version_not_found: "The selected price version no longer exists. Choose a version from the pricing history."
     identity_required: "{field_key} is required and must fit the supported ID length."
     invalid_currency: "Choose a supported currency for {field_key}."
     positive_decimal: "{field_key} must be an explicit positive decimal value."
@@ -978,12 +974,10 @@ billing:
   pricing_help: "Publish immutable price versions per provider, model and call type. Historical bills retain their prices. Configure every price and conversion before enabling charges."
   pricing_config: "Pricing configuration (JSON)"
   pricing_units_help: "Use quoted decimal strings for prices and conversion factors. Token prices are per million tokens; other units require unit_price and an explicit meter. No default commercial prices are supplied."
-  publish_price: "Publish price version"
   price_history: "Published price versions"
   provider_id: "Provider ID"
   model_id: "Model ID"
   call_kind: "Call type"
-  price_version: "Price version"
   view_config: "View configuration"
   no_prices: "No pricing configured"
   price_published: "Price version published"
@@ -2732,6 +2726,7 @@ webui_v2:
   m_1b62a7128019: Test database/Redis connections, look up App slugs, restart the service or reset the database.
   m_1b68a8d2d2f0: Indexes and scans
   m_1b73774ba1c0: All users
+  m_1b754e0de25d: Cancel editing
   m_1baaef267f6b: All entries
   m_1bae08ecd973: Skipped {0}
   m_1bb415ea7c70: Announcement management
@@ -2809,7 +2804,7 @@ webui_v2:
   m_24f8e6373d61: Major
   m_25150bc22a65: Project links
   m_2519e76e7e19: Usage
-  m_2575a4b82c8c: Publish new version
+  m_255c36e6625d: Save price
   m_25c247e62289: No matching feedback
   m_25c66e736041: Arguments and result
   m_25d536e565fc: Publication history
@@ -2968,7 +2963,6 @@ webui_v2:
   m_38a31d01833f: Delegate an issue and follow its plan, changes, and reviews.
   m_38d57dd614fe: Warning and above
   m_38ed249e843f: All invocations
-  m_38f86cb19b89: Publish this price version?
   m_39009718d93a: '{0} items'
   m_3921d943d1a0: Reserved
   m_392d2394f660: Submitted for background processing.
@@ -3092,12 +3086,14 @@ webui_v2:
   m_494ef696f725: This deletes queue records in the selected state. Generated review results are retained.
   m_498cf31a226b: Reading update status
   m_498da6e0e885: Cancel scan
+  m_49a72549e90d: Model price saved
   m_49b802380ede: Context
   m_49bb5618b651: User
   m_49c4e81ff7ba: API key
   m_49ea33ef68a7: No findings match this filter
   m_4a6d17c96f57: Triage, priorities and next steps
   m_4a942fd98407: Save account
+  m_4a9889a02cfc: Set model price
   m_4ae76d182cc7: Set the minimum relevance score for retaining reranked results.
   m_4af05344a3bb: Clear protected content
   m_4af6a4122086: records
@@ -3136,7 +3132,6 @@ webui_v2:
   m_4e9786a564da: Pending
   m_4e9e2cbaa0b6: Continue to payment
   m_4f1d396e5512: Strategy
-  m_4f38922a1f88: New price version published
   m_4f4dc3946204: Create and queue
   m_4f5d279137c7: Turn off authenticator
   m_4f749d394e48: Database URL
@@ -3378,6 +3373,7 @@ webui_v2:
   m_70f297fbb035: The complete deployment outcome is not verified. Check Host Updater and the running version.
   m_7116eb963cce: Restart Sakura AI?
   m_712da14e1299: Showing the latest 100 sessions you can access.
+  m_715b456d3d73: Edit price
   m_7161bc9b15d6: Select plan {0}
   m_716fc9ccde94: Plans & pricing
   m_719761aca7bb: Approval & blocking policy
@@ -3390,7 +3386,6 @@ webui_v2:
   m_7280e9792fed: Self-reviewing
   m_728c4324da7a: Billing source
   m_7292c852ecc7: Checking task status…
-  m_72d59c5ebbaf: Price versions
   m_72d6956497fc: Settings
   m_7302976e3d0b: Delete this memory?
   m_7341ed10a607: Current phase
@@ -3566,7 +3561,6 @@ webui_v2:
   m_88f3191a69e3: Could not update memory suggestions.
   m_89008ab5317f: Reviews will appear here when your GitHub App receives a pull request.
   m_891db4eff48c: Choose a valid JSON backup exported by Sakura AI.
-  m_8958a5748a0c: Use for new version
   m_895edfb232f3: Discard unsaved changes?
   m_8987b3644c19: PR reviews per day
   m_899a6dea9518: Expired
@@ -3612,6 +3606,7 @@ webui_v2:
   m_8edc716fb19d: Configure execution leases and GitHub Check Runs.
   m_8f480380bd5a: My shared repositories
   m_8f5d7d9d582b: Redis URL
+  m_8fa0b288b3a7: Edit model price
   m_8fa3c728f12a: Cache read support
   m_8fcc0c4d8cc1: Execution
   m_8ff2a3e14649: Could not start a scan. Check repository access, cooldowns and scan settings.
@@ -3673,6 +3668,7 @@ webui_v2:
   m_979c39a688a5: JSON is incomplete. Correct it before saving.
   m_97a1d546d0bf: Context tools & repository memory
   m_97b40f6249ca: In progress
+  m_97c249b8f874: Last updated
   m_97d44bc52c21: Export configuration backup & import restore
   m_97f334dd9041: You do not have permission to view this content.
   m_97fba9d228a3: GitHub label definitions
@@ -3762,7 +3758,6 @@ webui_v2:
   m_a05fce72293a: This content already exists.
   m_a0603e6d31ab: Copied
   m_a09e5ff43932: Use reported usage semantics
-  m_a0eb56e54ce8: Publish model pricing
   m_a12072d8117e: Refunds
   m_a129259c0ea5: Reasoning tokens
   m_a14e3d816416: Manage MCP services, lifecycle hooks and tool permissions. Saved header credentials stay hidden; re-enter them after changing the service address.
@@ -3797,6 +3792,7 @@ webui_v2:
   m_a543b977fca0: Sender address
   m_a59fd504e163: Confirm creation
   m_a5d002294b72: The action did not complete. Refresh the queue and try again.
+  m_a5e000679a0b: Current model prices
   m_a62dfce21cf9: Message
   m_a6598d012d65: Signing secret
   m_a65ef6d11a21: Organization
@@ -3860,6 +3856,7 @@ webui_v2:
   m_adc04e3440c3: Queue updated
   m_adcd3ba602a2: Search history
   m_addce7efe157: Submitted {0} repository scans
+  m_ae3432d31dc5: New model calls use the current price as soon as you save.
   m_ae522b5b46c8: No matching skills
   m_ae52342a2436: Security
   m_ae5519560e68: Delete skill?
@@ -4141,7 +4138,6 @@ webui_v2:
   m_d44aa977abf2: Low
   m_d4654751052a: Per-model context window, capabilities & reasoning
   m_d465584b46b0: Cancel this scan?
-  m_d46dbe6e0da7: Future calls use the new version. Existing calls and historical bills keep their frozen prices.
   m_d47442d32ce3: Detailed content was not captured
   m_d4972957d8bc: Create pull request
   m_d49cb96248e0: Read only
@@ -4366,7 +4362,6 @@ webui_v2:
   m_f1531b1eaeb6: Could not preview this issue. Check the reference and access.
   m_f1764bac98e1: Read-only
   m_f17b418bd665: Could not delete. Remove role bindings and check billing configuration first.
-  m_f18c1911d114: New price from version {0}
   m_f18eb8303612: Merge candidates
   m_f1b72c45450f: Restart required {0}
   m_f1db6ad31828: The server preserves codes linked to redemption history.
@@ -4458,7 +4453,6 @@ webui_v2:
   m_fd560b7e2a76: Advanced JSON editor
   m_fd583de610b9: Cancel
   m_fd78d0dc9a94: Usage & billing
-  m_fdb532c774f5: Enter prices and conversion parameters explicitly. Publishing creates a new version and preserves historical pricing.
   m_fde32be91e77: Save as a candidate
   m_fe0599d9ebd3: No matching conversations.
   m_fe5936843c5f: Merge another memory

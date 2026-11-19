@@ -131,7 +131,6 @@ async def test_real_setup_completes_without_trigger_privilege(
                         provider_id="fixture-provider",
                         model_id="fixture-model",
                         call_kind="chat",
-                        version=1,
                         config={},
                         actor_id=1,
                     )
@@ -171,7 +170,6 @@ async def test_real_partial_schema_resumes_through_application_migrations(
                     provider_id="historical",
                     model_id="historical",
                     call_kind="chat",
-                    version=1,
                     config={},
                     actor_id=1,
                 )
@@ -179,14 +177,16 @@ async def test_real_partial_schema_resumes_through_application_migrations(
         # A partially created schema resumes directly through the application
         # account; no guard installation or repair step exists anymore.
         await SetupService().init_database(native["app_url"])
-        repeat = AsyncMock(side_effect=AssertionError("Completed schema migrated again"))
+        repeat = AsyncMock(
+            side_effect=AssertionError("Completed schema migrated again")
+        )
         monkeypatch.setattr(db_module, "migrate_schema_async", repeat)
         await SetupService().init_database(native["app_url"])
         repeat.assert_not_awaited()
         async with db_module.async_engine.connect() as connection:
             assert (
                 await connection.execute(
-                    select(BillingPriceProfile.version).where(
+                    select(BillingPriceProfile.id).where(
                         BillingPriceProfile.provider_id == "historical"
                     )
                 )

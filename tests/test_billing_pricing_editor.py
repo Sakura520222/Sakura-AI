@@ -18,7 +18,7 @@ billing_client = billing_client_fixture
 
 
 @pytest.mark.asyncio
-async def test_structured_prices_publish_immutable_canonical_versions(pricing_app):
+async def test_structured_prices_save_one_current_row(pricing_app):
     app, factory, _csrf_token = pricing_app
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -40,7 +40,7 @@ async def test_structured_prices_publish_immutable_canonical_versions(pricing_ap
             },
         )
         assert response.status_code == 200, response.text
-        assert response.json()["version"] == 1
+        first = response.json()
         response = await client.post(
             "/api/v1/billing/admin/pricing",
             json={
@@ -58,21 +58,30 @@ async def test_structured_prices_publish_immutable_canonical_versions(pricing_ap
             },
         )
         assert response.status_code == 200, response.text
-        assert response.json()["version"] == 2
-    async with factory() as db:
-        prices = (
-            (
-                await db.execute(
-                    select(BillingPriceProfile).order_by(BillingPriceProfile.version)
-                )
-            )
-            .scalars()
-            .all()
+        second = response.json()
+        assert second["id"] == first["id"]
+        assert second["updated_at"] >= first["updated_at"]
+        assert "version" not in second
+        page = (await client.get("/api/v1/billing/admin/pricing")).json()
+        assert page["total"] == 1
+        assert page["items"][0]["config"]["input_price"] == "4"
+        assert "version" not in page["items"][0]
+        response = await client.post(
+            "/api/v1/billing/admin/pricing",
+            json={
+                "provider_id": "openai",
+                "model_id": "wrong-target",
+                "call_kind": "chat",
+                "config": TEST_PRICE,
+                "expected_price_id": first["id"],
+            },
         )
-        # A new publish appends a version; earlier versions stay byte-identical.
-        assert [price.version for price in prices] == [1, 2]
-        assert prices[0].config["input_price"] == "3"
-        assert prices[1].config["input_price"] == "4"
+        assert response.status_code == 409
+    async with factory() as db:
+        prices = (await db.execute(select(BillingPriceProfile))).scalars().all()
+        assert len(prices) == 1
+        assert prices[0].id == first["id"]
+        assert prices[0].config["input_price"] == "4"
         assert prices[0].config["output_price"] == "9"
         assert prices[0].config["fx_rate"] == "7"
         assert prices[0].config["markup"] == "1.25"
@@ -108,7 +117,9 @@ async def test_new_model_price_rejects_legacy_units(pricing_app, unit):
         )
     assert response.status_code == 400, response.text
     async with factory() as db:
-        assert (await db.execute(select(BillingPriceProfile))).scalar_one_or_none() is None
+        assert (
+            await db.execute(select(BillingPriceProfile))
+        ).scalar_one_or_none() is None
 
 
 @pytest.mark.asyncio
@@ -136,7 +147,7 @@ async def test_advanced_json_stays_compatible_and_rejects_floats(pricing_app):
 
 
 @pytest.mark.asyncio
-async def test_loading_a_price_for_editing_preserves_its_published_version(
+async def test_loading_a_price_for_editing_does_not_write(
     billing_client,
 ):
     client, sessions = billing_client

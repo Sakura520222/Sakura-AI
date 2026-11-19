@@ -856,7 +856,7 @@ billing:
     scale_1: "每 Token"
     scale_1000: "每千 Token"
     scale_1000000: "每百万 Token"
-    scale_help: "所有 Token 单价都按此分母输入；发布版本统一保存为每百万 Token 的精确价格。"
+    scale_help: "Token 价格以每百万 Token 为单位。"
     input_price: "输入单价"
     output_price: "输出单价"
     cached_input_price: "缓存输入 / 缓存读取单价"
@@ -879,10 +879,6 @@ billing:
     rerank: "Rerank"
     config: "高级定价配置"
     exact_help: "价格使用十进制字符串，小数分隔符为英文句点；正式计算不会使用 Float。"
-    new_version: "发布新价格版本"
-    load_version: "载入编辑"
-    editing_version: "已载入版本 {version}。发布会创建新版本，保留原版本和历史账单。"
-    version_not_found: "所选价格版本不存在，请从定价历史中重新选择。"
     identity_required: "{field_key} 不能为空，且长度不能超过支持范围。"
     invalid_currency: "请为 {field_key} 选择受支持的币种。"
     positive_decimal: "{field_key} 必须是明确的正数十进制值。"
@@ -979,12 +975,10 @@ billing:
   pricing_help: "定价按 Provider、模型和调用类型发布不可变版本。历史账单保留原价格；收费启用前需完成全部价格及换算配置。"
   pricing_config: "定价配置（JSON）"
   pricing_units_help: "金额与换算参数必须使用带引号的十进制字符串。Token 单价按每百万 Token；非 Token 计量使用 unit_price 和明确的 meter。不提供默认商业价格。"
-  publish_price: "发布新价格版本"
   price_history: "已发布价格版本"
   provider_id: "Provider ID"
   model_id: "模型标识"
   call_kind: "调用类型"
-  price_version: "价格版本"
   view_config: "查看配置"
   no_prices: "尚未配置定价"
   price_published: "新价格版本已发布"
@@ -2731,6 +2725,7 @@ webui_v2:
   m_1b62a7128019: 执行数据库/Redis 连接测试、查询 GitHub App Slug、安全重启或重置数据库。
   m_1b68a8d2d2f0: 索引与扫描
   m_1b73774ba1c0: 所有用户
+  m_1b754e0de25d: 取消编辑
   m_1baaef267f6b: 全部内容
   m_1bae08ecd973: 跳过 {0}
   m_1bb415ea7c70: 公告管理
@@ -2808,7 +2803,7 @@ webui_v2:
   m_24f8e6373d61: 主要
   m_25150bc22a65: 项目链接
   m_2519e76e7e19: 使用次数
-  m_2575a4b82c8c: 发布新版本
+  m_255c36e6625d: 保存价格
   m_25c247e62289: 没有匹配的意见
   m_25c66e736041: 参数与结果
   m_25d536e565fc: 发布历史
@@ -2967,7 +2962,6 @@ webui_v2:
   m_38a31d01833f: 把 Issue 交给 Agent，跟进计划、修改与审查。
   m_38d57dd614fe: 警告及以上
   m_38ed249e843f: 全部执行
-  m_38f86cb19b89: 发布新价格版本？
   m_39009718d93a: 共 {0} 项
   m_3921d943d1a0: 预留中
   m_392d2394f660: 任务已提交，后台正在处理。
@@ -3091,12 +3085,14 @@ webui_v2:
   m_494ef696f725: 只删除所选状态的队列记录，不会删除已生成的审查结果。
   m_498cf31a226b: 正在读取更新状态
   m_498da6e0e885: 取消扫描
+  m_49a72549e90d: 模型价格已保存
   m_49b802380ede: 上下文
   m_49bb5618b651: 用户
   m_49c4e81ff7ba: API 密钥
   m_49ea33ef68a7: 暂无符合筛选条件的发现
   m_4a6d17c96f57: 分类、优先级和下一步建议
   m_4a942fd98407: 保存账号
+  m_4a9889a02cfc: 设置模型价格
   m_4ae76d182cc7: 设定保留重排结果所需的最低相关度。
   m_4af05344a3bb: 清除受保护的内容
   m_4af6a4122086: 条记录
@@ -3135,7 +3131,6 @@ webui_v2:
   m_4e9786a564da: 待审核
   m_4e9e2cbaa0b6: 前往支付
   m_4f1d396e5512: 策略
-  m_4f38922a1f88: 新价格版本已发布
   m_4f4dc3946204: 创建并排队运行
   m_4f5d279137c7: 关闭身份验证器
   m_4f749d394e48: 数据库连接地址
@@ -3377,6 +3372,7 @@ webui_v2:
   m_70f297fbb035: 尚未验证完整部署结果，请检查 Host Updater 与运行版本。
   m_7116eb963cce: 重启 Sakura AI？
   m_712da14e1299: 显示最近 100 个有权访问的会话。
+  m_715b456d3d73: 编辑价格
   m_7161bc9b15d6: 选择套餐 {0}
   m_716fc9ccde94: 套餐与价格
   m_719761aca7bb: 评审结论与批准/阻断策略
@@ -3389,7 +3385,6 @@ webui_v2:
   m_7280e9792fed: 自检中
   m_728c4324da7a: 计费来源
   m_7292c852ecc7: 正在确认任务状态…
-  m_72d59c5ebbaf: 价格版本
   m_72d6956497fc: 设置
   m_7302976e3d0b: 删除此条记忆？
   m_7341ed10a607: 当前阶段
@@ -3565,7 +3560,6 @@ webui_v2:
   m_88f3191a69e3: 无法更新记忆建议设置。
   m_89008ab5317f: GitHub App 接收到 Pull Request 后，审查结果会显示在这里。
   m_891db4eff48c: 请选择 Sakura AI 导出的有效 JSON 备份。
-  m_8958a5748a0c: 载入为新版本
   m_895edfb232f3: 放弃未保存的修改？
   m_8987b3644c19: 每日 PR 审查次数
   m_899a6dea9518: 已过期
@@ -3611,6 +3605,7 @@ webui_v2:
   m_8edc716fb19d: 设置执行租约及 GitHub Check Runs。
   m_8f480380bd5a: 我的展示仓库
   m_8f5d7d9d582b: Redis 连接地址
+  m_8fa0b288b3a7: 编辑模型价格
   m_8fa3c728f12a: 缓存读取能力
   m_8fcc0c4d8cc1: 执行方式
   m_8ff2a3e14649: 无法启动扫描，请检查仓库授权、冷却期与扫描配置。
@@ -3672,6 +3667,7 @@ webui_v2:
   m_979c39a688a5: JSON 格式不完整，请修正后保存。
   m_97a1d546d0bf: 上下文工具与仓库记忆
   m_97b40f6249ca: 正在处理
+  m_97c249b8f874: 最后更新
   m_97d44bc52c21: 导出配置备份与导入恢复
   m_97f334dd9041: 你没有查看此内容的权限。
   m_97fba9d228a3: GitHub 标签定义
@@ -3761,7 +3757,6 @@ webui_v2:
   m_a05fce72293a: 相同内容已存在。
   m_a0603e6d31ab: 已复制
   m_a09e5ff43932: 沿用用量语义
-  m_a0eb56e54ce8: 发布模型报价
   m_a12072d8117e: 退款审核
   m_a129259c0ea5: 推理 Token
   m_a14e3d816416: 管理 MCP 服务、生命周期钩子和工具权限。已保存的请求头凭据保持隐藏；修改服务地址后必须重新填写对应凭据。
@@ -3796,6 +3791,7 @@ webui_v2:
   m_a543b977fca0: 发件地址
   m_a59fd504e163: 确认创建
   m_a5d002294b72: 操作未完成，请刷新队列状态后重试。
+  m_a5e000679a0b: 当前模型价格
   m_a62dfce21cf9: 消息
   m_a6598d012d65: 签名密钥
   m_a65ef6d11a21: 组织
@@ -3859,6 +3855,7 @@ webui_v2:
   m_adc04e3440c3: 队列已更新
   m_adcd3ba602a2: 搜索历史
   m_addce7efe157: 已提交 {0} 个仓库扫描
+  m_ae3432d31dc5: 保存后，新模型调用立即采用当前价格。
   m_ae522b5b46c8: 没有匹配的技能
   m_ae52342a2436: 账号安全
   m_ae5519560e68: 删除技能？
@@ -4140,7 +4137,6 @@ webui_v2:
   m_d44aa977abf2: 低
   m_d4654751052a: 单模型上下文窗口、视觉工具与推理参数
   m_d465584b46b0: 取消扫描？
-  m_d46dbe6e0da7: 后续调用使用新版本；已有调用与历史账单继续使用冻结的报价。
   m_d47442d32ce3: 详细内容未能记录
   m_d4972957d8bc: 创建 Pull Request
   m_d49cb96248e0: 只读
@@ -4365,7 +4361,6 @@ webui_v2:
   m_f1531b1eaeb6: 无法读取 Issue 预览，请检查地址和访问权限。
   m_f1764bac98e1: 部署只读
   m_f17b418bd665: 无法删除。请先移除此账号的模型绑定，并检查计费配置。
-  m_f18c1911d114: 基于版本 {0} 新建报价
   m_f18eb8303612: 可合并条目
   m_f1b72c45450f: 需要重启 {0}
   m_f1db6ad31828: 已使用的兑换码会由服务器保护。
@@ -4457,7 +4452,6 @@ webui_v2:
   m_fd560b7e2a76: 高级 JSON 编辑
   m_fd583de610b9: 取消
   m_fd78d0dc9a94: 用量与账单
-  m_fdb532c774f5: 所有价格和换算参数需明确填写。发布会新增版本，不覆盖历史报价。
   m_fde32be91e77: 保存为候选任务
   m_fe0599d9ebd3: 暂无匹配的对话。
   m_fe5936843c5f: 合并另一条记忆

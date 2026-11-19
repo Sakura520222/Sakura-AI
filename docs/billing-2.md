@@ -87,15 +87,13 @@ Embedding 和 Rerank 使用模型中心绑定的账号与模型。定价快捷�
 价格及计算用 Decimal，拒绝 float、NaN、负价格和不明确的单位。
 `credit_grant` 最多六位小数。测试价格均为测试样本，不能启用到生产。
 
-`/billing/admin/pricing` 发布不可变的 `account_id + provider_id + model_id + call_kind`
-价格版本；Provider 从已保存账号解析，同 Provider/模型的不同账号可独立定价。
-「模型调用」一份报价同时覆盖流式及非流式调用，定价类别统一为 `chat`。
-原始 Usage/请求尝试仍保存实际 `chat` 或 `chat_stream`，计价快照同时保存
-实际调用类型和定价类别。压缩、Embedding、Rerank 继续保留独立定价类别。
-历史未绑定报价使用 `account_id=null` 的 Provider 范围。迁移有 Token 报价的旧
-检索配置时，为对应账号追加价格版本，并记录新旧价格 ID，保留原始报价和引用。
-版本号继续使用 Provider/模型/调用类型的全局递增审计序列，以兼容原唯一约束；
-不同账号版本号可能不连续，查价仍严格按账号隔离。
+在管理后台「模型价格」为每组账号、Provider、模型和调用类型保存一条当前价格。
+Provider 从已保存的账号解析，同 Provider 和模型的不同账号可独立定价。
+保存成功后，新发起的上游请求立即读取当前价。流式和非流式调用共用 `chat` 定价，
+原始 Usage 及请求尝试保留各自的 `chat` 或 `chat_stream` 调用类型。
+压缩、Embedding 和 Rerank 各自定价。明确未绑定账号的调用使用 Provider 定价，
+账号调用必须有对应账号的价格。
+
 配置必须提供 `currency`、`settlement_currency`、`fx_rate`、`markup`、
 `credits_per_currency_unit`：
 
@@ -103,27 +101,19 @@ Embedding 和 Rerank 使用模型中心绑定的账号与模型。定价快捷�
 | --- | --- |
 | tokens | input_price/output_price，每百万 Token；独立 cached_input_price/cache_creation_price/reasoning_price 需要实际对应计量 |
 
-历史执行可以按原有冻结的非 Token 报价结算和对账。启用 Credits 或发布模型报价
-时，配置须支持供应商报告 Token 用量，账本仍保留供应商返回的其他计量作为证据。
+模型价格使用供应商报告的 Token，账本保留供应商返回的其他计量作为证据。
 
-原始 Usage、Provider 成本、结算金额与应付 Credits 分层保存。每条费用有 Usage
-引用、价格版本、语义/计量快照、换算参数及舍入规则。调用前冻结价格，管理员
-改价不影响历史。Fallback 按实际命中的账号、Provider、模型定价，不使用
-TokenTracker 展示估算。调用尝试、原始 Usage、计价快照和人工对账均保留
-account_id；人工核对不能用其他账号的报价替换该调用。
-
-旧 API 提交 `call_kind=chat_stream` 会发布新的统一 `chat` 版本。旧流式报价、
-已固定报价的调用和历史账单保持原版本及原金额，不原地修改。仅有旧流式报价
-时不会替管理员推断普通调用应收哪种价格；请载入旧版本审核后发布统一模型
-报价，新请求才能使用。启用收费检查只要求统一模型报价，不再分别要求流式
-报价。尚未结算的历史异常币种/配置进入待核对定价状态，不凭未知币种算精确费。
+原始 Usage、Provider 成本、结算金额与应付 Credits 分层保存。每次上游调用
+发送前记录自身的费率与换算参数。最终费用记录保留 Usage 引用、费率、计量语义、
+换算参数及舍入规则，账本可按实际结算事实复算。Fallback 按实际命中的账号、
+Provider 和模型定价。无法核验的币种、用量或费率进入待核对状态。
 非零价格/汇率支持最多 36 位有效数字、36 位小数；超过支持精度明确拒绝，
 计算使用独立的高精度 Decimal 上下文。货币与来源的比例退款用整数除余计算，
 保留累计尾数，不能依赖进程默认 Decimal 精度。
 操作内累计未舍入费用后向上舍入至微 Credit，增量结算收取累计应付与已结算
 的差额，不对每个辅助调用分别进位。
 
-模型确实不支持的维度可在版本化配置中明确指定 cache_read_supported /
+模型确实不支持的维度可在价格配置中明确指定 cache_read_supported /
 cache_creation_supported / reasoning_supported=false，并保留缺失计量为 null；
 不能为绕过待核对而声明不真实的能力。未知缓存或独立 Gemini thoughts 不当作
 零。只有明确不支持，或相同的包含式费率证明分量不影响金额，才可在缺少分量
@@ -375,35 +365,15 @@ failed/cancelled；冲正通过引用原交易的追加流水表现。
 费用，不自动退掉此前成功阶段。已核对的失败/取消执行可按原 ID 从检查点恢复；
 恢复后成功则按该操作实际可收费 Usage 累计结算。用户明确重跑使用新 ID。
 
-## 迁移、切换与回滚
+## 初始化与计费验证
 
-1. 停止旧 API/Worker 后部署同一版本，保持收费关闭；不混跑旧 bonus 写入或
-   次数收费。沿用 init_db/migrate_schema_async 自动建表、补列及必要约束、索引。
-   迁移角色需要普通的 CREATE/ALTER/INDEX 数据库权限；迁移失败会在真实阶段
-   返回实际错误，不做任何触发器或实例级权限预检。
-2. 按 [旧权益迁移](billing-legacy-migration.md) dry-run 审计并审核源快照；未知
-   历史仅标记待核对，不从当前 Plan 猜购买内容、不归零、不追讨历史消费。
-   可按审核清单显式 conversion_credits 转换可靠来源；不存在默认“1 次 = 1
-   Credit”。保留限流来源，转换一次性余额及入账必须同事务、可重跑。
-3. 为每个实际主/压缩/Fallback AI 账号配置模型报价，并配置独立辅助/外部 RAG
-   模型价格及换算；正式商业参数待
-   配置。收费启用校验拒绝未审计的已购旧权益和缺价格路由；后来新增的未知
-   路由仍在发请求前拒绝。旧期初 Usage 不追溯收费。
-4. 在隔离库验证购买/兑换 → Credits → AI → Usage → 定价 → 结算 → 账单，
-   以及失败/退款。购买 Credits 不随订阅到期清空。订阅按确认支付周期发放，
-   每日重置不能当每日充值。其他有效订阅、基础限额和其他购买来源不被撤销。
-
-回滚可停止新入场/关闭新操作收费，但已开始操作仍按其政策快照恢复结算。
-保留账本及新版本维护能力，不恢复错误 bonus 写入，不删除流水或改历史金额。
-数据库整体恢复须对照外部支付、退款及 Usage 对账。
-
-账号定价升级新增 Usage/调用尝试/报价的 account_id、报价 scope_key 与唯一索引，
-沿用正常启动迁移。旧报价和旧调用保留未绑定身份及冻结版本，不从当前账号配置
-猜测历史归属；旧 Provider 报价不能作为新账号调用的自动兜底。升级前保持收费
-关闭，重启 API/Worker 完成增量迁移并为实际账号发布正式报价后再启用。已经
-开始的旧执行仍按自身冻结报价核对/结算，恢复后新请求同样需要账号报价。
-升级不修改既有流水或价格金额；新增迁移尚未在部署数据库执行，不能把隔离
-SQLite 验证当成生产升级成功。
+1. 通过 Setup 初始化空数据库。先保持 Credits 计费关闭。
+2. 为主模型、压缩、备用路由和配置的 Embedding/Rerank 保存对应账号的当前价格。
+   启用计费校验会核对必要路由、价格和 Usage 能力。
+3. 在隔离环境验证 Credits 发放、AI 调用、实际 Usage、结算与账单，并验证失败、
+   退款和余额。购买的 Credits 在订阅到期后仍保留。
+4. 如需暂停收费，关闭新操作的收费入口。已开始的操作按自身政策与费率继续对账；
+   数据库恢复时核对外部支付、退款及 Usage。
 
 ### 数据库初始化与权限要求
 
@@ -437,9 +407,9 @@ uv run python scripts/billing_maintenance.py resolve-calls --manifest reviewed-u
 预留 = 有效执行预留 + 未确认退款隔离预留；可用余额 = 余额 - 预留。
 recover --apply 前确认执行已失联，不对仍在进行的长工具任务主动回收。
 Usage 核对清单是 JSON 数组，需 call_id/event_key/reason/usage/outcome，可提供
-审核 billing_units；无价格的原调用必须显式指定审核 price_profile_id。核对
-追加新 Usage 和审计，保留旧未知证据。已冻结费用不能原地改价改量，应追加
-引用原交易的冲正/调整。重复相同证据没有第二次财务效果。
+审核 billing_units。核对按调用入场时保存的费率计算。对于当时未取得价格的调用，
+须显式指定同一调用身份的当前 price_profile_id，经审核后保存所采用的费率。
+核对追加新 Usage 和审计，保留原始证据。已冻结费用的修正通过引用原交易的冲正或调整完成。重复相同证据没有第二次财务效果。
 
 Usage 核对必须在执行已有持久终态、且没有有效 queued/running Worker 所有权
 后应用；身份核验、事件重放与财务写入仍在事务中完成。Worker 请求尚在返回
@@ -599,10 +569,8 @@ Prompt、响应、凭据、内部价格快照或无权访问仓库；低余额�
 
 MySQL 定价身份（provider/account/model/scope/call kind）使用
 `utf8mb4_0900_bin`，同时区分大小写、Unicode 字符和末尾空格；MariaDB 兼容
-分支使用 `utf8mb4_nopad_bin`。启动时对旧表逐列进行幂等 COLLATION 迁移，保留
-原宽度、NULL/default/comment、唯一索引及全部历史价格/版本，
-不改数据库级排序规则，不重算已冻结账单。MySQL 要求支持该规则（8.0.17+，
-当前部署 8.4）；升级需要该表的 ALTER 权限，失败会阻止启动。NO PAD 的原因见
+分支使用 `utf8mb4_nopad_bin`。当前价格表创建时为身份列指定该排序规则，
+同一身份由唯一索引约束。NO PAD 的原因见
 [MySQL 官方说明](https://dev.mysql.com/doc/refman/8.4/en/charset-binary-collations.html)。
 
 用户用量、全局 Token 总数及按应用时区划分的趋势图共用审核证据验证规则，
