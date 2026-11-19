@@ -3,24 +3,30 @@
 from __future__ import annotations
 
 import argparse
-import io
 import os
-import struct
 import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
-    from .runner_asset import copy_verified_asset, extract_executable
+    from .runner_asset import (
+        RUNNER_BASE_IMAGE,
+        copy_verified_asset,
+        extract_executable,
+        validate_elf_architecture,
+        write_docker_context,
+    )
 else:
-    from runner_asset import copy_verified_asset, extract_executable
+    from runner_asset import (
+        RUNNER_BASE_IMAGE,
+        copy_verified_asset,
+        extract_executable,
+        validate_elf_architecture,
+        write_docker_context,
+    )
 
 VERSION = "1.19.6"
-_BASE_IMAGE = (
-    "docker.io/library/node:26-bookworm-slim@"
-    "sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1"
-)
 
 
 @dataclass(frozen=True)
@@ -55,7 +61,7 @@ ASSETS = {
     ),
 }
 
-_DOCKERFILE = f"""FROM {_BASE_IMAGE}
+_DOCKERFILE = f"""FROM {RUNNER_BASE_IMAGE}
 LABEL org.opencontainers.image.version="{VERSION}" \\
       org.opencontainers.image.source="https://github.com/anomalyco/opencode"
 COPY --chmod=0555 opencode /usr/local/bin/opencode
@@ -67,16 +73,6 @@ WORKDIR /workspace
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/opencode", "acp"]
 """.encode()
-
-
-def validate_elf(path: Path, machine: int) -> None:
-    with path.open("rb") as binary:
-        header = binary.read(20)
-    if len(header) != 20 or not header.startswith(b"\x7fELF\x02\x01\x01"):
-        raise ValueError("OpenCode runner is not a little-endian ELF64 executable")
-    kind, actual_machine = struct.unpack_from("<HH", header, 16)
-    if kind not in {2, 3} or actual_machine != machine:
-        raise ValueError("OpenCode runner does not match the target architecture")
 
 
 def stage_runner(source: Path, output: Path, release: ReleaseAsset) -> None:
@@ -92,17 +88,8 @@ def stage_runner(source: Path, output: Path, release: ReleaseAsset) -> None:
         context = private / "context.tar"
         copy_verified_asset(source, verified, release)
         extract_executable(verified, executable, release)
-        validate_elf(executable, release.elf_machine)
-        with tarfile.open(context, "x") as archive:
-            recipe = tarfile.TarInfo("Dockerfile")
-            recipe.mode = 0o444
-            recipe.size = len(_DOCKERFILE)
-            archive.addfile(recipe, io.BytesIO(_DOCKERFILE))
-            binary = tarfile.TarInfo("opencode")
-            binary.mode = 0o555
-            binary.size = executable.stat().st_size
-            with executable.open("rb") as reader:
-                archive.addfile(binary, reader)
+        validate_elf_architecture(executable, release.elf_machine)
+        write_docker_context(context, _DOCKERFILE, executable, "opencode")
         os.link(context, output)
 
 
