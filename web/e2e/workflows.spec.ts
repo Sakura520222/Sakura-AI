@@ -26,6 +26,9 @@ test('skills upload, disable and delete persist through the real local service',
   await dialog.getByRole('button', { name: '安装', exact: true }).click();
   const row = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Browser fixture', exact: true }) });
   await expect(row).toBeVisible();
+  await row.getByText('审查授权', { exact: true }).click();
+  await expect(row.getByText('只有已安装的单文件只读技能可以获得审查授权。')).toBeVisible();
+  await expect(row.getByLabel('GitHub 仓库 ID')).toHaveCount(0);
   await row.getByRole('button', { name: '停用 Browser fixture', exact: true }).click();
   await expect(row.getByText('已停用', { exact: true })).toBeVisible();
   await page.reload();
@@ -33,6 +36,45 @@ test('skills upload, disable and delete persist through the real local service',
   await row.getByRole('button', { name: '删除 Browser fixture', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: '确认', exact: true }).click();
   await expect(row).toHaveCount(0);
+});
+
+test('review skill access grants and revokes specific workflows through the real API', async ({ page }) => {
+  await page.goto('/app/agent/skills');
+  await page.getByRole('button', { name: '安装技能', exact: true }).click();
+  const install = page.getByRole('dialog');
+  await install.getByLabel('安装方式').selectOption('upload');
+  await install.getByLabel('SKILL.md 或 ZIP 文件').setInputFiles({
+    name: 'SKILL.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('---\nname: Browser review guidance\nallowed_tools: []\n---\nInspect the fixture.'),
+  });
+  await install.getByRole('button', { name: '安装', exact: true }).click();
+  const row = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Browser review guidance', exact: true }) });
+  await row.getByText('审查授权', { exact: true }).click();
+  await expect(row.getByText('还没有审查授权。')).toBeVisible();
+  await row.getByLabel('GitHub 仓库 ID').fill('42');
+  await row.getByLabel('PR 审查', { exact: true }).check();
+  await row.getByLabel('Issue 分析', { exact: true }).check();
+  const write = page.waitForResponse((response) => response.url().endsWith('/review-access') && response.request().method() === 'PUT');
+  await row.getByRole('button', { name: '添加授权', exact: true }).click();
+  const response = await write;
+  expect(response.status()).toBe(200);
+  expect(response.request().headers()['x-csrf-token']).toBeTruthy();
+  await expect(row.getByRole('status')).toHaveText('授权已添加。');
+  await page.reload();
+  await row.getByText('审查授权', { exact: true }).click();
+  const grants = row.getByRole('list', { name: '已保存的审查授权' });
+  await expect(grants.getByRole('listitem')).toHaveCount(2);
+  await grants.getByRole('button', { name: '撤销仓库 42 的 PR 审查 授权' }).click();
+  await expect(row.getByRole('status')).toHaveText('授权已撤销。');
+  await expect(grants.getByRole('listitem')).toHaveCount(1);
+  await expect(grants).toContainText('仓库 42 · Issue 分析');
+  await page.evaluate(() => localStorage.setItem('sakura.language', 'en'));
+  await page.reload();
+  await row.getByText('Review access', { exact: true }).click();
+  const englishGrants = row.getByRole('list', { name: 'Saved review grants' });
+  await expect(englishGrants.getByRole('listitem')).toHaveCount(1);
+  await expect(englishGrants).toContainText('Repository 42 · Issue analysis');
 });
 
 test('scan reports preserve a zero score and queue retry changes the real record', async ({ page }) => {

@@ -6168,12 +6168,23 @@ export interface components {
              */
             review_note: string;
         };
-        /** ReviewSkillAccess */
-        ReviewSkillAccess: {
+        /** ReviewSkillAccessUpdate */
+        ReviewSkillAccessUpdate: {
             /** Content Hash */
             content_hash: string;
             /** Grants */
             grants: components["schemas"]["ReviewSkillGrant"][];
+            /** Expected Grants */
+            expected_grants?: components["schemas"]["ReviewSkillGrant"][] | null;
+        };
+        /** ReviewSkillAccessView */
+        ReviewSkillAccessView: {
+            /** Content Hash */
+            content_hash: string;
+            /** Grants */
+            grants: components["schemas"]["ReviewSkillGrant"][];
+            /** Eligible */
+            eligible: boolean;
         };
         /** ReviewSkillGrant */
         ReviewSkillGrant: {
@@ -13738,7 +13749,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReviewSkillAccess"];
+                    "application/json": components["schemas"]["ReviewSkillAccessView"];
                 };
             };
             /** @description Validation Error */
@@ -13765,7 +13776,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReviewSkillAccess"];
+                "application/json": components["schemas"]["ReviewSkillAccessUpdate"];
             };
         };
         responses: {

@@ -10346,7 +10346,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReviewSkillAccess"
+                  "$ref": "#/components/schemas/ReviewSkillAccessView"
                 }
               }
             }
@@ -10394,7 +10394,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReviewSkillAccess"
+                "$ref": "#/components/schemas/ReviewSkillAccessUpdate"
               }
             }
           }
@@ -17424,7 +17424,7 @@
         "type": "object",
         "title": "ReviewNote"
       },
-      "ReviewSkillAccess": {
+      "ReviewSkillAccessUpdate": {
         "properties": {
           "content_hash": {
             "type": "string",
@@ -17438,6 +17438,21 @@
             "type": "array",
             "maxItems": 100,
             "title": "Grants"
+          },
+          "expected_grants": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReviewSkillGrant"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Grants"
           }
         },
         "additionalProperties": false,
@@ -17446,7 +17461,36 @@
           "content_hash",
           "grants"
         ],
-        "title": "ReviewSkillAccess"
+        "title": "ReviewSkillAccessUpdate"
+      },
+      "ReviewSkillAccessView": {
+        "properties": {
+          "content_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Content Hash"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewSkillGrant"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Grants"
+          },
+          "eligible": {
+            "type": "boolean",
+            "title": "Eligible"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "content_hash",
+          "grants",
+          "eligible"
+        ],
+        "title": "ReviewSkillAccessView"
       },
       "ReviewSkillGrant": {
         "properties": {

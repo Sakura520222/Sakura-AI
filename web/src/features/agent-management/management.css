@@ -119,6 +119,59 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.management-review-access {
+  display: grid;
+  gap: 12px;
+}
+.management-review-access p {
+  margin: 0;
+}
+.management-review-grants {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.management-review-grants li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.management-review-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 12px;
+}
+.management-review-form > label {
+  flex: 0 1 15rem;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.management-review-form fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 0;
+  margin: 0 0 8px;
+  border: 0;
+  min-inline-size: 0;
+}
+.management-review-form legend {
+  margin-bottom: 6px;
+}
+.management-review-form fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.management-review-form > button {
+  align-self: end;
+}
 .management-worktrees > div {
   display: flex;
   gap: 15px;
@@ -146,5 +199,8 @@
   }
   .management-details > div {
     grid-template-columns: 80px minmax(0, 1fr);
+  }
+  .management-review-form > label {
+    flex-basis: 100%;
   }
 }

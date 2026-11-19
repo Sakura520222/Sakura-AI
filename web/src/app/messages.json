@@ -243,6 +243,10 @@
     "最近活动",
     "Last activity"
   ],
+  "[\"PR 审查\",\"PR review\"]": [
+    "PR 审查",
+    "PR review"
+  ],
   "[\"恢复此备份？\",\"Restore this backup?\"]": [
     "恢复此备份？",
     "Restore this backup?"
@@ -414,6 +418,10 @@
   "[\"Host Updater 当前没有活跃任务，但此前请求的结果仍未确认。核对部署状态后，可解除本页提交锁并重新预检。\",\"Host Updater reports no active job, but the previous request outcome remains unconfirmed. After checking the deployment, unlock this page and run preflight again.\"]": [
     "Host Updater 当前没有活跃任务，但此前请求的结果仍未确认。核对部署状态后，可解除本页提交锁并重新预检。",
     "Host Updater reports no active job, but the previous request outcome remains unconfirmed. After checking the deployment, unlock this page and run preflight again."
+  ],
+  "[\"技能启用后，授权才会生效。\",\"Grants take effect when the skill is enabled.\"]": [
+    "技能启用后，授权才会生效。",
+    "Grants take effect when the skill is enabled."
   ],
   "[\"刷新模型\",\"Refresh models\"]": [
     "刷新模型",
@@ -695,6 +703,10 @@
     "操作未完成，请刷新扫描状态后重试。",
     "The action did not complete. Refresh the scan status and try again."
   ],
+  "[\"此仓库已有所选授权。\",\"This repository already has the selected access.\"]": [
+    "此仓库已有所选授权。",
+    "This repository already has the selected access."
+  ],
   "[\"将反馈整理为清晰的优先级和可执行的建议。\",\"Turn incoming feedback into clear priorities and actionable suggestions.\"]": [
     "将反馈整理为清晰的优先级和可执行的建议。",
     "Turn incoming feedback into clear priorities and actionable suggestions."
@@ -903,6 +915,10 @@
     "复制失败，请手动复制",
     "Copy failed; please copy manually"
   ],
+  "[\"还没有审查授权。\",\"No review access granted yet.\"]": [
+    "还没有审查授权。",
+    "No review access granted yet."
+  ],
   "[\"关于\",\"About\"]": [
     "关于",
     "About"
@@ -958,6 +974,10 @@
   "[\"重新检查\",\"Check again\"]": [
     "重新检查",
     "Check again"
+  ],
+  "[\"请选择至少一个工作流。\",\"Select at least one workflow.\"]": [
+    "请选择至少一个工作流。",
+    "Select at least one workflow."
   ],
   "[\"配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。\",\"Specify skipped paths, ignored extensions and recognized source code extensions.\"]": [
     "配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。",
@@ -1042,6 +1062,10 @@
   "[\"版本历史\",\"Revision history\"]": [
     "版本历史",
     "Revision history"
+  ],
+  "[\"此列表包含浏览器无法精确处理的仓库 ID，请使用 API 管理授权。\",\"This list contains a repository ID the browser cannot represent exactly. Manage these grants through the API.\"]": [
+    "此列表包含浏览器无法精确处理的仓库 ID，请使用 API 管理授权。",
+    "This list contains a repository ID the browser cannot represent exactly. Manage these grants through the API."
   ],
   "[\"Redis 连接\",\"Redis connection\"]": [
     "Redis 连接",
@@ -1150,6 +1174,10 @@
   "[\"查看全仓库检查的进度、报告与发现。\",\"Track full repository checks, reports and findings.\"]": [
     "查看全仓库检查的进度、报告与发现。",
     "Track full repository checks, reports and findings."
+  ],
+  "[\"撤销授权\",\"Revoke access\"]": [
+    "撤销授权",
+    "Revoke access"
   ],
   "[\"{0} 次未报告，{1} 次不完整\",\"{0} unreported, {1} incomplete\"]": [
     "{0} 次未报告，{1} 次不完整",
@@ -1267,6 +1295,10 @@
     "SKILL.md 或 ZIP 文件",
     "SKILL.md or ZIP file"
   ],
+  "[\"撤销仓库 {0} 的 {1} 授权\",\"Revoke {1} access for repository {0}\"]": [
+    "撤销仓库 {0} 的 {1} 授权",
+    "Revoke {1} access for repository {0}"
+  ],
   "[\"可用余额到达这个值时，通过你的通知偏好提醒。设置为 0 可关闭提醒。\",\"Receive an alert through your notification preferences when the available balance reaches this amount. Set 0 to disable.\"]": [
     "可用余额到达这个值时，通过你的通知偏好提醒。设置为 0 可关闭提醒。",
     "Receive an alert through your notification preferences when the available balance reaches this amount. Set 0 to disable."
@@ -1338,6 +1370,10 @@
   "[\"个展示仓库\",\"shared repositories\"]": [
     "个展示仓库",
     "shared repositories"
+  ],
+  "[\"只有已安装的单文件只读技能可以获得审查授权。\",\"Review access is available for installed, single-file, read-only skills.\"]": [
+    "只有已安装的单文件只读技能可以获得审查授权。",
+    "Review access is available for installed, single-file, read-only skills."
   ],
   "[\"正在恢复连接，更新结果尚未确认\",\"Reconnecting; the update outcome is not yet confirmed\"]": [
     "正在恢复连接，更新结果尚未确认",
@@ -3027,6 +3063,10 @@
     "调整自注册新用户相对基础额度的初始倍率。",
     "Adjust initial quota multiplier for self-registered users."
   ],
+  "[\"仓库 {0}\",\"Repository {0}\"]": [
+    "仓库 {0}",
+    "Repository {0}"
+  ],
   "[\"删除全部应用数据与用户，重新进入首次设置。此操作无法撤销。\",\"Delete all application data and users, then return to initial setup. This cannot be undone.\"]": [
     "删除全部应用数据与用户，重新进入首次设置。此操作无法撤销。",
     "Delete all application data and users, then return to initial setup. This cannot be undone."
@@ -4079,6 +4119,10 @@
     "技能已更新",
     "Skill updated"
   ],
+  "[\"为指定的 GitHub 仓库选择可以参考此技能的工作流。\",\"Choose which workflows can use this skill in each GitHub repository.\"]": [
+    "为指定的 GitHub 仓库选择可以参考此技能的工作流。",
+    "Choose which workflows can use this skill in each GitHub repository."
+  ],
   "[\"当前 GitHub 账号没有该仓库的权限。\",\"Your GitHub account cannot access this repository.\"]": [
     "当前 GitHub 账号没有该仓库的权限。",
     "Your GitHub account cannot access this repository."
@@ -4646,6 +4690,10 @@
   "[\"应用正在准备登录入口。\",\"The application is preparing the sign-in page.\"]": [
     "应用正在准备登录入口。",
     "The application is preparing the sign-in page."
+  ],
+  "[\"工作流\",\"Workflows\"]": [
+    "工作流",
+    "Workflows"
   ],
   "[\"请输入 Issue 地址或引用。\",\"Enter an issue URL or reference.\"]": [
     "请输入 Issue 地址或引用。",
@@ -5243,6 +5291,14 @@
     "撤销经验",
     "Revoke experience"
   ],
+  "[\"此技能的审查授权最多 100 条。\",\"A skill can have up to 100 review grants.\"]": [
+    "此技能的审查授权最多 100 条。",
+    "A skill can have up to 100 review grants."
+  ],
+  "[\"请输入有效的数字仓库 ID。\",\"Enter a valid numeric repository ID.\"]": [
+    "请输入有效的数字仓库 ID。",
+    "Enter a valid numeric repository ID."
+  ],
   "[\"已发行的套餐\",\"Issued plan\"]": [
     "已发行的套餐",
     "Issued plan"
@@ -5559,6 +5615,10 @@
     "3. 单模型能力与参数覆盖",
     "3. Per-model capabilities & parameters"
   ],
+  "[\"技能或授权有变更。请核对当前授权后重试。\",\"The skill or its access changed. Check the current grants and try again.\"]": [
+    "技能或授权有变更。请核对当前授权后重试。",
+    "The skill or its access changed. Check the current grants and try again."
+  ],
   "[\"初始用户与管理员额度\",\"Initial user & admin quotas\"]": [
     "初始用户与管理员额度",
     "Initial user & admin quotas"
@@ -5818,6 +5878,10 @@
   "[\"此内容当前无法读取。\",\"This content cannot be read right now.\"]": [
     "此内容当前无法读取。",
     "This content cannot be read right now."
+  ],
+  "[\"未能更新授权，请重试。\",\"Could not update review access. Try again.\"]": [
+    "未能更新授权，请重试。",
+    "Could not update review access. Try again."
   ],
   "[\"选择备份文件\",\"Choose a backup file\"]": [
     "选择备份文件",
@@ -6179,6 +6243,10 @@
     "配额",
     "Quota"
   ],
+  "[\"已保存的审查授权\",\"Saved review grants\"]": [
+    "已保存的审查授权",
+    "Saved review grants"
+  ],
   "[\"发件人名称\",\"Sender name\"]": [
     "发件人名称",
     "Sender name"
@@ -6422,6 +6490,10 @@
   "[\"更新代码检索索引，帮助定位相关实现。\",\"Refresh the code index to locate relevant implementations.\"]": [
     "更新代码检索索引，帮助定位相关实现。",
     "Refresh the code index to locate relevant implementations."
+  ],
+  "[\"授权已添加。\",\"Access granted.\"]": [
+    "授权已添加。",
+    "Access granted."
   ],
   "[\"安全\",\"Security\"]": [
     "安全",
@@ -6907,6 +6979,10 @@
     "上一页",
     "Previous page"
   ],
+  "[\"审查授权\",\"Review access\"]": [
+    "审查授权",
+    "Review access"
+  ],
   "[\"差异\",\"Differences\"]": [
     "差异",
     "Differences"
@@ -6947,6 +7023,10 @@
     "无法保存记忆，请检查内容和仓库权限。",
     "Could not save this memory. Check the content and repository access."
   ],
+  "[\"添加授权\",\"Grant access\"]": [
+    "添加授权",
+    "Grant access"
+  ],
   "[\"私有\",\"Private\"]": [
     "私有",
     "Private"
@@ -6982,6 +7062,10 @@
   "[\"停止当前扫描执行。\",\"Stop the current scan execution.\"]": [
     "停止当前扫描执行。",
     "Stop the current scan execution."
+  ],
+  "[\"GitHub 仓库 ID\",\"GitHub repository ID\"]": [
+    "GitHub 仓库 ID",
+    "GitHub repository ID"
   ],
   "[\"通知中心\",\"Notification center\"]": [
     "通知中心",
@@ -7030,6 +7114,10 @@
   "[\"身份验证器\",\"Authenticator app\"]": [
     "身份验证器",
     "Authenticator app"
+  ],
+  "[\"授权已撤销。\",\"Access revoked.\"]": [
+    "授权已撤销。",
+    "Access revoked."
   ],
   "[\"任务\",\"Task\"]": [
     "任务",

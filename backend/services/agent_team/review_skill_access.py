@@ -69,7 +69,7 @@ def persisted_review_access(skill: AgentSkill) -> ReviewSkillAccess | None:
     return access if access.content_hash == skill.content_hash else None
 
 
-def _passive(skill: AgentSkill) -> bool:
+def is_review_skill_eligible(skill: AgentSkill) -> bool:
     if (
         skill.source_type not in {"upload", "github", "builtin"}
         or skill.file_count != 1
@@ -94,7 +94,7 @@ async def set_review_skill_access(
     if len(grants) != len(access.grants):
         raise ValueError("Duplicate review Skill grants")
     if access.grants and (
-        access.content_hash != skill.content_hash or not _passive(skill)
+        access.content_hash != skill.content_hash or not is_review_skill_eligible(skill)
     ):
         raise ValueError("The installed Skill is no longer eligible for this grant")
     skill.review_access = access.model_dump_json() if access.grants else None
@@ -164,7 +164,7 @@ class ReviewSkillReader:
                 if (
                     (slug is not None and skill.slug != slug)
                     or skill.slug != normalize_skill_slug(skill.slug)
-                    or not _passive(skill)
+                    or not is_review_skill_eligible(skill)
                 ):
                     continue
                 access = persisted_review_access(skill)

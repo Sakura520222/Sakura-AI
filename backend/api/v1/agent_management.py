@@ -19,6 +19,8 @@ from backend.models.agent_team_models import AgentTeamTask
 from backend.services.agent_team import api_operations as team
 from backend.services.agent_team.review_skill_access import (
     ReviewSkillAccess,
+    ReviewSkillGrant,
+    is_review_skill_eligible,
     persisted_review_access,
     set_review_skill_access,
 )
@@ -89,6 +91,14 @@ class GithubSkill(BaseModel):
 class SkillState(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool
+
+
+class ReviewSkillAccessView(ReviewSkillAccess):
+    eligible: bool
+
+
+class ReviewSkillAccessUpdate(ReviewSkillAccess):
+    expected_grants: list[ReviewSkillGrant] | None = Field(default=None, max_length=100)
 
 
 def skill_view(skill: AgentSkill) -> SkillView:
@@ -227,7 +237,7 @@ async def toggle_skill(
     return success_response(data={"id": skill.id, "enabled": bool(skill.enabled)})
 
 
-@router.get("/skills/{skill_id}/review-access", response_model=ReviewSkillAccess)
+@router.get("/skills/{skill_id}/review-access", response_model=ReviewSkillAccessView)
 async def get_skill_review_access(
     skill_id: int,
     _user: dict = Depends(require_api_super_admin),
@@ -236,8 +246,11 @@ async def get_skill_review_access(
     skill = await db.get(AgentSkill, skill_id)
     if skill is None:
         raise HTTPException(404, "skill_not_found")
-    return persisted_review_access(skill) or ReviewSkillAccess(
-        content_hash=skill.content_hash, grants=[]
+    access = persisted_review_access(skill)
+    return ReviewSkillAccessView(
+        content_hash=skill.content_hash,
+        grants=access.grants if access is not None else [],
+        eligible=is_review_skill_eligible(skill),
     )
 
 
@@ -246,7 +259,7 @@ async def get_skill_review_access(
 )
 async def update_skill_review_access(
     skill_id: int,
-    body: ReviewSkillAccess,
+    body: ReviewSkillAccessUpdate,
     user: dict = Depends(require_api_super_admin),
     db: AsyncSession = Depends(get_db),
 ):
@@ -255,8 +268,16 @@ async def update_skill_review_access(
     )
     if skill is None:
         raise HTTPException(404, "skill_not_found")
+    access = persisted_review_access(skill)
+    current_grants = access.grants if access is not None else []
+    if body.expected_grants is not None and body.expected_grants != current_grants:
+        raise HTTPException(409, "review_skill_access_changed")
     try:
-        await set_review_skill_access(db, skill, body)
+        await set_review_skill_access(
+            db,
+            skill,
+            ReviewSkillAccess(content_hash=body.content_hash, grants=body.grants),
+        )
     except ValueError:
         raise HTTPException(422, "invalid_review_skill_access") from None
     await db.commit()

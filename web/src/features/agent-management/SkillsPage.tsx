@@ -21,6 +21,7 @@ import {
   Timestamp,
 } from "../../components/workflow/Workflow";
 import { ManagementGuard, ManagementNav, formatBytes } from "./Management";
+import { SkillReviewAccess } from "./SkillReviewAccess";
 
 type Skill = components["schemas"]["SkillView"];
 type SkillList = components["schemas"]["SkillList"];
@@ -242,6 +243,9 @@ function SkillManager() {
                   )}
                 </dl>
                 <SkillFiles id={skill.id} />
+              </Disclosure>
+              <Disclosure title={t("审查授权", "Review access")}>
+                <SkillReviewAccess id={skill.id} enabled={skill.enabled} />
               </Disclosure>
             </article>
           ))}

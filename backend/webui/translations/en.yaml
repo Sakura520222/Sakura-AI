@@ -2582,6 +2582,7 @@ webui_v2:
   m_0833311dbaab: Description
   m_08478007ed40: Memories
   m_084b62b4ca1f: Last activity
+  m_08641a58aceb: PR review
   m_0875453a42ed: Restore this backup?
   m_0878ef3bda47: All features
   m_08d238289a05: No credential
@@ -2625,6 +2626,7 @@ webui_v2:
   m_0e6cb4d42965: Receive this notification
   m_0e7f62706aed: Not set
   m_0e9d1e9c783f: Host Updater reports no active job, but the previous request outcome remains unconfirmed. After checking the deployment, unlock this page and run preflight again.
+  m_0ec4a41e798a: Grants take effect when the skill is enabled.
   m_0f1e60f2c9c8: Refresh models
   m_0f3a32cb59c3: API endpoint
   m_0f56dc292dbc: Delete file
@@ -2695,6 +2697,7 @@ webui_v2:
   m_1787f8f8f2aa: Super admin
   m_178f89b5497a: Scan the QR code with your authenticator, then enter the code shown in the app.
   m_1791a3cced0c: The action did not complete. Refresh the scan status and try again.
+  m_17acece5deae: This repository already has the selected access.
   m_17e41c9592da: Turn incoming feedback into clear priorities and actionable suggestions.
   m_1822f2d5fa60: Your receiver must return the expected ownership challenge response.
   m_187c268799c0: Error details
@@ -2747,6 +2750,7 @@ webui_v2:
   m_1f0917f65eb9: '{0} approved'
   m_1f0d89c128e7: Purchase {0}?
   m_1f46219567ec: Copy failed; please copy manually
+  m_1f8452ee3dfe: No review access granted yet.
   m_1fb62d6d71f0: About
   m_1ffb5572bd0a: Apply adjustment
   m_200b50b74eb5: Automatic analysis, duplicate detection, assignee suggestions and templates
@@ -2761,6 +2765,7 @@ webui_v2:
   m_206b28c74135: Older memories
   m_209fb815f51b: Candidate
   m_20c8d48f791b: Check again
+  m_2118cb5fbcff: Select at least one workflow.
   m_2122e3cdadac: Specify skipped paths, ignored extensions and recognized source code extensions.
   m_2131711c8ec4: No matching entries.
   m_213511b228a8: Verification failed. Try again or sign in with GitHub again.
@@ -2782,6 +2787,7 @@ webui_v2:
   m_234eb57947ca: The provider rejected the credentials. Check the API key and model access.
   m_239c6083903d: All users, settings and business records will be deleted. Confirm that you are ready to start again from initial setup.
   m_23b16e7b11ac: Revision history
+  m_23ba45d5fefa: This list contains a repository ID the browser cannot represent exactly. Manage these grants through the API.
   m_23ebb1a8859b: Redis connection
   m_2404a3658e82: Edit code
   m_241909335748: Use server value
@@ -2809,6 +2815,7 @@ webui_v2:
   m_26e855ff98fa: Email address
   m_26f17e8e6dbb: Verifying…
   m_26f1f3c42d59: Track full repository checks, reports and findings.
+  m_27082005351f: Revoke access
   m_271dfef9b4e7: '{0} unreported, {1} incomplete'
   m_2722464f9a27: Stars
   m_2725a9fee47d: Complete
@@ -2838,6 +2845,7 @@ webui_v2:
   m_2a14a22961bc: Not supported
   m_2a315094665b: Delete passkey?
   m_2a3b488555ae: SKILL.md or ZIP file
+  m_2a737dd2d9d0: Revoke {1} access for repository {0}
   m_2a7c2262e29e: Receive an alert through your notification preferences when the available balance reaches this amount. Set 0 to disable.
   m_2a7d20a17ca8: Resume
   m_2a8da15c4d0e: 'Scan #{0}'
@@ -2856,6 +2864,7 @@ webui_v2:
   m_2c266a5eb7a0: Decline
   m_2ce5d56493a5: documents
   m_2cfa70246ea5: shared repositories
+  m_2d13bda6cee1: Review access is available for installed, single-file, read-only skills.
   m_2d1ba7b6300b: Reconnecting; the update outcome is not yet confirmed
   m_2d4ac5b71365: 'Min: {0}'
   m_2d64e2b8f571: The action could not complete. Refresh the task and try again.
@@ -3278,6 +3287,7 @@ webui_v2:
   m_66afb44c6959: In progress
   m_66ba85303d60: 'Range: {0}–{1}'
   m_6728f850b2b1: Adjust initial quota multiplier for self-registered users.
+  m_6740ac6c4885: Repository {0}
   m_674b6d2db8fc: Delete all application data and users, then return to initial setup. This cannot be undone.
   m_674cfed0f773: Not checked yet
   m_6799a01a299b: Connect GitHub, set up your administrator, and verify the AI model for reviews and analysis.
@@ -3541,6 +3551,7 @@ webui_v2:
   m_8987b3644c19: PR reviews per day
   m_899a6dea9518: Expired
   m_89c004bb6ef7: Skill updated
+  m_89ce2bcd52bb: Choose which workflows can use this skill in each GitHub repository.
   m_89f2484d395d: Your GitHub account cannot access this repository.
   m_8a06bdbb6922: Delete this conversation?
   m_8a10f8cee6d5: Reading the setup state failed. Try again.
@@ -3683,6 +3694,7 @@ webui_v2:
   m_9bbdf408962e: This change is recorded in the financial ledger. Confirm the user and amount.
   m_9be9eec92be1: Repository memory
   m_9c04cd0b41a2: The application is preparing the sign-in page.
+  m_9c2c63f08ae9: Workflows
   m_9c37abdaf571: Enter an issue URL or reference.
   m_9c41abc4700c: Pricing configuration (quote decimal amounts)
   m_9c4dbf86047f: Cache read
@@ -3832,6 +3844,8 @@ webui_v2:
   m_ae5519560e68: Delete skill?
   m_ae82259d8d71: Select all visible rows
   m_ae88f2f8ebe9: Revoke experience
+  m_aead48eb9e7a: A skill can have up to 100 review grants.
+  m_aedd3c8504c7: Enter a valid numeric repository ID.
   m_af1c7eeb45e1: Issued plan
   m_af9769309e51: Agent management
   m_af9f98f2b2c9: Attested source
@@ -3911,6 +3925,7 @@ webui_v2:
   m_b8eaccdde98f: Close unavailable job record?
   m_b8f2bafceb0c: Inline diff comments
   m_b90ea9540f83: 3. Per-model capabilities & parameters
+  m_b92b930317f5: The skill or its access changed. Check the current grants and try again.
   m_b94c0e029ccb: Initial user & admin quotas
   m_b98693a362d0: Agent tasks
   m_b9b0d48a7bfe: Could not create this task. Check issue access and configuration.
@@ -3976,6 +3991,7 @@ webui_v2:
   m_c37483f04163: Not running
   m_c38a895b8330: Save a memory from a completed chat message.
   m_c39688cc15ff: This content cannot be read right now.
+  m_c3acef937e6a: Could not update review access. Try again.
   m_c3bc65946d8c: Choose a backup file
   m_c3d06e89eb38: Describe the goal; leave blank to use the default.
   m_c3e4161684e7: Add experience
@@ -4066,6 +4082,7 @@ webui_v2:
   m_d0747c01a92f: New task
   m_d08487b96896: Repositories appear here once they are authorized through your GitHub App.
   m_d089d5221d8c: Quota
+  m_d08ad90e78e8: Saved review grants
   m_d09a27a1c6a4: Sender name
   m_d0a64dfae5cc: Confirm this announcement action.
   m_d0b1943d5772: Unread only
@@ -4127,6 +4144,7 @@ webui_v2:
   m_d7d3cf7c3db7: Account / model
   m_d7e29043cc2c: Maximum uses
   m_d80deadf38e0: Refresh the code index to locate relevant implementations.
+  m_d8115446d135: Access granted.
   m_d8331898204c: Security
   m_d837f52f7ffa: Requirements
   m_d8391a90c21e: Key
@@ -4248,6 +4266,7 @@ webui_v2:
   m_e6bce7b711a3: Verify model
   m_e6f268f8488d: Check the address, verification code, or channel status and try again.
   m_e70a7e5814ec: Previous page
+  m_e7523df9c83b: Review access
   m_e75a2c760a48: Differences
   m_e7e09690953c: New plan
   m_e8133076baf0: Source details
@@ -4258,6 +4277,7 @@ webui_v2:
   m_e90388073b23: Select an experience entry
   m_e9331d22c2c6: This conversation already has a reply in progress.
   m_e979dca1aeec: Could not save this memory. Check the content and repository access.
+  m_e9a85b6c66ae: Grant access
   m_e9d5acf28b04: Private
   m_e9ddecbd8123: Update issue
   m_e9e5c315db2e: Could not load accounts or provider catalog.
@@ -4267,6 +4287,7 @@ webui_v2:
   m_ea2ed36ae715: Discard account changes?
   m_eaae875b61be: Jump to latest
   m_eac34c8e1818: Stop the current scan execution.
+  m_eaca262d329c: GitHub repository ID
   m_eb0a02631bba: Notification center
   m_eb113a5f77c8: Repository scanning
   m_eb39d25f5c79: System
@@ -4279,6 +4300,7 @@ webui_v2:
   m_ec6dab1e9b4e: Image tag
   m_ec79ea0b6bf5: External review
   m_ecb4c5328992: Authenticator app
+  m_ecbc7ca05372: Access revoked.
   m_ecf94c7f2810: Task
   m_ed00e50f61cb: Adjustment
   m_ed0eda77ad62: New Agent task

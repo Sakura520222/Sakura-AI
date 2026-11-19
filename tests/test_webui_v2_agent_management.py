@@ -101,6 +101,7 @@ async def test_review_skill_access_requires_csrf_and_super_admin_and_can_be_revo
     path = f"/api/v1/agent/skills/{skill_id}/review-access"
     initial = (await client.get(path)).json()
     assert initial["grants"] == []
+    assert initial["eligible"] is True
     selected = {
         "content_hash": initial["content_hash"],
         "grants": [{"repository_id": 42, "workflow": "pr_review"}],
@@ -113,8 +114,12 @@ async def test_review_skill_access_requires_csrf_and_super_admin_and_can_be_revo
     wrong = {**selected, "content_hash": "a" * 64}
     assert (await client.put(path, headers=csrf(), json=wrong)).status_code == 422
     assert (await client.put(path, headers=csrf(), json=selected)).status_code == 200
-    assert (await client.get(path)).json() == selected
-    assert (await client.put(path, headers=csrf(), json=initial)).status_code == 200
+    assert (await client.get(path)).json() == {**selected, "eligible": True}
+    stale = {**selected, "expected_grants": [], "grants": []}
+    assert (await client.put(path, headers=csrf(), json=stale)).status_code == 409
+    assert (await client.get(path)).json()["grants"] == selected["grants"]
+    revoke = {**stale, "expected_grants": selected["grants"]}
+    assert (await client.put(path, headers=csrf(), json=revoke)).status_code == 200
     assert (await client.get(path)).json() == initial
 
 
