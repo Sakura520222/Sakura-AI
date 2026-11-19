@@ -1003,7 +1003,7 @@ async def test_search_via_api_ref_inaccessible_when_all_reads_fail():
     handler = SearchFilesToolHandler()
 
     result = await handler._search_via_api(
-        "keyword", repo, "feature/missing", [], True, None, None, 3, 20
+        "keyword", repo, "feature/missing", True, None, None, 3, 20
     )
 
     assert "error" in result
@@ -1024,7 +1024,7 @@ async def test_search_via_api_normal_match_does_not_flag_inaccessible():
     handler = SearchFilesToolHandler()
 
     result = await handler._search_via_api(
-        "keyword", repo, "feature/x", [], True, None, None, 3, 20
+        "keyword", repo, "feature/x", True, None, None, 3, 20
     )
 
     assert "error" not in result
@@ -1050,7 +1050,7 @@ async def test_search_via_api_uses_returned_size_before_blob_fetch():
     handler = SearchFilesToolHandler()
 
     result = await handler._search_via_api(
-        "keyword", repo, "main", [], True, None, None, 3, 20
+        "keyword", repo, "main", True, None, None, 3, 20
     )
 
     assert "error" not in result
@@ -1072,7 +1072,7 @@ async def test_dispatch_search_round_falls_back_to_per_file_when_api_unavailable
     config["use_search_api"] = True  # 触发 API 尝试 → isinstance 失败 → 降级 per_file
 
     result = await handler._dispatch_search_round(
-        "keyword", repo, "main", [], True, None, None, 3, 20, config
+        "keyword", repo, "main", True, None, None, 3, 20, config
     )
 
     assert "error" not in result

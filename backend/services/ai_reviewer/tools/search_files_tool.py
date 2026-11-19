@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 from loguru import logger
 
-from backend.core.config import get_strategy_config, path_matches_skip
+from backend.core.config import get_strategy_config
 
 # 常见的二进制文件后缀 / Common binary file extensions
 BINARY_EXTENSIONS = frozenset(
@@ -193,7 +193,7 @@ class SearchFilesToolHandler:
     """跨文件搜索工具处理器
 
     在仓库中跨文件搜索指定关键词，返回所有匹配的文件和行内容。
-    支持按文件后缀和目录过滤，自动跳过 skip_paths 和二进制文件。
+    支持按文件后缀和目录过滤，可跳过二进制文件。
     """
 
     def _get_config(self) -> dict:
@@ -274,9 +274,6 @@ class SearchFilesToolHandler:
             )
             skip_binary = config["skip_binary"]
 
-            # 读取 skip_paths / Read skip paths
-            skip_paths = get_strategy_config().get_file_filters().get("skip_paths", [])
-
             # 构造候选 ref / Build candidate refs
             # PR 场景：pr.head.sha；非 PR 场景：显式 branch -> 默认分支
             normalized_branch = (branch or "").strip() or None
@@ -305,7 +302,6 @@ class SearchFilesToolHandler:
                     keyword,
                     repo,
                     ref,
-                    skip_paths,
                     skip_binary,
                     file_extension,
                     directory,
@@ -355,7 +351,6 @@ class SearchFilesToolHandler:
         keyword: str,
         repo: Any,
         ref: str,
-        skip_paths: list[str],
         skip_binary: bool,
         file_extension: str | None,
         directory: str | None,
@@ -370,7 +365,6 @@ class SearchFilesToolHandler:
             keyword: 搜索关键词
             repo: GitHub 仓库对象
             ref: Git 引用 (SHA or branch)
-            skip_paths: 需要跳过的路径前缀列表
             skip_binary: 是否跳过二进制文件
             file_extension: 限定文件后缀
             directory: 限定搜索目录
@@ -394,7 +388,6 @@ class SearchFilesToolHandler:
                     keyword,
                     repo,
                     ref,
-                    skip_paths,
                     skip_binary,
                     file_extension,
                     directory,
@@ -416,7 +409,6 @@ class SearchFilesToolHandler:
                         keyword,
                         repo,
                         ref,
-                        skip_paths,
                         skip_binary,
                         file_extension,
                         directory,
@@ -434,7 +426,6 @@ class SearchFilesToolHandler:
             keyword,
             repo,
             ref,
-            skip_paths,
             skip_binary,
             file_extension,
             directory,
@@ -633,7 +624,6 @@ class SearchFilesToolHandler:
         keyword: str,
         repo: Any,
         ref: str,
-        skip_paths: list[str],
         skip_binary: bool,
         file_extension: str | None,
         directory: str | None,
@@ -646,7 +636,6 @@ class SearchFilesToolHandler:
             keyword: 搜索关键词
             repo: GitHub 仓库对象
             ref: Git 引用 (SHA or branch)
-            skip_paths: 需要跳过的路径前缀列表
             skip_binary: 是否跳过二进制文件
             file_extension: 限定文件后缀
             directory: 限定搜索目录
@@ -682,13 +671,11 @@ class SearchFilesToolHandler:
 
         keyword_lower = keyword.lower()
 
-        # 过滤候选文件（skip_paths / 二进制）/ Filter candidates
+        # 过滤候选二进制文件/ Filter candidates
         candidates: list[str] = []
         candidate_sizes: dict[str, int] = {}
         for item in data.get("items", []):
             file_path = item.get("path", "")
-            if path_matches_skip(file_path, skip_paths):
-                continue
             if skip_binary:
                 _, ext = (
                     file_path.rsplit(".", 1) if "." in file_path else (file_path, "")
@@ -775,7 +762,6 @@ class SearchFilesToolHandler:
         keyword: str,
         repo: Any,
         ref: str,
-        skip_paths: list[str],
         skip_binary: bool,
         file_extension: str | None,
         directory: str | None,
@@ -789,7 +775,6 @@ class SearchFilesToolHandler:
             keyword: 搜索关键词
             repo: GitHub 仓库对象
             ref: Git 引用 (SHA or branch)
-            skip_paths: 需要跳过的路径前缀列表
             skip_binary: 是否跳过二进制文件
             file_extension: 限定文件后缀
             directory: 限定搜索目录
@@ -830,10 +815,6 @@ class SearchFilesToolHandler:
                 normalized_ext = file_extension.lstrip(".")
                 if not path.endswith(f".{normalized_ext}"):
                     continue
-
-            # 跳过 skip_paths / Skip paths in skip list
-            if path_matches_skip(path, skip_paths):
-                continue
 
             # 跳过二进制文件 / Skip binary files
             if skip_binary:

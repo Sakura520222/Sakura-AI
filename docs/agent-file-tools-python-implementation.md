@@ -69,7 +69,7 @@ Agent Team 当前内置工具覆盖代码阅读、编辑、验证、审查和项
 | `list_directory` | 列出工作区目录 |
 | `glob` | 按 glob 模式查找文件 |
 | `search_in_files` | 在工作区内搜索文件内容 |
-| `run_command` | 在工作区内运行 shell 命令，并拦截黑名单高危命令 |
+| `run_command` | 在工作区内运行经沙箱约束的命令 |
 | `check_changes` | 查看当前工作区 Git diff 和状态摘要 |
 | `detect_project` | 识别项目类型、依赖文件和候选验证命令 |
 | `revert_file` | 将指定文件回退到基线版本 |
@@ -372,7 +372,7 @@ Sakura Agent Team 在此基础上增加了面向自动修复任务的边界：
 - 工具上下文绑定到 `agent_team_workspace_root` 下的隔离工作区。
 - 文件工具只能访问当前任务工作区内路径。
 - 搜索与 glob 会排除依赖目录、构建产物和常见缓存目录，减少噪声与大输出。
-- Shell 命令必须在工作区内执行，并受默认黑名单与 `agent_team_test_command_blocklist` 控制。
+- Shell 命令在工作区内执行，受任务权限和实际沙箱约束。
 - `detect_project` 可给出候选依赖安装和验证命令，但不能绕过命令安全策略。
 - `check_changes` 使用 Git diff/status 帮助 Agent 和审查 Agent 理解累计变更。
 - `revert_file` 用于撤销单文件错误修改，降低自动编辑风险。

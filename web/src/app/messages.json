@@ -995,10 +995,6 @@
     "请选择至少一个工作流。",
     "Select at least one workflow."
   ],
-  "[\"配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。\",\"Specify skipped paths, ignored extensions and recognized source code extensions.\"]": [
-    "配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。",
-    "Specify skipped paths, ignored extensions and recognized source code extensions."
-  ],
   "[\"没有匹配的条目。\",\"No matching entries.\"]": [
     "没有匹配的条目。",
     "No matching entries."
@@ -1915,6 +1911,10 @@
     "相关链接",
     "Useful links"
   ],
+  "[\"源码类型\",\"Source file types\"]": [
+    "源码类型",
+    "Source file types"
+  ],
   "[\"配置已保存，但审计记录写入失败。\",\"Configuration saved, but the audit record could not be written.\"]": [
     "配置已保存，但审计记录写入失败。",
     "Configuration saved, but the audit record could not be written."
@@ -1962,6 +1962,10 @@
   "[\"修改清单与保存结果\",\"Pending changes & save results\"]": [
     "修改清单与保存结果",
     "Pending changes & save results"
+  ],
+  "[\"配置审查时识别为源码的文件扩展名。\",\"Choose which file extensions are recognized as source during review.\"]": [
+    "配置审查时识别为源码的文件扩展名。",
+    "Choose which file extensions are recognized as source during review."
   ],
   "[\"GitHub 返回结果不明。请先核实仓库状态。\",\"GitHub did not confirm the result. Check the repository before trying again.\"]": [
     "GitHub 返回结果不明。请先核实仓库状态。",
@@ -4618,10 +4622,6 @@
   "[\"配置主模型\",\"Configure primary model\"]": [
     "配置主模型",
     "Configure primary model"
-  ],
-  "[\"文件过滤规则\",\"File filter rules\"]": [
-    "文件过滤规则",
-    "File filter rules"
   ],
   "[\"仅严重\",\"Critical only\"]": [
     "仅严重",

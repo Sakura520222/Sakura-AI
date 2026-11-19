@@ -146,24 +146,6 @@ coverage limitations in the summary without inventing findings.
     },
     # ---- 文件过滤规则 ----
     "file_filters": {
-        # 跳过的文件类型
-        "skip_extensions": [
-            ".lock",
-            ".gitignore",
-            ".dockerignore",
-            "LICENSE",
-        ],
-        # 跳过的文件路径
-        "skip_paths": [
-            "node_modules/",
-            "vendor/",
-            ".git/",
-            "dist/",
-            "build/",
-            "__pycache__/",
-            ".venv/",
-            "venv/",
-        ],
         # 代码文件扩展名（文档与配置类文本文件自 3.0.0 重构起长期纳入审查范围）
         "code_extensions": [
             ".py",

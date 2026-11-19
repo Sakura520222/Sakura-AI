@@ -153,7 +153,7 @@ def test_builtin_strategy_defaults_contain_four_tiers():
 
 def test_builtin_file_filters_contain_three_lists():
     filters = STRATEGY_SECTION_DEFAULTS["file_filters"]
-    assert set(filters) == {"skip_extensions", "skip_paths", "code_extensions"}
+    assert set(filters) == {"code_extensions"}
     for key, value in filters.items():
         assert isinstance(value, list) and value, key
 

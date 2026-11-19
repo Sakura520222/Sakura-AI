@@ -575,8 +575,6 @@ config:
     fetch_url_timeout: "Fetch Timeout (seconds)"
     fetch_url_max_content_length: "Max Content Length"
     fetch_url_max_download_size: "Max Download Size (bytes)"
-    fetch_url_domain_policy: "Domain Filter Policy"
-    fetch_url_domain_list: "Domain List"
     fetch_url_force_https: "Force HTTPS"
     fetch_url_allowed_content_types: "Allowed Content-Type"
     fetch_url_max_redirects: "Max Redirects"
@@ -671,8 +669,6 @@ config:
     fetch_url_timeout: "Fetch timeout in seconds"
     fetch_url_max_content_length: "Max extracted plain text length (characters), truncated if exceeded"
     fetch_url_max_download_size: "Max raw HTML download size (bytes) to prevent memory exhaustion"
-    fetch_url_domain_policy: "Domain filter policy: off (IP block only) / blacklist / whitelist"
-    fetch_url_domain_list: "Domain list (comma-separated), used as blacklist or whitelist per policy, supports * wildcard"
     fetch_url_force_https: "Force HTTPS only, reject HTTP plain text"
     fetch_url_allowed_content_types: "Allowed Content-Type values for fetching, separated by commas"
     fetch_url_max_redirects: "Maximum redirects allowed for a single fetch"
@@ -2775,7 +2771,6 @@ webui_v2:
   m_209fb815f51b: Candidate
   m_20c8d48f791b: Check again
   m_2118cb5fbcff: Select at least one workflow.
-  m_2122e3cdadac: Specify skipped paths, ignored extensions and recognized source code extensions.
   m_2131711c8ec4: No matching entries.
   m_213511b228a8: Verification failed. Try again or sign in with GitHub again.
   m_214b4fc1e896: Operations
@@ -3005,6 +3000,7 @@ webui_v2:
   m_3ce3637e6926: This memory will be removed from future chats.
   m_3d24bc21a7b8: Skipped
   m_3d28304d7552: Useful links
+  m_3d2a958deac8: Source file types
   m_3d86f5101586: Configuration saved, but the audit record could not be written.
   m_3d9c33d3a666: Development builds may contain unstable changes. Deployment checks must pass before an update can run.
   m_3df0d6e6a6be: Startup failed. Check the installed version and runtime environment.
@@ -3017,6 +3013,7 @@ webui_v2:
   m_3f148072a090: The operation failed. Try again shortly.
   m_3f4d6cbde5b6: Default
   m_3f575503beca: Pending changes & save results
+  m_3f667fae4aed: Choose which file extensions are recognized as source during review.
   m_3f74058b964b: GitHub did not confirm the result. Check the repository before trying again.
   m_3fb2517a80c0: Add AI account
   m_3fd708ab4ba3: Model calls
@@ -3681,7 +3678,6 @@ webui_v2:
   m_97fba9d228a3: GitHub label definitions
   m_97ffe22da2d3: Start cloud task
   m_98339735049d: Configure primary model
-  m_983e15563fba: File filter rules
   m_9855e963248b: Critical only
   m_9857aabae342: Download backup
   m_986421599659: Reviews

@@ -575,8 +575,6 @@ config:
     fetch_url_timeout: "抓取超时（秒）"
     fetch_url_max_content_length: "最大内容长度"
     fetch_url_max_download_size: "最大下载大小（字节）"
-    fetch_url_domain_policy: "域名过滤策略"
-    fetch_url_domain_list: "域名列表"
     fetch_url_force_https: "强制 HTTPS"
     fetch_url_allowed_content_types: "允许的 Content-Type"
     fetch_url_max_redirects: "最大重定向次数"
@@ -671,8 +669,6 @@ config:
     fetch_url_timeout: "抓取超时时间（秒）"
     fetch_url_max_content_length: "提取的纯文本最大长度（字符），超出部分截断"
     fetch_url_max_download_size: "原始 HTML 最大下载大小（字节），防止内存耗尽"
-    fetch_url_domain_policy: "域名过滤策略：off（仅 IP 拦截）/ blacklist（黑名单）/ whitelist（白名单）"
-    fetch_url_domain_list: "域名列表（逗号分隔），根据策略用作黑名单或白名单，支持 * 通配符"
     fetch_url_force_https: "强制仅允许 HTTPS 协议，拒绝 HTTP 明文传输"
     fetch_url_allowed_content_types: "允许抓取的 Content-Type，多个 MIME 类型用逗号分隔"
     fetch_url_max_redirects: "单次抓取允许跟随的最大重定向次数"
@@ -2774,7 +2770,6 @@ webui_v2:
   m_209fb815f51b: 候选
   m_20c8d48f791b: 重新检查
   m_2118cb5fbcff: 请选择至少一个工作流。
-  m_2122e3cdadac: 配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。
   m_2131711c8ec4: 没有匹配的条目。
   m_213511b228a8: 登录验证失败，请重试或重新使用 GitHub 登录。
   m_214b4fc1e896: 任务账单
@@ -3004,6 +2999,7 @@ webui_v2:
   m_3ce3637e6926: 删除后，这条记忆将不再用于后续对话。
   m_3d24bc21a7b8: 已跳过
   m_3d28304d7552: 相关链接
+  m_3d2a958deac8: 源码类型
   m_3d86f5101586: 配置已保存，但审计记录写入失败。
   m_3d9c33d3a666: 开发版可能包含尚未稳定的变更。选择后仍需通过部署预检，才能执行更新。
   m_3df0d6e6a6be: 启动失败，请检查安装版本和运行环境。
@@ -3016,6 +3012,7 @@ webui_v2:
   m_3f148072a090: 操作失败，请稍后重试。
   m_3f4d6cbde5b6: 默认
   m_3f575503beca: 修改清单与保存结果
+  m_3f667fae4aed: 配置审查时识别为源码的文件扩展名。
   m_3f74058b964b: GitHub 返回结果不明。请先核实仓库状态。
   m_3fb2517a80c0: 添加 AI 账号
   m_3fd708ab4ba3: 模型调用
@@ -3680,7 +3677,6 @@ webui_v2:
   m_97fba9d228a3: GitHub 标签定义
   m_97ffe22da2d3: 启动云端任务
   m_98339735049d: 配置主模型
-  m_983e15563fba: 文件过滤规则
   m_9855e963248b: 仅严重
   m_9857aabae342: 下载备份
   m_986421599659: 代码审查

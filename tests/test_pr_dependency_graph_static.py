@@ -122,7 +122,6 @@ def test_incremental_graph_uses_all_pr_file_metadata(service):
         make_github_file("README.md"),
     ]
     strategy_config = MagicMock()
-    strategy_config.should_skip_file.return_value = False
     strategy_config.is_code_file.side_effect = lambda path: path.endswith(".py")
 
     with patch(

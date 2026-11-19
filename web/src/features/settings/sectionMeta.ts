@@ -257,10 +257,10 @@ export const CATEGORY_SECTION_BLUEPRINTS: Record<
       id: "strategy.file_filters",
       kind: "group",
       group: "strategy.file_filters",
-      title: ["文件过滤规则", "File filter rules"],
+      title: ["源码类型", "Source file types"],
       summary: [
-        "配置审查时跳过的目录、扩展名以及识别为源码的后缀列表。",
-        "Specify skipped paths, ignored extensions and recognized source code extensions.",
+        "配置审查时识别为源码的文件扩展名。",
+        "Choose which file extensions are recognized as source during review.",
       ],
     },
     {

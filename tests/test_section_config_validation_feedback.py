@@ -38,8 +38,8 @@ def validate(section, changes):
         ),
         (
             "strategy.file_filters",
-            {"skip_paths": [{"secret": "PRIVATE_SECRET"}]},
-            "skip_paths[0]",
+            {"code_extensions": [{"secret": "PRIVATE_SECRET"}]},
+            "code_extensions[0]",
             "string_required",
         ),
         (

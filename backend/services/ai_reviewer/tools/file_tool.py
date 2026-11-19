@@ -329,14 +329,6 @@ class FileToolHandler:
             文件内容字典
         """
         try:
-            # 检查是否应该跳过该路径
-            if get_strategy_config().is_path_skipped(file_path):
-                logger.info(f"跳过读取文件（在skip_paths中）: {file_path}")
-                return {
-                    "file_path": file_path,
-                    "error": "该路径在跳过列表中，无法访问",
-                }
-
             # start_char 仅用于行范围读取的超长单行续读，搜索模式下无意义
             if start_char is not None and (
                 start_line is None or end_line is None or search_pattern is not None
@@ -1008,16 +1000,6 @@ class FileToolHandler:
             目录内容字典
         """
         try:
-            # 检查是否应该跳过该路径
-            if get_strategy_config().is_path_skipped(directory):
-                logger.info(f"跳过列出目录（在skip_paths中）: {directory}")
-                return {
-                    "directory": directory,
-                    "error": "该路径在跳过列表中，无法访问",
-                    "items": [],
-                    "count": 0,
-                }
-
             # 智能分支选择 / Intelligent branch selection
             # PR 场景：HEAD -> base；非 PR 场景：显式 branch -> 默认分支
             fetch = self._fetch_contents(directory, repo, pr, branch, path_kind="目录")
@@ -1045,11 +1027,7 @@ class FileToolHandler:
 
             if isinstance(contents, list):
                 items = []
-                # 过滤掉skip_paths中的项目 / Filter out items in skip_paths
-                strategy_cfg = get_strategy_config()
                 for item in contents:
-                    if strategy_cfg.is_path_skipped(item.path):
-                        continue
                     items.append(
                         {
                             "name": item.name,
@@ -1063,27 +1041,13 @@ class FileToolHandler:
                     "directory": directory,
                     "items": items,
                     "count": len(items),
-                    "filtered": (
-                        len(contents) - len(items) if len(items) < len(contents) else 0
-                    ),
+                    "filtered": 0,
                     "branch": branch_used or "unknown",
                     "branch_requested": branch_requested,
                     "branch_used": branch_used,
                     "tried_branches": tried_branches,
                 }
             else:
-                # 单个文件 - 也需要检查skip_paths / Single file: also check skip_paths
-                if get_strategy_config().is_path_skipped(contents.path):
-                    return {
-                        "directory": directory,
-                        "error": "该路径在跳过列表中",
-                        "items": [],
-                        "count": 0,
-                        "branch_requested": branch_requested,
-                        "branch_used": branch_used,
-                        "tried_branches": tried_branches,
-                    }
-
                 # 单个文件
                 return {
                     "directory": directory,

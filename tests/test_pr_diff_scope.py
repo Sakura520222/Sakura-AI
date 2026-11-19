@@ -255,7 +255,6 @@ async def test_summary_rebuilds_full_pr_and_drops_old_generated_claims(case):
 async def test_summary_counts_non_code_and_filtered_files_consistently(case):
     case.pr_files.append(file_change("uv.lock", additions=5, deletions=3))
     case.pr.changed_files = 3
-    case.config.should_skip_file = lambda path: path == "uv.lock"
     case.config.is_code_file = lambda path: path != "uv.lock"
     analysis = case.analyzer._analyze_pr_sync(case.info, allow_incremental=True)
     service = PRSummaryService(None)

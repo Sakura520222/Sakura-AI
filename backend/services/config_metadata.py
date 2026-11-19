@@ -119,7 +119,7 @@ SEARCH_ALIASES: dict[str, str] = {
     "enable_pr_dependency_graph": "依赖关系图 模块图 dependency graph",
     "strategy.review_policy": "批准 拦截 阻止 请求修改 approve request changes block policy threshold",
     "strategy.strategies": "快速 标准 深度 大型 分级 提示词 quick standard deep large prompt tier",
-    "strategy.file_filters": "忽略文件 排除目录 黑名单 ignore exclude filter",
+    "strategy.file_filters": "源码类型 文件扩展名 source code extensions",
     "strategy.context_enhancement": "仓库记忆 上下文 搜索 sakura memory tools",
     "agent_team_execution_backend": "自动修复 代理 沙箱 容器 隔离 coding agent docker sandboxd local",
     "agent_team_network_policy": "网络隔离 联网 egress firewall proxy",

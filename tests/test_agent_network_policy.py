@@ -162,8 +162,6 @@ async def test_parameter_handlers_reload_database_values_without_ttl(monkeypatch
         fetch_url_timeout=15,
         fetch_url_max_content_length=5000,
         fetch_url_max_download_size=1024,
-        fetch_url_domain_policy="off",
-        fetch_url_domain_list="",
         fetch_url_force_https=False,
         fetch_url_allowed_content_types="text/html",
         fetch_url_max_redirects=5,

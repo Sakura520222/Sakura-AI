@@ -393,7 +393,7 @@ async def test_restore_replaces_strategy_section_exactly():
     )
     extra_row = AppConfig(
         key_name="strategy.file_filters",
-        key_value=json.dumps({"skip_paths": [".git/"]}),
+        key_value=json.dumps({"code_extensions": [".py"]}),
         description="strategy.file_filters",
     )
     session = _FakeSession([strategies_row, extra_row])
