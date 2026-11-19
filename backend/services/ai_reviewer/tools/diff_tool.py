@@ -62,6 +62,14 @@ class DiffToolHandler:
             return {"error": "缺少必填参数: file_path"}
 
         file_info = self._files_data.get(file_path)
+        if file_info is None:
+            former_paths = [
+                info
+                for info in self._files_data.values()
+                if info.get("previous_path") == file_path
+            ]
+            if len(former_paths) == 1:
+                file_info = former_paths[0]
         if not file_info:
             # 尝试模糊匹配
             available = list(self._files_data.keys())
@@ -75,6 +83,12 @@ class DiffToolHandler:
                 "hint": hint,
             }
 
+        file_path = file_info["path"]
+        metadata = {
+            field: file_info[field]
+            for field in ("previous_path", "patch_source", "patch_unavailable")
+            if field in file_info
+        }
         patch = file_info.get("patch")
         if not patch:
             return {
@@ -84,6 +98,7 @@ class DiffToolHandler:
                 "additions": file_info.get("additions", 0),
                 "deletions": file_info.get("deletions", 0),
                 "info": "该文件没有 diff 内容（可能是二进制文件或仅有元数据变更）",
+                **metadata,
             }
 
         self.delivered_patch_paths.add(file_path)
@@ -94,6 +109,7 @@ class DiffToolHandler:
             "additions": file_info.get("additions", 0),
             "deletions": file_info.get("deletions", 0),
             "diff": patch,
+            **metadata,
         }
 
     async def list_changed_files(self) -> dict[str, Any]:
@@ -115,6 +131,15 @@ class DiffToolHandler:
                     "deletions": info.get("deletions", 0),
                     "changes": info.get("changes", 0),
                     "has_diff": bool(info.get("patch")),
+                    **{
+                        field: info[field]
+                        for field in (
+                            "previous_path",
+                            "patch_source",
+                            "patch_unavailable",
+                        )
+                        if field in info
+                    },
                 }
             )
 

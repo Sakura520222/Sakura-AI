@@ -9,6 +9,7 @@ import subprocess
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from threading import Timer
 from types import SimpleNamespace
 
 _OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -52,12 +53,20 @@ def _safe_path(path: str) -> str:
 class PinnedRepoAdapter:
     """The file API used by a scan. GitHub credentials never reach Git."""
 
-    def __init__(self, repo_path: str, full_name: str, commit_sha: str) -> None:
+    def __init__(
+        self,
+        repo_path: str,
+        full_name: str,
+        commit_sha: str,
+        *,
+        verified_diff_base_sha: str | None = None,
+    ) -> None:
         if not isinstance(commit_sha, str) or not _OBJECT_ID.fullmatch(commit_sha):
             raise ValueError("Repository scan requires a verified local commit SHA")
         self.repo_path = repo_path
         self.full_name = full_name
         self.default_branch = self.commit_sha = commit_sha
+        self.verified_diff_base_sha = verified_diff_base_sha
         self._executable = shutil.which("git")
         if self._executable is None:
             raise RuntimeError("Git is unavailable for local scan evidence")
@@ -86,27 +95,50 @@ class PinnedRepoAdapter:
             parent = PurePosixPath(name).parent.as_posix()
             self._children["" if parent == "." else parent].append(entry)
 
-    def _git(self, *args: str) -> bytes:
+    def _git(self, *args: str, max_output_bytes: int | None = None) -> bytes:
+        argv = [
+            self._executable,
+            "--no-replace-objects",
+            "-c",
+            "protocol.allow=never",
+            *args,
+        ]
+        env = {
+            key: os.environ[key]
+            for key in ("SystemRoot", "WINDIR")
+            if key in os.environ
+        } | {
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_ALLOW_PROTOCOL": "",
+        }
+        if max_output_bytes is not None:
+            with subprocess.Popen(
+                argv,
+                cwd=self.repo_path,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            ) as process:
+                timeout = Timer(15, process.kill)
+                timeout.daemon = True
+                timeout.start()
+                try:
+                    output = process.stdout.read(max_output_bytes + 1)
+                    if len(output) > max_output_bytes:
+                        raise OverflowError("Local Git diff exceeded its output limit")
+                    if process.wait():
+                        raise RuntimeError("Local Git snapshot object is unavailable")
+                    return output
+                finally:
+                    timeout.cancel()
+                    if process.poll() is None:
+                        process.kill()
         result = subprocess.run(
-            [
-                self._executable,
-                "--no-replace-objects",
-                "-c",
-                "protocol.allow=never",
-                *args,
-            ],
+            argv,
             cwd=self.repo_path,
-            env={
-                key: os.environ[key]
-                for key in ("SystemRoot", "WINDIR")
-                if key in os.environ
-            }
-            | {
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_NO_LAZY_FETCH": "1",
-                "GIT_ALLOW_PROTOCOL": "",
-            },
+            env=env,
             capture_output=True,
             timeout=15,
             check=False,

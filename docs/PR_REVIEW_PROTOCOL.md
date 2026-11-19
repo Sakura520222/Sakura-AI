@@ -117,8 +117,12 @@ not affect this decision.
 
 Review evidence records the checked GitHub base and head commits. Repository
 file and search tools read the local head fetched through the base repository's
-authenticated PR ref, including for fork contributions. Inline anchors come
-from the checked net PR diff. A queued update switches the diff and local tree
+authenticated PR ref, including for fork contributions. GitHub's checked
+merge-base or verified incremental predecessor authorizes the other Git
+object for local patch generation. `get_file_diff` reports binary, metadata-only,
+oversize, and unverified patches explicitly. Auto-approval requires complete,
+verified textual evidence. Inline anchors come from the checked GitHub net PR
+diff. A queued update switches the diff and local tree
 after the Activity transcript, trigger, and queue checkpoint commit together.
 GitHub publication verifies both commits again and attaches the reviewed head.
 

@@ -17,6 +17,7 @@ from backend.core.github_app import GitHubAppClient
 from backend.models import database as db_module
 from backend.models.database import PRReview, PRStatus, ReviewStrategy
 from backend.services.pr_diff_scope import PRDiffScope, load_pr_diff_scope
+from backend.services.pr_local_diff import load_local_pr_diff
 
 
 class CommitInfo(TypedDict):
@@ -40,6 +41,7 @@ class PRFileInfo:
     changes: int
     patch: str | None = None
     is_code_file: bool = False
+    previous_path: str | None = None
 
 
 @dataclass
@@ -91,6 +93,8 @@ class PRAnalysis:
     pr_commits: list[CommitInfo] | None = None
     head_sha: str | None = None
     pr_base_sha: str | None = None
+    diff_base_sha: str | None = None
+    diff_files: list[PRFileInfo] | None = None
 
 
 class PRAnalyzer:
@@ -188,6 +192,7 @@ class PRAnalyzer:
         """Derive typed context and immutable net-diff publication anchors."""
         is_incremental = scope.is_incremental
         file_list = scope.files
+        diff_files = [self._file_info(file) for file in file_list]
         new_commits = (
             [self._commit_info(commit) for commit in scope.commits]
             if is_incremental
@@ -205,9 +210,7 @@ class PRAnalyzer:
         total_deletions = 0
         total_changes = 0
 
-        for file in file_list:
-            file_info = self._file_info(file)
-
+        for file, file_info in zip(file_list, diff_files, strict=True):
             # 检查是否应该跳过
             if get_strategy_config().should_skip_file(file.filename):
                 logger.debug(f"跳过文件: {file.filename}")
@@ -272,6 +275,8 @@ class PRAnalyzer:
             pr_commits=[self._commit_info(commit) for commit in scope.pr_commits],
             head_sha=scope.head_sha,
             pr_base_sha=scope.pr_base_sha,
+            diff_base_sha=scope.diff_base_sha,
+            diff_files=diff_files,
         )
 
         logger.info(
@@ -284,6 +289,7 @@ class PRAnalyzer:
 
     @staticmethod
     def _file_info(file) -> PRFileInfo:
+        previous_path = getattr(file, "previous_filename", None)
         return PRFileInfo(
             path=file.filename,
             status=file.status,
@@ -292,6 +298,7 @@ class PRAnalyzer:
             changes=file.changes,
             patch=getattr(file, "patch", None),
             is_code_file=get_strategy_config().is_code_file(file.filename),
+            previous_path=previous_path if isinstance(previous_path, str) else None,
         )
 
     @staticmethod
@@ -583,63 +590,53 @@ class PRAnalyzer:
                 "analysis": analysis,  # 传递整个 analysis 对象，避免重复提取字段
             }
 
-            # 对于小型PR，包含完整的patch
-            if strategy_name in ["quick", "standard"]:
-                for file_info in analysis.code_files:
-                    file_context = {
-                        "path": file_info.path,
-                        "status": file_info.status,
-                        "changes": file_info.changes,
-                        "additions": file_info.additions,
-                        "deletions": file_info.deletions,
-                    }
+            files = analysis.code_files
+            if strategy_name == "deep":
+                limits = get_strategy_config().get_context_enhancement_config()
+                max_files = limits.get("max_files_for_deep_strategy", 10)
+                files = sorted(files, key=lambda file: file.changes, reverse=True)[
+                    :max_files
+                ]
+                if len(analysis.code_files) > len(files):
+                    context["remaining_files"] = len(analysis.code_files) - len(files)
+            elif strategy_name not in {"quick", "standard", "large"}:
+                files = []
 
-                    # 完整 patch（不做截断，AI 通过 get_file_diff 等工具按需读取）
-                    if file_info.patch:
-                        file_context["patch"] = file_info.patch
-
-                    context["files"].append(file_context)
-
-            # 对于大型PR（deep策略），只包含主要文件
-            elif strategy_name == "deep":
-                ce_config = get_strategy_config().get_context_enhancement_config()
-                max_files = ce_config.get("max_files_for_deep_strategy", 10)
-
-                # 对文件按重要性排序（变更量大的优先）
-                sorted_files = sorted(
-                    analysis.code_files, key=lambda f: f.changes, reverse=True
+            local = None
+            if code_repo is not None:
+                local = load_local_pr_diff(
+                    code_repo,
+                    base_sha=analysis.diff_base_sha,
+                    head_sha=analysis.head_sha,
+                    expected_files=analysis.diff_files or [],
                 )
+                context["local_diff_complete"] = local.complete
+                if local.unavailable:
+                    context["local_diff_unavailable"] = local.unavailable
 
-                for file_info in sorted_files[:max_files]:
-                    file_context = {
-                        "path": file_info.path,
-                        "status": file_info.status,
-                        "changes": file_info.changes,
-                    }
-
-                    # 完整 patch（不做截断）
-                    if file_info.patch:
-                        file_context["patch"] = file_info.patch
-
-                    context["files"].append(file_context)
-
-                if len(analysis.code_files) > max_files:
-                    context["remaining_files"] = len(analysis.code_files) - max_files
-
-            # 对于超大PR：全部 code_files 进入 files，AI 通过 get_file_diff
-            # 工具按需查看完整 diff（compact 模式下 prompt 只列文件元信息，不含 diff）
-            elif strategy_name == "large":
-                for file_info in analysis.code_files:
-                    file_context = {
-                        "path": file_info.path,
-                        "status": file_info.status,
-                        "changes": file_info.changes,
-                        "additions": file_info.additions,
-                        "deletions": file_info.deletions,
-                    }
-                    if file_info.patch:
-                        file_context["patch"] = file_info.patch
-                    context["files"].append(file_context)
+            for file in files:
+                file_context = {
+                    "path": file.path,
+                    "status": file.status,
+                    "changes": file.changes,
+                    "additions": file.additions,
+                    "deletions": file.deletions,
+                }
+                if file.previous_path:
+                    file_context["previous_path"] = file.previous_path
+                if local is None:
+                    if file.patch:
+                        file_context["patch"] = file.patch
+                else:
+                    evidence = local.patches.get(file.path)
+                    if evidence is not None and evidence.patch:
+                        file_context["patch"] = evidence.patch
+                    else:
+                        file_context["patch_unavailable"] = local.unavailable or (
+                            evidence.unavailable if evidence else "file_unverified"
+                        )
+                    file_context["patch_source"] = "local_git"
+                context["files"].append(file_context)
 
             return context
 

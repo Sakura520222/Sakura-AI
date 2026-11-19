@@ -46,7 +46,7 @@ def isolated_capacity_boundary(monkeypatch):
 @pytest.fixture(autouse=True)
 def offline_pr_tree(monkeypatch):
     @asynccontextmanager
-    async def snapshot(_github_app, _repo, _payload, head_sha):
+    async def snapshot(_github_app, _repo, _payload, head_sha, *, diff_base_sha=None):
         yield SimpleNamespace(commit_sha=head_sha)
 
     monkeypatch.setattr(review_worker, "open_pr_snapshot", snapshot)
@@ -293,6 +293,7 @@ async def test_early_cancel_finishes_execution_once(monkeypatch, cancel_check_co
                 repo_full_name=pr_info["repo_full_name"],
                 head_sha=pr_info.get("after") or pr_info.get("head_sha"),
                 pr_base_sha=None,
+                diff_base_sha=None,
                 total_files=0,
                 total_changes=0,
                 code_file_count=0,
@@ -997,6 +998,7 @@ async def test_incremental_review_restores_messages_and_passes_pending_callback(
                 repo_full_name=pr_info["repo_full_name"],
                 head_sha=pr_info.get("after") or pr_info.get("head_sha"),
                 pr_base_sha=None,
+                diff_base_sha=None,
                 total_files=1,
                 total_changes=2,
                 code_file_count=1,
@@ -1012,6 +1014,7 @@ async def test_incremental_review_restores_messages_and_passes_pending_callback(
             return SimpleNamespace(
                 head_sha=scope.head_sha,
                 pr_base_sha=None,
+                diff_base_sha=None,
                 strategy="standard",
                 is_incremental=True,
                 changed_lines_map={},
@@ -1207,6 +1210,7 @@ async def test_incremental_review_migrates_check_run_to_new_head(
                 repo_full_name=pr_info["repo_full_name"],
                 head_sha=pr_info.get("after") or pr_info.get("head_sha"),
                 pr_base_sha=None,
+                diff_base_sha=None,
                 total_files=1,
                 total_changes=2,
                 code_file_count=1,
@@ -1222,6 +1226,7 @@ async def test_incremental_review_migrates_check_run_to_new_head(
             return SimpleNamespace(
                 head_sha=scope.head_sha,
                 pr_base_sha=None,
+                diff_base_sha=None,
                 strategy="standard",
                 is_incremental=True,
                 changed_lines_map={},
@@ -1446,6 +1451,7 @@ async def test_review_record_created_before_code_indexing(monkeypatch):
                 repo_full_name=pr_info["repo_full_name"],
                 head_sha=pr_info.get("after") or pr_info.get("head_sha"),
                 pr_base_sha=None,
+                diff_base_sha=None,
                 total_files=1,
                 total_changes=2,
                 code_file_count=1,
@@ -1585,6 +1591,7 @@ async def test_process_review_runs_optional_relations_and_preserves_outcome(
         repo_full_name="o/r",
         head_sha=None,
         pr_base_sha=None,
+        diff_base_sha=None,
         total_files=1,
         total_changes=2,
         code_file_count=1,
@@ -1714,6 +1721,7 @@ def pr_relation_runtime_worker(monkeypatch):
         repo_full_name="o/r",
         head_sha=None,
         pr_base_sha=None,
+        diff_base_sha=None,
         total_files=1,
         total_changes=2,
         code_file_count=1,

@@ -91,6 +91,44 @@ def _installation_token(github_app, owner: str, name: str) -> str:
     return github_app.integration.get_access_token(installation.id).token
 
 
+async def _fetch_verified_commit(
+    runner: TrustedGitRunner,
+    remote: str,
+    commit: str,
+    token: str,
+    *,
+    fetch_ref: str | None = None,
+    local_ref: str | None = None,
+) -> None:
+    """Fetch from the already authorized remote and verify the resulting object."""
+    if not _COMMIT.fullmatch(commit) or not token:
+        raise IssueSnapshotUnavailable("Repository commit admission is incomplete")
+    ref = fetch_ref or commit
+    fetch_args = ["git", "fetch", "--depth=1", "--no-tags"]
+    if local_ref is not None:
+        fetch_args.append("--no-write-fetch-head")
+        ref = f"{ref}:{local_ref}"
+    with sensitive_log_scope(token):
+        fetched = await runner.run_args(
+            [*fetch_args, remote, ref],
+            timeout_seconds=90,
+            credential_token=token,
+            trusted_expected_remote=remote,
+        )
+        if fetched.returncode:
+            raise IssueSnapshotUnavailable(
+                "Could not fetch the pinned repository commit"
+            )
+        verified_ref = local_ref or "FETCH_HEAD"
+        realized = await runner.run_args(
+            ["git", "rev-parse", f"{verified_ref}^{{commit}}"]
+        )
+        if realized.returncode or realized.stdout.strip() != commit:
+            raise IssueSnapshotUnavailable(
+                "Repository snapshot does not match the pinned commit"
+            )
+
+
 async def _materialize(
     directory: Path,
     repository: str,
@@ -113,21 +151,7 @@ async def _materialize(
             raise IssueSnapshotUnavailable(
                 "Could not initialize Issue repository snapshot"
             )
-        fetched = await runner.run_args(
-            ["git", "fetch", "--depth=1", "--no-tags", remote, fetch_ref or commit],
-            timeout_seconds=90,
-            credential_token=token,
-            trusted_expected_remote=remote,
-        )
-        if fetched.returncode:
-            raise IssueSnapshotUnavailable(
-                "Could not fetch the pinned Issue repository commit"
-            )
-        realized = await runner.run_args(["git", "rev-parse", "FETCH_HEAD^{commit}"])
-        if realized.returncode or realized.stdout.strip() != commit:
-            raise IssueSnapshotUnavailable(
-                "Issue repository snapshot does not match the pinned commit"
-            )
+        await _fetch_verified_commit(runner, remote, commit, token, fetch_ref=fetch_ref)
     return workspace
 
 

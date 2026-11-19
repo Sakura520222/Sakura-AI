@@ -963,7 +963,13 @@ class ReviewWorker:
                 )
                 pr = await asyncio.to_thread(repo.get_pull, pr_info["pr_number"])
                 code_repo = await evidence_lifetime.enter_async_context(
-                    open_pr_snapshot(self.github_app, repo, pr_info, analysis.head_sha)
+                    open_pr_snapshot(
+                        self.github_app,
+                        repo,
+                        pr_info,
+                        analysis.head_sha,
+                        diff_base_sha=analysis.diff_base_sha,
+                    )
                 )
 
                 # Cancel checkpoint: before PR summary and AI review
@@ -1210,7 +1216,8 @@ class ReviewWorker:
                         run_key, \
                         pr_info
                     pending = await queue_service.prepare_pending_for_review(
-                        pr_info=pr_info, repo=repo
+                        pr_info=pr_info,
+                        repo=repo,
                     )
                     if pending is None:
                         return None
@@ -1230,7 +1237,11 @@ class ReviewWorker:
                     async with AsyncExitStack() as candidate:
                         new_repo = await candidate.enter_async_context(
                             open_pr_snapshot(
-                                self.github_app, repo, next_payload, new_head
+                                self.github_app,
+                                repo,
+                                next_payload,
+                                new_head,
+                                diff_base_sha=next_analysis.diff_base_sha,
                             )
                         )
                         next_context = await self.analyzer.prepare_review_context(

@@ -888,9 +888,9 @@ class AIReviewer:
                 complete = bool(expected) and expected == len(files) == len(
                     diff_tool.delivered_patch_paths
                 )
-                if (
-                    final_evidence is not None
-                    and final_evidence.analysis.is_incremental
+                if final_evidence is not None and (
+                    final_evidence.analysis.is_incremental
+                    or not final_context.get("local_diff_complete")
                 ):
                     complete = False
                 if complete:

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from backend.core.github_app import GitHubAppClient
+from backend.services import pr_repository_snapshot
 from backend.services.ai_reviewer import reviewer as reviewer_module
 from backend.services.ai_reviewer.token_tracker import TokenTracker
 from backend.services.ai_reviewer.tools.diff_tool import DiffToolHandler
@@ -25,12 +26,17 @@ def _git(path, *args):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("base_available", [True, False])
 async def test_authorized_pr_ref_must_solely_realize_the_admitted_head(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, base_available
 ):
     _git(tmp_path, "init", "--quiet")
     _git(tmp_path, "config", "user.name", "Fixture")
     _git(tmp_path, "config", "user.email", "fixture@example.test")
+    (tmp_path / "a.py").write_text("previous = 0\n", encoding="utf-8")
+    _git(tmp_path, "add", "a.py")
+    _git(tmp_path, "commit", "-qm", "baseline")
+    base = _git(tmp_path, "rev-parse", "HEAD")
     (tmp_path / "a.py").write_text("admitted = 1\n", encoding="utf-8")
     _git(tmp_path, "add", "a.py")
     _git(tmp_path, "commit", "-qm", "admitted")
@@ -47,10 +53,15 @@ async def test_authorized_pr_ref_must_solely_realize_the_admitted_head(
         async def run_args(self, argv, **kwargs):
             calls.append((argv, kwargs))
             if argv[1] == "rev-parse":
+                if argv[2] == "refs/sakura/pr-diff-base^{commit}":
+                    return SimpleNamespace(
+                        returncode=0, stdout=base if base_available else "f" * 40
+                    )
                 return SimpleNamespace(returncode=0, stdout=actual)
             return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(repository_snapshot, "TrustedGitRunner", Runner)
+    monkeypatch.setattr(pr_repository_snapshot, "TrustedGitRunner", Runner)
     monkeypatch.setattr(
         repository_snapshot.AgentTeamWorkspaceService,
         "ensure_base_workspace",
@@ -73,8 +84,11 @@ async def test_authorized_pr_ref_must_solely_realize_the_admitted_head(
         "pr_number": 3,
         "fork_clone_url": "https://example.test/untrusted/fork.git",
     }
-    async with open_pr_snapshot(github_app, github_repo, data, head) as adapter:
+    async with open_pr_snapshot(
+        github_app, github_repo, data, head, diff_base_sha=base
+    ) as adapter:
         assert adapter.get_contents("a.py").decoded_content == b"admitted = 1\n"
+        assert adapter.verified_diff_base_sha == (base if base_available else None)
         with pytest.raises(ValueError):
             adapter.get_contents("a.py", "main")
     fetch, kwargs = calls[1]
@@ -88,6 +102,18 @@ async def test_authorized_pr_ref_must_solely_realize_the_admitted_head(
     ]
     assert kwargs["trusted_expected_remote"] == expected
     assert kwargs["credential_token"] not in fetch
+    base_fetch, base_kwargs = calls[3]
+    assert base_fetch == [
+        "git",
+        "fetch",
+        "--depth=1",
+        "--no-tags",
+        "--no-write-fetch-head",
+        expected,
+        f"{base}:refs/sakura/pr-diff-base",
+    ]
+    assert base_kwargs["trusted_expected_remote"] == expected
+    assert base_kwargs["credential_token"] == kwargs["credential_token"]
 
     actual = "b" * 40
     with pytest.raises(PRSnapshotUnavailable):

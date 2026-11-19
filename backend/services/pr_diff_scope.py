@@ -1,5 +1,6 @@
 """Select review evidence without attributing base-branch history to a PR."""
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -8,6 +9,7 @@ from loguru import logger
 
 # GitHub's compare endpoint returns at most 300 files, even with pagination.
 _COMPARE_FILE_LIMIT = 300
+_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 @dataclass
@@ -20,6 +22,7 @@ class PRDiffScope:
     head_sha: str
     is_incremental: bool = False
     pr_base_sha: str | None = None
+    diff_base_sha: str | None = None
 
 
 def load_pr_diff_scope(
@@ -43,6 +46,7 @@ def load_pr_diff_scope(
 
     pr_files = list(pr.get_files())
     pr_commits = list(pr.get_commits())
+    history = None
     # The PR commits endpoint is capped at 250. A SHA-pinned base/head
     # comparison supplies the paginated PR-only history for longer branches.
     expected_commits = getattr(pr, "commits", len(pr_commits))
@@ -109,4 +113,35 @@ def load_pr_diff_scope(
     pr.update()
     if (pr.base.sha, pr.head.sha) != (snapshot_base, snapshot_head):
         raise RuntimeError("PR base or head changed while loading review evidence")
+    if all(
+        isinstance(sha, str) and _COMMIT.fullmatch(sha)
+        for sha in (snapshot_base, snapshot_head)
+    ):
+        if scope.is_incremental and _COMMIT.fullmatch(scope.base_sha):
+            scope.diff_base_sha = scope.base_sha
+        elif not scope.is_incremental:
+            try:
+                comparison = (
+                    history
+                    if history is not None
+                    else repo.compare(snapshot_base, snapshot_head)
+                )
+                requested_base = getattr(
+                    getattr(comparison, "base_commit", None), "sha", None
+                )
+                merge_base = getattr(
+                    getattr(comparison, "merge_base_commit", None), "sha", None
+                )
+                if (
+                    requested_base == snapshot_base
+                    and isinstance(merge_base, str)
+                    and _COMMIT.fullmatch(merge_base)
+                ):
+                    scope.diff_base_sha = merge_base
+            except (GithubException, OSError) as exc:
+                logger.warning(
+                    "PR #{} exact merge-base is unavailable: {}",
+                    pr_number,
+                    type(exc).__name__,
+                )
     return scope

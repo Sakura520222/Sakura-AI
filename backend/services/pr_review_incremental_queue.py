@@ -372,7 +372,7 @@ class PRReviewIncrementalQueueService:
                 message = self._build_incremental_user_message(
                     repo_full_name=repo_full_name,
                     pr_number=pr_number,
-                    base_sha=comparison.base_sha,
+                    base_sha=comparison.diff_base_sha or comparison.base_sha,
                     head_sha=str(head_sha),
                     comparison=comparison,
                     queue_items=pending,
@@ -885,7 +885,7 @@ class PRReviewIncrementalQueueService:
                 "conclusions that these changes affect."
                 if is_incremental
                 else "The PR history or comparison scope changed. The evidence below "
-                "replaces the earlier diff with the complete current net PR diff. "
+                "replaces the earlier diff with the current net PR file list. "
                 "Review this scope and withdraw earlier findings for changes no longer "
                 "in the PR; do not attribute inherited base-branch changes to the PR."
             ),
@@ -913,23 +913,10 @@ class PRReviewIncrementalQueueService:
             sections.append(f"- {filename} ({status}, +{additions}/-{deletions})")
         sections.append("")
 
-        sections.append("Diffs:")
-        for file in files:
-            filename = getattr(file, "filename", "")
-            status = getattr(file, "status", "")
-            additions = getattr(file, "additions", 0)
-            deletions = getattr(file, "deletions", 0)
-            patch = getattr(file, "patch", None)
-            sections.append(f"### {filename} ({status}, +{additions}/-{deletions})")
-            if patch:
-                sections.append("```diff")
-                sections.append(str(patch))
-                sections.append("```")
-            else:
-                sections.append(
-                    "(No textual patch is available for this file; use tools if needed.)"
-                )
-            sections.append("")
+        sections.append(
+            "Use get_file_diff to inspect bounded local Git patches. "
+            "If evidence is unavailable, identify the unverified coverage."
+        )
 
         sections.append(
             "Do not repeat prior findings unless this incremental range changes "

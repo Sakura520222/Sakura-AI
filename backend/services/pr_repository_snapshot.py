@@ -7,10 +7,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from loguru import logger
+
+from backend.services.agent_team.execution import TrustedGitRunner
+from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.ai_reviewer.tools.pinned_repo_adapter import PinnedRepoAdapter
 from backend.services.issues.repository_snapshot import (
     _COMMIT,
     _REPOSITORY,
+    _fetch_verified_commit,
     _materialize,
 )
 from backend.services.pr_analyzer import PRAnalysis
@@ -60,7 +65,7 @@ def _authorized_source(github_app, repo, pr_info):
 
 
 @asynccontextmanager
-async def open_pr_snapshot(github_app, repo, pr_info, head_sha):
+async def open_pr_snapshot(github_app, repo, pr_info, head_sha, *, diff_base_sha=None):
     """Fetch the GitHub PR ref without ever connecting to an untrusted fork remote."""
     if not isinstance(head_sha, str) or not _COMMIT.fullmatch(head_sha):
         raise PRSnapshotUnavailable("Pull request snapshot requires an admitted commit")
@@ -69,15 +74,42 @@ async def open_pr_snapshot(github_app, repo, pr_info, head_sha):
             name, number, token = await asyncio.to_thread(
                 _authorized_source, github_app, repo, pr_info
             )
+            root = Path(temporary)
             workspace = await _materialize(
-                Path(temporary),
+                root,
                 name,
                 head_sha,
                 token,
                 fetch_ref=f"refs/pull/{number}/head",
             )
+            verified_base = head_sha if diff_base_sha == head_sha else None
+            if (
+                verified_base is None
+                and isinstance(diff_base_sha, str)
+                and _COMMIT.fullmatch(diff_base_sha)
+            ):
+                try:
+                    runner = TrustedGitRunner(
+                        workspace, AgentTeamWorkspaceService(root)
+                    )
+                    await _fetch_verified_commit(
+                        runner,
+                        f"https://github.com/{name}.git",
+                        diff_base_sha,
+                        token,
+                        local_ref="refs/sakura/pr-diff-base",
+                    )
+                    verified_base = diff_base_sha
+                except Exception:
+                    logger.warning(
+                        "PR comparison base unavailable for {}#{}", name, number
+                    )
             adapter = await asyncio.to_thread(
-                PinnedRepoAdapter, str(workspace), name, head_sha
+                PinnedRepoAdapter,
+                str(workspace),
+                name,
+                head_sha,
+                verified_diff_base_sha=verified_base,
             )
         except PRSnapshotUnavailable:
             raise

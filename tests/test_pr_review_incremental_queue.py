@@ -417,6 +417,8 @@ async def test_queued_base_merge_uses_net_pr_and_preserves_pending_on_snapshot_c
         content = prepared.message["content"]
         assert "full net PR" in content
         assert "target...head2" in content
-        assert "PR fix" in content
+        assert "backend/app.py" in content
+        assert "get_file_diff" in content
+        assert "PR fix" not in content
         assert "upstream.py" not in content
         assert "Release version 3.2.5" not in content
