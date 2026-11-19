@@ -8,6 +8,7 @@ import hashlib
 import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from typing import Any
 
 from loguru import logger
@@ -79,6 +80,17 @@ def fold_image_payloads(node: Any) -> Any:
         return value
 
     return _fold(node)
+
+
+def _replayable_request(request):
+    tools = getattr(request, "tools", None)
+    if tools is None or not any(getattr(tool, "runtime_only", False) for tool in tools):
+        return request
+    stable = [tool for tool in tools if not getattr(tool, "runtime_only", False)]
+    choice = request.tool_choice
+    if not stable or any(tool.name == choice and tool.runtime_only for tool in tools):
+        choice = None
+    return replace(request, tools=stable or None, tool_choice=choice)
 
 
 class ObservedModelSender:
@@ -762,7 +774,9 @@ class ObservedModelSender:
                 attempt=attempt,
                 candidate=candidate,
                 reasoning_snapshot=reasoning_snapshot,
-                payload=fold_image_payloads(adapter.serialize_request(request)),
+                payload=fold_image_payloads(
+                    adapter.serialize_request(_replayable_request(request))
+                ),
             ),
         )
         try:
@@ -1038,7 +1052,9 @@ class ObservedModelSender:
                 attempt=attempt,
                 candidate=candidate,
                 reasoning_snapshot=reasoning_snapshot,
-                payload=fold_image_payloads(adapter.serialize_request(request)),
+                payload=fold_image_payloads(
+                    adapter.serialize_request(_replayable_request(request))
+                ),
             ),
         )
         first = False

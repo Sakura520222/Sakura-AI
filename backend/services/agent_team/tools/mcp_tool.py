@@ -18,6 +18,7 @@ class MCPTool(BaseTool):
         self.name = tool_name(server_id, remote_name)
         self._schema = {
             "type": "function",
+            "runtime_only": True,
             "function": {
                 "name": self.name,
                 "description": definition["description"],

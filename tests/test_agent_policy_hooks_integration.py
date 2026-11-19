@@ -465,7 +465,7 @@ def configured_harness(monkeypatch, *, hooks=(), policy="autonomous"):
     from backend.services.agent_team.mcp_runtime import MCPConfig
 
     async def plugins():
-        return SimpleNamespace(hooks=hooks, mcp=MCPConfig())
+        return SimpleNamespace(hooks=hooks)
 
     async def load_policy():
         return PolicySnapshot(policy, "web_tools")
@@ -473,6 +473,7 @@ def configured_harness(monkeypatch, *, hooks=(), policy="autonomous"):
     def create(**kwargs):
         return HarnessRuntime(
             load_plugins=plugins,
+            load_scoped_mcp=AsyncMock(return_value=MCPConfig()),
             resolve_credential=None,
             load_policy=load_policy,
             **kwargs,
@@ -1000,12 +1001,17 @@ async def test_harness_closes_mcp_before_capability_session():
     from backend.services.agent_team.mcp_runtime import MCPConfig
 
     async def config():
-        return SimpleNamespace(mcp=MCPConfig(), hooks=())
+        return SimpleNamespace(hooks=())
 
     async def audit(event):
         pass
 
-    runtime = HarnessRuntime(load_plugins=config, resolve_credential=None, audit=audit)
+    runtime = HarnessRuntime(
+        load_plugins=config,
+        load_scoped_mcp=AsyncMock(return_value=MCPConfig()),
+        resolve_credential=None,
+        audit=audit,
+    )
 
     async def close_mcp():
         assert not runtime.capabilities._closed

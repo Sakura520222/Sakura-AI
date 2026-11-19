@@ -16,6 +16,7 @@ class HarnessRuntime:
         self,
         *,
         load_plugins,
+        load_scoped_mcp,
         resolve_credential,
         audit,
         task_id=None,
@@ -38,9 +39,6 @@ class HarnessRuntime:
         async def hooks():
             return (await load_plugins()).hooks
 
-        async def mcp():
-            return (await load_plugins()).mcp
-
         async def authorize(required, read_only):
             return (
                 await self.capabilities.check("mcp", required, read_only=read_only)
@@ -50,7 +48,7 @@ class HarnessRuntime:
             hooks, self.capabilities, record, read_only=read_only
         )
         self.mcp = MCPRuntime(
-            load_config=mcp,
+            load_config=load_scoped_mcp,
             authorize=authorize,
             audit=record,
             resolve_credential=resolve_credential,
@@ -67,14 +65,19 @@ class HarnessRuntime:
 def create_harness_runtime(*, audit, task_id=None, session_id=None, read_only=False):
     from backend.services.agent_team.plugin_config import (
         load_harness_plugins,
+        load_registered_plugins,
         resolve_mcp_credential,
     )
+    from backend.services.agent_team.scoped_mcp import AgentMCPConfiguration
 
-    async def plugins():
-        return await load_harness_plugins(task_id=task_id)
+    admission = AgentMCPConfiguration(task_id, read_only=read_only)
+
+    async def load_scoped_mcp():
+        return await admission.project(await load_registered_plugins())
 
     return HarnessRuntime(
-        load_plugins=plugins,
+        load_plugins=load_harness_plugins,
+        load_scoped_mcp=load_scoped_mcp,
         resolve_credential=resolve_mcp_credential,
         audit=audit,
         task_id=task_id,

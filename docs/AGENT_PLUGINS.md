@@ -36,7 +36,9 @@ MCP 使用 HTTP/HTTPS 地址，不接受 URL 用户信息、查询字符串或 f
 
 `credential_headers` 的值只能是 `SAKURA_MCP_*` 部署环境变量名。环境变量应保存完整请求头值，例如完整的 Bearer 值；运行时不会读取任意其他环境变量。`headers` 也支持静态请求头，页面及配置 JSON 响应将所有值替换为 `[UNCHANGED SECRET]`。保留遮罩可继续使用同一服务 ID、URL、请求头名称下的原值；更换端点时需重新指定请求头或引用。管理员日志只记录插件数量和权限配置，不记录请求头、URL 或命令参数。
 
-`mcp_repository_scopes` 以 MCP 服务 ID 为键，值为 `owner/repo` 列表或 `null`。缺省或 `null` 表示不按仓库筛选，空列表表示任何仓库都不可用。仓库身份来自任务数据库，未知任务拒绝加载；无任务上下文时仅返回未限定范围的服务。
+`mcp_repository_scopes` 以 MCP 服务 ID 为键，值为 `owner/repo` 列表或 `null`。普通 Agent 的缺省或 `null` 表示不按仓库筛选，空列表表示任何仓库都不可用。Cloud 任务和委派的只读运行时要求明确列出仓库，并使用服务中明确启用、标为只读的工具及其只读能力。
+
+运行时绑定当前任务、已注册的操作者、GitHub 仓库 ID 和执行轮次。发现、调用和实际传输前均重新核验范围。无任务上下文时只加载 Hooks。动态工具定义只存在于本次运行，Activity 的可重放请求使用常驻工具定义。内联请求头在保存时由 Secret Service 加密，已有配置可在下一次保存时转换；`SAKURA_MCP_*` 凭据引用继续由部署环境解析。
 
 Hook 事件支持 `session_start`、`before_model`、`after_model`、`before_tool`、`after_tool`、`before_write`、`after_write`、`before_finish`、`after_finish`、`task_failed` 和 `task_cancelled`。`audit` 仅记录生命周期，不能携带 `argv`；`command` 的 `argv` 必须非空，不能声明 `read_only: true`，只在主会话执行。命令经现有执行后端在任务工作区运行，支持独立参数 `{workspace}`，不读取仓库 Hooks。`required: true` 的失败保留失败语义，`before_finish` 可以阻止完成并提供修正证据。只读子 Agent 不继承命令 Hook 权限。
 
@@ -50,6 +52,8 @@ The example above configures an HTTP MCP service, an exact read-only tool overri
 
 The locked SDK 2.3 separately applies a ten-second modern discovery probe deadline and may negotiate the legacy protocol after an unsupported/expired probe. This handshake boundary is not a cumulative workload budget or an active `tools/call` duration limit.
 
-Credentials reference deployment variables named `SAKURA_MCP_*` containing the complete header value. Static header values are always masked in HTML and JSON responses; retaining `[UNCHANGED SECRET]` preserves the same server ID, endpoint and header's stored value. Changing endpoints requires supplying credentials again. Audit entries contain counts and profile only. Repository scopes are matched against the trusted task database, not model input. Missing/null scope is unrestricted, an empty list allows no repositories, and unknown tasks fail closed.
+Credentials reference deployment variables named `SAKURA_MCP_*` containing the complete header value. The Secret Service encrypts inline headers on save. HTML and JSON responses mask static values. Retaining `[UNCHANGED SECRET]` preserves a value for the same server ID, endpoint and header. Changing endpoints requires supplying credentials again.
+
+The runtime binds MCP to the active Agent execution, its registered actor and the installed GitHub repository ID. Discovery, invocation and transport recheck that binding. Ordinary Agent tasks support missing or null repository scopes. Cloud and delegated read-only tasks require an explicit matching repository and exact tool policies with read-only capabilities. An unbound runtime loads hooks only. Discoveries are available to the active request, and Activity replay uses the stable tool definitions.
 
 The eleven lifecycle event names are listed above. Audit hooks do not run commands. Command hooks require a nonempty argument array, cannot claim read-only status and run only in the main session through the existing workspace execution backend. `{workspace}` is supported as a standalone argument. Repository files cannot install hooks. Required failures remain visible; `before_finish` may prevent completion until corrected. Ordinary execution has no new approval agent or per-tool confirmation step.

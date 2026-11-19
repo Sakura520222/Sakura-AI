@@ -424,6 +424,7 @@ class UnifiedTool:
     description: str
     parameters: dict[str, Any]  # JSON Schema
     strict: bool = False
+    runtime_only: bool = False
 
 
 @dataclass

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from backend.core import config
 from backend.models import agent_team_models as models
 from backend.models.database import AppConfig, Base
+from backend.models.telegram_models import TelegramUser
 from backend.services.agent_team import fullstack_expert as runtime
 from backend.services.agent_team.execution import LocalExecutionRunner
 from backend.services.agent_team.iteration_loop import IterationLoopService
@@ -42,10 +43,21 @@ async def test_repository_skill_child_mcp_hook_repair_and_durable_finish(
         tables=[
             models.AgentTeamUserPrompt.__table__,
             models.AgentTeamConversationContext.__table__,
+            TelegramUser.__table__,
         ],
     )
     monkeypatch.setattr(config, "_dynamic_config_cache", OrderedDict())
     monkeypatch.setattr(runtime, "_publish_ai_request", AsyncMock())
+    monkeypatch.setattr(
+        "backend.services.chat_tools.open_repository",
+        AsyncMock(return_value=SimpleNamespace(id=42, full_name="o/r")),
+    )
+    with Session(engine) as db:
+        task = db.get(models.AgentTeamTask, 1)
+        task.started_by = "alice"
+        task.status = "editing"
+        db.add(TelegramUser(id=1, github_username="alice", is_active=True))
+        db.commit()
     service = AgentTeamWorkspaceService(tmp_path / "workplace")
     workspace = service.ensure_workspace("o", "r")
     (workspace / "AGENTS.md").write_text("REPOSITORY_RULE: review all evidence.\n")
@@ -86,6 +98,12 @@ async def test_repository_skill_child_mcp_hook_repair_and_durable_finish(
         calls.append(messages)
         names = {tool["function"]["name"] for tool in tools}
         assert remote in names
+        assert (
+            next(tool for tool in tools if tool["function"]["name"] == remote)[
+                "runtime_only"
+            ]
+            is True
+        )
         assert "REPOSITORY_RULE" not in messages[0]["content"]
         results = {
             m["tool_call_id"]: json.loads(m["content"])

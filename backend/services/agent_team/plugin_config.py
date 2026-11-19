@@ -14,10 +14,12 @@ from sqlalchemy import select
 from backend.core.config import get_dynamic_config_fresh, get_settings
 from backend.services.agent_team.lifecycle_hooks import HookConfig
 from backend.services.agent_team.mcp_runtime import MCPConfig
+from backend.services.secret_crypto_service import decrypt_secret, encrypt_secret
 
 PLUGIN_KEY = "agent_team_harness_plugins"
 MASK = "[UNCHANGED SECRET]"
 _REFERENCE = re.compile(r"SAKURA_MCP_[A-Z0-9_]+")
+_STORED_ENCODING = "mcp-inline-fernet-v1"
 
 
 class PluginConfigError(ValueError):
@@ -98,37 +100,45 @@ def public_plugin_config(config: HarnessPluginConfig):
     return value
 
 
-async def _task_repository(task_id):
-    from backend.models import database
-    from backend.models.agent_team_models import AgentTeamTask
+def read_stored_plugins(raw) -> HarnessPluginConfig:
+    """Decode installed config, including legacy plain inline headers."""
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else copy.deepcopy(raw)
+        if isinstance(value, dict) and value.get("encoding") == _STORED_ENCODING:
+            value = value["config"]
+            for server in value["mcp"]["servers"]:
+                server["headers"] = {
+                    name: decrypt_secret(encrypted)
+                    for name, encrypted in server.get("headers", {}).items()
+                }
+        return parse_harness_plugins(value)
+    except Exception:
+        raise PluginConfigError("invalid_plugin_configuration") from None
 
-    if database.async_session is None:
-        raise PluginConfigError("task_repository_unavailable")
-    async with database.async_session() as db:
-        task = await db.get(AgentTeamTask, task_id)
-        return task.repo_full_name if task else None
 
-
-async def load_harness_plugins(*, task_id: int | None = None) -> HarnessPluginConfig:
-    config = parse_harness_plugins(await get_dynamic_config_fresh(PLUGIN_KEY))
-    repo = None
-    if task_id is not None:
-        repo = await _task_repository(task_id)
-        if repo is None:
-            raise PluginConfigError("task_repository_unavailable")
-    allowed = tuple(
-        s
-        for s in config.mcp.servers
-        if (
-            config.mcp_repository_scopes.get(s.id) is None
-            or repo is not None
-            and repo.casefold()
-            in {r.casefold() for r in config.mcp_repository_scopes[s.id]}
+def _encode_stored_plugins(config: HarnessPluginConfig) -> str:
+    value = config.model_dump(mode="json")
+    try:
+        for server in value["mcp"]["servers"]:
+            server["headers"] = {
+                name: encrypt_secret(secret)
+                for name, secret in server["headers"].items()
+            }
+        return json.dumps(
+            {"encoding": _STORED_ENCODING, "config": value}, ensure_ascii=False
         )
-    )
-    return config.model_copy(
-        update={"mcp": config.mcp.model_copy(update={"servers": allowed})}
-    )
+    except Exception:
+        raise PluginConfigError("plugin_credentials_unavailable") from None
+
+
+async def load_registered_plugins() -> HarnessPluginConfig:
+    return read_stored_plugins(await get_dynamic_config_fresh(PLUGIN_KEY))
+
+
+async def load_harness_plugins() -> HarnessPluginConfig:
+    """Load deployment hooks. MCP settings require an explicitly bound scope."""
+    config = await load_registered_plugins()
+    return config.model_copy(update={"mcp": MCPConfig(), "mcp_repository_scopes": {}})
 
 
 async def resolve_mcp_credential(reference: str) -> str:
@@ -146,7 +156,7 @@ async def read_plugin_config(db):
     result = await db.execute(select(AppConfig).where(AppConfig.key_name == PLUGIN_KEY))
     row = result.scalar_one_or_none()
     raw = row.key_value if row else get_settings().agent_team_harness_plugins
-    return parse_harness_plugins(raw)
+    return read_stored_plugins(raw)
 
 
 async def save_plugin_config(db, raw, profile: str):
@@ -158,10 +168,15 @@ async def save_plugin_config(db, raw, profile: str):
         PermissionProfile(profile)
     except ValueError:
         raise PluginConfigError("invalid_permission_profile") from None
-    previous = await read_plugin_config(db)
+    try:
+        previous = await read_plugin_config(db)
+    except PluginConfigError:
+        # A complete replacement can remove inaccessible credentials. The mask
+        # resolver still rejects reuse unless it can identify the previous value.
+        previous = None
     config = parse_harness_plugins(raw, previous=previous)
     values = {
-        PLUGIN_KEY: config.model_dump_json(),
+        PLUGIN_KEY: _encode_stored_plugins(config),
         "agent_team_permission_profile": profile,
     }
     for key, value in values.items():

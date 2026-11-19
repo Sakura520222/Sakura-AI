@@ -321,6 +321,7 @@ def _tools_from_legacy(
                     parameters=function.get("parameters")
                     or {"type": "object", "properties": {}},
                     strict=bool(function.get("strict", False)),
+                    runtime_only=tool.get("runtime_only") is True,
                 )
             )
         else:
