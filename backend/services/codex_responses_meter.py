@@ -12,11 +12,13 @@ import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5
 
 from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.core.ai_protocol.models import (
     ProtocolFamily,
+    ResolvedModel,
     UnifiedUsage,
     usage_from_mapping,
 )
@@ -24,6 +26,9 @@ from backend.core.config import get_settings
 from backend.services.ai_reviewer.unified_client import UnifiedAIClient
 from backend.services.ai_usage_service import ProviderUsageMeter
 from backend.services.billing_context import BillingContext, get_billing_context
+
+if TYPE_CHECKING:
+    import httpx
 
 _SCOPE_ID = re.compile(r"[a-zA-Z0-9_.-]{1,128}")
 _MAX_TOKENS = 2**63 - 1
@@ -88,11 +93,43 @@ class CodexResponsesCall:
         )
         self._used = False
 
+    async def run_provider(
+        self,
+        identity: CodexResponsesIdentity,
+        *,
+        candidate: ResolvedModel,
+        client: httpx.AsyncClient,
+        payload: dict,
+        emit: Callable[[dict], Awaitable[None]],
+    ) -> None:
+        from backend.services.codex_responses_upstream import (
+            open_codex_responses,
+            prepare_codex_responses_request,
+        )
+
+        if (
+            candidate.account_id != self._account_id
+            or candidate.provider.id != self._provider_id
+            or candidate.model.model_id != self._identity.model_id
+            or not candidate.model.capabilities.token_usage
+        ):
+            raise CodexResponsesRejected(
+                "Managed Responses provider route does not match"
+            )
+        body = prepare_codex_responses_request(candidate, payload)
+        await self.run(
+            identity,
+            open_frames=lambda: open_codex_responses(
+                client, candidate, body, read_timeout=self._read_timeout
+            ),
+            emit=emit,
+        )
+
     async def run(
         self,
         identity: CodexResponsesIdentity,
         *,
-        open_frames: Callable[[], AsyncGenerator[dict]],
+        open_frames: Callable[[], AsyncGenerator[dict | None]],
         emit: Callable[[dict], Awaitable[None]],
     ) -> None:
         if identity != self._identity or get_billing_context() != self._billing:
@@ -125,6 +162,13 @@ class CodexResponsesCall:
                             raise CodexResponsesRejected(
                                 "Codex Responses stream has no terminal evidence"
                             ) from None
+                        if event is None:
+                            await self._require_live()
+                            continue
+                        if not isinstance(event, dict):
+                            raise CodexResponsesRejected(
+                                "Invalid provider Responses event"
+                            )
                         event_type = event.get("type")
                         if not isinstance(event_type, str):
                             raise CodexResponsesRejected(

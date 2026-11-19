@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import replace
+from time import monotonic
 
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -396,3 +399,202 @@ async def test_persisted_receipt_also_fences_replay_while_owner_is_streaming(
             await running
     attempts, usages, charges = evidence()
     assert fixture.sent == len(attempts) == len(usages) == len(charges) == 1
+
+
+def _upstream_candidate():
+    from backend.core.ai_protocol.models import ProtocolFamily
+    from tests.test_unified_client_fallback import _candidate
+
+    candidate = _candidate(
+        ProtocolFamily.OPENAI_RESPONSES,
+        _SCOPE.model_id,
+        account_id="codex-test-account",
+    )
+    return replace(
+        candidate,
+        provider=replace(candidate.provider, id="provider"),
+        endpoint=replace(candidate.endpoint, chat_path="responses"),
+    )
+
+
+def _sse(event):
+    return ("data: " + json.dumps(event) + "\r\n\r\n").encode()
+
+
+class _SlowFrames(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        beginning = _sse(_created())
+        for start in range(0, len(beginning), 10):
+            await asyncio.sleep(0.02)
+            yield beginning[start : start + 10]
+        yield b": a heartbeat\n\n"
+        yield _sse({"type": "response.output_text.delta", "delta": "fixture"})
+        yield _sse(_completed(_USAGE))
+
+
+@pytest.mark.asyncio
+async def test_authorized_provider_relay_preserves_events_and_partial_read_progress(
+    sql_runtime,
+    evidence,
+):
+    await _price(sql_runtime)
+    fixture = Harness(idle=0.15)
+    candidate = _upstream_candidate()
+
+    def http(request):
+        assert str(request.url) == candidate.endpoint.base_url + "responses"
+        assert request.headers["Authorization"] == "Bearer key"
+        assert request.extensions["timeout"]["read"] == fixture.timeout
+        assert json.loads(request.content) == {
+            "model": _SCOPE.model_id,
+            "input": "hello",
+            "stream": True,
+            "store": False,
+        }
+        assert evidence()[0][0].state == "started"
+        return httpx.Response(
+            200,
+            stream=_SlowFrames(),
+            headers={"Content-Type": "text/event-stream"},
+        )
+
+    with bind_billing_context(_CONTEXT):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(http)) as client:
+            began = monotonic()
+            await fixture.call().run_provider(
+                _SCOPE,
+                candidate=candidate,
+                client=client,
+                payload={"model": _SCOPE.model_id, "input": "hello"},
+                emit=fixture.emit,
+            )
+            assert monotonic() - began > fixture.timeout
+    assert [item["type"] for item in fixture.emitted] == [
+        "response.created",
+        "response.output_text.delta",
+        "response.completed",
+    ]
+    assert len(evidence()[2]) == 1
+
+
+@pytest.mark.parametrize(
+    "untrusted",
+    [
+        {"model": "other"},
+        {"tools": [{"type": "web_search"}]},
+        {"previous_response_id": "another-session"},
+        {"store": True},
+        {
+            "input": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "input_image",
+                            "image_url": "http://127.0.0.1/private",
+                        },
+                    ],
+                }
+            ]
+        },
+        {"input": [{"role": ["user"], "content": "hello"}]},
+        {"input": "x" * (1024 * 1024)},
+    ],
+)
+@pytest.mark.asyncio
+async def test_provider_relay_refuses_unscoped_requests_before_ledger_admission(
+    untrusted,
+    sql_runtime,
+    evidence,
+):
+    fixture = Harness()
+
+    def http(_):
+        raise AssertionError("No provider call is authorized")
+
+    with bind_billing_context(_CONTEXT):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(http)) as client:
+            with pytest.raises(CodexResponsesRejected):
+                await fixture.call().run_provider(
+                    _SCOPE,
+                    candidate=_upstream_candidate(),
+                    client=client,
+                    payload={"model": _SCOPE.model_id, "input": "hello", **untrusted},
+                    emit=fixture.emit,
+                )
+    assert not any(evidence())
+
+
+@pytest.mark.asyncio
+async def test_provider_relay_never_follows_upstream_redirect(sql_runtime, evidence):
+    await _price(sql_runtime)
+    fixture = Harness()
+    received = []
+
+    def http(request):
+        received.append(str(request.url))
+        return httpx.Response(
+            307, headers={"Location": "https://outside.example/responses"}
+        )
+
+    with bind_billing_context(_CONTEXT):
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(http), follow_redirects=True
+        ) as client:
+            with pytest.raises(CodexResponsesRejected, match="HTTP 307"):
+                await fixture.call().run_provider(
+                    _SCOPE,
+                    candidate=_upstream_candidate(),
+                    client=client,
+                    payload={"model": _SCOPE.model_id, "input": "hello"},
+                    emit=fixture.emit,
+                )
+    assert len(received) == 1 and not fixture.emitted
+    assert not evidence()[2]
+
+
+@pytest.mark.parametrize(
+    "tool_event",
+    [
+        {"type": "response.output_item.added", "item": {"type": "function_call"}},
+        {"type": "response.function_call_arguments.delta", "delta": "fixture"},
+        {
+            **_completed(_USAGE),
+            "response": {
+                **_completed(_USAGE)["response"],
+                "output": [{"type": "computer_call"}],
+            },
+        },
+    ],
+)
+@pytest.mark.asyncio
+async def test_provider_relay_does_not_forward_tool_events_in_text_lane(
+    sql_runtime,
+    evidence,
+    tool_event,
+):
+    class Source(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield _sse(_created()) + _sse(tool_event)
+
+    fixture = Harness()
+    await _price(sql_runtime)
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(
+            200,
+            stream=Source(),
+            headers={"Content-Type": "text/event-stream"},
+        )
+    )
+    with bind_billing_context(_CONTEXT):
+        async with httpx.AsyncClient(transport=transport) as client:
+            with pytest.raises(CodexResponsesRejected, match="text lane rejected"):
+                await fixture.call().run_provider(
+                    _SCOPE,
+                    candidate=_upstream_candidate(),
+                    client=client,
+                    payload={"model": _SCOPE.model_id, "input": "hello"},
+                    emit=fixture.emit,
+                )
+    assert [item["type"] for item in fixture.emitted] == ["response.created"]
+    assert not evidence()[2]
