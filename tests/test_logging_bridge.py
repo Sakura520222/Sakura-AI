@@ -1,14 +1,11 @@
-import ast
 import logging
 import re
 import sys
 from datetime import UTC, datetime
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from loguru import logger
 
-import backend.models.database
 from backend.core.logging_bridge import (
     CONSOLE_LOG_FORMAT,
     FILE_LOG_FORMAT,
@@ -42,44 +39,6 @@ def _render_line(make_patched_logger, log_format=FILE_LOG_FORMAT):
 
     assert len(lines) == 1
     return lines[0]
-
-
-def test_auto_migrate_standard_logging_messages_are_percent_formatted():
-    source = Path(backend.models.database.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    migration_calls = []
-
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if not isinstance(node.func, ast.Attribute) or node.func.attr != "info":
-            continue
-        if len(node.args) < 2:
-            continue
-        message = node.args[0]
-        if isinstance(message, ast.Constant) and isinstance(message.value, str):
-            if "auto-migrate" in message.value and any(
-                marker in message.value
-                for marker in ("扩展列为 LONGTEXT", "添加列", "迁移完成")
-            ):
-                migration_calls.append((message.value, len(node.args) - 1))
-
-    assert migration_calls
-    for message, argument_count in migration_calls:
-        assert "{}" not in message
-        arguments = tuple(f"migration-value-{i}" for i in range(argument_count))
-        record = logging.LogRecord(
-            name="backend.models.database",
-            level=logging.INFO,
-            pathname=__file__,
-            lineno=0,
-            msg=message,
-            args=arguments,
-            exc_info=None,
-        )
-        rendered = record.getMessage()
-        assert all(argument in rendered for argument in arguments)
-        assert "%s" not in rendered
 
 
 def test_intercept_handler_preserves_logger_name_message_and_exception(monkeypatch):

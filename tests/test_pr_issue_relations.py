@@ -290,51 +290,27 @@ async def test_agent_source_closes_survives_custom_empty_files_fallback():
     assert "Closes #612" not in await obj.generate_pr_body(**kwargs)
 
 
-@pytest.mark.asyncio
-async def test_exact_key_migration_deduplicates_and_enforces_uniqueness():
-    import logging
-
-    from sqlalchemy import inspect, text
+def test_fresh_issue_link_schema_enforces_exact_key_uniqueness():
     from sqlalchemy.exc import IntegrityError
 
-    from backend.models.database import _ensure_pr_issue_link_unique_index
+    from backend.models.database import PRIssueLink
 
     engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "CREATE TABLE pr_issue_links (id INTEGER PRIMARY KEY, repo_name TEXT NOT NULL, pr_id INTEGER NOT NULL, issue_number INTEGER NOT NULL, link_type TEXT NOT NULL, inference_reason TEXT)"
-            )
-        )
-        conn.execute(
-            text(
-                "INSERT INTO pr_issue_links VALUES (1,'o/r',618,612,'semantic','old'),(2,'o/r',618,612,'semantic','new'),(3,'o/r',618,612,'explicit','human'),(4,'x/r',618,612,'semantic','other')"
-            )
-        )
-
-        class Adapter:
-            async def run_sync(self, f):
-                return f(conn)
-
-        assert await _ensure_pr_issue_link_unique_index(
-            Adapter(), logging.getLogger(__name__)
-        )
-        assert not await _ensure_pr_issue_link_unique_index(
-            Adapter(), logging.getLogger(__name__)
-        )
-        rows = (
-            conn.execute(text("SELECT id FROM pr_issue_links ORDER BY id"))
-            .scalars()
-            .all()
-        )
-        assert rows == [2, 3, 4]
-        assert any(i["unique"] for i in inspect(conn).get_indexes("pr_issue_links"))
-        with pytest.raises(IntegrityError):
-            conn.execute(
-                text(
-                    "INSERT INTO pr_issue_links VALUES (5,'o/r',618,612,'semantic','duplicate')"
-                )
-            )
+    table = PRIssueLink.__table__
+    table.create(engine)
+    link = {
+        "repo_name": "o/r",
+        "pr_id": 618,
+        "issue_number": 612,
+        "link_type": "semantic",
+    }
+    with engine.begin() as connection:
+        connection.execute(table.insert().values(**link))
+        connection.execute(table.insert().values({**link, "link_type": "explicit"}))
+        connection.execute(table.insert().values({**link, "repo_name": "x/r"}))
+        with pytest.raises(IntegrityError), connection.begin_nested():
+            connection.execute(table.insert().values(**link))
+    engine.dispose()
 
 
 class PR:
@@ -749,41 +725,6 @@ async def test_provider_review_cancellation_propagates(monkeypatch):
 
     with pytest.raises(ReviewCancelledError):
         await verify(monkeypatch, error=ReviewCancelledError("cancelled"))
-
-
-@pytest.mark.asyncio
-async def test_migration_same_name_nonunique_index_fails_before_deleting_rows():
-    import logging
-
-    from sqlalchemy import text
-
-    from backend.models.database import _ensure_pr_issue_link_unique_index
-
-    engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "CREATE TABLE pr_issue_links (id INTEGER PRIMARY KEY, repo_name TEXT, pr_id INTEGER, issue_number INTEGER, link_type TEXT)"
-            )
-        )
-        conn.execute(
-            text(
-                "INSERT INTO pr_issue_links VALUES (1,'o/r',618,612,'semantic'),(2,'o/r',618,612,'semantic')"
-            )
-        )
-        conn.execute(
-            text("CREATE INDEX uq_pr_issue_link_key ON pr_issue_links(repo_name)")
-        )
-
-        class Adapter:
-            async def run_sync(self, f):
-                return f(conn)
-
-        with pytest.raises(RuntimeError, match="not unique"):
-            await _ensure_pr_issue_link_unique_index(
-                Adapter(), logging.getLogger(__name__)
-            )
-        assert conn.scalar(text("SELECT COUNT(*) FROM pr_issue_links")) == 2
 
 
 @pytest.mark.asyncio

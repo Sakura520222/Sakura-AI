@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
 
 from backend.core.setup_service import SetupService
 
@@ -149,63 +148,6 @@ async def test_setup_create_admin_user_runs_migration_when_engine_exists():
         await service.create_admin_user("admin", 1, "mysql+asyncmy://u:p@host/db")
     migrate.assert_awaited_once()
     stage_endpoint.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_sqlite_auto_migration_skips_mysql_longtext_alter():
-    from backend.models.database import _ensure_agent_message_longtext_columns
-
-    conn = MagicMock()
-    conn.dialect.name = "sqlite"
-    logger = MagicMock()
-    await _ensure_agent_message_longtext_columns(conn, logger)
-    conn.run_sync.assert_not_called()
-    conn.execute.assert_not_called()
-
-
-def test_mysql_marker_and_agent_migration_sql_remain_mysql_specific():
-    from backend.models.database import _activity_publication_marker_upgrade_sql
-
-    sql = _activity_publication_marker_upgrade_sql("mysql", 64)
-    assert sql is not None
-    assert "MODIFY COLUMN `marker` VARCHAR(128)" in sql
-    assert _activity_publication_marker_upgrade_sql("sqlite", 64) is None
-
-
-def test_legacy_activity_cleanup_drops_only_retired_tables():
-    from backend.models.database import _drop_legacy_activity_tables
-
-    engine = create_engine("sqlite://")
-    with engine.begin() as conn:
-        for table_name in (
-            "activity_sessions",
-            "activity_messages",
-            "activity_tool_calls",
-            "activity_events",
-            "activity_observability_sessions",
-            "unrelated_table",
-        ):
-            conn.execute(text(f'CREATE TABLE "{table_name}" (id INTEGER PRIMARY KEY)'))
-
-        assert _drop_legacy_activity_tables(conn) == (
-            "activity_tool_calls",
-            "activity_messages",
-            "activity_events",
-            "activity_sessions",
-        )
-        assert _drop_legacy_activity_tables(conn) == ()
-
-    remaining = set(inspect(engine).get_table_names())
-    assert "activity_observability_sessions" in remaining
-    assert "unrelated_table" in remaining
-    assert not remaining.intersection(
-        {
-            "activity_sessions",
-            "activity_messages",
-            "activity_tool_calls",
-            "activity_events",
-        }
-    )
 
 
 @pytest.mark.asyncio

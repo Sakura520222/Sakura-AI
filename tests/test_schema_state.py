@@ -1,12 +1,8 @@
 """Database generation admission and interrupted-bootstrap behavior."""
 
-import asyncio
-import logging
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, event, inspect, select, text
-from sqlalchemy.dialects import mysql
 
 from backend.models import database, schema_state
 
@@ -150,99 +146,3 @@ def test_other_generation_cannot_adopt_schema(schema_connection):
     ):
         schema_state.initialize_schema_connection(connection)
     assert inspect(connection).get_table_names() == [schema_state._MARKER.name]
-
-
-class AgentTextConnection:
-    dialect = mysql.dialect()
-
-    def __init__(self, *, fail_column=None, failure=None):
-        self.columns = {
-            "agent_team_messages": {
-                "content": {
-                    "name": "content",
-                    "type": mysql.TEXT(charset="utf8mb4", collation="utf8mb4_bin"),
-                    "nullable": True,
-                    "default": "'kept'",
-                    "comment": "keep this",
-                },
-                "message_json": {
-                    "name": "message_json",
-                    "type": mysql.LONGTEXT(),
-                    "nullable": False,
-                },
-            },
-            "agent_team_tool_calls": {
-                "arguments_json": {
-                    "name": "arguments_json",
-                    "type": mysql.MEDIUMTEXT(),
-                    "nullable": True,
-                },
-            },
-        }
-        self.statements = []
-        self.fail_column = fail_column
-        self.failure = failure or RuntimeError("DDL interrupted")
-
-    async def run_sync(self, callback):
-        return callback(self)
-
-    async def execute(self, statement):
-        sql = str(statement)
-        self.statements.append(sql)
-        for table, columns in self.columns.items():
-            for name, column in columns.items():
-                if table in sql and name in sql:
-                    if name == self.fail_column:
-                        raise self.failure
-                    column["type"] = mysql.LONGTEXT()
-                    return
-        raise AssertionError(sql)
-
-
-def agent_inspector(connection):
-    return SimpleNamespace(
-        get_table_names=lambda: list(connection.columns),
-        get_columns=lambda table: list(connection.columns[table].values()),
-    )
-
-
-@pytest.mark.asyncio
-async def test_agent_longtext_only_expands_legacy_columns_and_preserves_definition(
-    monkeypatch,
-):
-    monkeypatch.setattr("sqlalchemy.inspect", agent_inspector)
-    connection = AgentTextConnection()
-    migrate = database._ensure_agent_message_longtext_columns
-    assert await migrate(connection, logging.getLogger(__name__)) is True
-    assert len(connection.statements) == 2
-    assert "CHARACTER SET utf8mb4" in connection.statements[0]
-    assert "COLLATE utf8mb4_bin" in connection.statements[0]
-    assert "DEFAULT 'kept'" in connection.statements[0]
-    assert "COMMENT 'keep this'" in connection.statements[0]
-    assert await migrate(connection, logging.getLogger(__name__)) is False
-    assert len(connection.statements) == 2
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "failure", [RuntimeError("interrupted"), asyncio.CancelledError()]
-)
-async def test_partial_agent_text_upgrade_resumes_remaining_column(
-    monkeypatch, failure
-):
-    monkeypatch.setattr("sqlalchemy.inspect", agent_inspector)
-    connection = AgentTextConnection(fail_column="arguments_json", failure=failure)
-    with pytest.raises(type(failure)):
-        await database._ensure_agent_message_longtext_columns(
-            connection, logging.getLogger(__name__)
-        )
-    connection.fail_column = None
-    connection.statements.clear()
-    assert (
-        await database._ensure_agent_message_longtext_columns(
-            connection, logging.getLogger(__name__)
-        )
-        is True
-    )
-    assert len(connection.statements) == 1
-    assert "arguments_json" in connection.statements[0]

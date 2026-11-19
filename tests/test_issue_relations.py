@@ -705,30 +705,6 @@ async def test_low_confidence_does_not_create_duplicate(setup_relation):
     assert client.call_with_retry.call_count == 1
 
 
-def test_additive_relation_column_migration_keeps_old_duplicate():
-    from sqlalchemy import create_engine, text
-
-    from backend.models.database import IssueAnalysis, _build_add_column_sql
-
-    engine = create_engine("sqlite:///:memory:")
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "CREATE TABLE issue_analyses (id INTEGER PRIMARY KEY, duplicate_of BIGINT)"
-            )
-        )
-        conn.execute(text("INSERT INTO issue_analyses VALUES (1, 42)"))
-        column = IssueAnalysis.__table__.c.get("issue_relations")
-        assert column is not None
-        conn.execute(
-            text(_build_add_column_sql(conn.dialect, "issue_analyses", column))
-        )
-        assert conn.execute(
-            text("SELECT duplicate_of, issue_relations FROM issue_analyses")
-        ).one() == (42, None)
-    engine.dispose()
-
-
 @pytest.mark.asyncio
 async def test_persist_relations_with_task_bound_id_and_cancelled_guard():
     from sqlalchemy import create_engine

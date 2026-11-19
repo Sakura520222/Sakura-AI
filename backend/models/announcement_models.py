@@ -56,8 +56,7 @@ class Announcement(Base):
     created_at = Column(UTCDateTime, default=utc_now, nullable=False)
     published_at = Column(UTCDateTime, nullable=True, index=True)
     updated_at = Column(UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False)
-    # Additive publication identity.  Existing installations receive the
-    # value through the automatic ``ADD COLUMN ... DEFAULT 1`` migration.
+    # Distinguish each publication round from earlier rounds.
     publication_version = Column(Integer, default=1, nullable=False, index=True)
 
     creator = relationship("TelegramUser", foreign_keys=[created_by])
@@ -88,10 +87,7 @@ class AnnouncementRead(Base):
         Integer, ForeignKey("telegram_users.id", ondelete="CASCADE"), nullable=False
     )
     read_at = Column(UTCDateTime, default=utc_now, nullable=False)
-    # A marker belongs to the publication round that the user actually saw.
-    # Existing installations receive ``1`` through the additive schema
-    # migrator, while the unchanged (announcement_id, user_id) unique key
-    # lets a later round advance the marker in place.
+    # Advance the per-user read marker when the user reads a later round.
     publication_version = Column(Integer, default=1, nullable=False, index=True)
 
     announcement = relationship("Announcement", back_populates="reads")
@@ -132,10 +128,7 @@ class NotificationDelivery(Base):
     created_at = Column(UTCDateTime, default=utc_now, nullable=False)
     updated_at = Column(UTCDateTime, default=utc_now, onupdate=utc_now, nullable=False)
     publication_version = Column(Integer, default=1, nullable=False, index=True)
-    # Delivery workers claim a row for a bounded period before calling an
-    # external provider.  Both columns are nullable so old rows and old
-    # installations remain immediately readable while the additive migrator
-    # adds them.
+    # A delivery worker claims a row before contacting a provider.
     claim_token = Column(String(128), nullable=True, index=True)
     claim_until = Column(UTCDateTime, nullable=True, index=True)
 

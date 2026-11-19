@@ -7,7 +7,6 @@ from sqlalchemy import create_engine, inspect, select
 
 from backend.models.ai_usage_models import AIUsageRecord
 from backend.models.billing_models import BillingPriceProfile, BillingUsageCharge
-from backend.models.billing_schema import ensure_billing_schema
 from backend.services.billing_configuration_service import (
     validate_billing_configuration,
 )
@@ -230,8 +229,6 @@ def test_fresh_schema_has_one_exact_current_price_key():
     engine = create_engine("sqlite:///:memory:", connect_args={"autocommit": False})
     with engine.begin() as connection:
         BillingPriceProfile.__table__.create(connection)
-        assert not ensure_billing_schema(connection)
-        assert not ensure_billing_schema(connection)
         inspector = inspect(connection)
         assert {
             item["name"] for item in inspector.get_columns("billing_price_profiles")

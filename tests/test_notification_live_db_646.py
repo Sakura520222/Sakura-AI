@@ -57,7 +57,6 @@ from backend.services.announcement_service import paginate_announcements, unread
 from backend.services.issue_service import IssueService
 from backend.services.notification_business import install_notification_outbox
 from backend.services.notification_events import emit_event
-from backend.services.notification_migration import upgrade_notification_schema
 from backend.services.notification_preferences import (
     cancel_endpoint_deliveries,
     owned_endpoint,
@@ -446,17 +445,15 @@ async def test_live_agent_duplicate_admissions_and_early_retry_failures(live_db,
 
 
 @pytest.mark.asyncio
-async def test_live_agent_round_migration_preserves_existing_tasks(live_db):
+async def test_live_fresh_agent_and_scan_rounds_do_not_replay_fixture_tasks(live_db):
     async with live_db(info={"notification_outbox": False}) as db:
-        db.add(AgentTeamTask(id=646, repo_full_name="Acme/repo", repo_owner="Acme", repo_name="repo",
-            source_type="manual_issue", title="Task", status="completed", started_by="alice"))
-        db.add(RepoScan(id=646, repo_name="repo", repo_owner="Acme", trigger_type="manual", status="failed"))
-        await db.commit()
-        for name in ("agent_team_tasks", "repo_scans"):
-            await db.execute(text(f"ALTER TABLE {name} DROP COLUMN execution_round"))
-        conn = await db.connection()
-        assert await conn.run_sync(upgrade_notification_schema) is True
-        assert await conn.run_sync(upgrade_notification_schema) is False
+        db.add(AgentTeamTask(
+            id=646, repo_full_name="Acme/repo", repo_owner="Acme", repo_name="repo",
+            source_type="manual_issue", title="Task", status="completed", started_by="alice",
+        ))
+        db.add(RepoScan(
+            id=646, repo_name="repo", repo_owner="Acme", trigger_type="manual", status="failed",
+        ))
         await db.commit()
 
     async with live_db() as db:
@@ -498,32 +495,23 @@ async def test_live_database_competing_claims_send_once(live_db):
 
 
 @pytest.mark.asyncio
-async def test_live_legacy_unique_key_and_nullability_upgrade(live_db):
+async def test_live_fresh_delivery_schema_enforces_both_exact_identities(live_db):
+    def inspect_delivery(connection):
+        table = "notification_deliveries"
+        inspector = inspect(connection)
+        return (
+            {column["name"]: column for column in inspector.get_columns(table)},
+            {row["name"]: tuple(row["column_names"]) for row in inspector.get_unique_constraints(table)},
+        )
+
     async with live_db() as db:
         conn = await db.connection()
-        dialect = conn.dialect.name
-        keyword = "INDEX" if dialect in {"mysql", "mariadb"} else "CONSTRAINT"
-        for name in ("uq_notification_event_target", "uq_notification_delivery_target"):
-            await db.execute(text(f"ALTER TABLE notification_deliveries DROP {keyword} {name}"))
-        statement = ("ALTER TABLE notification_deliveries MODIFY COLUMN announcement_id INTEGER NOT NULL"
-                     if dialect in {"mysql", "mariadb"} else
-                     "ALTER TABLE notification_deliveries ALTER COLUMN announcement_id SET NOT NULL")
-        await db.execute(text(statement))
-        await db.execute(text("ALTER TABLE notification_deliveries ADD CONSTRAINT uq_notification_delivery UNIQUE (announcement_id, user_id, channel)"))
-        assert await conn.run_sync(upgrade_notification_schema) is True
-        assert await conn.run_sync(upgrade_notification_schema) is False
-        await db.commit()
-
-        # A later fresh schema must still have both uniqueness contracts after
-        # this process has executed ALTER TABLE against the legacy schema.
-        conn = await db.connection()
-        await conn.run_sync(AnnouncementDeliveryHistory.__table__.drop)
-        await conn.run_sync(NotificationDelivery.__table__.drop)
-        await conn.run_sync(NotificationDelivery.__table__.create)
-        await conn.run_sync(AnnouncementDeliveryHistory.__table__.create)
-        constraints = await conn.run_sync(lambda connection: inspect(connection).get_unique_constraints("notification_deliveries"))
-        assert {"uq_notification_delivery_target", "uq_notification_event_target"} <= {row["name"] for row in constraints}
-        await db.commit()
+        columns, constraints = await conn.run_sync(inspect_delivery)
+        assert columns["announcement_id"]["nullable"]
+        assert constraints["uq_notification_delivery_target"] == (
+            "announcement_id", "publication_version", "user_id", "channel", "endpoint_key",
+        )
+        assert constraints["uq_notification_event_target"] == ("event_id", "user_id", "endpoint_key")
 
 
 @pytest.mark.asyncio

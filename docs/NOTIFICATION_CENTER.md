@@ -110,13 +110,9 @@ Webhook messages are JSON with ID, type, resource/repository identity, occurrenc
 
 `verify_webhook_signature` authenticates raw bytes and rejects timestamps outside the replay window. Receivers additionally deduplicate event IDs. Private-network allowlisting cannot be bypassed by ordinary users or endpoint test sends.
 
-## Migration and rollout
+## Schema and rollout
 
-Stop all application instances before upgrading; do not mix old and new senders during schema migration. Back up the database and retain the deployment encryption key. The normal auto-migrator adds event/inbox/subscription/budget/audit tables and endpoint/delivery metadata, makes announcement identity optional, and replaces the old user/channel uniqueness with endpoint/round and event/endpoint uniqueness. MySQL/PostgreSQL changes are in-place and idempotent. SQLite is a test dialect; its copy/swap upgrade requires foreign-key enforcement off during migration.
-
-Constraint ALTER statements use isolated table metadata, retaining the mapped schema's inline uniqueness declarations for later fresh table creation in the same process. Real database regressions verify both upgrade idempotency and creating a fresh delivery table after an upgrade.
-
-Historical delivery rows keep their IDs, statuses, attempts, publication versions and `event_id=NULL`. They are neither copied into new pending events nor automatically rebroadcast. Current legacy pending rows still recover through the compatibility path; failed/sent/archived rows remain historical. Existing announcement content snapshots and read markers stay intact, and new archived states retain endpoint/event identities. Agent tasks and repository scans receive an additive `execution_round` column defaulting to zero; existing statuses and counters are preserved without generating historical events.
+Setup creates the notification tables in an empty schema and verifies the current architecture generation on restart. The table definitions enforce uniqueness for each announcement round and endpoint, and for each event and endpoint. Agent tasks and scans start with execution round zero. The outbox preserves new round identity and does not emit events when restoring historical state.
 
 User backups include endpoint names, positive configuration generations and encrypted Webhook credentials. Endpoint `config_version` is a monotonic generation, independent of the Provider descriptor's `configuration_version` schema. Exports with generations above one remain importable, including repeated export/restore cycles; restoring an existing endpoint advances its current generation. Imported Webhooks require a fresh ownership challenge. If the receiving deployment uses a different encryption key, replace the endpoint's signing credential and verify it again; plaintext credentials are not exported. Database/Redis connection settings retain the existing backup-restore protection.
 
@@ -124,7 +120,7 @@ User restoration disables the ORM notification hook for its entire transaction, 
 
 ## Verification and acceptance evidence
 
-The tests cover the three reported recovery failures, transactional rollback, duplicate/new-round behavior, concurrent claims, lease expiration/cancellation, infrastructure failures, per-endpoint isolation, ACL revocation, subscriptions, sensitive-target rejection, credentials, CSRF, inbox ownership and old-schema upgrades. A two-process SQLite test verifies the shared provider budget. A real local TLS receiver tests the full signed Webhook event pipeline, challenge, credential errors, redirects, rate limiting and bounded response reads; it is not a third-party delivery claim.
+The tests cover the three reported recovery failures, transactional rollback, duplicate/new-round behavior, concurrent claims, lease expiration/cancellation, infrastructure failures, per-endpoint isolation, ACL revocation, subscriptions, sensitive-target rejection, credentials, CSRF, inbox ownership and fresh schema constraints. A two-process SQLite test verifies the shared provider budget. A real local TLS receiver tests the full signed Webhook event pipeline, challenge, credential errors, redirects, rate limiting and bounded response reads; it is not a third-party delivery claim.
 
 ```bash
 uv sync --locked
@@ -138,6 +134,6 @@ npm exec --prefix web -- playwright install chromium
 npm run e2e --prefix web  # notification inbox and preference regressions in the React WebUI
 ```
 
-The dedicated notification CI workflow runs real MySQL and PostgreSQL transactions/concurrent producers/claims/schema upgrades. Browser coverage for the notification inbox runs in the WebUI workflow (`webui.yml`) against the real bilingual React frontend and API with fixture authentication. Production SMTP, Telegram and remote Webhook recipients are not contacted by these tests.
+The dedicated notification CI workflow runs real MySQL and PostgreSQL transactions, concurrent producers, claims and fresh schema constraints. Browser coverage for the notification inbox runs in the WebUI workflow (`webui.yml`) against the real bilingual React frontend and API with fixture authentication. Production SMTP, Telegram and remote Webhook recipients are not contacted by these tests.
 
-Issue #646 acceptance maps to the recovery regressions; event/delivery and business integration tests; API/credential/SSRF/TLS tests; schema/legacy announcement tests; cross-process provider-budget test; database integration workflow; and browser E2E. Authentication redesign, Telegram management/login commands, public/shared Telegram targets, all possible providers and new middleware remain outside the scope.
+Issue #646 acceptance maps to the recovery regressions, event and delivery integration, API authentication, credentials, SSRF and TLS, announcement rounds, the cross-process provider budget, native database integration and browser E2E. Authentication redesign, Telegram management/login commands, public/shared Telegram targets, all possible providers and new middleware remain outside the scope.

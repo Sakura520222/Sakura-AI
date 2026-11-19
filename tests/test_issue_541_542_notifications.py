@@ -9,8 +9,6 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
-from sqlalchemy import BigInteger, Column
-from sqlalchemy.dialects import mysql, postgresql
 
 import backend.telegram.bot as telegram_bot_module
 from backend.api.v1 import setup as setup_api
@@ -21,7 +19,6 @@ from backend.api.v1.schemas import (
     UserInfoUpdateRequest,
     UserResponse,
 )
-from backend.models import database as database_module
 from backend.models.announcement_models import (
     Announcement,
     DeliveryStatus,
@@ -81,81 +78,6 @@ class _Rows:
         if len(self._rows) > 1:
             raise AssertionError("test result unexpectedly contains duplicates")
         return self._rows[0] if self._rows else None
-
-
-def test_legacy_telegram_column_upgrade_is_mysql_only_and_idempotent(monkeypatch):
-    """The compatibility migration changes nullability without dropping rows."""
-
-    class Inspector:
-        def __init__(self, nullable):
-            self.nullable = nullable
-
-        def has_table(self, name):
-            assert name == "telegram_users"
-            return True
-
-        def get_columns(self, name):
-            assert name == "telegram_users"
-            return [{"name": "telegram_id", "nullable": self.nullable}]
-
-    class Connection:
-        def __init__(self, dialect):
-            self.dialect = dialect
-            self.statements = []
-
-        async def run_sync(self, callback):
-            return callback(object())
-
-        async def execute(self, statement):
-            self.statements.append(str(statement))
-
-    inspector = Inspector(False)
-    monkeypatch.setattr("sqlalchemy.inspect", lambda _bind: inspector)
-
-    async def exercise():
-        connection = Connection(mysql.dialect())
-        await database_module._ensure_legacy_telegram_id_nullable(
-            connection, SimpleNamespace(info=lambda *_args: None)
-        )
-        assert len(connection.statements) == 1
-        assert "MODIFY COLUMN `telegram_id` BIGINT NULL" in connection.statements[0]
-
-        # A second run sees the migrated nullable column and emits no DDL.
-        inspector.nullable = True
-        await database_module._ensure_legacy_telegram_id_nullable(
-            connection, SimpleNamespace(info=lambda *_args: None)
-        )
-        assert len(connection.statements) == 1
-
-        postgres = Connection(postgresql.dialect())
-        inspector.nullable = False
-        await database_module._ensure_legacy_telegram_id_nullable(
-            postgres, SimpleNamespace(info=lambda *_args: None)
-        )
-        assert postgres.statements == [
-            'ALTER TABLE "telegram_users" ALTER COLUMN "telegram_id" DROP NOT NULL'
-        ]
-
-    import asyncio
-
-    asyncio.run(exercise())
-
-
-def test_add_column_sql_quotes_mysql_and_postgresql_differently():
-    column = Column("telegram_id", BigInteger, nullable=True)
-    mysql_sql = database_module._build_add_column_sql(
-        mysql.dialect(), "telegram_users", column
-    )
-    postgres_sql = database_module._build_add_column_sql(
-        postgresql.dialect(), "telegram_users", column
-    )
-    assert mysql_sql == (
-        "ALTER TABLE telegram_users ADD COLUMN telegram_id BIGINT NULL"
-    )
-    assert postgres_sql == (
-        "ALTER TABLE telegram_users ADD COLUMN telegram_id BIGINT NULL"
-    )
-    assert "`" not in postgres_sql
 
 
 class _IdentityMigrationSession:

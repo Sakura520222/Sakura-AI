@@ -166,20 +166,6 @@ async def test_low_balance_notice_rearms_after_topup(db):
 
 
 @pytest.mark.asyncio
-async def test_billing_schema_upgrade_is_repeatable_and_keeps_ledger_consistent(db):
-    from backend.models.billing_schema import ensure_billing_schema
-
-    await BillingService(db).grant(1, 10, "immutable:1")
-    db.session.commit()
-    ensure_billing_schema(db.session.connection())
-    ensure_billing_schema(db.session.connection())
-    db.session.commit()
-    # Billing Guard 触发器已移除（issue #715）：账本 append-only 由服务层
-    # 写入路径维持；Schema 升级保持幂等且不破坏钱包一致性。
-    assert (await BillingService(db).reconcile_wallet(1))["consistent"]
-
-
-@pytest.mark.asyncio
 async def test_refund_hold_reserves_only_source_and_can_resume_after_crash(db):
     service = BillingService(db)
     original = await service.grant(1, 10, "refund:purchase", kind="purchase")
