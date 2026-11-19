@@ -1328,9 +1328,21 @@ class BillingService:
         *,
         account_id=None,
         token_usage_supported=True,
+        stable_call_id=False,
     ):
         operation = await self._operation(operation_id)
-        existing = await self.session.get(BillingCallAttempt, call_id)
+        if stable_call_id:
+            # The operation lock serializes admission. A current read still
+            # needs to see a winner committed after a MySQL read snapshot.
+            existing = (
+                await self.session.execute(
+                    select(BillingCallAttempt.call_id)
+                    .where(BillingCallAttempt.call_id == call_id)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+        else:
+            existing = await self.session.get(BillingCallAttempt, call_id)
         if existing:
             # Retrying an upstream send is a new actual attempt, never this path.
             raise BillingError(

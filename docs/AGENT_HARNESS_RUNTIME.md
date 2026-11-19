@@ -118,9 +118,15 @@ Docker 适配器核对本地 Linux 镜像摘要后，使用固定参数启动无
 
 轮询与重放不延长会话，实际输入或输出进度续期。未知写入结果会关闭会话，清理结果不明时工作区保持锁定。受管通道等待持久线程所有权验证后再开放 resume。
 
+### Responses 计量契约
+
+Codex App Server 的模型请求走独立的 Responses SSE 接口。JSON-RPC 通道的 `thread/tokenUsage/updated` 只用于诊断。现有断网容器与平台之间只有受管 JSONL 通道，独立模型请求仍需单任务授权的隔离传输。 [Codex Gateway 兼容要求](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+
+内部计量契约绑定 Agent 任务、会话、服务端分配的调用身份及已选账号和模型，先持久化实际调用记录，再开始读取提供商事件。同一调用不可重发。读空闲窗口随事件推进，撤销权限或取消会停止事件转发。仅使用 `response.created` 和 `response.completed` 相互对应的提供商响应计量，缺失或不完整用量进入待对账。此契约目前通过 SQLite 和进程内提供商夹具验证。 [Responses 流式事件](https://developers.openai.com/api/reference/resources/responses/streaming-events)
+
 ## English summary
 
-The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification.
+The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. The offline sandbox still requires a session-scoped transport to carry provider requests. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 

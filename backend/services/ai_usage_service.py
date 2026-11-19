@@ -719,6 +719,7 @@ async def begin_ai_call(
     protocol_family: str,
     session_factory: Any = None,
     token_usage_supported: bool = True,
+    stable_call_id: bool = False,
 ) -> bool:
     """Commit an attempt and its frozen price BEFORE sending an external request.
 
@@ -762,6 +763,7 @@ async def begin_ai_call(
             protocol_family=protocol_family,
             account_id=account_id,
             token_usage_supported=token_usage_supported,
+            stable_call_id=stable_call_id,
         )
         await db.commit()
     from backend.services.billing_context import mark_registered_operation
@@ -1088,10 +1090,14 @@ class ProviderUsageMeter:
         logical_call_id: str,
         input_only: bool = False,
         token_usage_supported: bool = True,
+        call_id: str | None = None,
     ):
         from uuid import uuid4
 
-        self.call_id = str(uuid4())
+        # Stable IDs let a trusted work unit fence replays at the same durable
+        # commit boundary. The standard retry path always uses fresh IDs.
+        self.call_id = str(uuid4()) if call_id is None else call_id
+        self._requires_durable_admission = call_id is not None
         self.usage: Any = None
         self.usage_complete = True
         self.kwargs = {
@@ -1128,6 +1134,8 @@ class ProviderUsageMeter:
 
     async def __aenter__(self) -> Self:
         if get_billing_context() is None:
+            if self._requires_durable_admission:
+                raise RuntimeError("Stable metering requires a trusted billing operation")
             from uuid import uuid4
 
             from backend.services.billing_context import (
@@ -1147,8 +1155,20 @@ class ProviderUsageMeter:
             self._owned_context.__enter__()
         try:
             admission = {} if self.token_usage_supported else {"token_usage_supported": False}
-            await begin_ai_call(**self.kwargs, **admission)
+            if self._requires_durable_admission:
+                admission["stable_call_id"] = True
+            admitted = await begin_ai_call(**self.kwargs, **admission)
+            if self._requires_durable_admission and admitted is not True:
+                raise RuntimeError("Stable metering requires durable admission")
         except Exception as exc:
+            if self._requires_durable_admission:
+                from backend.services.billing_service import BillingError
+
+                if (
+                    isinstance(exc, BillingError)
+                    and exc.code == "duplicate_actual_request"
+                ):
+                    raise
             exc.billing_failure = True
             from backend.services.billing_context import mark_billing_failure
 
@@ -1196,7 +1216,7 @@ class ProviderUsageMeter:
             )
         )
         try:
-            await finish_ai_call(
+            recorded = await finish_ai_call(
                 **self.kwargs,
                 role=self.role,
                 usage=self.usage,
@@ -1204,6 +1224,8 @@ class ProviderUsageMeter:
                 input_only=self.input_only,
                 usage_complete=self.usage_complete,
             )
+            if self._requires_durable_admission and recorded is not True:
+                raise RuntimeError("Stable metering requires a durable result")
             if self._owned_context is not None:
                 await finish_billing_operation(outcome)
         except Exception as write_error:
