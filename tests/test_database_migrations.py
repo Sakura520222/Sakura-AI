@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import pytest
+import sqlalchemy
 from sqlalchemy import (
     Boolean,
     Column,
@@ -24,6 +26,7 @@ from backend.models.database import (
     _build_add_column_sql,
     _ensure_model_modules_imported,
     _ensure_observability_trigger_unique_index,
+    _upgrade_postgresql_review_enums,
 )
 
 
@@ -74,6 +77,59 @@ def test_add_column_sql_uses_postgresql_boolean_literals():
     assert _build_add_column_sql(mysql.dialect(), "flags", column).endswith(
         "BOOL NOT NULL DEFAULT 1"
     )
+
+
+def test_postgresql_legacy_review_enums_normalize_only_shipped_columns(monkeypatch):
+    columns = {
+        "pr_reviews": [
+            {
+                "name": "status",
+                "type": postgresql.ENUM("PENDING", "COMPLETED", name="prstatus"),
+                "default": "'PENDING'::prstatus",
+            },
+            {
+                "name": "strategy",
+                "type": postgresql.ENUM("STANDARD", name="reviewstrategy"),
+            },
+            {
+                "name": "external_state",
+                "type": postgresql.ENUM("OPEN", name="other_status"),
+            },
+        ],
+        "review_comments": [
+            {
+                "name": "comment_type",
+                "type": postgresql.ENUM("LINE", name="commenttype"),
+            },
+            {
+                "name": "severity",
+                "type": postgresql.ENUM("MINOR", name="commentseverity"),
+            },
+            {"name": "created_at", "type": postgresql.TIMESTAMP()},
+        ],
+    }
+    inspector = SimpleNamespace(
+        has_table=columns.__contains__, get_columns=columns.__getitem__
+    )
+    monkeypatch.setattr(sqlalchemy, "inspect", lambda _conn: inspector)
+    statements = []
+    connection = SimpleNamespace(
+        dialect=postgresql.dialect(), execute=lambda sql: statements.append(str(sql))
+    )
+    assert _upgrade_postgresql_review_enums(connection)
+    assert statements == [
+        "ALTER TABLE pr_reviews ALTER COLUMN status DROP DEFAULT",
+        'ALTER TABLE pr_reviews ALTER COLUMN status TYPE VARCHAR(50) USING lower(CAST(status AS TEXT) COLLATE "C")',
+        "ALTER TABLE pr_reviews ALTER COLUMN status SET DEFAULT lower(CAST(('PENDING'::prstatus) AS TEXT) COLLATE \"C\")",
+        'ALTER TABLE pr_reviews ALTER COLUMN strategy TYPE VARCHAR(50) USING lower(CAST(strategy AS TEXT) COLLATE "C")',
+        'ALTER TABLE review_comments ALTER COLUMN comment_type TYPE VARCHAR(50) USING lower(CAST(comment_type AS TEXT) COLLATE "C")',
+        'ALTER TABLE review_comments ALTER COLUMN severity TYPE VARCHAR(50) USING lower(CAST(severity AS TEXT) COLLATE "C")',
+    ]
+    for record in (*columns["pr_reviews"][:2], *columns["review_comments"][:2]):
+        record["type"] = String(50)
+    statements.clear()
+    assert not _upgrade_postgresql_review_enums(connection)
+    assert not statements
 
 
 @pytest.mark.parametrize("database_url", ["mysql://", "postgresql://", "sqlite://"])

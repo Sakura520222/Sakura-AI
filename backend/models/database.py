@@ -1599,6 +1599,56 @@ async def _ensure_pr_issue_link_unique_index(conn, logger) -> bool:
     return created
 
 
+def _upgrade_postgresql_review_enums(conn) -> bool:
+    """Convert the Postgres native enums shipped by early review schemas."""
+    if conn.dialect.name != "postgresql":
+        return False
+
+    from sqlalchemy import inspect
+    from sqlalchemy.dialects.postgresql import ENUM
+
+    old_enums = (
+        (PRReview.__table__, {"status": "prstatus", "strategy": "reviewstrategy"}),
+        (
+            ReviewComment.__table__,
+            {"comment_type": "commenttype", "severity": "commentseverity"},
+        ),
+    )
+    inspector = inspect(conn)
+    quote = conn.dialect.identifier_preparer.quote
+    changed = False
+    for table, columns in old_enums:
+        if not inspector.has_table(table.name):
+            continue
+        for column in inspector.get_columns(table.name):
+            name = column["name"]
+            column_type = column["type"]
+            if not isinstance(column_type, ENUM) or column_type.name != columns.get(
+                name
+            ):
+                continue
+            alter = f"ALTER TABLE {quote(table.name)} ALTER COLUMN {quote(name)}"
+            canonical_type = table.c[name].type.compile(dialect=conn.dialect)
+            default = column.get("default")
+            if default is not None:
+                conn.execute(text(f"{alter} DROP DEFAULT"))
+            # The enum labels were Python member names. Use the C collation
+            # so their ASCII lowercase values do not depend on database locale.
+            conn.execute(
+                text(
+                    f'{alter} TYPE {canonical_type} USING lower(CAST({quote(name)} AS TEXT) COLLATE "C")'
+                )
+            )
+            if default is not None:
+                conn.execute(
+                    text(
+                        f'{alter} SET DEFAULT lower(CAST(({default}) AS TEXT) COLLATE "C")'
+                    )
+                )
+            changed = True
+    return changed
+
+
 async def _auto_migrate():
     """自动检测并执行 schema 迁移 / Auto-detect and run schema migrations
 
@@ -1658,6 +1708,10 @@ async def _auto_migrate():
             await conn.execute(text(sql))
             _logger.info("[auto-migrate] 添加列: %s.%s", table_name, col.name)
 
+        review_enums_changed = await conn.run_sync(_upgrade_postgresql_review_enums)
+        if review_enums_changed:
+            _logger.info("[auto-migrate] Converted legacy PostgreSQL review enums")
+
         from backend.models.chat_models import ChatTurn
 
         memory_queue_index = next(
@@ -1695,6 +1749,7 @@ async def _auto_migrate():
 
         if (
             not missing
+            and not review_enums_changed
             and not agent_storage_changed
             and not billing_schema_changed
             and not unique_index_created
