@@ -1,0 +1,356 @@
+"""Exercise the documented JSONL contract without launching Codex."""
+
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from backend.api.v1 import agent_management
+from backend.services.codex_app_server import (
+    CodexAppServerSession,
+    CodexProtocolError,
+    CodexTurnResult,
+)
+
+
+class FixtureTransport:
+    def __init__(self):
+        self.sent = asyncio.Queue()
+        self.incoming = asyncio.Queue()
+        self.closed = 0
+
+    async def send_line(self, line):
+        assert line.endswith(b"\n")
+        await self.sent.put(json.loads(line))
+
+    async def receive_line(self, maximum_bytes):
+        assert maximum_bytes == 1024 * 1024
+        return await self.incoming.get()
+
+    async def aclose(self):
+        self.closed += 1
+        self.incoming.put_nowait(b"")
+
+    def deliver(self, frame):
+        self.incoming.put_nowait(json.dumps(frame).encode() + b"\n")
+
+    async def next_sent(self):
+        return await asyncio.wait_for(self.sent.get(), timeout=2)
+
+
+async def initialize():
+    transport = FixtureTransport()
+    session = CodexAppServerSession(transport)
+    handshake = asyncio.create_task(session.initialize())
+    assert await transport.next_sent() == {
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "clientInfo": {"name": "sakura_ai", "title": "Sakura AI", "version": "0.1"}
+        },
+    }
+    transport.deliver({"id": 1, "result": {}})
+    await handshake
+    assert await transport.next_sent() == {"method": "initialized", "params": {}}
+    return session, transport
+
+
+async def open_session():
+    session, transport = await initialize()
+    opening = asyncio.create_task(session.open_thread(model="fixture-model"))
+    outgoing = await transport.next_sent()
+    assert outgoing == {
+        "id": 2,
+        "method": "thread/start",
+        "params": {
+            "cwd": "/workspace",
+            "approvalPolicy": "never",
+            "sandbox": "read-only",
+            "model": "fixture-model",
+        },
+    }
+    transport.deliver({"id": 2, "result": {"thread": {"id": "thread_fixture"}}})
+    assert await opening == "thread_fixture"
+    return session, transport
+
+
+def turn_event(method, *, thread="thread_fixture", turn="turn_fixture", **params):
+    return {"method": method, "params": {"threadId": thread, "turnId": turn, **params}}
+
+
+def complete(status="completed"):
+    return {
+        "method": "turn/completed",
+        "params": {
+            "threadId": "thread_fixture",
+            "turn": {"id": "turn_fixture", "status": status},
+        },
+    }
+
+
+async def start_turn(session, transport, on_delta=None):
+    running = asyncio.create_task(
+        session.run_turn("Read the fixture", on_delta=on_delta)
+    )
+    request = await transport.next_sent()
+    assert request["id"] == 3 and request["method"] == "turn/start"
+    assert request["params"]["threadId"] == "thread_fixture"
+    assert request["params"]["approvalPolicy"] == "never"
+    assert request["params"]["sandboxPolicy"] == {
+        "type": "readOnly",
+        "networkAccess": False,
+    }
+    return running
+
+
+@pytest.mark.asyncio
+async def test_scoped_deltas_and_usage_evidence_survive_early_notifications():
+    session, transport = await open_session()
+    received = AsyncMock()
+    running = await start_turn(session, transport, received)
+    transport.deliver(turn_event("item/agentMessage/delta", delta="first"))
+    transport.deliver(
+        {"id": 3, "result": {"turn": {"id": "turn_fixture", "status": "inProgress"}}}
+    )
+    transport.deliver(
+        turn_event("item/agentMessage/delta", thread="other_session", delta="foreign")
+    )
+    transport.deliver(
+        turn_event(
+            "thread/tokenUsage/updated", tokenUsage={"total": {"inputTokens": 11}}
+        )
+    )
+    transport.deliver(
+        turn_event(
+            "thread/tokenUsage/updated", tokenUsage={"total": {"inputTokens": 11}}
+        )
+    )
+    transport.deliver(turn_event("item/agentMessage/delta", delta="second"))
+    transport.deliver(complete())
+
+    assert await running == CodexTurnResult(
+        "thread_fixture", "turn_fixture", "completed", True
+    )
+    assert [item.args[0] for item in received.await_args_list] == ["first", "second"]
+    await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_foreign_or_empty_usage_does_not_create_accounting_evidence():
+    session, transport = await open_session()
+    running = await start_turn(session, transport)
+    transport.deliver({"id": 3, "result": {"turn": {"id": "turn_fixture"}}})
+    transport.deliver(
+        turn_event(
+            "thread/tokenUsage/updated",
+            turn="foreign_turn",
+            tokenUsage={"total": {"inputTokens": 50}},
+        )
+    )
+    transport.deliver(turn_event("thread/tokenUsage/updated", tokenUsage={}))
+    transport.deliver(complete())
+    assert not (await running).usage_event_observed
+    await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_approval_permissions_and_credentials_cannot_be_granted():
+    session, transport = await open_session()
+    running = await start_turn(session, transport)
+    transport.deliver({"id": 3, "result": {"turn": {"id": "turn_fixture"}}})
+    transport.deliver(
+        {
+            "method": "item/commandExecution/requestApproval",
+            "id": "shell",
+            "params": {"threadId": "thread_fixture", "turnId": "turn_fixture"},
+        }
+    )
+    assert await transport.next_sent() == {
+        "id": "shell",
+        "result": {"decision": "decline"},
+    }
+    transport.deliver(
+        {
+            "method": "item/permissions/requestApproval",
+            "id": "permissions",
+            "params": {
+                "threadId": "thread_fixture",
+                "turnId": "turn_fixture",
+                "permissions": {"network": {"enabled": True}},
+            },
+        }
+    )
+    assert await transport.next_sent() == {
+        "id": "permissions",
+        "result": {"permissions": {}, "scope": "turn"},
+    }
+    transport.deliver(
+        {
+            "method": "account/chatgptAuthTokens/refresh",
+            "id": "credentials",
+            "params": {},
+        }
+    )
+    assert await transport.next_sent() == {
+        "id": "credentials",
+        "error": {"code": -32601, "message": "Server request declined"},
+    }
+    transport.deliver(complete())
+    assert (await running).status == "completed"
+    await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("conflicting", [False, True])
+async def test_interrupt_sends_only_once_and_reconciles_ack_and_terminal_event(
+    conflicting,
+):
+    session, transport = await open_session()
+    saw_delta = asyncio.Event()
+
+    async def see_delta(_):
+        saw_delta.set()
+
+    running = await start_turn(session, transport, see_delta)
+    transport.deliver({"id": 3, "result": {"turn": {"id": "turn_fixture"}}})
+    transport.deliver(turn_event("item/agentMessage/delta", delta="working"))
+    await asyncio.wait_for(saw_delta.wait(), timeout=2)
+    assert await session.interrupt()
+    assert await session.interrupt()
+    assert await transport.next_sent() == {
+        "id": 4,
+        "method": "turn/interrupt",
+        "params": {"threadId": "thread_fixture", "turnId": "turn_fixture"},
+    }
+    assert transport.sent.empty()
+    transport.deliver(complete("interrupted"))
+    await asyncio.sleep(0)
+    assert not running.done()
+    if conflicting:
+        transport.deliver(complete())
+        with pytest.raises(CodexProtocolError, match="conflicting terminal statuses"):
+            await running
+    else:
+        transport.deliver({"id": 4, "result": {}})
+        assert (await running).status == "interrupted"
+    await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_close_during_active_turn_is_idempotent_and_cannot_restore_readiness():
+    session, transport = await open_session()
+    entered = asyncio.Event()
+
+    async def see_delta(_):
+        entered.set()
+
+    running = await start_turn(session, transport, see_delta)
+    transport.deliver({"id": 3, "result": {"turn": {"id": "turn_fixture"}}})
+    transport.deliver(turn_event("item/agentMessage/delta", delta="working"))
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    await session.aclose()
+    with pytest.raises(CodexProtocolError, match="ended with unfinished work"):
+        await running
+    await session.aclose()
+    assert transport.closed == 1
+    assert not await session.interrupt()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("thread_id", "state"),
+    [("thread_fixture", "active"), ("elsewhere", "idle"), ("thread_fixture", "idle")],
+)
+async def test_resume_checks_identity_and_idle_status_without_replaying_input(
+    thread_id, state
+):
+    session, transport = await initialize()
+    resumed = asyncio.create_task(
+        session.open_thread(resume_thread_id="thread_fixture")
+    )
+    request = await transport.next_sent()
+    assert request["method"] == "thread/resume"
+    assert request["params"]["excludeTurns"] is True
+    assert request["params"]["threadId"] == "thread_fixture"
+    transport.deliver(
+        {"id": 2, "result": {"thread": {"id": thread_id, "status": {"type": state}}}}
+    )
+    if thread_id == "thread_fixture" and state == "idle":
+        assert await resumed == "thread_fixture"
+    else:
+        with pytest.raises(CodexProtocolError, match="verified idle"):
+            await resumed
+    assert transport.sent.empty()
+    await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "frame",
+    [b"", b'{"id":3,"id":4,"result":{"sensitive":"opaque"}}\n', b"invalid line\n"],
+)
+async def test_unfinished_or_malformed_connection_cannot_start_another_turn(frame):
+    session, transport = await open_session()
+    running = await start_turn(session, transport)
+    transport.deliver({"id": 3, "result": {"turn": {"id": "turn_fixture"}}})
+    transport.incoming.put_nowait(frame)
+    with pytest.raises(CodexProtocolError) as error:
+        await running
+    assert "opaque" not in str(error.value)
+    with pytest.raises(CodexProtocolError, match="required state"):
+        await session.run_turn("Do not replay after disconnect")
+    assert transport.sent.empty()
+    await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_unverified_native_tool_event_fails_closed():
+    session, transport = await open_session()
+    running = await start_turn(session, transport)
+    transport.deliver({"id": 3, "result": {"turn": {"id": "turn_fixture"}}})
+    transport.deliver(
+        turn_event(
+            "item/completed",
+            item={"type": "commandExecution", "aggregatedOutput": "raw server output"},
+        )
+    )
+    transport.deliver(complete())
+    with pytest.raises(
+        CodexProtocolError, match="Unverified native Codex tool event"
+    ) as error:
+        await running
+    assert "raw server output" not in str(error.value)
+    with pytest.raises(CodexProtocolError, match="required state"):
+        await session.run_turn("Do not continue unsafe work")
+    await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_runtime_endpoint_reports_codex_blockers_without_probing_external_processes(
+    monkeypatch,
+):
+    pi = {
+        "backend": "pi",
+        "expected_version": "1.5.2",
+        "state": "ready",
+        "version": "1.5.2",
+        "protocol": 1,
+    }
+    monkeypatch.setattr(
+        agent_management,
+        "get_platform_runtime",
+        lambda: SimpleNamespace(probe=AsyncMock(return_value=pi)),
+    )
+    status = agent_management.AgentRuntimeStatus.model_validate(
+        await agent_management.runtime_status({})
+    )
+    assert status.backend == "pi" and status.state == "ready"
+    codex = status.external_backends[0]
+    assert codex.state == "unavailable" and codex.routable is False
+    assert set(codex.blockers) == {
+        "sandbox_duplex_transport_unavailable",
+        "sandbox_native_tool_policy_unverified",
+        "provider_usage_unverified",
+    }

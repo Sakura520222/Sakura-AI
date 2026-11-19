@@ -9,7 +9,9 @@ from contextlib import suppress
 from pathlib import Path
 
 from .app import create_app
+from .codex_enrollment import EnrollmentUnavailable, load_codex_enrollment
 from .config import SandboxdConfig, canonicalize_socket_path
+from .provider_registration_ipc import UnixProviderAuthorizer
 from .runtime_factory import create_runtime
 
 _REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
@@ -32,7 +34,9 @@ def _assert_no_link_components(path: Path) -> None:
     for part in path.parts[1:] if path.is_absolute() else path.parts:
         current = current / part
         if _is_link_or_reparse(current):
-            raise RuntimeError("sandbox socket root contains a symlink or reparse point")
+            raise RuntimeError(
+                "sandbox socket root contains a symlink or reparse point"
+            )
 
 
 def validate_socket_filesystem(config: SandboxdConfig) -> tuple[Path, Path]:
@@ -53,7 +57,9 @@ def validate_socket_filesystem(config: SandboxdConfig) -> tuple[Path, Path]:
     _assert_no_link_components(root_path)
     _assert_no_link_components(socket_path.parent)
     if socket_path.exists() or socket_path.is_symlink():
-        if _is_link_or_reparse(socket_path) or not stat.S_ISSOCK(os.lstat(socket_path).st_mode):
+        if _is_link_or_reparse(socket_path) or not stat.S_ISSOCK(
+            os.lstat(socket_path).st_mode
+        ):
             raise RuntimeError("sandbox socket path already exists and is not a socket")
         raise RuntimeError("sandbox socket path is already occupied")
     return root_path, socket_path
@@ -81,6 +87,58 @@ def _bind_secure_socket(config: SandboxdConfig, socket_path: Path) -> socket.soc
         raise
 
 
+def create_deployment_app(config: SandboxdConfig):
+    """Enable enrollment only for the protected, verified deployment profile."""
+    root = Path(config.socket_root)
+    try:
+        enrollment = load_codex_enrollment(root)
+    except EnrollmentUnavailable:
+        enrollment = None
+    if enrollment is not None and (
+        Path(config.socket_path).parent != root
+        or config.docker_binary != "docker"
+        or enrollment.image_digest == config.runner_image_digest
+        or config.socket_owner != enrollment.daemon_uid
+        or config.socket_group != enrollment.socket_group
+        or (os.geteuid(), os.getegid())
+        != (enrollment.daemon_uid, enrollment.daemon_gid)
+    ):
+        enrollment = None
+    if enrollment is None:
+        return create_app(config, runtime=create_runtime(config))
+
+    runtime = create_runtime(config, managed_enrollment=enrollment)
+    authority = None
+
+    async def authorize(scope):
+        nonlocal authority
+        if not enrollment.admits(
+            image_digest=scope.image_digest, model_id=scope.model_id
+        ):
+            return False
+        if authority is None:
+            try:
+                authority = UnixProviderAuthorizer(
+                    enrollment.authority_root,
+                    app_uid=enrollment.app_uid,
+                    app_gid=enrollment.app_gid,
+                    socket_group=enrollment.socket_group,
+                )
+            except OSError, RuntimeError:
+                # A daemon can start before the App. No scope is admitted
+                # until it sees the protected listener and its real peer.
+                return False
+        return await authority(scope) and enrollment.current()
+
+    return create_app(
+        config,
+        runtime=runtime,
+        managed_models=frozenset({enrollment.model_id}),
+        enrollment_image_digest=enrollment.image_digest,
+        authorize_provider_registration=authorize,
+    )
+
+
 def serve(config: SandboxdConfig) -> None:
     """Run the daemon on its dedicated Unix socket through uvicorn."""
 
@@ -89,8 +147,7 @@ def serve(config: SandboxdConfig) -> None:
     # Construct the real runtime before creating the listener.  Missing
     # Docker configuration is a fatal startup error; it must never produce a
     # healthy socket backed by ``UnavailableRuntimeAdapter``.
-    runtime = create_runtime(config)
-    app = create_app(config, runtime=runtime)
+    app = create_deployment_app(config)
     root_path, socket_path = validate_socket_filesystem(config)
     root_path.mkdir(parents=True, exist_ok=True)
     _assert_no_link_components(root_path)
@@ -105,4 +162,4 @@ def serve(config: SandboxdConfig) -> None:
             socket_path.unlink()
 
 
-__all__ = ["serve", "validate_socket_filesystem"]
+__all__ = ["create_deployment_app", "serve", "validate_socket_filesystem"]

@@ -20,14 +20,28 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from .config import SandboxdConfig
+from .codex_enrollment import (
+    ENROLLMENT_SCHEMA,
+    PINNED_RELEASE,
+    RELEASE_LABEL,
+    SCHEMA_LABEL,
+    CodexEnrollment,
+)
+from .config import SandboxdConfig, is_immutable_image_reference
 from .errors import (
     CleanupFailedError,
     ImageUnavailableError,
     InvalidRequestError,
     RuntimeUnavailableError,
+)
+from .managed_protocol import (
+    BACKEND,
+    BACKEND_ARGV,
+    MAX_LINE_BYTES,
+    OPENCODE_BACKEND,
+    OPENCODE_BACKEND_ARGV,
 )
 from .models import (
     REQUEST_ID_PATTERN,
@@ -36,12 +50,21 @@ from .models import (
     ExecutionRequest,
     NetworkMode,
 )
+from .provider_socket import CONTAINER_PROVIDER_ROOT, ProviderSocket
 from .runtime import RuntimeAdapter, RuntimeResult
+
+if TYPE_CHECKING:
+    from .managed_sessions import ManagedBackendLaunch
 
 logger = logging.getLogger(__name__)
 
 _REQUEST_ID_RE = re.compile(REQUEST_ID_PATTERN)
 _WORKSPACE_KEY_RE = re.compile(WORKSPACE_KEY_PATTERN)
+_LOCAL_IMAGE_ID_RE = re.compile(r"sha256:[0-9a-f]{64}")
+_MANAGED_ID_RE = re.compile(r"managed-[a-f0-9]{32}")
+_IMAGE_ADMISSION_FORMAT = (
+    "[{{json .Id}},{{json .RepoDigests}},{{json .Os}},{{json .Config}}]"
+)
 _CONTAINER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _SAFE_DIR_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _IMAGE_MISSING_MARKERS = (
@@ -57,8 +80,22 @@ INSTANCE_LABEL_KEY = "ai.sakura.instance-id"
 REQUEST_LABEL_KEY = "ai.sakura.request-id"
 WORKSPACE_LABEL_KEY = "ai.sakura.workspace-key"
 CONTAINER_WORKSPACE = "/workspace"
+_MANAGED_PROVIDER_ARGV = ("/usr/local/bin/sakura-provider-launcher",)
 CONTAINER_HOME = "/home/agent"
 CONTAINER_TMP = "/tmp"
+_OPENCODE_ENVIRONMENT = (
+    "NODE_VERSION=",
+    f"XDG_CONFIG_HOME={CONTAINER_HOME}/.config",
+    f"XDG_DATA_HOME={CONTAINER_HOME}/.local/share",
+    f"XDG_STATE_HOME={CONTAINER_HOME}/.local/state",
+    f"XDG_CACHE_HOME={CONTAINER_HOME}/.cache",
+    "OPENCODE_DISABLE_PROJECT_CONFIG=1",
+    "OPENCODE_DISABLE_AUTOUPDATE=1",
+    "OPENCODE_DISABLE_MODELS_FETCH=1",
+    "OPENCODE_DISABLE_LSP_DOWNLOAD=1",
+    "OPENCODE_PERMISSION={\"*\":\"deny\"}",
+    'OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny"},"share":"disabled","snapshot":false,"plugin":[],"mcp":{}}',
+)
 CONTAINER_GIT_ROOT = "/sakura-git"
 CONTAINER_GIT_COMMON = f"{CONTAINER_GIT_ROOT}/common"
 # Keep the task metadata below the common Git directory.  Git's linked
@@ -343,6 +380,8 @@ class _ContainerState:
     logs_process: _ProcessLike | None = None
     logs_task: asyncio.Task[tuple[str, str, bool]] | None = None
     wait_task: asyncio.Task[_CommandResult] | None = None
+    attach_task: asyncio.Task[_DockerBackendChannel] | None = None
+    provider_socket: ProviderSocket | None = None
     cleaned: bool = False
     cleaning: bool = False
     cleanup_future: asyncio.Future[bool] | None = None
@@ -354,6 +393,80 @@ class _WorkspaceLease:
     snapshot: WorkspaceSnapshot
     request_ids: set[str]
     cleanup_pending: bool = False
+    exclusive: bool = False
+
+
+class _DockerBackendChannel:
+    """Separate, non-TTY Docker STDIO with a bounded parser buffer."""
+
+    def __init__(self, process: asyncio.subprocess.Process) -> None:
+        assert process.stdin is not None and process.stdout is not None
+        self._process = process
+        self._stdin = process.stdin
+        self._stdout = process.stdout
+        self._pending = bytearray()
+        self._read_lock = asyncio.Lock()
+        self._closed = False
+
+    async def send_line(self, line: bytes) -> None:
+        if (
+            self._closed
+            or len(line) > MAX_LINE_BYTES
+            or not line.endswith(b"\n")
+            or b"\n" in line[:-1]
+        ):
+            raise RuntimeUnavailableError("managed backend stdin is unavailable")
+        try:
+            self._stdin.write(line)
+            await self._stdin.drain()
+        except OSError as exc:
+            raise RuntimeUnavailableError(
+                "managed backend stdin is unavailable"
+            ) from exc
+
+    async def receive_line(
+        self, maximum_bytes: int, *, on_progress: Callable[[], None]
+    ) -> bytes:
+        maximum_bytes = min(maximum_bytes, MAX_LINE_BYTES)
+        async with self._read_lock:
+            while not self._closed:
+                newline = self._pending.find(b"\n")
+                if 0 <= newline < maximum_bytes:
+                    line = bytes(self._pending[: newline + 1])
+                    del self._pending[: newline + 1]
+                    return line
+                if len(self._pending) >= maximum_bytes:
+                    raise RuntimeUnavailableError(
+                        "managed backend output exceeded its frame bound"
+                    )
+                chunk = await self._stdout.read(
+                    min(4096, maximum_bytes - len(self._pending))
+                )
+                if not chunk:
+                    if self._pending:
+                        raise RuntimeUnavailableError(
+                            "managed backend output ended mid-frame"
+                        )
+                    return b""
+                self._pending.extend(chunk)
+                on_progress()
+        return b""
+
+    async def close(self, deadline: float) -> None:
+        self._closed = True
+        self._stdin.close()
+        if self._process.returncode is None:
+            try:
+                self._process.kill()
+            except ProcessLookupError:
+                pass
+        # A paused stdout pipe can block wait() even after process exit.
+        async with asyncio.timeout_at(deadline):
+            async with self._read_lock:
+                while await self._stdout.read(4096):
+                    pass
+                self._pending.clear()
+            await self._process.wait()
 
 
 class DockerRuntimeAdapter(RuntimeAdapter):
@@ -367,6 +480,9 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         *,
         command_runner: CommandRunner | None = None,
         log_runner: LogRunner | None = None,
+        enable_managed_backend: bool = False,
+        opencode_image_reference: str | None = None,
+        managed_enrollment: CodexEnrollment | None = None,
     ) -> None:
         if not config.workspace_root:
             raise ValueError("Docker runtime requires a server-owned workspace_root")
@@ -374,10 +490,17 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             raise ValueError("Docker production runtime requires a runner image digest")
         if config.instance_id is None:
             raise ValueError("Docker runtime requires an explicit stable instance_id")
+        if opencode_image_reference is not None and not is_immutable_image_reference(opencode_image_reference):
+            raise ValueError("OpenCode runtime image must be an immutable digest")
+        if managed_enrollment is not None and opencode_image_reference == managed_enrollment.image_digest:
+            raise ValueError("Managed backend images must be independently pinned")
         self.config = config
         self.workspace_resolver = WorkspaceResolver(config.workspace_root)
         self._command_runner = command_runner
         self._log_runner = log_runner
+        self._enable_managed_backend = enable_managed_backend or managed_enrollment is not None
+        self._opencode_image_reference = opencode_image_reference
+        self._managed_enrollment = managed_enrollment
         self._active: dict[str, _ContainerState] = {}
         self._workspace_leases: dict[str, _WorkspaceLease] = {}
         self._lock = asyncio.Lock()
@@ -393,6 +516,10 @@ class DockerRuntimeAdapter(RuntimeAdapter):
     def image_reference(self) -> str:
         assert self.config.runner_image_digest is not None
         return self.config.runner_image_digest
+
+    @property
+    def opencode_image_reference(self) -> str | None:
+        return self._opencode_image_reference
 
     @property
     def instance_id(self) -> str:
@@ -456,11 +583,41 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             # never submit a network name or runtime namespace.
             network = self.config.egress_network
 
+        return self._build_container_argv(
+            request_id=request.request_id,
+            workspace_key=request.workspace_key,
+            source=source,
+            container_name=container_name,
+            workdir=workdir,
+            network=network,
+            read_only=read_only,
+            git_mount_plan=git_mount_plan,
+            image=self.image_reference,
+            command=command,
+        )
+
+    def _build_container_argv(
+        self,
+        *,
+        request_id: str,
+        workspace_key: str,
+        source: str | None,
+        container_name: str,
+        workdir: str,
+        network: str,
+        read_only: bool,
+        git_mount_plan: _GitMountPlan | None,
+        image: str,
+        command: tuple[str, ...],
+        managed: bool = False,
+        provider_socket: ProviderSocket | None = None,
+        opencode: bool = False,
+    ) -> tuple[str, ...]:
         labels = (
             SERVICE_LABEL,
             f"{INSTANCE_LABEL_KEY}={self.instance_id}",
-            f"{REQUEST_LABEL_KEY}={request.request_id}",
-            f"{WORKSPACE_LABEL_KEY}={request.workspace_key}",
+            f"{REQUEST_LABEL_KEY}={request_id}",
+            f"{WORKSPACE_LABEL_KEY}={workspace_key}",
         )
         argv: list[str] = [
             self.config.docker_binary,
@@ -469,17 +626,39 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             "never",
             "--name",
             container_name,
-            # Bound daemon storage even if a task emits output faster than the
-            # collector can consume it. Keep docker logs available to collectors.
-            "--log-driver",
-            "json-file",
-            "--log-opt",
-            "max-size=50m",
-            "--log-opt",
-            "max-file=3",
         ]
+        if managed:
+            # No TTY, image health command or persistent Docker protocol log.
+            argv.extend(
+                (
+                    "--interactive",
+                    "--no-healthcheck",
+                    "--log-driver",
+                    "none",
+                    "--ipc",
+                    "private",
+                    "--cgroupns",
+                    "private",
+                )
+            )
+        else:
+            argv.extend(
+                (
+                    "--log-driver",
+                    "json-file",
+                    "--log-opt",
+                    "max-size=50m",
+                    "--log-opt",
+                    "max-file=3",
+                )
+            )
         for label in labels:
             argv.extend(("--label", label))
+        home_flags = "noexec" if managed else "exec"
+        tmpfs_owner = ",uid=65532,gid=65532,mode=0700" if managed else ""
+        workspace_flags = "readonly," if read_only else ""
+        if managed:
+            workspace_flags += "bind-recursive=disabled,"
         argv.extend(
             (
                 "--network",
@@ -502,7 +681,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 "--ulimit",
                 f"nofile={self.config.nofile_soft}:{self.config.nofile_hard}",
                 "--tmpfs",
-                f"{CONTAINER_TMP}:rw,noexec,nosuid,nodev,size={self.config.tmpfs_bytes}",
+                f"{CONTAINER_TMP}:rw,noexec,nosuid,nodev{tmpfs_owner},size={self.config.tmpfs_bytes}",
                 # ``exec`` must be explicit: Docker injects ``noexec`` on
                 # --tmpfs mounts unless it is listed, and the runner image
                 # points GOTMPDIR at HOME so `go test`/`go run` binaries can
@@ -510,21 +689,48 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 # 0700 home tmpfs; /tmp stays noexec and the container
                 # boundary itself is unchanged.
                 "--tmpfs",
-                f"{CONTAINER_HOME}:rw,exec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size={self.config.home_tmpfs_bytes}",
+                f"{CONTAINER_HOME}:rw,{home_flags},nosuid,nodev,uid=65532,gid=65532,mode=0700,size={self.config.home_tmpfs_bytes}",
+            )
+        )
+        if source is not None:
+            argv.extend((
                 "--mount",
                 # A bind mount is writable by default.  ``rw`` is not a
                 # standalone long-syntax field on all supported Docker
                 # versions; omitting it preserves the writable default while
                 # keeping the propagation policy explicit.
-                f"type=bind,src={source},dst={CONTAINER_WORKSPACE},{'readonly,' if read_only else ''}bind-propagation=rprivate",
+                f"type=bind,src={source},dst={CONTAINER_WORKSPACE},{workspace_flags}bind-propagation=rprivate",
+            ))
+        elif (
+            not managed
+            or opencode
+            or provider_socket is None
+            or git_mount_plan is not None
+            or workdir != "."
+        ):
+            raise InvalidRequestError("unmounted workspace requires the managed text lane")
+        argv.extend(
+            (
                 "--workdir",
                 f"{CONTAINER_WORKSPACE}/{workdir}"
                 if workdir != "."
                 else CONTAINER_WORKSPACE,
                 "--entrypoint",
-                "",
+                OPENCODE_BACKEND_ARGV[0] if opencode else "",
             )
         )
+        if provider_socket is not None:
+            provider_socket.verify()
+            source_path = str(provider_socket.directory)
+            if opencode or not managed or any(char in source_path for char in ("\n", "\r", ",")):
+                raise InvalidRequestError("managed provider socket mount is invalid")
+            argv.extend(
+                (
+                    "--mount",
+                    f"type=bind,src={source_path},dst={CONTAINER_PROVIDER_ROOT},"
+                    "readonly,bind-recursive=disabled,bind-propagation=rprivate",
+                )
+            )
         environment = FIXED_ENVIRONMENT
         if read_only:
             environment = tuple(
@@ -539,6 +745,14 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 "GIT_TERMINAL_PROMPT=0",
                 "GIT_OPTIONAL_LOCKS=0",
             )
+        if opencode:
+            environment += _OPENCODE_ENVIRONMENT
+        elif managed:
+            # Codex requires an explicit home to already exist. The
+            # dedicated, empty tmpfs exists before the process starts.
+            environment += (f"CODEX_HOME={CONTAINER_HOME}",)
+        if provider_socket is not None:
+            environment += (f"SAKURA_PROVIDER_READ_IDLE_MS={provider_socket.read_idle_ms}",)
         for item in environment:
             argv.extend(("--env", item))
         if git_mount_plan is not None:
@@ -576,7 +790,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             )
         if self.config.oci_runtime:
             argv.extend(("--runtime", self.config.oci_runtime))
-        argv.append(self.image_reference)
+        argv.append(image)
         argv.extend(command)
         return tuple(argv)
 
@@ -635,85 +849,10 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         except BaseException:
             await self._release_workspace_lease(request.request_id, snapshot)
             raise
-        try:
-            self.workspace_resolver.verify_snapshot(snapshot)
-        except WorkspaceResolutionError as exc:
-            await self._release_workspace_lease(request.request_id, snapshot)
-            raise InvalidRequestError("workspace identity changed") from exc
-        try:
-            create_result = await self._run_command(create_argv, deadline)
-        except BaseException as exc:
-            try:
-                await self._cleanup_owned_request_bounded(
-                    request.request_id,
-                    request.workspace_key,
-                    self._cleanup_deadline_from_now(),
-                    workspace_snapshot=snapshot,
-                )
-            except CleanupFailedError as cleanup_error:
-                await self._fence_workspace_lease(request.request_id, snapshot)
-                raise cleanup_error from exc
-            except BaseException:
-                if not await self._workspace_lease_cleanup_pending(snapshot):
-                    await self._fence_workspace_lease(request.request_id, snapshot)
-                raise
-            await self._release_workspace_lease(request.request_id, snapshot)
-            raise
-        if create_result.returncode != 0:
-            try:
-                await self._cleanup_owned_request_bounded(
-                    request.request_id,
-                    request.workspace_key,
-                    self._cleanup_deadline_from_now(),
-                    workspace_snapshot=snapshot,
-                )
-            except CleanupFailedError:
-                await self._fence_workspace_lease(request.request_id, snapshot)
-                raise
-            else:
-                await self._release_workspace_lease(request.request_id, snapshot)
-            if _looks_like_missing_image(create_result.stderr):
-                raise ImageUnavailableError()
-            raise RuntimeUnavailableError()
-        try:
-            container_id = _decode_container_id(create_result.stdout)
-        except RuntimeUnavailableError:
-            try:
-                await self._cleanup_owned_request_bounded(
-                    request.request_id,
-                    request.workspace_key,
-                    self._cleanup_deadline_from_now(),
-                    workspace_snapshot=snapshot,
-                )
-            except CleanupFailedError:
-                await self._fence_workspace_lease(request.request_id, snapshot)
-                raise
-            else:
-                await self._release_workspace_lease(request.request_id, snapshot)
-            raise
-        state = _ContainerState(
-            request.request_id,
-            container_name,
-            container_id,
-            workspace_key=request.workspace_key,
-            workspace_snapshot=snapshot,
+        state = await self._create_container(
+            request.request_id, request.workspace_key, snapshot, create_argv, deadline
         )
-        try:
-            async with self._lock:
-                self._active[request.request_id] = state
-        except BaseException as exc:
-            # The container already exists even if registration was cancelled
-            # while waiting for the adapter lock.  It must use the known-ID
-            # kill/rm path, not the weaker create-without-ID ownership scan.
-            try:
-                await self._cleanup_state(
-                    state,
-                    self._cleanup_deadline_from_now(),
-                )
-            except CleanupFailedError as cleanup_exc:
-                await self._fence_workspace_lease(request.request_id, snapshot)
-                raise cleanup_exc from exc
-            raise
+        container_id = state.container_id
         try:
             # The create call can race a workspace manager rename/recreate.  A
             # changed identity is never started; cleanup removes the newly
@@ -794,6 +933,351 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             except CleanupFailedError as cleanup_exc:
                 raise cleanup_exc from exc
             raise
+
+    async def _create_container(
+        self,
+        request_id: str,
+        workspace_key: str,
+        snapshot: WorkspaceSnapshot,
+        create_argv: tuple[str, ...],
+        deadline: float,
+        *,
+        provider_socket: ProviderSocket | None = None,
+    ) -> _ContainerState:
+        try:
+            self.workspace_resolver.verify_snapshot(snapshot)
+        except WorkspaceResolutionError as exc:
+            await self._release_workspace_lease(request_id, snapshot)
+            raise InvalidRequestError("workspace identity changed") from exc
+        try:
+            create_result = await self._run_command(create_argv, deadline)
+        except BaseException as exc:
+            try:
+                await self._cleanup_owned_request_bounded(
+                    request_id,
+                    workspace_key,
+                    self._cleanup_deadline_from_now(),
+                    workspace_snapshot=snapshot,
+                )
+            except CleanupFailedError as cleanup_error:
+                await self._fence_workspace_lease(request_id, snapshot)
+                raise cleanup_error from exc
+            except BaseException:
+                if not await self._workspace_lease_cleanup_pending(snapshot):
+                    await self._fence_workspace_lease(request_id, snapshot)
+                raise
+            await self._release_workspace_lease(request_id, snapshot)
+            raise
+        if create_result.returncode != 0:
+            try:
+                await self._cleanup_owned_request_bounded(
+                    request_id,
+                    workspace_key,
+                    self._cleanup_deadline_from_now(),
+                    workspace_snapshot=snapshot,
+                )
+            except CleanupFailedError:
+                await self._fence_workspace_lease(request_id, snapshot)
+                raise
+            else:
+                await self._release_workspace_lease(request_id, snapshot)
+            if _looks_like_missing_image(create_result.stderr):
+                raise ImageUnavailableError()
+            raise RuntimeUnavailableError()
+        try:
+            container_id = _decode_container_id(create_result.stdout)
+        except RuntimeUnavailableError:
+            try:
+                await self._cleanup_owned_request_bounded(
+                    request_id,
+                    workspace_key,
+                    self._cleanup_deadline_from_now(),
+                    workspace_snapshot=snapshot,
+                )
+            except CleanupFailedError:
+                await self._fence_workspace_lease(request_id, snapshot)
+                raise
+            else:
+                await self._release_workspace_lease(request_id, snapshot)
+            raise
+        state = _ContainerState(
+            request_id,
+            self._container_name(request_id),
+            container_id,
+            workspace_key=workspace_key,
+            workspace_snapshot=snapshot,
+            provider_socket=provider_socket,
+        )
+        try:
+            async with self._lock:
+                self._active[request_id] = state
+        except BaseException as exc:
+            # The container already exists even if registration was cancelled
+            # while waiting for the adapter lock.  It must use the known-ID
+            # kill/rm path, not the weaker create-without-ID ownership scan.
+            try:
+                await self._cleanup_state(
+                    state,
+                    self._cleanup_deadline_from_now(),
+                )
+            except CleanupFailedError as cleanup_exc:
+                await self._fence_workspace_lease(request_id, snapshot)
+                raise cleanup_exc from exc
+            raise
+        return state
+
+    async def open_backend(
+        self,
+        launch: ManagedBackendLaunch,
+        *,
+        cancel_event: asyncio.Event,
+        deadline: float,
+    ) -> _DockerBackendChannel:
+        opencode = launch.backend == OPENCODE_BACKEND
+        enrollment = self._managed_enrollment if launch.backend == BACKEND else None
+        if opencode:
+            reference, command = self.opencode_image_reference, OPENCODE_BACKEND_ARGV
+        elif launch.backend == BACKEND and self._enable_managed_backend:
+            reference = enrollment.image_digest if enrollment is not None else self.image_reference
+            command = BACKEND_ARGV
+        else:
+            reference, command = None, ()
+        if (
+            reference is None
+            or self.config.docker_binary != "docker"
+            or launch.image_digest != reference
+            or launch.argv != command
+            or not launch.read_only
+            or launch.network_mode != "none"
+            or (opencode and launch.provider_binding is not None)
+        ):
+            raise RuntimeUnavailableError("managed backend launch is not admitted")
+        snapshot = launch.workspace
+        request_id = launch.request_id
+        relative = PurePosixPath(snapshot.relative_identity)
+        source = str(snapshot.path)
+        if (
+            relative.is_absolute()
+            or not relative.parts
+            or ".." in relative.parts
+            or "\\" in snapshot.relative_identity
+            or snapshot.path != self.workspace_resolver.root.joinpath(*relative.parts)
+            or any(char in source for char in ("\n", "\r", ","))
+            or not _MANAGED_ID_RE.fullmatch(request_id)
+        ):
+            raise InvalidRequestError("managed backend workspace or request is invalid")
+        binding = launch.provider_binding
+        if binding is not None and (
+            binding.runtime_id != request_id or not binding.model_id
+        ):
+            raise InvalidRequestError("managed provider binding does not match the session")
+        if enrollment is not None and (
+            binding is None
+            or not enrollment.admits(image_digest=launch.image_digest, model_id=binding.model_id)
+        ):
+            raise RuntimeUnavailableError("managed deployment enrollment is unavailable")
+        workspace_key = _workspace_key_for_relative_identity(snapshot.relative_identity)
+        provider_socket = None
+        await self._acquire_workspace_lease(request_id, snapshot, exclusive=True)
+        try:
+            self._verify_managed_snapshot(snapshot, cancel_event)
+            image = await self._inspect_managed_image(reference, deadline, opencode=opencode)
+            if enrollment is None and self._command_runner is None:
+                try:
+                    await self._ensure_workspace_handoff(snapshot, None)
+                except WorkspaceOwnershipError as exc:
+                    raise RuntimeUnavailableError(
+                        "sandboxd could not establish runner workspace ownership"
+                    ) from exc
+            if binding is not None:
+                assert self.config.socket_root is not None
+                def verify_provider_owner() -> None:
+                    try:
+                        self._verify_managed_snapshot(snapshot, cancel_event)
+                    except (asyncio.CancelledError, InvalidRequestError):
+                        raise RuntimeUnavailableError(
+                            "managed provider workspace is no longer authorized"
+                        ) from None
+
+                provider_socket = await ProviderSocket.open(
+                    Path(self.config.socket_root),
+                    binding,
+                    uid=RUNNER_UID,
+                    gid=RUNNER_GID,
+                    read_idle=binding.read_idle_seconds,
+                    max_response_bytes=self.config.max_output_bytes,
+                    verify_owner=verify_provider_owner,
+                )
+            create_argv = self._build_container_argv(
+                request_id=request_id,
+                workspace_key=workspace_key,
+                source=source if enrollment is None else None,
+                container_name=self._container_name(request_id),
+                workdir=".",
+                network="none",
+                read_only=True,
+                git_mount_plan=None,
+                image=image,
+                command=command[1:] if opencode else (_MANAGED_PROVIDER_ARGV if provider_socket else command),
+                managed=True,
+                provider_socket=provider_socket,
+                opencode=opencode,
+            )
+            self._verify_managed_snapshot(snapshot, cancel_event)
+        except BaseException:
+            if provider_socket is not None:
+                await provider_socket.close(self._cleanup_deadline_from_now())
+            await self._release_workspace_lease(request_id, snapshot)
+            raise
+        try:
+            state = await self._create_container(
+                request_id, workspace_key, snapshot, create_argv, deadline,
+                provider_socket=provider_socket,
+            )
+        except BaseException:
+            if provider_socket is not None:
+                await provider_socket.close(self._cleanup_deadline_from_now())
+            raise
+        try:
+            self._verify_managed_snapshot(snapshot, cancel_event)
+            if provider_socket is not None:
+                provider_socket.verify()
+            async with self._lock:
+                if state.cleaning or state.cleaned or cancel_event.is_set():
+                    raise asyncio.CancelledError
+                state.attach_task = asyncio.create_task(
+                    self._spawn_managed_attachment(state.container_id),
+                    name=f"sandbox-docker-attach-{request_id}",
+                )
+            await self._wait_tasks((state.attach_task,), deadline)
+            channel = state.attach_task.result()
+            await self._wait_managed_start(state, deadline)
+            self._verify_managed_snapshot(snapshot, cancel_event)
+            if provider_socket is not None:
+                provider_socket.verify()
+            return channel
+        except BaseException:
+            await self._cleanup_state(state, self._cleanup_deadline_from_now())
+            raise
+
+    def _verify_managed_snapshot(
+        self, snapshot: WorkspaceSnapshot, cancel_event: asyncio.Event
+    ) -> None:
+        if cancel_event.is_set():
+            raise asyncio.CancelledError
+        try:
+            self.workspace_resolver.verify_snapshot(snapshot)
+        except WorkspaceResolutionError as exc:
+            raise InvalidRequestError(
+                "managed backend workspace identity changed"
+            ) from exc
+
+    async def _inspect_managed_image(
+        self, reference: str, deadline: float, *, opencode: bool = False,
+    ) -> str:
+        # An image-declared anonymous volume would bypass the writable tmpfs
+        # layout. Create uses the verified local ID rather than the alias.
+        result = await self._run_command(
+            (
+                self.config.docker_binary,
+                "image",
+                "inspect",
+                f"--format={_IMAGE_ADMISSION_FORMAT}",
+                reference,
+            ),
+            deadline,
+        )
+        if result.returncode:
+            raise ImageUnavailableError()
+        try:
+            image_id, digests, os_name, image_config = json.loads(result.stdout)
+        except (ValueError, TypeError) as exc:
+            raise ImageUnavailableError() from exc
+        if (
+            not isinstance(image_id, str)
+            or not _LOCAL_IMAGE_ID_RE.fullmatch(image_id)
+            or (
+                reference != image_id
+                and (
+                    not isinstance(digests, list) or reference not in digests
+                )
+            )
+            or os_name != "linux"
+            or not isinstance(image_config, dict)
+            or image_config.get("Volumes") not in (None, {})
+            or not self._managed_image_environment_allowed(image_config.get("Env"), opencode=opencode)
+        ):
+            raise ImageUnavailableError()
+        if not opencode and self._managed_enrollment is not None:
+            labels = image_config.get("Labels")
+            if (
+                not isinstance(labels, dict)
+                or labels.get(RELEASE_LABEL) != PINNED_RELEASE
+                or labels.get(SCHEMA_LABEL) != ENROLLMENT_SCHEMA
+            ):
+                raise ImageUnavailableError()
+        return image_id
+
+    @staticmethod
+    def _managed_image_environment_allowed(environment: object, *, opencode: bool = False) -> bool:
+        # Docker inherits image ENV by default. Admit only keys explicitly
+        # overwritten by the fixed create argv; never accept baked auth,
+        # proxy, dynamic-loader or provider configuration via image ENV.
+        overwritten = {"HOME", "PATH", "LANG", "LC_ALL", "CI", "TERM"}
+        if opencode:
+            overwritten |= {value.partition("=")[0] for value in _OPENCODE_ENVIRONMENT}
+        else:
+            overwritten.add("CODEX_HOME")
+        return environment is None or (
+            isinstance(environment, list)
+            and all(
+                isinstance(item, str)
+                and "=" in item
+                and item.partition("=")[0] in overwritten
+                for item in environment
+            )
+        )
+
+    async def _wait_managed_start(
+        self, state: _ContainerState, deadline: float
+    ) -> None:
+        while not state.cleaning and not state.cleaned:
+            result = await self._run_command(
+                (
+                    self.config.docker_binary,
+                    "inspect",
+                    "--format={{json .State.Running}}",
+                    state.container_id,
+                ),
+                deadline,
+            )
+            running = result.stdout.strip()
+            if result.returncode or running not in (b"true", b"false"):
+                break
+            if running == b"true":
+                return
+            await asyncio.sleep(0.025)
+        raise RuntimeUnavailableError("managed backend did not start")
+
+    async def _spawn_managed_attachment(
+        self, container_id: str
+    ) -> _DockerBackendChannel:
+        try:
+            process = await asyncio.create_subprocess_exec(
+                self.config.docker_binary,
+                "start",
+                "--attach",
+                "--interactive",
+                container_id,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                env=DOCKER_CLI_ENV,
+                limit=MAX_LINE_BYTES,
+            )
+        except OSError as exc:
+            raise RuntimeUnavailableError("managed backend attachment failed") from exc
+        return _DockerBackendChannel(process)
 
     async def cancel(self, request_id: str, *, deadline: float) -> None:
         async with self._lock:
@@ -1370,6 +1854,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         self,
         request_id: str,
         snapshot: WorkspaceSnapshot,
+        *,
+        exclusive: bool = False,
     ) -> None:
         async with self._lock:
             lease = self._workspace_leases.get(snapshot.relative_identity)
@@ -1377,12 +1863,15 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 self._workspace_leases[snapshot.relative_identity] = _WorkspaceLease(
                     snapshot=snapshot,
                     request_ids={request_id},
+                    exclusive=exclusive,
                 )
                 return
             if lease.snapshot.file_identity != snapshot.file_identity:
                 raise InvalidRequestError("workspace identity changed")
             if lease.cleanup_pending:
                 raise InvalidRequestError("workspace cleanup is still in progress")
+            if lease.exclusive or exclusive:
+                raise InvalidRequestError("workspace already has an active execution")
             lease.request_ids.add(request_id)
 
     async def _release_workspace_lease(
@@ -1569,7 +2058,21 @@ class DockerRuntimeAdapter(RuntimeAdapter):
 
         failure = False
         try:
+            if state.provider_socket is not None:
+                state.provider_socket.revoke()
             self._cancel_child_tasks(state)
+            if state.attach_task is not None:
+                try:
+                    await self._wait_tasks((state.attach_task,), deadline)
+                    if (
+                        not state.attach_task.cancelled()
+                        and state.attach_task.exception() is None
+                    ):
+                        await state.attach_task.result().close(deadline)
+                except BaseException:
+                    # Still try to remove the known container. If the host
+                    # CLI did not drain, keep the workspace fenced for retry.
+                    failure = True
             if state.container_id:
                 try:
                     kill_result = await self._run_command(
@@ -1601,10 +2104,15 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                         ),
                         deadline,
                     )
-                    if remove_result.returncode != 0 and not _container_missing(
+                    if remove_result.returncode != 0 and not _container_removed(
                         remove_result.stderr
                     ):
                         failure = True
+                except BaseException:
+                    failure = True
+            if state.provider_socket is not None:
+                try:
+                    await state.provider_socket.close(deadline)
                 except BaseException:
                     failure = True
         except BaseException:
@@ -1870,6 +2378,10 @@ def _looks_like_missing_image(value: bytes) -> bool:
 def _container_missing(value: bytes) -> bool:
     text = value.decode("utf-8", errors="ignore").casefold()
     return "no such container" in text or "is not running" in text
+
+
+def _container_removed(value: bytes) -> bool:
+    return "no such container" in value.decode("utf-8", errors="ignore").casefold()
 
 
 def _bound_text_output(

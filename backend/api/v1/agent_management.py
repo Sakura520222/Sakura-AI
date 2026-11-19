@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.api.v1.deps import require_api_super_admin
 from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.api.v1.responses import success_response
+from backend.api.v1.runtime_catalog import router as runtime_catalog_router
 from backend.core.time_service import format_rfc3339, from_unix_timestamp
 from backend.models.agent_skill_models import AgentSkill
 from backend.models.agent_team_models import AgentTeamTask
@@ -30,6 +31,7 @@ from backend.services.agent_team.skill_service import (
     AgentSkillService,
 )
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
+from backend.services.codex_app_server import codex_runtime_diagnostics
 from backend.services.platform_runtime import get_platform_runtime
 from backend.webui.deps import get_db, require_csrf_header
 from backend.webui.helpers.admin_log import log_admin_action
@@ -37,6 +39,15 @@ from backend.webui.helpers.admin_log import log_admin_action
 router = APIRouter(
     prefix="/agent", tags=["Agent Management"], route_class=PrivateAPIRoute
 )
+router.include_router(runtime_catalog_router)
+
+
+class ExternalRuntimeStatus(BaseModel):
+    backend: Literal["codex_cli"]
+    state: Literal["unavailable"]
+    protocol: Literal["jsonl"]
+    routable: Literal[False]
+    blockers: list[str]
 
 
 class AgentRuntimeStatus(BaseModel):
@@ -45,11 +56,13 @@ class AgentRuntimeStatus(BaseModel):
     expected_version: str
     version: str | None
     protocol: int | None
+    external_backends: list[ExternalRuntimeStatus] = Field(default_factory=list)
 
 
 @router.get("/runtime", response_model=AgentRuntimeStatus)
 async def runtime_status(_user: dict = Depends(require_api_super_admin)):
-    return await get_platform_runtime().probe()
+    status = await get_platform_runtime().probe()
+    return status | {"external_backends": [codex_runtime_diagnostics()]}
 
 
 class SkillView(BaseModel):

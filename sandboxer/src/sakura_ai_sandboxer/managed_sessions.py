@@ -1,0 +1,577 @@
+"""Fenced JSONL sessions for explicitly admitted, daemon-owned backends."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import math
+import secrets
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Protocol
+from uuid import uuid4
+
+from .config import SandboxdConfig, is_immutable_image_reference
+from .docker_runtime import WorkspaceResolver, WorkspaceSnapshot
+from .errors import (
+    CleanupFailedError,
+    ConcurrencyLimitError,
+    DaemonShuttingDownError,
+    PolicyDeniedError,
+    RequestConflictError,
+    RuntimeUnavailableError,
+)
+from .managed_protocol import (
+    BACKEND,
+    BACKEND_ARGV,
+    MAX_LINE_BYTES,
+    OPENCODE_BACKEND,
+    OPENCODE_BACKEND_ARGV,
+    ManagedBackendStart,
+    opencode_initialize_response,
+    parse_line,
+    validate_input,
+    validate_opencode_initialize,
+)
+from .managed_provider_broker import (
+    ProviderBroker,
+    ProviderFrame,
+    RegisteredProviderStart,
+)
+from .provider_socket import ProviderSocketBinding
+from .runtime import RuntimeAdapter
+from .service import _DeadlineExceeded, _detach_task, wait_task_until
+
+
+@dataclass(frozen=True, slots=True)
+class ManagedBackendLaunch:
+    request_id: str
+    workspace: WorkspaceSnapshot
+    image_digest: str
+    provider_binding: ProviderSocketBinding | None = field(
+        default=None, repr=False, kw_only=True
+    )
+    backend: str = field(default=BACKEND, kw_only=True)
+    read_only: bool = field(init=False, default=True)
+    network_mode: str = field(init=False, default="none")
+
+    @property
+    def argv(self) -> tuple[str, ...]:
+        return (
+            OPENCODE_BACKEND_ARGV if self.backend == OPENCODE_BACKEND else BACKEND_ARGV
+        )
+
+
+class ManagedBackendChannel(Protocol):
+    async def send_line(self, line: bytes) -> None: ...
+
+    async def receive_line(
+        self,
+        maximum_bytes: int,
+        *,
+        on_progress: Callable[[], None],
+    ) -> bytes:
+        """Report actual received bytes and return a bounded line or EOF."""
+        ...
+
+
+class ManagedBackendRuntime(RuntimeAdapter, Protocol):
+    async def open_backend(
+        self,
+        launch: ManagedBackendLaunch,
+        *,
+        cancel_event: asyncio.Event,
+        deadline: float,
+    ) -> ManagedBackendChannel:
+        """Use the existing runtime workspace lease for the full process lifetime."""
+        ...
+
+
+@dataclass(slots=True)
+class _Session:
+    request: ManagedBackendStart
+    runtime_id: str
+    owner: bytes
+    last_activity: float
+    snapshot: WorkspaceSnapshot | None = None
+    channel: ManagedBackendChannel | None = None
+    state: str = "opening"
+    cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
+    activity: asyncio.Event = field(default_factory=asyncio.Event)
+    write_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    read_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    open_task: asyncio.Task | None = None
+    read_task: asyncio.Task | None = None
+    write_task: asyncio.Task | None = None
+    close_task: asyncio.Task | None = None
+    write_sequence: int = 0
+    write_digest: bytes | None = None
+    read_sequence: int = 0
+    last_line: str | None = None
+    expires_at: float | None = None
+    provider: ProviderBroker | None = None
+    registration_task: asyncio.Task | None = None
+
+
+def _now() -> float:
+    return asyncio.get_running_loop().time()
+
+
+class ManagedBackendSessions:
+    """Hold ownership until runtime cleanup and outstanding I/O are proven drained."""
+
+    def __init__(
+        self,
+        config: SandboxdConfig,
+        runtime: ManagedBackendRuntime | None,
+        models: frozenset[str],
+        *,
+        idle_seconds: float = 120.0,
+        poll_seconds: float = 10.0,
+        opencode_image_reference: str | None = None,
+        enrollment_image_digest: str | None = None,
+        authorize_provider: Callable[[RegisteredProviderStart], Awaitable[bool]]
+        | None = None,
+    ):
+        if not all(
+            math.isfinite(value) and value > 0 for value in (idle_seconds, poll_seconds)
+        ):
+            raise ValueError("Managed backend timing must be finite and positive")
+        self._config = config
+        self._runtime = runtime
+        self._models = models
+        if opencode_image_reference is not None and not is_immutable_image_reference(
+            opencode_image_reference
+        ):
+            raise ValueError("OpenCode managed runtime requires an immutable image")
+        self._opencode_image_reference = opencode_image_reference
+        self._authorize_provider = authorize_provider
+        self._enrollment_image_digest = enrollment_image_digest
+        self._resolver = (
+            WorkspaceResolver(config.workspace_root) if config.workspace_root else None
+        )
+        self._idle_seconds = idle_seconds
+        self._poll_seconds = poll_seconds
+        self._lock = asyncio.Lock()
+        self._sessions: dict[str, _Session] = {}
+        self._shutting_down = False
+        # JSON envelopes may expand control characters by up to six bytes.
+        self.max_line_bytes = min(
+            MAX_LINE_BYTES,
+            config.max_output_bytes,
+            max(0, (int(config.max_response_bytes or 0) - 1024) // 6),
+        )
+
+    async def open(
+        self,
+        request: ManagedBackendStart,
+        *,
+        registration: RegisteredProviderStart | None = None,
+    ) -> dict:
+        opencode = request.backend == OPENCODE_BACKEND
+        image = (
+            self._opencode_image_reference
+            if opencode
+            else self._enrollment_image_digest or self._config.runner_image_digest
+        )
+        if (
+            self._runtime is None
+            or self._resolver is None
+            or not is_immutable_image_reference(image)
+            or (not opencode and not self._models)
+            or not self.max_line_bytes
+        ):
+            raise RuntimeUnavailableError("managed backend transport is unavailable")
+        assert image is not None
+        if (
+            not opencode
+            and self._enrollment_image_digest is not None
+            and registration is None
+        ):
+            raise PolicyDeniedError(
+                "managed deployment requires a provider registration"
+            )
+        if registration is not None:
+            if (
+                opencode
+                or self._authorize_provider is None
+                or registration.image_digest != image
+                or registration.backend != request.backend
+                or registration.model_id not in self._models
+                or registration.request_id != request.request_id
+                or registration.workspace_key != request.workspace_key
+                or await self._authorize_provider(registration) is not True
+            ):
+                raise PolicyDeniedError("managed provider admission was denied")
+        token = secrets.token_urlsafe(32)
+        # Keep legacy execution IDs and managed process IDs independent even
+        # when both paths share one runtime and its workspace lease registry.
+        record = _Session(
+            request,
+            f"managed-{uuid4().hex}",
+            hashlib.sha256(token.encode()).digest(),
+            _now(),
+        )
+        if registration is not None:
+            record.provider = ProviderBroker(
+                registration,
+                maximum_request_bytes=min(
+                    1024 * 1024,
+                    max(0, int(self._config.max_response_bytes or 0) - 1024),
+                ),
+                on_progress=lambda: self._progress(record),
+            )
+        async with self._lock:
+            now = _now()
+            self._sessions = {
+                ident: current
+                for ident, current in self._sessions.items()
+                if current.expires_at is None or current.expires_at > now
+            }
+            if self._shutting_down:
+                raise DaemonShuttingDownError()
+            if request.request_id in self._sessions:
+                raise RequestConflictError("backend session id has already been used")
+            if len(self._sessions) >= self._config.request_ledger_capacity:
+                raise ConcurrencyLimitError("backend session ledger capacity reached")
+            active = [
+                item for item in self._sessions.values() if item.state != "closed"
+            ]
+            if any(
+                item.request.workspace_key == request.workspace_key for item in active
+            ):
+                raise RequestConflictError("backend workspace is still claimed")
+            if len(active) >= self._config.max_concurrent:
+                raise ConcurrencyLimitError()
+            self._sessions[request.request_id] = record
+
+        deadline = _now() + self._config.cleanup_margin_seconds
+        try:
+            resolution = asyncio.create_task(
+                asyncio.to_thread(
+                    self._resolver.resolve_snapshot, request.workspace_key
+                )
+            )
+            record.snapshot = await wait_task_until(
+                resolution, deadline, "backend workspace resolution"
+            )
+            if record.state != "opening":
+                raise RequestConflictError("backend startup was superseded")
+            self._resolver.verify_snapshot(record.snapshot)
+            record.open_task = asyncio.create_task(
+                self._runtime.open_backend(
+                    ManagedBackendLaunch(
+                        record.runtime_id,
+                        record.snapshot,
+                        image,
+                        backend=request.backend,
+                        provider_binding=record.provider.binding(record.runtime_id)
+                        if record.provider is not None
+                        else None,
+                    ),
+                    cancel_event=record.cancel_event,
+                    deadline=deadline,
+                )
+            )
+            record.channel = await wait_task_until(
+                record.open_task, deadline, "backend startup"
+            )
+            if record.state != "opening":
+                raise RequestConflictError("backend startup was superseded")
+            self._resolver.verify_snapshot(record.snapshot)
+        except asyncio.CancelledError:
+            self._schedule_close(record)
+            raise
+        except Exception:
+            await asyncio.shield(self._schedule_close(record))
+            raise RuntimeUnavailableError("managed backend startup failed") from None
+        record.state = "active"
+        self._progress(record)
+        _detach_task(asyncio.create_task(self._watch_idle(record)))
+        if record.provider is not None:
+            record.registration_task = asyncio.create_task(
+                self._watch_provider_registration(record)
+            )
+            _detach_task(record.registration_task)
+        result = {
+            "backend": request.backend,
+            "request_id": request.request_id,
+            "session_token": token,
+            "max_line_bytes": self.max_line_bytes,
+        }
+        if opencode:
+            result["image_digest"] = image
+        return result
+
+    def _owned(self, request_id: str, token: str | None) -> _Session:
+        record = self._sessions.get(request_id)
+        if (
+            record is None
+            or not isinstance(token, str)
+            or len(token) != 43
+            or not token.isascii()
+            or not hmac.compare_digest(
+                record.owner, hashlib.sha256(token.encode()).digest()
+            )
+        ):
+            raise PolicyDeniedError("backend session ownership unavailable")
+        return record
+
+    @staticmethod
+    def _channel(record: _Session) -> ManagedBackendChannel:
+        if record.state != "active" or record.channel is None:
+            raise RequestConflictError("backend session is no longer active")
+        return record.channel
+
+    async def _verify_workspace(self, record: _Session) -> None:
+        assert self._resolver is not None and record.snapshot is not None
+        try:
+            self._resolver.verify_snapshot(record.snapshot)
+        except Exception:
+            await asyncio.shield(self._schedule_close(record))
+            raise PolicyDeniedError("backend workspace identity changed") from None
+
+    @staticmethod
+    def _progress(record: _Session) -> None:
+        if record.state == "active":
+            record.last_activity = _now()
+            record.activity.set()
+
+    async def write(
+        self, request_id: str, token: str | None, sequence: int, line: bytes
+    ) -> dict:
+        record = self._owned(request_id, token)
+        if record.request.backend == OPENCODE_BACKEND:
+            validate_opencode_initialize(line, self.max_line_bytes, sequence)
+        else:
+            allowed_models = (
+                frozenset({record.provider.registration.model_id})
+                if record.provider is not None
+                else self._models
+            )
+            validate_input(line, self.max_line_bytes, allowed_models)
+        digest = hashlib.sha256(line).digest()
+        async with record.write_lock:
+            channel = self._channel(record)
+            await self._verify_workspace(record)
+            if sequence == record.write_sequence - 1 and record.write_digest == digest:
+                return {"sequence": sequence, "delivered": True}
+            if sequence != record.write_sequence:
+                raise RequestConflictError("backend input sequence does not match")
+            record.write_task = asyncio.create_task(channel.send_line(line))
+            try:
+                await wait_task_until(
+                    record.write_task,
+                    _now() + self._config.cleanup_margin_seconds,
+                    "backend stdin",
+                )
+                self._channel(record)
+                await self._verify_workspace(record)
+            except asyncio.CancelledError:
+                self._schedule_close(record)
+                raise
+            except Exception:
+                await asyncio.shield(self._schedule_close(record))
+                raise RuntimeUnavailableError(
+                    "backend input acknowledgement unavailable"
+                ) from None
+            record.write_digest = digest
+            record.write_sequence += 1
+            self._progress(record)
+            return {"sequence": sequence, "delivered": True}
+
+    async def read(self, request_id: str, token: str | None, sequence: int) -> dict:
+        record = self._owned(request_id, token)
+        async with record.read_lock:
+            channel = self._channel(record)
+            await self._verify_workspace(record)
+            if sequence == record.read_sequence - 1 and record.last_line is not None:
+                return {
+                    "sequence": sequence,
+                    "state": "ready",
+                    "line": record.last_line,
+                }
+            if sequence != record.read_sequence:
+                raise RequestConflictError("backend output sequence does not match")
+            if record.request.backend == OPENCODE_BACKEND and (
+                sequence != 0 or record.write_sequence != 1
+            ):
+                raise RequestConflictError("OpenCode initialization is not pending")
+            if record.read_task is None:
+                record.read_task = asyncio.create_task(
+                    channel.receive_line(
+                        self.max_line_bytes,
+                        on_progress=lambda: self._progress(record),
+                    )
+                )
+            task = record.read_task
+            done, _ = await asyncio.wait({task}, timeout=self._poll_seconds)
+            self._channel(record)
+            if not done:
+                return {"sequence": sequence, "state": "pending"}
+            if task.cancelled():
+                await asyncio.shield(self._schedule_close(record))
+                raise RuntimeUnavailableError("backend output channel was cancelled")
+            try:
+                line = task.result()
+                if line == b"":
+                    await asyncio.shield(self._schedule_close(record))
+                    return {"sequence": sequence, "state": "closed"}
+                frame = parse_line(line, self.max_line_bytes)
+                decoded = (
+                    opencode_initialize_response(frame)
+                    if record.request.backend == OPENCODE_BACKEND
+                    else line.decode()
+                )
+                await self._verify_workspace(record)
+            except asyncio.CancelledError:
+                # Leave a completed read cached on the task until the caller retries.
+                raise
+            except Exception:
+                await asyncio.shield(self._schedule_close(record))
+                raise RuntimeUnavailableError(
+                    "backend output was not a valid bounded frame"
+                ) from None
+            record.last_line = decoded
+            record.read_sequence += 1
+            record.read_task = None
+            self._progress(record)
+            return {"sequence": sequence, "state": "ready", "line": decoded}
+
+    async def _provider(self, request_id: str, token: str | None) -> ProviderBroker:
+        record = self._owned(request_id, token)
+        self._channel(record)
+        await self._verify_workspace(record)
+        if record.provider is None or self._authorize_provider is None:
+            raise PolicyDeniedError("managed provider registration is unavailable")
+        if await self._authorize_provider(record.provider.registration) is not True:
+            self._schedule_close(record)
+            raise PolicyDeniedError("managed provider registration was revoked")
+        self._channel(record)
+        return record.provider
+
+    async def provider_status(self, request_id: str, token: str | None) -> dict:
+        return {"state": (await self._provider(request_id, token)).state()}
+
+    async def provider_request(self, request_id: str, token: str | None) -> dict:
+        return (await self._provider(request_id, token)).request()
+
+    async def provider_frame(
+        self,
+        request_id: str,
+        token: str | None,
+        frame: ProviderFrame,
+    ) -> dict:
+        return (await self._provider(request_id, token)).publish(frame)
+
+    async def close(self, request_id: str, token: str | None) -> dict:
+        record = self._owned(request_id, token)
+        await asyncio.shield(self._schedule_close(record))
+        return {"closed": True}
+
+    async def _watch_idle(self, record: _Session) -> None:
+        while record.state == "active":
+            remaining = record.last_activity + self._idle_seconds - _now()
+            if remaining <= 0:
+                await asyncio.shield(self._schedule_close(record))
+                return
+            record.activity.clear()
+            try:
+                await asyncio.wait_for(record.activity.wait(), remaining)
+            except TimeoutError:
+                pass
+
+    async def _watch_provider_registration(self, record: _Session) -> None:
+        assert self._authorize_provider is not None and record.provider is not None
+        while record.state == "active":
+            try:
+                async with asyncio.timeout(self._config.cleanup_margin_seconds):
+                    allowed = await self._authorize_provider(
+                        record.provider.registration
+                    )
+            except Exception:
+                allowed = False
+            if allowed is not True:
+                self._schedule_close(record)
+                return
+            try:
+                await asyncio.wait_for(
+                    record.cancel_event.wait(), min(1.0, self._poll_seconds)
+                )
+            except TimeoutError:
+                pass
+
+    def _schedule_close(self, record: _Session) -> asyncio.Task:
+        if record.close_task is None:
+            record.state = "closing"
+            record.last_line = None
+            record.cancel_event.set()
+            if record.provider is not None:
+                record.provider.revoke()
+            record.activity.set()
+            record.close_task = asyncio.create_task(self._retire(record))
+            _detach_task(record.close_task)
+        return record.close_task
+
+    async def _retire(self, record: _Session) -> None:
+        deadline = _now() + self._config.cleanup_margin_seconds
+        tasks = [
+            task
+            for task in (
+                record.open_task,
+                record.write_task,
+                record.read_task,
+                record.registration_task,
+            )
+            if task is not None
+        ]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+            _detach_task(task)
+        assert self._runtime is not None
+        try:
+            if record.open_task is not None:
+                cleanup = asyncio.create_task(
+                    self._runtime.cancel(record.runtime_id, deadline=deadline)
+                )
+                await wait_task_until(cleanup, deadline, "managed process cancellation")
+            if tasks:
+                _, pending = await asyncio.wait(
+                    tasks, timeout=max(0.0, deadline - _now())
+                )
+                if pending:
+                    raise _DeadlineExceeded("managed session I/O did not drain")
+            startup = record.open_task
+            if (
+                startup is not None
+                and not startup.cancelled()
+                and isinstance(startup.exception(), CleanupFailedError)
+            ):
+                # Before Docker returns a container ID, the startup path
+                # owns the cleanup proof. A cancel lookup alone cannot see it.
+                raise CleanupFailedError("managed startup cleanup did not drain")
+        except BaseException:
+            record.state = "fenced"
+            raise CleanupFailedError("cannot confirm managed backend cleanup") from None
+        record.state = "closed"
+        record.channel = None
+        record.last_line = None
+        record.write_digest = None
+        record.open_task = record.write_task = record.read_task = None
+        record.registration_task = None
+        record.expires_at = _now() + self._config.request_ledger_ttl_seconds
+
+    async def shutdown(self) -> None:
+        async with self._lock:
+            self._shutting_down = True
+            cleanups = [
+                self._schedule_close(record) for record in self._sessions.values()
+            ]
+        if cleanups:
+            results = await asyncio.gather(
+                *(asyncio.shield(task) for task in cleanups), return_exceptions=True
+            )
+            if any(isinstance(result, BaseException) for result in results):
+                raise CleanupFailedError("managed backend shutdown did not drain")

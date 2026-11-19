@@ -7,7 +7,7 @@ import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any
 
 from .config import SandboxdConfig
 from .errors import (
@@ -29,7 +29,6 @@ from .models import (
 from .runtime import RuntimeAdapter, RuntimeResult, UnavailableRuntimeAdapter
 
 _REQUEST_ID_RE = re.compile(REQUEST_ID_PATTERN)
-_T = TypeVar("_T")
 
 
 class _DeadlineExceeded(Exception):
@@ -366,33 +365,13 @@ class SandboxExecutionService:
         except Exception as exc:
             raise CleanupFailedError(f"runtime shutdown failed: {exc}") from exc
 
-    async def _wait_task_until(
+    async def _wait_task_until[T](
         self,
-        task: asyncio.Task[_T],
+        task: asyncio.Task[T],
         deadline: float,
         label: str,
-    ) -> _T:
-        """Wait until an absolute deadline; never await cancellation indefinitely."""
-
-        remaining = deadline - asyncio.get_running_loop().time()
-        if remaining <= 0:
-            task.cancel()
-            _detach_task(task)
-            raise _DeadlineExceeded(label)
-        try:
-            done, _ = await asyncio.wait({task}, timeout=remaining)
-        except asyncio.CancelledError:
-            task.cancel()
-            _detach_task(task)
-            raise
-        if not done:
-            task.cancel()
-            _detach_task(task)
-            raise _DeadlineExceeded(label)
-        try:
-            return task.result()
-        except asyncio.CancelledError as exc:
-            raise CleanupFailedError(f"{label} was cancelled") from exc
+    ) -> T:
+        return await wait_task_until(task, deadline, label)
 
     async def _mark_terminal(
         self,
@@ -431,6 +410,29 @@ class SandboxExecutionService:
 
     def _deadline_after(self, seconds: float) -> float:
         return asyncio.get_running_loop().time() + max(seconds, 0.0)
+
+
+async def wait_task_until[T](task: asyncio.Task[T], deadline: float, label: str) -> T:
+    """Wait until an absolute deadline; never await cancellation indefinitely."""
+    remaining = deadline - asyncio.get_running_loop().time()
+    if remaining <= 0:
+        task.cancel()
+        _detach_task(task)
+        raise _DeadlineExceeded(label)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=remaining)
+    except asyncio.CancelledError:
+        task.cancel()
+        _detach_task(task)
+        raise
+    if not done:
+        task.cancel()
+        _detach_task(task)
+        raise _DeadlineExceeded(label)
+    try:
+        return task.result()
+    except asyncio.CancelledError as exc:
+        raise CleanupFailedError(f"{label} was cancelled") from exc
 
 
 def _detach_task(task: asyncio.Task[Any]) -> None:

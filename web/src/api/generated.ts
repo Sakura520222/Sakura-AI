@@ -3718,6 +3718,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/runtime/catalog/{backend}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Catalog */
+        get: operations["get_catalog_api_v1_agent_runtime_catalog__backend__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/runtime/catalog/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register */
+        post: operations["register_api_v1_agent_runtime_catalog_artifacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/runtime/catalog/{backend}/selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Selection */
+        post: operations["change_selection_api_v1_agent_runtime_catalog__backend__selection_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/runtime": {
         parameters: {
             query?: never;
@@ -4874,6 +4925,18 @@ export interface components {
             /** Revision */
             revision?: number | null;
         };
+        /** ActivateArtifact */
+        ActivateArtifact: {
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "activate";
+            /** Artifact Id */
+            artifact_id: number;
+        };
         /** AgentFeedback */
         AgentFeedback: {
             /** Id */
@@ -4982,6 +5045,8 @@ export interface components {
             version: string | null;
             /** Protocol */
             protocol: number | null;
+            /** External Backends */
+            external_backends?: components["schemas"]["ExternalRuntimeStatus"][];
         };
         /** AgentTask */
         AgentTask: {
@@ -5219,6 +5284,58 @@ export interface components {
             /** Clientid */
             clientId: string;
         };
+        /** ArtifactIdentity */
+        ArtifactIdentity: {
+            /**
+             * Backend
+             * @enum {string}
+             */
+            backend: "codex_app_server" | "claude_code" | "opencode";
+            /** Version */
+            version: string;
+            /**
+             * Protocol
+             * @enum {string}
+             */
+            protocol: "jsonl" | "claude-agent-sdk" | "acp-v1";
+            /** Digest */
+            digest: string;
+        };
+        /** ArtifactView */
+        ArtifactView: {
+            /**
+             * Backend
+             * @enum {string}
+             */
+            backend: "codex_app_server" | "claude_code" | "opencode";
+            /** Version */
+            version: string;
+            /**
+             * Protocol
+             * @enum {string}
+             */
+            protocol: "jsonl" | "claude-agent-sdk" | "acp-v1";
+            /** Digest */
+            digest: string;
+            /** Id */
+            id: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "sandboxd" | "trusted_registry";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "registered" | "disabled";
+            /** Registered At */
+            registered_at: string;
+            /** Disabled At */
+            disabled_at: string | null;
+            /** Selectable */
+            selectable: boolean;
+        };
         /** BackupMetadata */
         BackupMetadata: {
             /** Scopes */
@@ -5332,6 +5449,35 @@ export interface components {
             turn_id: string;
             /** Quote */
             quote: string;
+        };
+        /** CatalogChange */
+        CatalogChange: {
+            /** Revision */
+            revision: number;
+        };
+        /** CatalogView */
+        CatalogView: {
+            /**
+             * Backend
+             * @enum {string}
+             */
+            backend: "codex_app_server" | "claude_code" | "opencode";
+            /**
+             * Default Backend
+             * @default pi
+             * @constant
+             */
+            default_backend: "pi";
+            /** Revision */
+            revision: number;
+            /** Active Id */
+            active_id: number | null;
+            /** Previous Id */
+            previous_id: number | null;
+            /** Items */
+            items: components["schemas"]["ArtifactView"][];
+            /** Next Before */
+            next_before: number | null;
         };
         /** ChatConversationDetailResponse */
         ChatConversationDetailResponse: {
@@ -5642,6 +5788,18 @@ export interface components {
             /** Approve */
             approve: boolean;
         };
+        /** DisableArtifact */
+        DisableArtifact: {
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "disable";
+            /** Artifact Id */
+            artifact_id: number;
+        };
         /** DocumentSelection */
         DocumentSelection: {
             /** Ids */
@@ -5682,6 +5840,31 @@ export interface components {
             enabled: boolean;
             /** Signing Secret */
             signing_secret?: string | null;
+        };
+        /** ExternalRuntimeStatus */
+        ExternalRuntimeStatus: {
+            /**
+             * Backend
+             * @constant
+             */
+            backend: "codex_cli";
+            /**
+             * State
+             * @constant
+             */
+            state: "unavailable";
+            /**
+             * Protocol
+             * @constant
+             */
+            protocol: "jsonl";
+            /**
+             * Routable
+             * @constant
+             */
+            routable: false;
+            /** Blockers */
+            blockers: string[];
         };
         /** FeatureState */
         FeatureState: {
@@ -6278,6 +6461,12 @@ export interface components {
             /** Idempotency Key */
             idempotency_key?: string | null;
         };
+        /** RegisterArtifact */
+        RegisterArtifact: {
+            identity: components["schemas"]["ArtifactIdentity"];
+            /** Expected Revision */
+            expected_revision: number;
+        };
         /** RegisterPasskey */
         RegisterPasskey: {
             /** Challenge Id */
@@ -6291,6 +6480,13 @@ export interface components {
              * @default Passkey
              */
             device_name: string;
+        };
+        /** RegisteredArtifact */
+        RegisteredArtifact: {
+            /** Revision */
+            revision: number;
+            /** Artifact Id */
+            artifact_id: number;
         };
         /** ResetRequest */
         ResetRequest: {
@@ -6390,6 +6586,16 @@ export interface components {
             bindings: {
                 [key: string]: unknown;
             };
+        };
+        /** RollbackSelection */
+        RollbackSelection: {
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            action: "rollback";
         };
         /**
          * SaveStepRequest
@@ -13677,6 +13883,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_catalog_api_v1_agent_runtime_catalog__backend__get: {
+        parameters: {
+            query?: {
+                before?: number | null;
+            };
+            header?: never;
+            path: {
+                backend: "codex_app_server" | "claude_code" | "opencode";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_api_v1_agent_runtime_catalog_artifacts_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterArtifact"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredArtifact"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_selection_api_v1_agent_runtime_catalog__backend__selection_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                backend: "codex_app_server" | "claude_code" | "opencode";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateArtifact"] | components["schemas"]["DisableArtifact"] | components["schemas"]["RollbackSelection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogChange"];
                 };
             };
             /** @description Validation Error */

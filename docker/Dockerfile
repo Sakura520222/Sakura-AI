@@ -94,6 +94,7 @@ WORKDIR /app
 COPY updater ./updater
 RUN pip install --no-cache-dir --no-deps ./updater
 COPY backend ./backend
+COPY sandboxer/src/sakura_ai_sandboxer/codex_enrollment.py ./sandboxer/src/sakura_ai_sandboxer/codex_enrollment.py
 COPY --from=platform-runtime-builder /pi/node_modules ./backend/runtime/pi/node_modules
 COPY --from=web-builder /web/dist ./web/dist
 COPY scripts ./scripts

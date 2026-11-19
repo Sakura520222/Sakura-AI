@@ -1064,7 +1064,11 @@ class SandboxExecutionRunner:
         json_body: dict[str, Any] | None = None,
         *,
         request_id: str | None = None,
+        managed_session_token: str | None = None,
+        raw_body: bytes | None = None,
     ) -> dict[str, Any]:
+        if raw_body is not None and json_body is not None:
+            raise ValueError("sandboxd request has multiple body types")
         _validate_socket_filesystem(
             self.config.socket_path,
             self.config.socket_root or _socket_parent(self.config.socket_path),
@@ -1076,7 +1080,13 @@ class SandboxExecutionRunner:
                 base_url="http://sandboxd",
                 timeout=self.config.http_timeout,
             ) as client:
-                response = await client.request(method, path, json=json_body)
+                authorization = (
+                    {} if managed_session_token is None else {
+                        "headers": {"x-sakura-session-token": managed_session_token}
+                    }
+                )
+                body = {"json": json_body} if raw_body is None else {"content": raw_body}
+                response = await client.request(method, path, **body, **authorization)
         except asyncio.CancelledError:
             if request_id:
                 await self._best_effort_cancel(request_id)
