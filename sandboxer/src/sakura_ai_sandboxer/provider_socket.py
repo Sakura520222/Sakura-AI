@@ -167,6 +167,10 @@ class ProviderSocket:
             relay._remove_files()
             raise
 
+    @property
+    def read_idle_ms(self) -> int:
+        return math.ceil(self._read_idle * 1_000)
+
     def verify(self) -> None:
         if self._verify_owner is not None:
             self._verify_owner()

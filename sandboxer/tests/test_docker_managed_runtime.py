@@ -357,6 +357,7 @@ async def test_provider_socket_is_opt_in_mounted_readonly_and_revoked_by_docker(
     class FixtureSocket:
         def __init__(self):
             self.directory = directory
+            self.read_idle_ms = 12_000
 
         def verify(self):
             order.append("verify")
@@ -395,6 +396,9 @@ async def test_provider_socket_is_opt_in_mounted_readonly_and_revoked_by_docker(
     create = next(call for call in docker.calls if call[1] == "create")
     assert create[create.index("--network") + 1] == "none"
     assert create.count("--mount") == 2
+    assert create[-1] == "/usr/local/bin/sakura-provider-launcher"
+    assert "SAKURA_PROVIDER_READ_IDLE_MS=12000" in create
+    assert BACKEND_ARGV[0] not in create
     assert (
         f"type=bind,src={directory},dst=/run/sakura-provider,"
         "readonly,bind-recursive=disabled,bind-propagation=rprivate"

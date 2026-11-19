@@ -67,6 +67,7 @@ INSTANCE_LABEL_KEY = "ai.sakura.instance-id"
 REQUEST_LABEL_KEY = "ai.sakura.request-id"
 WORKSPACE_LABEL_KEY = "ai.sakura.workspace-key"
 CONTAINER_WORKSPACE = "/workspace"
+_MANAGED_PROVIDER_ARGV = ("/usr/local/bin/sakura-provider-launcher",)
 CONTAINER_HOME = "/home/agent"
 CONTAINER_TMP = "/tmp"
 CONTAINER_GIT_ROOT = "/sakura-git"
@@ -692,6 +693,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             )
         if managed:
             environment += (f"CODEX_HOME={CONTAINER_HOME}/.codex",)
+        if provider_socket is not None:
+            environment += (f"SAKURA_PROVIDER_READ_IDLE_MS={provider_socket.read_idle_ms}",)
         for item in environment:
             argv.extend(("--env", item))
         if git_mount_plan is not None:
@@ -1042,7 +1045,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 read_only=True,
                 git_mount_plan=None,
                 image=image,
-                command=BACKEND_ARGV,
+                command=_MANAGED_PROVIDER_ARGV if provider_socket else BACKEND_ARGV,
                 managed=True,
                 provider_socket=provider_socket,
             )
