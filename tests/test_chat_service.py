@@ -13,7 +13,9 @@ import pytest_asyncio
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from starlette.requests import ClientDisconnect
 
+from backend.api.v1.chat import SendTurn, send_turn
 from backend.core.ai_protocol.models import (
     StopReason,
     UnifiedStreamEvent,
@@ -618,6 +620,87 @@ async def test_closing_stream_releases_its_turn(chat_db, monkeypatch):
     async with chat_db() as db:
         assert (await db.get(ChatTurn, turn.id)).status == "cancelled"
         assert (await db.get(ChatConversation, conversation)).active_turn_id is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode", ["pending", "settling", "sending_body", "sending_start"]
+)
+async def test_http_disconnect_releases_chat_turn(chat_db, monkeypatch, mode):
+    while_settling = mode == "settling"
+    failed_write = mode in {"sending_body", "sending_start"}
+    ready_for_disconnect = asyncio.Event()
+    disconnect = asyncio.Event()
+    release_settlement = asyncio.Event()
+
+    async def run_chat(*_):
+        if not while_settling:
+            ready_for_disconnect.set()
+            await asyncio.Future()
+        return "Complete response", "stop"
+
+    async def settle_billing(_status):
+        if while_settling:
+            ready_for_disconnect.set()
+            await release_settlement.wait()
+        await asyncio.sleep(0)
+
+    async def receive():
+        await ready_for_disconnect.wait()
+        disconnect.set()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if mode == "sending_body" and message["type"] == "http.response.body":
+            await ready_for_disconnect.wait()
+            disconnect.set()
+            raise OSError("test channel closed during body")
+        if mode == "sending_start" and message["type"] == "http.response.start":
+            disconnect.set()
+            raise OSError("test channel closed during headers")
+
+    monkeypatch.setattr(
+        chat_service,
+        "get_platform_runtime",
+        lambda: SimpleNamespace(available=lambda: True),
+    )
+    monkeypatch.setattr(chat_service, "_run_chat", run_chat)
+    monkeypatch.setattr(chat_service, "finish_billing_operation", settle_billing)
+    conversation = await create(chat_db)
+    async with chat_db() as db:
+        response = await send_turn(
+            uuid.UUID(conversation),
+            SendTurn(request_id=uuid.uuid4(), message="Hello"),
+            db=db,
+            user=USER,
+        )
+    request = asyncio.create_task(
+        response(
+            {
+                "type": "http",
+                "asgi": {"spec_version": "2.4" if failed_write else "2.3"},
+            },
+            receive,
+            send,
+        )
+    )
+    await asyncio.wait_for(disconnect.wait(), timeout=5)
+    await asyncio.sleep(0)
+    release_settlement.set()
+    if failed_write:
+        with pytest.raises(ClientDisconnect):
+            await asyncio.wait_for(request, timeout=5)
+    else:
+        await asyncio.wait_for(request, timeout=5)
+
+    async with chat_db() as db:
+        turn = await db.scalar(
+            select(ChatTurn).where(ChatTurn.conversation_id == conversation)
+        )
+        assert turn.status == ("completed" if while_settling else "cancelled")
+        assert (await db.get(ChatConversation, conversation)).active_turn_id is None
+        if mode == "sending_start":
+            assert not ready_for_disconnect.is_set()
 
 
 def test_images_require_exact_file_type():

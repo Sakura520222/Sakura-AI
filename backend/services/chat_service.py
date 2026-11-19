@@ -12,6 +12,7 @@ from io import BytesIO
 from uuid import UUID, uuid4
 
 import httpx
+from anyio import CancelScope
 from loguru import logger
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import or_, select, update
@@ -419,6 +420,12 @@ async def _finish_turn(
         return released.rowcount == 1
 
 
+async def cancel_unstarted_turn(admission: TurnAdmission) -> None:
+    if not admission.replayed:
+        with CancelScope(shield=True):
+            await _finish_turn(admission, "cancelled", "", "chat_interrupted")
+
+
 async def _proposal(
     admission: TurnAdmission, repo, call_id: str, name: str, arguments: dict
 ) -> str:
@@ -643,7 +650,9 @@ async def _run_chat(
 
 
 async def _execute_turn(
-    admission: TurnAdmission, emit: Callable[[dict], Awaitable[None]]
+    admission: TurnAdmission,
+    emit: Callable[[dict], Awaitable[None]],
+    settling: asyncio.Event,
 ):
     status, error, answer = "failed", None, ""
     billing = BillingContext(
@@ -685,6 +694,7 @@ async def _execute_turn(
                 else "chat_generation_failed"
             )
         finally:
+            settling.set()
             try:
                 await finish_billing_operation(status)
             except Exception:
@@ -710,7 +720,8 @@ async def stream_turn(admission: TurnAdmission) -> AsyncIterator[dict]:
         yield admitted
         return
     queue = asyncio.Queue(maxsize=32)
-    worker = asyncio.create_task(_execute_turn(admission, queue.put))
+    settling = asyncio.Event()
+    worker = asyncio.create_task(_execute_turn(admission, queue.put, settling))
     try:
         yield admitted
         while True:
@@ -727,12 +738,20 @@ async def stream_turn(admission: TurnAdmission) -> AsyncIterator[dict]:
                 await worker
                 break
     finally:
-        if not worker.done():
-            worker.cancel()
-        with suppress(asyncio.CancelledError):
-            await worker
-        if worker.cancelled():
-            await _finish_turn(admission, "cancelled", "", "chat_interrupted")
+        # StreamingResponse uses a level-cancelled AnyIO scope on disconnect.
+        # Join once so its repeated cancellations cannot interrupt settlement.
+        with CancelScope(shield=True):
+            if not worker.done():
+                if settling.is_set():
+                    # Make room for the terminal event after the reader left.
+                    while not queue.empty():
+                        queue.get_nowait()
+                else:
+                    worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+            if worker.cancelled():
+                await _finish_turn(admission, "cancelled", "", "chat_interrupted")
 
 
 def action_outcome(action: ChatAction) -> tuple[str, dict | None]:

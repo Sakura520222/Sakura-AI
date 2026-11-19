@@ -2,6 +2,7 @@
 
 import base64
 import json
+from contextlib import aclosing
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -10,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.types import Receive, Scope, Send
 
 from backend.api.v1.chat_memory import router as memory_router
 from backend.api.v1.deps import require_api_auth
@@ -58,6 +60,32 @@ class SendTurn(ChatInput):
 
 class DecideAction(ChatInput):
     approve: bool = Field(strict=True)
+
+
+class _ChatTurnStream(StreamingResponse):
+    def __init__(self, admission: chat_service.TurnAdmission):
+        super().__init__(
+            (), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+        )
+        self.admission = admission
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        started = False
+        async with aclosing(chat_service.stream_turn(self.admission)) as stream:
+
+            async def events():
+                nonlocal started
+                started = True
+                async for event in stream:
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+            self.body_iterator = events()
+            try:
+                await super().__call__(scope, receive, send)
+            finally:
+                # A failed response header can prevent the first iteration.
+                if not started:
+                    await chat_service.cancel_unstarted_turn(self.admission)
 
 
 def _date(value):
@@ -275,16 +303,7 @@ async def send_turn(
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc
 
-    async def events():
-        from contextlib import aclosing
-
-        async with aclosing(chat_service.stream_turn(admission)) as stream:
-            async for event in stream:
-                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(
-        events(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
-    )
+    return _ChatTurnStream(admission)
 
 
 @router.get("/conversations/{conversation_id}/turns/{turn_id}/image")
