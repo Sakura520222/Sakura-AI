@@ -299,6 +299,10 @@ function SetupWizard() {
   const useSavedAccount = hasSavedAccount && !changeAccount;
   const providers = state.data?.ai_providers ?? [];
   const provider = providers.find((item) => item.id === account.provider_id);
+  const emptyDatabaseMessage = t(
+    "此数据库包含其他架构的数据，请使用空数据库完成初始化。",
+    "This database contains data from another architecture. Use an empty database to complete setup.",
+  );
   function updateAccount(values: Partial<typeof account>) {
     setModelVerified(false);
     if (Object.keys(values).some((key) => key !== "model")) setModels([]);
@@ -315,9 +319,15 @@ function SetupWizard() {
         typeof error.body === "object"
           ? (error.body as Record<string, unknown>)
           : {};
-      const code = body.code;
+      const details =
+        body.data && typeof body.data === "object"
+          ? (body.data as Record<string, unknown>)
+          : {};
+      const code = details.code ?? body.code;
       setMessage(
-        code === "missing_ai_account"
+        code === "database_requires_empty_schema"
+          ? emptyDatabaseMessage
+          : code === "missing_ai_account"
           ? t(
               "请先配置并验证 AI 模型。",
               "Configure and verify an AI model first.",
@@ -853,7 +863,9 @@ function SetupWizard() {
               </button>
               {databaseReport && (
                 <p role="status">
-                  {String(databaseReport.message || databaseReport.code || "")}
+                  {databaseReport.code === "database_requires_empty_schema"
+                    ? emptyDatabaseMessage
+                    : String(databaseReport.message || databaseReport.code || "")}
                 </p>
               )}
             </div>

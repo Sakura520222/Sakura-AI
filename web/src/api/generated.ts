@@ -5427,24 +5427,6 @@ export interface components {
             GITHUB_OAUTH_CLIENT_SECRET?: string | null;
             /** Github Oauth Redirect Uri */
             GITHUB_OAUTH_REDIRECT_URI?: string | null;
-            /** Embedding Api Key */
-            EMBEDDING_API_KEY?: string | null;
-            /** Embedding Base Url */
-            EMBEDDING_BASE_URL?: string | null;
-            /** Embedding Model */
-            EMBEDDING_MODEL?: string | null;
-            /** Embedding Provider */
-            EMBEDDING_PROVIDER?: string | null;
-            /** Embedding Dimension */
-            EMBEDDING_DIMENSION?: string | null;
-            /** Rerank Api Key */
-            RERANK_API_KEY?: string | null;
-            /** Rerank Base Url */
-            RERANK_BASE_URL?: string | null;
-            /** Rerank Model */
-            RERANK_MODEL?: string | null;
-            /** Rerank Provider */
-            RERANK_PROVIDER?: string | null;
             /** Ai Account */
             AI_ACCOUNT?: unknown;
         };

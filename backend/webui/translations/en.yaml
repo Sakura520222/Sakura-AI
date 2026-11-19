@@ -3785,6 +3785,7 @@ webui_v2:
   m_a4680af1e270: Saved {0} item(s) ({1} pending runtime sync)
   m_a4817887f916: Tool results
   m_a4d1179d3d59: Reserved Credits
+  m_a4d6995943d7: This database contains data from another architecture. Use an empty database to complete setup.
   m_a4d92183aee2: Submitted cloud tasks appear here.
   m_a5272ab60378: Download scoped JSON backups or upload a backup file to restore configuration and users.
   m_a52747668624: Retrieval-augmented generation (RAG)

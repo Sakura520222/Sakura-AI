@@ -5075,6 +5075,10 @@
     "预留 Credits",
     "Reserved Credits"
   ],
+  "[\"此数据库包含其他架构的数据，请使用空数据库完成初始化。\",\"This database contains data from another architecture. Use an empty database to complete setup.\"]": [
+    "此数据库包含其他架构的数据，请使用空数据库完成初始化。",
+    "This database contains data from another architecture. Use an empty database to complete setup."
+  ],
   "[\"已提交的云端任务会显示在这里。\",\"Submitted cloud tasks appear here.\"]": [
     "已提交的云端任务会显示在这里。",
     "Submitted cloud tasks appear here."

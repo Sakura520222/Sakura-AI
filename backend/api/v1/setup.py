@@ -184,15 +184,6 @@ class CompleteSetupRequest(BaseModel):
     GITHUB_OAUTH_CLIENT_ID: str | None = None
     GITHUB_OAUTH_CLIENT_SECRET: str | None = None
     GITHUB_OAUTH_REDIRECT_URI: str | None = None
-    EMBEDDING_API_KEY: str | None = None
-    EMBEDDING_BASE_URL: str | None = None
-    EMBEDDING_MODEL: str | None = None
-    EMBEDDING_PROVIDER: str | None = None
-    EMBEDDING_DIMENSION: str | None = None
-    RERANK_API_KEY: str | None = None
-    RERANK_BASE_URL: str | None = None
-    RERANK_MODEL: str | None = None
-    RERANK_PROVIDER: str | None = None
     AI_ACCOUNT: object = None
 
 

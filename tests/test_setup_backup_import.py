@@ -279,10 +279,23 @@ async def test_complete_setup_restores_backup_before_explicit_setup_values(monke
     service = SetupService()
     database_url = "mysql+asyncmy://backup:secret@db/sakura"
     sections = {
-        GLOBAL_SECTION: [
-            BackupRecord("embedding_api_key", "embedding-secret", None),
+        GLOBAL_SECTION: [],
+        AI_SECTION: [
+            BackupRecord(
+                "ai_role_bindings",
+                json.dumps(
+                    {
+                        "embedding": {
+                            "primary": {
+                                "account_id": "acc_fixture",
+                                "model_id": "embedding-fixture",
+                            }
+                        }
+                    }
+                ),
+                None,
+            ),
         ],
-        AI_SECTION: [],
         SYSTEM_SECTION: [
             BackupRecord("database_url", database_url, None),
             BackupRecord("webui_secret_key", "backup-session-secret", None),
@@ -375,7 +388,7 @@ async def test_complete_setup_restores_backup_before_explicit_setup_values(monke
 
 
 @pytest.mark.asyncio
-async def test_legacy_backup_without_database_url_requires_manual_database(monkeypatch):
+async def test_current_backup_without_database_url_requires_manual_database(monkeypatch):
     service = SetupService()
     init_database = AsyncMock()
     monkeypatch.setattr(service, "init_database", init_database)
