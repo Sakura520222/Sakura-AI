@@ -45,7 +45,7 @@ class RequestConflictError(SandboxError):
 
 
 class ConcurrencyLimitError(SandboxError):
-    def __init__(self, detail: str = "sandbox concurrency limit reached") -> None:
+    def __init__(self, detail: str) -> None:
         super().__init__(ErrorCode.CONCURRENCY_LIMIT, detail, 429)
 
 

@@ -125,8 +125,6 @@ class SandboxExecutionService:
                 raise DaemonShuttingDownError()
             if request.request_id in self._ledger:
                 raise RequestConflictError("request id has already been used")
-            if len(self._records) >= self.config.max_concurrent:
-                raise ConcurrencyLimitError()
             self._reserve_ledger_slot_locked(request.request_id)
             record = _RequestRecord(request, asyncio.Event())
             try:

@@ -15,7 +15,6 @@ _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:/")
 _UPDATER_ROOT = "/run/sakura-ai/"
 
 DEFAULT_SOCKET_PATH = "/run/sakura-ai-sandbox/sandboxd.sock"
-DEFAULT_MAX_CONCURRENT = 4
 DEFAULT_TIMEOUT_SECONDS = 900.0
 DEFAULT_MAX_TIMEOUT_SECONDS = 3_600.0
 DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024
@@ -161,7 +160,6 @@ class SandboxdConfig:
     socket_group: int = DEFAULT_SOCKET_GROUP
     socket_mode: int = DEFAULT_SOCKET_MODE
     state_dir: str | None = None
-    max_concurrent: int = DEFAULT_MAX_CONCURRENT
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     max_timeout_seconds: float = DEFAULT_MAX_TIMEOUT_SECONDS
     max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES
@@ -210,7 +208,6 @@ class SandboxdConfig:
             if any(char in self.state_dir for char in ("\x00", "\n", "\r")):
                 raise ValueError("state_dir contains an unsupported character")
             object.__setattr__(self, "state_dir", str(Path(self.state_dir)))
-        _require_int(self.max_concurrent, "max_concurrent", 1, 256)
         _require_finite_number(self.timeout_seconds, "timeout_seconds")
         _require_finite_number(self.max_timeout_seconds, "max_timeout_seconds")
         if self.timeout_seconds <= 0 or self.timeout_seconds > self.max_timeout_seconds:
@@ -336,7 +333,6 @@ __all__ = [
     "DEFAULT_EGRESS_NETWORK",
     "DEFAULT_LEDGER_CAPACITY",
     "DEFAULT_LEDGER_TTL_SECONDS",
-    "DEFAULT_MAX_CONCURRENT",
     "DEFAULT_MAX_OUTPUT_BYTES",
     "DEFAULT_MAX_TIMEOUT_SECONDS",
     "DEFAULT_RUNNER_IMAGE",

@@ -10,7 +10,6 @@ from .config import (
     DEFAULT_EGRESS_NETWORK,
     DEFAULT_LEDGER_CAPACITY,
     DEFAULT_LEDGER_TTL_SECONDS,
-    DEFAULT_MAX_CONCURRENT,
     DEFAULT_MAX_OUTPUT_BYTES,
     DEFAULT_MAX_TIMEOUT_SECONDS,
     DEFAULT_RUNNER_IMAGE,
@@ -56,7 +55,6 @@ def build_parser() -> argparse.ArgumentParser:
             "default 'bridge'; the Backend cannot override this value."
         ),
     )
-    parser.add_argument("--max-concurrent", type=int, default=DEFAULT_MAX_CONCURRENT)
     parser.add_argument("--timeout-seconds", type=float, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--max-timeout-seconds", type=float, default=DEFAULT_MAX_TIMEOUT_SECONDS)
     parser.add_argument("--max-output-bytes", type=int, default=DEFAULT_MAX_OUTPUT_BYTES)
@@ -85,7 +83,6 @@ def main(argv: list[str] | None = None) -> None:
     serve(
         SandboxdConfig(
             socket_path=args.socket,
-            max_concurrent=args.max_concurrent,
             timeout_seconds=args.timeout_seconds,
             max_timeout_seconds=args.max_timeout_seconds,
             max_output_bytes=args.max_output_bytes,

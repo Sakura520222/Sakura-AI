@@ -244,15 +244,12 @@ class ManagedBackendSessions:
                 raise RequestConflictError("backend session id has already been used")
             if len(self._sessions) >= self._config.request_ledger_capacity:
                 raise ConcurrencyLimitError("backend session ledger capacity reached")
-            active = [
-                item for item in self._sessions.values() if item.state != "closed"
-            ]
             if any(
-                item.request.workspace_key == request.workspace_key for item in active
+                item.state != "closed"
+                and item.request.workspace_key == request.workspace_key
+                for item in self._sessions.values()
             ):
                 raise RequestConflictError("backend workspace is still claimed")
-            if len(active) >= self._config.max_concurrent:
-                raise ConcurrencyLimitError()
             self._sessions[request.request_id] = record
 
         deadline = _now() + self._config.cleanup_margin_seconds

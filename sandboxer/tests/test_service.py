@@ -104,17 +104,24 @@ async def test_cancel_is_idempotent_and_stops_active_fake_request():
 
 
 @pytest.mark.asyncio
-async def test_concurrency_limit_and_shutdown_drain():
+async def test_independent_workspaces_can_execute_together_and_shutdown_drains():
     runtime = FakeRuntimeAdapter(delay_seconds=10)
-    service = SandboxExecutionService(SandboxdConfig(max_concurrent=1), runtime)
-    first = asyncio.create_task(service.execute(_request("first")))
-    while service.active_count == 0:
-        await asyncio.sleep(0)
-    with pytest.raises(ConcurrencyLimitError):
-        await service.execute(_request("second"))
-    await service.shutdown()
-    result = await first
-    assert result.cancelled is True
+    service = SandboxExecutionService(runtime=runtime)
+    tasks = [
+        asyncio.create_task(
+            service.execute(_request(f"request-{i}", workspace_key=f"task-{i}"))
+        )
+        for i in range(6)
+    ]
+    try:
+        async with asyncio.timeout(1):
+            while len(runtime.requests) < len(tasks):
+                await asyncio.sleep(0)
+        assert service.active_count == len(tasks)
+    finally:
+        await service.shutdown()
+        results = await asyncio.gather(*tasks)
+    assert all(result.cancelled for result in results)
     assert runtime.shutdown_called is True
     assert service.active_count == 0
 
