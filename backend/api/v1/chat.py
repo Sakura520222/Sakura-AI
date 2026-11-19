@@ -6,7 +6,7 @@ from contextlib import aclosing
 from typing import Literal, TypedDict
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
@@ -19,7 +19,12 @@ from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
 from backend.core.time_service import format_rfc3339, now_utc
 from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
-from backend.services import chat_followups, chat_service, chat_tools
+from backend.services import (
+    chat_codex_read_only,
+    chat_followups,
+    chat_service,
+    chat_tools,
+)
 from backend.services.chat_mcp import chat_mcp_reads_granted
 from backend.services.platform_runtime import get_platform_runtime
 from backend.webui.deps import get_db, require_csrf_header
@@ -62,6 +67,25 @@ class SendTurn(ChatInput):
         ):
             raise ValueError("A message or a complete image attachment is required")
         return self
+
+
+class SendCodexReadOnlyTurn(ChatInput):
+    request_id: UUID
+    message: str = Field(min_length=1, max_length=20_000)
+    model_option_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class CodexReadOnlyModel(BaseModel):
+    id: str
+    label: str
+    provider: str
+
+
+class CodexReadOnlyOptions(BaseModel):
+    backend: Literal["codex_app_server"] = "codex_app_server"
+    scope: Literal["cloud_task_evidence"] = "cloud_task_evidence"
+    available: bool
+    models: list[CodexReadOnlyModel]
 
 
 class DecideAction(ChatInput):
@@ -185,6 +209,11 @@ def _turn(row: ChatTurn, conversation: ChatConversation) -> dict:
         "status": "failed" if expired else row.status,
         "error": "chat_interrupted" if expired else row.error_code,
         "tool_events": row.tool_events,
+        **(
+            {"runtime": chat_service.CODEX_READ_ONLY}
+            if row.codex_image_digest is not None
+            else {}
+        ),
     }
 
 
@@ -408,6 +437,70 @@ async def send_turn(
             model_option_id=body.model_option_id,
             reasoning_effort=body.reasoning_effort,
             approval_mode=body.approval_mode,
+        )
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+
+    return _ChatTurnStream(admission)
+
+
+async def _codex_read_only_routes(db, request, conversation_id, user):
+    current = await chat_service.get_conversation(db, conversation_id, user["user_id"])
+    return await chat_codex_read_only.routes_for_conversation(
+        current,
+        user["sub"],
+        getattr(request.app.state, "codex_enrollment", None),
+        getattr(request.app.state, "runtime_host_registry", None),
+    )
+
+
+@router.get("/conversations/{conversation_id}/codex-read-only")
+async def codex_read_only_options(
+    conversation_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+) -> CodexReadOnlyOptions:
+    try:
+        routes = await _codex_read_only_routes(db, request, str(conversation_id), user)
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    return CodexReadOnlyOptions(
+        available=bool(routes),
+        models=[
+            CodexReadOnlyModel(
+                id=chat_service.chat_model_option_id(route.candidate),
+                label=route.candidate.model.display_name
+                or route.candidate.model.model_id,
+                provider=route.candidate.provider.label,
+            )
+            for route in routes
+        ],
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/codex-read-only/turns",
+    dependencies=[Depends(require_csrf_header)],
+)
+async def send_codex_read_only_turn(
+    conversation_id: UUID,
+    body: SendCodexReadOnlyTurn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        conversation_id = str(conversation_id)
+        routes = await _codex_read_only_routes(db, request, conversation_id, user)
+        admission = await chat_service.admit_turn(
+            db,
+            conversation_id=conversation_id,
+            user=user,
+            request_id=str(body.request_id),
+            message=body.message,
+            model_option_id=body.model_option_id,
+            codex_routes=routes,
         )
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc

@@ -101,6 +101,7 @@ def test_registered_chat_carrier_is_exclusive_and_chains_distinct_billing_slots(
         {"chat": chat},
         {"chat": chat, "read_tool": TOOL, "task_id": 1},
         {"chat": chat, "read_tool": TOOL, "execution_round": 0},
+        {"chat": chat, "read_tool": TOOL.model_copy(update={"name": "sakura_other"})},
         {
             "chat": {"conversation_id": "invalid", "turn_id": chat.turn_id},
             "read_tool": TOOL,

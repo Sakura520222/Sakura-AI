@@ -1,4 +1,4 @@
-"""App-side lifecycle for the optional deployment-owned Codex text lane."""
+"""App-side lifecycle for deployment-enrolled Codex sessions."""
 
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ class AppCodexEnrollment:
 
 @asynccontextmanager
 async def app_codex_enrollment(socket_path: str | None):
-    """Own only the private authority socket. No public route uses this factory."""
+    """Own the private authority socket and expose its enrollment to trusted callers."""
     deployment = None
     async with AsyncExitStack() as stack:
         if socket_path is not None:

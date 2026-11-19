@@ -13,6 +13,7 @@ from pydantic import Field, StrictFloat, StrictInt, StrictStr, model_validator
 
 from .codex_enrollment import codex_chat_provider_call_id, codex_provider_call_id
 from .codex_tool_policy import (
+    CHAT_EVIDENCE_TOOL,
     CodexChatScope,
     CodexReadToolSpec,
     CodexToolExchange,
@@ -130,11 +131,14 @@ class RegisteredProviderStart(ManagedBackendStart):
                 and self.task_id is None
                 and self.execution_round is None
                 and self.read_tool is not None
+                and self.read_tool.name == CHAT_EVIDENCE_TOOL
             )
         else:
             valid = self.task_id is not None and self.execution_round is not None
         if not valid:
-            raise ValueError("managed provider requires one authorized execution carrier")
+            raise ValueError(
+                "managed provider requires one authorized execution carrier"
+            )
         return self
 
     def provider_call_id(self, *, continuation: bool = False) -> str:
@@ -147,7 +151,10 @@ class RegisteredProviderStart(ManagedBackendStart):
             )
         assert self.task_id is not None and self.execution_round is not None
         return codex_provider_call_id(
-            self.task_id, self.execution_round, self.request_id, continuation=continuation
+            self.task_id,
+            self.execution_round,
+            self.request_id,
+            continuation=continuation,
         )
 
 

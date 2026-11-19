@@ -11,6 +11,7 @@ _ID = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 _RESULT_ID = re.compile(r"fco_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 _ARG_LIMIT = 16 * 1024
 _TOOL_RESULT_BYTES = 32 * 1024
+CHAT_EVIDENCE_TOOL = "sakura_cloud_task_evidence"
 
 
 class ToolWireRejected(ValueError):

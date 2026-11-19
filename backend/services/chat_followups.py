@@ -80,6 +80,17 @@ async def enqueue(
     if delivery == "steer":
         if conversation.active_until and conversation.active_until > now_utc():
             turn = conversation.active_turn_id
+        if (
+            turn is not None
+            and await db.scalar(
+                select(ChatTurn.id).where(
+                    ChatTurn.id == turn,
+                    ChatTurn.codex_image_digest.is_not(None),
+                )
+            )
+            is not None
+        ):
+            raise ChatError(409, "chat_native_steering_unavailable")
         if turn is None:
             delivery = "queue"
     last_position = await db.scalar(

@@ -19,6 +19,7 @@ from PIL import Image, UnidentifiedImageError
 from sqlalchemy import case, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.core.ai_protocol.gemini_continuation import gemini_chat_turn
 from backend.core.ai_protocol.models import ResolvedModel
 from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
@@ -33,7 +34,7 @@ from backend.models.chat_models import (
     ChatTurn,
 )
 from backend.models.telegram_models import TelegramUser
-from backend.services import chat_followups, chat_tools
+from backend.services import chat_codex_read_only, chat_followups, chat_tools
 from backend.services.agent_team.cloud_tasks import read_owned_cloud_task
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.ai_usage_service import finish_billing_operation
@@ -68,6 +69,7 @@ _IMAGE_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 _MAX_IMAGE_BYTES = 768 * 1024
 _MAX_ANSWER = 64_000
 _CHAT_MAX_MODEL_TURNS = 8
+CODEX_READ_ONLY = "codex_read_only"
 ApprovalMode = Literal["ask", "auto", "bypass"]
 CHAT_APPROVAL_MODES: tuple[ApprovalMode, ...] = ("ask", "auto", "bypass")
 ReasoningEffort = Literal["low", "medium", "high"]
@@ -121,6 +123,9 @@ class TurnAdmission:
     model_candidate: ResolvedModel | None = field(default=None, repr=False)
     reasoning_effort: ReasoningEffort | None = None
     approval_mode: ApprovalMode = "ask"
+    codex_read_only: chat_codex_read_only.ReadOnlyRoute | None = field(
+        default=None, repr=False
+    )
 
     @property
     def execution_scope(self) -> ChatExecutionScope:
@@ -364,6 +369,7 @@ async def admit_turn(
     reasoning_effort: ReasoningEffort | None = None,
     approval_mode: ApprovalMode = "ask",
     queued_followup: ChatFollowup | None = None,
+    codex_routes: tuple[chat_codex_read_only.ReadOnlyRoute, ...] | None = None,
 ) -> TurnAdmission:
     owner_id = user["user_id"]
     conversation = await get_conversation(db, conversation_id, owner_id, locked=True)
@@ -372,11 +378,22 @@ async def admit_turn(
         raise ChatError(409, "chat_conversation_archived")
     if approval_mode not in CHAT_APPROVAL_MODES:
         raise ChatError(422, "chat_approval_mode_unavailable")
+    codex_native = codex_routes is not None
     intent = (message, image, image_mime_type)
     if model_option_id is not None or reasoning_effort is not None:
         intent += (model_option_id, reasoning_effort)
     if approval_mode != "ask":
         intent += (approval_mode,)
+    if codex_native:
+        if (
+            image is not None
+            or image_mime_type is not None
+            or reasoning_effort is not None
+            or approval_mode != "ask"
+            or queued_followup is not None
+        ):
+            raise ChatError(422, "chat_codex_read_only_required")
+        intent += (CODEX_READ_ONLY,)
     digest = hashlib.sha256(json.dumps(intent, ensure_ascii=False).encode()).hexdigest()
     lookup = select(ChatTurn).where(
         ChatTurn.conversation_id == conversation_id,
@@ -408,35 +425,30 @@ async def admit_turn(
     ):
         raise ChatError(409, "chat_request_conflict")
 
-    runtime = get_platform_runtime()
-    if not runtime.available():
-        raise ChatError(503, "chat_runtime_unavailable")
-    role = await resolve_role_from_config(ROLE_MAIN)
-    if not role or not role.candidates:
-        raise ChatError(503, "chat_model_unavailable")
-    candidate = None
-    if model_option_id is not None:
-        candidate = next(
+    candidate = codex_read_only = None
+    if codex_routes is None:
+        candidate = await _admit_chat_model(
+            model_option_id, reasoning_effort, image, image_mime_type
+        )
+    elif not codex_routes:
+        raise ChatError(503, "chat_codex_read_only_unavailable")
+    else:
+        codex_read_only = next(
             (
-                item
-                for item in role.candidates
-                if chat_model_option_id(item) == model_option_id
+                route
+                for route in codex_routes
+                if model_option_id is None
+                or chat_model_option_id(route.candidate) == model_option_id
             ),
             None,
         )
-        if candidate is None:
+        if codex_read_only is None:
             raise ChatError(422, "chat_model_option_unavailable")
-    if reasoning_effort is not None:
-        candidate = candidate or role.candidates[0]
-        if reasoning_effort not in chat_model_efforts(candidate):
-            raise ChatError(422, "chat_reasoning_effort_unavailable")
-    if image:
-        validate_image(image, image_mime_type or "")
-        if not all(
-            item.model.capabilities.vision
-            for item in ([candidate] if candidate else role.candidates)
+        if (repository, repository_id) != (
+            codex_read_only.repository,
+            codex_read_only.repository_id,
         ):
-            raise ChatError(422, "chat_vision_unavailable")
+            raise ChatError(409, "chat_repository_changed")
 
     now = now_utc()
     turn_id = str(uuid4())
@@ -488,17 +500,6 @@ async def admit_turn(
                 finished_at=now,
             )
         )
-    latest = (
-        await db.scalars(
-            select(ChatTurn)
-            .where(
-                ChatTurn.conversation_id == conversation_id,
-                ChatTurn.status == "completed",
-            )
-            .order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc())
-            .limit(16)
-        )
-    ).all()
     turn = ChatTurn(
         id=turn_id,
         conversation_id=conversation_id,
@@ -511,6 +512,7 @@ async def admit_turn(
         status="running",
         answer="",
         tool_events=[],
+        codex_image_digest=codex_read_only.image_digest if codex_read_only else None,
         memory_consent_version=conversation.memory_consent_version
         if conversation.memory_suggestions_enabled
         else None,
@@ -520,16 +522,7 @@ async def admit_turn(
         await db.flush()
         queued_followup.state = "delivered"
         queued_followup.turn_id = turn_id
-    # Older images remain in the visible transcript. Sending only the current
-    # attachment bounds the number of binary parts added per invocation.
-    history = []
-    guidance = await chat_followups.delivered_guidance(db, [item.id for item in latest])
-    for item in reversed(latest):
-        history.append({"role": "user", "content": item.message})
-        history.extend(
-            {"role": "user", "content": text} for text in guidance.get(item.id, ())
-        )
-        history.append({"role": "assistant", "content": item.answer})
+    history = [] if codex_native else await _chat_history(db, conversation_id)
     history.append(_message(turn))
     await db.commit()
     return TurnAdmission(
@@ -544,7 +537,70 @@ async def admit_turn(
         model_candidate=candidate,
         reasoning_effort=reasoning_effort,
         approval_mode=approval_mode,
+        codex_read_only=codex_read_only,
     )
+
+
+async def _admit_chat_model(
+    model_option_id: str | None,
+    reasoning_effort: ReasoningEffort | None,
+    image: str | None,
+    image_mime_type: str | None,
+) -> ResolvedModel | None:
+    if not get_platform_runtime().available():
+        raise ChatError(503, "chat_runtime_unavailable")
+    role = await resolve_role_from_config(ROLE_MAIN)
+    if not role or not role.candidates:
+        raise ChatError(503, "chat_model_unavailable")
+    candidate = None
+    if model_option_id is not None:
+        candidate = next(
+            (
+                item
+                for item in role.candidates
+                if chat_model_option_id(item) == model_option_id
+            ),
+            None,
+        )
+        if candidate is None:
+            raise ChatError(422, "chat_model_option_unavailable")
+    if reasoning_effort is not None:
+        candidate = candidate or role.candidates[0]
+        if reasoning_effort not in chat_model_efforts(candidate):
+            raise ChatError(422, "chat_reasoning_effort_unavailable")
+    if image:
+        validate_image(image, image_mime_type or "")
+        if not all(
+            item.model.capabilities.vision
+            for item in ([candidate] if candidate else role.candidates)
+        ):
+            raise ChatError(422, "chat_vision_unavailable")
+    return candidate
+
+
+async def _chat_history(db: AsyncSession, conversation_id: str) -> list[dict]:
+    latest = (
+        await db.scalars(
+            select(ChatTurn)
+            .where(
+                ChatTurn.conversation_id == conversation_id,
+                ChatTurn.status == "completed",
+            )
+            .order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc())
+            .limit(16)
+        )
+    ).all()
+    # Older images remain in the visible transcript. Only the current
+    # attachment is added to a model invocation.
+    history = []
+    guidance = await chat_followups.delivered_guidance(db, [item.id for item in latest])
+    for item in reversed(latest):
+        history.append({"role": "user", "content": item.message})
+        history.extend(
+            {"role": "user", "content": text} for text in guidance.get(item.id, ())
+        )
+        history.append({"role": "assistant", "content": item.answer})
+    return history
 
 
 async def _record_tool(admission: TurnAdmission, events: list[dict]) -> None:
@@ -1057,11 +1113,19 @@ async def _execute_turn(
             "chat_turn_id": admission.id,
         },
     )
+
+    async def invoke():
+        if admission.codex_read_only is not None:
+            return await chat_codex_read_only.run_turn(
+                admission, admission.codex_read_only, emit, max_answer=_MAX_ANSWER
+            )
+        return await _run_chat(admission, emit)
+
     with bind_billing_context(billing):
         try:
             async with service_execution_scope("chat", admit_billing=False):
                 answer, finish = await run_with_lease(
-                    lambda: _run_chat(admission, emit),
+                    invoke,
                     lambda: _renew_turn(admission),
                     lease_seconds=_TURN_LEASE_SECONDS,
                 )
@@ -1078,7 +1142,7 @@ async def _execute_turn(
             error = exc.args[0]
         except ChatError as exc:
             error = exc.code
-        except ExecutionLeaseLost, ServiceExecutionLeaseLost:
+        except ExecutionLeaseLost, ServiceExecutionLeaseLost, ReviewCancelledError:
             logger.warning("Chat turn lost execution ownership: {}", admission.id)
             error = "chat_interrupted"
         except Exception as exc:
@@ -1111,6 +1175,8 @@ async def stream_turn(admission: TurnAdmission) -> AsyncIterator[dict]:
         "turn_id": admission.id,
         "replayed": admission.replayed,
     }
+    if admission.codex_read_only is not None:
+        admitted["runtime"] = CODEX_READ_ONLY
     if admission.replayed:
         yield admitted
         return

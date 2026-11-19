@@ -47,6 +47,7 @@ from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import (
     codex_provider_call_id,
 )
 from sandboxer.src.sakura_ai_sandboxer.codex_tool_policy import (
+    CHAT_EVIDENCE_TOOL,
     CodexChatScope,
     CodexReadToolSpec,
     canonical,
@@ -172,7 +173,8 @@ class CodexProviderControl:
                 and billing.source.get("chat_conversation_id") == chat.conversation_id
                 and bool(chat.repository and chat.repository_id and chat.username)
                 and chat.approval_mode == "ask"
-                and read_tool is not None
+                and isinstance(read_tool, CodexReadToolSpec)
+                and read_tool.name == CHAT_EVIDENCE_TOOL
             )
         if (
             not admitted_carrier
