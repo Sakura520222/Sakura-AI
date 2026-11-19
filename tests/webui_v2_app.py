@@ -33,6 +33,7 @@ from backend.models.chat_models import (
     ChatConversation,
     ChatTurn,
     UserMemory,
+    UserMemoryMerge,
     UserMemoryRevision,
 )
 from backend.models.database import (
@@ -171,6 +172,7 @@ async def browser_lifespan(application):
                         ChatTurn.__table__,
                         UserMemory.__table__,
                         UserMemoryRevision.__table__,
+                        UserMemoryMerge.__table__,
                         ChatAction.__table__,
                         ServiceExecutionOwnership.__table__,
                         NotificationLockoutRound.__table__,

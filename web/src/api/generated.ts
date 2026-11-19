@@ -4607,6 +4607,23 @@ export interface paths {
         patch: operations["revise_record_api_v1_chat_conversations__conversation_id__memories__memory_id__patch"];
         trace?: never;
     };
+    "/api/v1/chat/conversations/{conversation_id}/memories/{memory_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge Records */
+        post: operations["merge_records_api_v1_chat_conversations__conversation_id__memories__memory_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/capabilities": {
         parameters: {
             query?: never;
@@ -5818,6 +5835,17 @@ export interface components {
              * @default
              */
             q: string;
+        };
+        /** MergeMemories */
+        MergeMemories: {
+            /** Retained Version */
+            retained_version: number;
+            /** Retired Id */
+            retired_id: number;
+            /** Retired Version */
+            retired_version: number;
+            /** Confirmed */
+            confirmed: boolean;
         };
         /** MergeMemory */
         MergeMemory: {
@@ -15357,6 +15385,44 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateMemory"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_records_api_v1_chat_conversations__conversation_id__memories__memory_id__merge_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                conversation_id: string;
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeMemories"];
             };
         };
         responses: {

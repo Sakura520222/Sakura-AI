@@ -883,6 +883,10 @@
     "界面语言、外观主题、账号安全与个人通知",
     "UI language, theme appearance, account security and notifications"
   ],
+  "[\"保留所选条目的原文、核实状态和到期时间。另一条记忆会删除，合并会记录在版本历史中。\",\"Keep this entry's text, verification status and expiry. The other memory will be deleted, and the merge recorded in revision history.\"]": [
+    "保留所选条目的原文、核实状态和到期时间。另一条记忆会删除，合并会记录在版本历史中。",
+    "Keep this entry's text, verification status and expiry. The other memory will be deleted, and the merge recorded in revision history."
+  ],
   "[\"验证通知渠道\",\"Verify delivery channel\"]": [
     "验证通知渠道",
     "Verify delivery channel"
@@ -2107,6 +2111,10 @@
     "通用经验文本",
     "General experience text"
   ],
+  "[\"将删除的记忆\",\"Memory to remove\"]": [
+    "将删除的记忆",
+    "Memory to remove"
+  ],
   "[\"无法更新只读 MCP 访问，请重试。\",\"Could not update read-only MCP access. Try again.\"]": [
     "无法更新只读 MCP 访问，请重试。",
     "Could not update read-only MCP access. Try again."
@@ -3139,6 +3147,14 @@
     "对话标题",
     "Conversation title"
   ],
+  "[\"选择另一条记忆\",\"Choose another memory\"]": [
+    "选择另一条记忆",
+    "Choose another memory"
+  ],
+  "[\"保留这条记忆并删除另一条？\",\"Keep this memory and remove the other?\"]": [
+    "保留这条记忆并删除另一条？",
+    "Keep this memory and remove the other?"
+  ],
   "[\"正数增加，负数扣减。\",\"Positive adds Credits; negative deducts Credits.\"]": [
     "正数增加，负数扣减。",
     "Positive adds Credits; negative deducts Credits."
@@ -3170,6 +3186,10 @@
   "[\"重试\",\"Retry\"]": [
     "重试",
     "Retry"
+  ],
+  "[\"删除的记忆将停止用于后续对话。\",\"The removed memory will no longer be used in future chats.\"]": [
+    "删除的记忆将停止用于后续对话。",
+    "The removed memory will no longer be used in future chats."
   ],
   "[\"封禁成员？\",\"Ban member?\"]": [
     "封禁成员？",
@@ -3918,6 +3938,10 @@
   "[\"缓存读取 / 百万 Token（可选）\",\"Cache read / million tokens (optional)\"]": [
     "缓存读取 / 百万 Token（可选）",
     "Cache read / million tokens (optional)"
+  ],
+  "[\"比对这条记忆\",\"Compare this memory\"]": [
+    "比对这条记忆",
+    "Compare this memory"
   ],
   "[\"设置 TOTP 身份验证器、恢复码或设备指纹/安全密钥登录。\",\"Configure TOTP authenticator apps, recovery codes and WebAuthn passkeys.\"]": [
     "设置 TOTP 身份验证器、恢复码或设备指纹/安全密钥登录。",
@@ -4879,6 +4903,10 @@
     "没有匹配的审查",
     "No matching reviews"
   ],
+  "[\"无法合并记忆，请重试。\",\"Could not merge the memories. Try again.\"]": [
+    "无法合并记忆，请重试。",
+    "Could not merge the memories. Try again."
+  ],
   "[\"正在重启应用\",\"Application restarting\"]": [
     "正在重启应用",
     "Application restarting"
@@ -5827,6 +5855,10 @@
     "展开摘要",
     "Expand summary"
   ],
+  "[\"记忆已修改或已不可用。请重新加载并比对。\",\"A memory changed or became unavailable. Reload and compare again.\"]": [
+    "记忆已修改或已不可用。请重新加载并比对。",
+    "A memory changed or became unavailable. Reload and compare again."
+  ],
   "[\"自注册配额倍率\",\"Self-registration quota multiplier\"]": [
     "自注册配额倍率",
     "Self-registration quota multiplier"
@@ -5854,6 +5886,10 @@
   "[\"上一步\",\"Back\"]": [
     "上一步",
     "Back"
+  ],
+  "[\"保留的记忆\",\"Memory to keep\"]": [
+    "保留的记忆",
+    "Memory to keep"
   ],
   "[\"编辑\",\"Edit\"]": [
     "编辑",
@@ -6351,6 +6387,10 @@
     "{0} 个审查需要留意",
     "{0} reviews need attention"
   ],
+  "[\"已替代记忆 #{0} 的版本 {1}\",\"Replaced memory #{0}, version {1}\"]": [
+    "已替代记忆 #{0} 的版本 {1}",
+    "Replaced memory #{0}, version {1}"
+  ],
   "[\"暂无套餐\",\"No plans yet\"]": [
     "暂无套餐",
     "No plans yet"
@@ -6779,6 +6819,10 @@
     "分钟",
     "minutes"
   ],
+  "[\"重新加载记忆\",\"Reload memories\"]": [
+    "重新加载记忆",
+    "Reload memories"
+  ],
   "[\"关闭搜索提示\",\"Dismiss search banner\"]": [
     "关闭搜索提示",
     "Dismiss search banner"
@@ -7203,6 +7247,10 @@
     "后台执行已中断。可以从现有检查点继续。",
     "Execution was interrupted. Continue from the available checkpoint."
   ],
+  "[\"确认合并\",\"Merge memories\"]": [
+    "确认合并",
+    "Merge memories"
+  ],
   "[\"构建时间\",\"Build time\"]": [
     "构建时间",
     "Build time"
@@ -7371,6 +7419,10 @@
     "连接 GitHub",
     "Connect GitHub"
   ],
+  "[\"合并冲突记忆\",\"Merge conflicting memories\"]": [
+    "合并冲突记忆",
+    "Merge conflicting memories"
+  ],
   "[\"退款政策\",\"Refund policy\"]": [
     "退款政策",
     "Refund policy"
@@ -7534,6 +7586,10 @@
   "[\"余额调整\",\"Balance adjustment\"]": [
     "余额调整",
     "Balance adjustment"
+  ],
+  "[\"查找要替代的记忆\",\"Find the memory to replace\"]": [
+    "查找要替代的记忆",
+    "Find the memory to replace"
   ],
   "[\"证据置信度\",\"Evidence confidence\"]": [
     "证据置信度",

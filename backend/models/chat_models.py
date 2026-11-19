@@ -5,6 +5,7 @@ from sqlalchemy import (
     Boolean,
     Column,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -138,6 +139,29 @@ class UserMemoryRevision(Base):
     status = Column(String(16), nullable=False)
     created_at = Column(UTCDateTime, nullable=False, default=now_utc)
     expires_at = Column(UTCDateTime, nullable=True)
+
+
+class UserMemoryMerge(Base):
+    """Links the two existing digest-only revisions of an owner decision."""
+
+    __tablename__ = "user_memory_merges"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["retained_id", "retained_version"],
+            ["user_memory_revisions.memory_id", "user_memory_revisions.version"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["retired_id", "retired_version"],
+            ["user_memory_revisions.memory_id", "user_memory_revisions.version"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    retained_id = Column(Integer, primary_key=True)
+    retained_version = Column(Integer, primary_key=True)
+    retired_id = Column(Integer, unique=True, nullable=False)
+    retired_version = Column(Integer, nullable=False)
 
 
 class ChatAction(Base):

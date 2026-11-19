@@ -2747,6 +2747,7 @@ webui_v2:
   m_1d9d43e49daa: Usage completeness
   m_1d9edfd26d89: Archive
   m_1dfd94c411a1: UI language, theme appearance, account security and notifications
+  m_1e0ff16d05c8: Keep this entry's text, verification status and expiry. The other memory will be deleted, and the merge recorded in revision history.
   m_1e18fc052cec: Verify delivery channel
   m_1e202de4e83a: Delete this code?
   m_1e2b81834e89: Cloud tasks
@@ -3053,6 +3054,7 @@ webui_v2:
   m_44500e72453d: Could not refresh release history.
   m_4451b4465994: Could not update the skill. Refresh and try again.
   m_446239bbdb4d: General experience text
+  m_4465b59489ec: Memory to remove
   m_44a03f816eb9: Could not update read-only MCP access. Try again.
   m_44c5b7d68c83: PR dependency graph prompts
   m_44d386341d17: Payment status
@@ -3311,6 +3313,8 @@ webui_v2:
   m_6872a7a896ff: Published
   m_687d91fc8373: Calls
   m_6880b5f37372: Conversation title
+  m_688dc949894f: Choose another memory
+  m_68913eca37ed: Keep this memory and remove the other?
   m_68c1ce795077: Positive adds Credits; negative deducts Credits.
   m_69111a804bd0: Probe active database/Redis connections, look up GitHub App slugs, restart Sakura AI or reset the database.
   m_6939a2ad1767: Minor
@@ -3319,6 +3323,7 @@ webui_v2:
   m_6963be794989: Change the channel, clear the search or refresh the list.
   m_696f801f328d: Setup steps
   m_6977b6061875: Retry
+  m_69982a93808e: The removed memory will no longer be used in future chats.
   m_69aea807aa0d: Ban member?
   m_69df7cb46492: Delete passkey {0}?
   m_6a18c1b7e5a3: Code review
@@ -3506,6 +3511,7 @@ webui_v2:
   m_83554ef6b87d: Could not confirm the reset outcome. Check service status before trying again.
   m_8369b221ac61: Version view
   m_836ae5716d11: Cache read / million tokens (optional)
+  m_83a85824162f: Compare this memory
   m_83dd274bceb9: Configure TOTP authenticator apps, recovery codes and WebAuthn passkeys.
   m_83e0b025008a: 'Type the following confirmation:'
   m_8430ece8ee51: Search contents
@@ -3746,6 +3752,7 @@ webui_v2:
   m_9ff92dd84e64: Comment
   m_a01d95c3015c: Personal
   m_a01d96e16b7a: No matching reviews
+  m_a03bc118218e: Could not merge the memories. Try again.
   m_a04f5000f7d6: Application restarting
   m_a05fce72293a: This content already exists.
   m_a0603e6d31ab: Copied
@@ -3983,6 +3990,7 @@ webui_v2:
   m_c09852f4f2cb: Object ({0} entries)
   m_c0cc39e830a9: Define Issue categories, priority rules and bilingual comment templates.
   m_c0ce9858bf3e: Expand summary
+  m_c0dd44e29fec: A memory changed or became unavailable. Reload and compare again.
   m_c12f18bf2f18: Self-registration quota multiplier
   m_c140b96d11df: Start deployment update?
   m_c155b062d6e8: Backup type
@@ -3990,6 +3998,7 @@ webui_v2:
   m_c1b393d16a47: My passkey
   m_c1b91ab0d3f2: Inspect pending work, retry failures and manage queue history.
   m_c1b9eb617313: Back
+  m_c1cbc916c682: Memory to keep
   m_c21301ae1c17: Edit
   m_c23140a52186: All statuses
   m_c3273b243bb4: Try again
@@ -4114,6 +4123,7 @@ webui_v2:
   m_d30d2fa6d77b: Save candidate
   m_d314cc991966: Settled Credits
   m_d332f9374510: '{0} reviews need attention'
+  m_d339f93faf3c: 'Replaced memory #{0}, version {1}'
   m_d33a88af425f: No plans yet
   m_d3654fc05d6e: PR dependency graph
   m_d380333e180f: Add passkey
@@ -4221,6 +4231,7 @@ webui_v2:
   m_df8b25bdbd59: Use a new model
   m_dfa6b16b199a: View pricing
   m_dfaaf950a641: minutes
+  m_dfade6a5aa4b: Reload memories
   m_dfe2123ed0ac: Dismiss search banner
   m_e00201add187: Star community global policy
   m_e032d507a97e: No worktrees
@@ -4327,6 +4338,7 @@ webui_v2:
   m_ee560dd61f3f: Repository (optional)
   m_eeabc92e4fd8: Search results
   m_eeb154b39866: Execution was interrupted. Continue from the available checkpoint.
+  m_eeb507b19419: Merge memories
   m_eecf453445e6: Build time
   m_eed6244b4e1c: Saving
   m_ef1195d46d5b: Details
@@ -4369,6 +4381,7 @@ webui_v2:
   m_f4a9d208875d: Administrator note
   m_f4bafe36d89a: There are no unsaved setting changes.
   m_f4d509b48cb8: Connect GitHub
+  m_f4e03411951f: Merge conflicting memories
   m_f4e28a6a12a3: Refund policy
   m_f52a759476c4: Default branch
   m_f538dce8806c: No matching queue records
@@ -4410,6 +4423,7 @@ webui_v2:
   m_f917a29c1f6b: The task status could not be confirmed. Check before trying again.
   m_f93e5d0d5476: Start analysis
   m_f94c71d5992b: Balance adjustment
+  m_f95ff1d8e776: Find the memory to replace
   m_f968c43bee14: Evidence confidence
   m_f9815978b5f1: Load issue & preview
   m_f9b93925d63f: Select account

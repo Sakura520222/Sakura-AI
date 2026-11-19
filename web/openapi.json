@@ -12669,6 +12669,77 @@
         }
       }
     },
+    "/api/v1/chat/conversations/{conversation_id}/memories/{memory_id}/merge": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Merge Records",
+        "operationId": "merge_records_api_v1_chat_conversations__conversation_id__memories__memory_id__merge_post",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 2147483647,
+              "exclusiveMinimum": 0,
+              "title": "Memory Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeMemories"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/chat/capabilities": {
       "get": {
         "tags": [
@@ -16352,6 +16423,41 @@
           "repository_id"
         ],
         "title": "MergeCandidates"
+      },
+      "MergeMemories": {
+        "properties": {
+          "retained_version": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retained Version"
+          },
+          "retired_id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retired Id"
+          },
+          "retired_version": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retired Version"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "retained_version",
+          "retired_id",
+          "retired_version",
+          "confirmed"
+        ],
+        "title": "MergeMemories"
       },
       "MergeMemory": {
         "properties": {
