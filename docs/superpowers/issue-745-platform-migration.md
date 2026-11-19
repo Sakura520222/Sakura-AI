@@ -81,6 +81,7 @@
 - 独立运行时集成分支 `feature/745-runtime-integration` 将 Codex App Server、受管 Docker 双工、任务私有 Responses socket、同账号计量和 Claude SDK 协议合并验证。Python 集成回归通过 272 项、20 项跳过，Go 测试及 vet 通过。Docker 使用无害进程验证仅回环、只读工作区、重复请求拒绝和取消清理。单独的上游适配试验对实际网关转发 39 个 Responses 事件，临时 MySQL 接收 27 输入、76 输出 Token 并成功结算。当前正式任务仍使用 Pi。
 - 临时单进程夹具把私有 Unix socket 接到实际 Responses 请求。读取 35 个事件并结算 27 输入、54 输出 Token。同一 socket 上的第二次请求被拒绝，关闭后 socket 文件清理完成。跨进程计量登记仍需和真实任务联合验收。
 - 官方 Codex v0.170.0 资产经 SHA256 核验。真实二进制在无网络、非 root、只读文件系统、空 HOME、无宿主挂载和无凭据的容器中完成 App Server 初始化，正常退出。此次验证限于握手。[官方发布](https://github.com/openai/codex/releases/tag/rust-v0.170.0)
+- 当前 `25e36802` 已部署在 `ssh server` 的隔离实例。实际 Chat 普通流收到 14 个文本增量，仓库 Chat 成功调用 `github_issue` 后完成并收到 23 个增量，Agent PR 正文首行为 `## Summary`。MCP 的当前执行身份、仓库、权限重检和凭据保护通过隔离工具夹具，连同相关配置和审查共 152 项专项回归通过。
 - MySQL 从早期测试版本的 123 张表升级至 125 张，复跑迁移和 SQL 导出恢复均通过。PostgreSQL 完整建表时发现既有 Activity 和 Agent 使用 MySQL 专有的列类型与约束语法。`ea27755a` 修复后，隔离 PostgreSQL 17 创建全部 125 张表，复跑迁移及导出恢复均通过。两种数据库均核对了原 Chat 记录、记忆所有者、来源外键和修订历史。
 
 ## 尚待端到端验收的里程碑
