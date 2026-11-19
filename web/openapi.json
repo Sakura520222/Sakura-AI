@@ -16092,6 +16092,15 @@
         ],
         "title": "ChatOptions"
       },
+      "CodexApprovalMode": {
+        "type": "string",
+        "enum": [
+          "ask",
+          "auto",
+          "bypass"
+        ],
+        "title": "CodexApprovalMode"
+      },
       "CompleteSetupRequest": {
         "properties": {
           "DATABASE_URL": {
@@ -16996,6 +17005,17 @@
             },
             "type": "array",
             "title": "Blockers"
+          },
+          "approval_modes": {
+            "additionalProperties": {
+              "type": "boolean",
+              "const": false
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/CodexApprovalMode"
+            },
+            "type": "object",
+            "title": "Approval Modes"
           }
         },
         "type": "object",
@@ -17004,7 +17024,8 @@
           "state",
           "protocol",
           "routable",
-          "blockers"
+          "blockers",
+          "approval_modes"
         ],
         "title": "ExternalRuntimeStatus"
       },

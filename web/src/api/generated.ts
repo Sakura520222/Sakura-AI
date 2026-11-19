@@ -5640,6 +5640,11 @@ export interface components {
             default_approval_mode: "ask" | "auto" | "bypass";
         };
         /**
+         * CodexApprovalMode
+         * @enum {string}
+         */
+        CodexApprovalMode: "ask" | "auto" | "bypass";
+        /**
          * CompleteSetupRequest
          * @description 完成 Setup 请求；未知旧字段必须被忽略而不是写入 AppConfig。
          */
@@ -5994,6 +5999,10 @@ export interface components {
             routable: false;
             /** Blockers */
             blockers: string[];
+            /** Approval Modes */
+            approval_modes: {
+                [key: string]: false;
+            };
         };
         /** FeatureState */
         FeatureState: {
