@@ -37,6 +37,7 @@ from backend.models.chat_models import (
 from backend.models.database import (
     Base,
     RepositoryMemory,
+    RepositoryMemoryMerge,
     RepositoryMemoryRevision,
     ReviewQueue,
 )
@@ -143,6 +144,7 @@ async def browser_lifespan(application):
                         ReviewQueue.__table__,
                         RepositoryMemory.__table__,
                         RepositoryMemoryRevision.__table__,
+                        RepositoryMemoryMerge.__table__,
                         GlobalExperience.__table__,
                         GlobalExperienceRevision.__table__,
                         ChatConversation.__table__,
@@ -174,6 +176,28 @@ async def browser_lifespan(application):
                     evidence="The build failed because the package manifest was missing.",
                 ),
             )
+            for source, content, evidence in (
+                (
+                    606,
+                    "Preserve the archive's generated manifest.",
+                    "The current fixture requires the generated manifest.",
+                ),
+                (
+                    607,
+                    "Reuse the legacy manifest from checkout.",
+                    "An older fixture used a manifest checked in with the source.",
+                ),
+            ):
+                await save_candidate(
+                    db,
+                    repository_id=746,
+                    repository="owner/merge-fixture",
+                    source_kind="issue",
+                    source_id=source,
+                    source_number=81,
+                    source_revision=None,
+                    candidate=Candidate(content=content, evidence=evidence),
+                )
             db.add_all(
                 [
                     RepoScan(

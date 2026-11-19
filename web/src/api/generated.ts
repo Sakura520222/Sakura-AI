@@ -1774,6 +1774,40 @@ export interface paths {
         patch: operations["update_memory_api_v1_console_memory_entries__memory_id__patch"];
         trace?: never;
     };
+    "/api/v1/console/memory/entries/{memory_id}/merge-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Memory Merge Candidates */
+        post: operations["memory_merge_candidates_api_v1_console_memory_entries__memory_id__merge_candidates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/memory/entries/{memory_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge Project Memory */
+        post: operations["merge_project_memory_api_v1_console_memory_entries__memory_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/memory/{action}": {
         parameters: {
             query?: never;
@@ -5722,6 +5756,31 @@ export interface components {
              */
             unstar_created: boolean;
         };
+        /** MergeCandidates */
+        MergeCandidates: {
+            /** Repository Id */
+            repository_id: string;
+            /** Before */
+            before?: number | null;
+            /**
+             * Q
+             * @default
+             */
+            q: string;
+        };
+        /** MergeMemory */
+        MergeMemory: {
+            /** Repository Id */
+            repository_id: string;
+            /** Retained Version */
+            retained_version: number;
+            /** Retired Id */
+            retired_id: number;
+            /** Retired Version */
+            retired_version: number;
+            /** Reason */
+            reason: string;
+        };
         /** MfaRequirement */
         MfaRequirement: {
             /** Required */
@@ -9650,7 +9709,7 @@ export interface operations {
             query: {
                 repository_id: number;
                 q?: string;
-                status?: "all" | "candidate" | "verified" | "expired" | "deleted";
+                status?: "all" | "candidate" | "verified" | "expired" | "deleted" | "merged";
                 before?: number | null;
             };
             header?: never;
@@ -9724,6 +9783,80 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ReviseMemory"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_merge_candidates_api_v1_console_memory_entries__memory_id__merge_candidates_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeCandidates"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_project_memory_api_v1_console_memory_entries__memory_id__merge_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeMemory"];
             };
         };
         responses: {

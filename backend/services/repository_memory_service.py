@@ -16,6 +16,7 @@ from backend.models import database
 from backend.models.database import (
     RepositoryMemory,
     RepositoryMemoryExtraction,
+    RepositoryMemoryMerge,
     RepositoryMemoryRevision,
 )
 from backend.services.billing_context import billable_platform
@@ -109,7 +110,11 @@ async def revise_memory(
     content = sanitize_text(content)
     result = await db.execute(
         update(RepositoryMemory)
-        .where(RepositoryMemory.id == memory_id, RepositoryMemory.version == version)
+        .where(
+            RepositoryMemory.id == memory_id,
+            RepositoryMemory.version == version,
+            RepositoryMemory.status != "merged",
+        )
         .values(
             version=version + 1,
             content=content,
@@ -131,6 +136,102 @@ async def revise_memory(
         )
     )
     return True
+
+
+class MemoryMergeError(RuntimeError):
+    def __init__(self, status: int, code: str):
+        super().__init__(code)
+        self.status = status
+        self.code = code
+
+
+def mergeable_memory(repository_id: int):
+    return (
+        RepositoryMemory.repository_id == repository_id,
+        RepositoryMemory.status.in_(("candidate", "verified")),
+        or_(
+            RepositoryMemory.expires_at.is_(None),
+            RepositoryMemory.expires_at > now_utc(),
+        ),
+    )
+
+
+async def merge_memories(
+    db: AsyncSession,
+    *,
+    repository_id: int,
+    retained_id: int,
+    retained_version: int,
+    retired_id: int,
+    retired_version: int,
+    user_id: int,
+    reason: str,
+) -> None:
+    if retained_id == retired_id:
+        raise MemoryMergeError(422, "memory_merge_same_entry")
+    reason = sanitize_text(reason.strip())[:400]
+    if not reason:
+        raise MemoryMergeError(422, "memory_merge_reason_required")
+    row = RepositoryMemory
+    versions = {retained_id: retained_version, retired_id: retired_version}
+    async with db.begin_nested():
+        # Consistent ordering for opposite-direction merges and current reads on MySQL.
+        records = (
+            await db.scalars(
+                select(row)
+                .where(row.repository_id == repository_id, row.id.in_(versions))
+                .order_by(row.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        if len(records) != 2:
+            raise MemoryMergeError(404, "memory_unavailable")
+        for entry in records:
+            version = versions[entry.id]
+            if entry.version != version:
+                raise MemoryMergeError(409, "memory_version_conflict")
+            if entry.status not in {"candidate", "verified"} or (
+                entry.expires_at is not None and entry.expires_at <= now_utc()
+            ):
+                raise MemoryMergeError(409, "memory_merge_unavailable")
+        for entry in records:
+            status = "merged" if entry.id == retired_id else entry.status
+            changed = await db.execute(
+                update(row)
+                .where(
+                    *mergeable_memory(repository_id),
+                    row.id == entry.id,
+                    row.version == versions[entry.id],
+                )
+                .values(
+                    version=versions[entry.id] + 1,
+                    status=status,
+                    expires_at=None if entry.id == retired_id else entry.expires_at,
+                )
+                .execution_options(synchronize_session="fetch")
+            )
+            if changed.rowcount != 1:
+                raise MemoryMergeError(409, "memory_version_conflict")
+            db.add(
+                RepositoryMemoryRevision(
+                    memory_id=entry.id,
+                    version=versions[entry.id] + 1,
+                    actor_user_id=user_id,
+                    content=entry.content,
+                    status=status,
+                )
+            )
+        await db.flush()
+        db.add(
+            RepositoryMemoryMerge(
+                retained_id=retained_id,
+                retained_version=retained_version + 1,
+                retired_id=retired_id,
+                retired_version=retired_version + 1,
+                reason=reason,
+            )
+        )
 
 
 async def project_memory_context(

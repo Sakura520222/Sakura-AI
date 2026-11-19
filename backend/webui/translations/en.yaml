@@ -2602,6 +2602,7 @@ webui_v2:
   m_0b7f46095d8a: Currency
   m_0b87822f8d09: Close record
   m_0bd98d57e4c1: Some changes were not saved; review details
+  m_0be735cffce8: Retired entry
   m_0c01457f04b7: Open your order to view payment status
   m_0c08782c9307: or
   m_0c2067b6a2fd: Published
@@ -2985,6 +2986,7 @@ webui_v2:
   m_3df0d6e6a6be: Startup failed. Check the installed version and runtime environment.
   m_3e2b075e3379: Payment method
   m_3e4042d56c8e: Repository community is enabled
+  m_3e505cfc4d7e: Merge entries
   m_3ea4f41ec742: Awaiting reconciliation
   m_3ebe5067520b: Add protection to your sign-in
   m_3edd17413755: No tasks yet
@@ -3083,6 +3085,7 @@ webui_v2:
   m_4b79494fb3bd: Average health score
   m_4b81ec61d960: From env
   m_4bb18c0aca95: Two-step verification is on
+  m_4be396decc4b: Retained entry
   m_4c1e5e52ad10: System maintenance
   m_4c3ff3fe4b90: GitHub App slug
   m_4c52a7acda80: Plugin configuration
@@ -3125,6 +3128,7 @@ webui_v2:
   m_50e98d7278db: Export scoped JSON backups or restore configuration and user data
   m_50f123037259: Privacy policy
   m_50ffa667ae9b: AI summary
+  m_51162e5d135f: Choose another entry
   m_5139fceecbd4: Running
   m_51688cb42ffa: Clear
   m_518a9a767778: Status checked; allow preflight
@@ -3157,6 +3161,7 @@ webui_v2:
   m_5580e45a6dc4: Ban
   m_55cb05285539: Channel
   m_55cebc53bc6a: Enable email (true / false)
+  m_55e41d0e44aa: Find memories in this repository
   m_55f9292f30c3: Balance
   m_56d7e1634873: Orders
   m_573350868f8c: Event
@@ -3344,6 +3349,7 @@ webui_v2:
   m_7161bc9b15d6: Select plan {0}
   m_716fc9ccde94: Plans & pricing
   m_719761aca7bb: Approval & blocking policy
+  m_71b65b310b04: Version {0}
   m_71cf81dc997a: JSON file, up to
   m_72030606ccba: Describe what you would like the Agent to adjust…
   m_7266fee0533a: Discard unsaved changes for this model?
@@ -3421,6 +3427,8 @@ webui_v2:
   m_7d8f6ff6d8ef: Continue
   m_7dad0bc8578e: No announcements
   m_7db93b761c14: Super administrator access required
+  m_7e09b47e2d72: An entry has changed or is unavailable. Load the latest versions and compare again.
+  m_7e09ba0c6e85: Merged
   m_7e4dab0aa5ed: The model returned no tool call. Choose a model that supports tool calling.
   m_7e4e168279ba: Scan settings
   m_7e4fa4ed7839: Automatic label recommendations, GitHub label definitions and repository scans
@@ -3554,11 +3562,13 @@ webui_v2:
   m_8d5bb76cc554: Authenticator
   m_8dcb633ca982: All repositories
   m_8de7072edbc7: List ({0} items)
+  m_8e39d6057b68: Keep the authoritative content and its verification status. Retire the other entry from retrieval and keep both sources and version histories.
   m_8e6611ce7dc0: Default language & output
   m_8e6db71bdf64: Pick up where you left off with your reviews, issues and Agent tasks.
   m_8e945de02be6: User {0}
   m_8eaf4ef3f83f: This change takes effect immediately for this user.
   m_8ecf894b5201: Review details
+  m_8ed1c0bc9f75: Merged source
   m_8edc716fb19d: Configure execution leases and GitHub Check Runs.
   m_8f480380bd5a: My shared repositories
   m_8f5d7d9d582b: Redis URL
@@ -3998,6 +4008,7 @@ webui_v2:
   m_ca508dd3844d: Order
   m_ca7018465b00: Update target
   m_ca97a036b892: Passkeys
+  m_cafcd0b24d60: Merge project memories
   m_cb267ed2509a: '> {0}'
   m_cb31737a72c9: Historical balance alerts
   m_cb55478c491e: Language, appearance and notifications
@@ -4127,6 +4138,7 @@ webui_v2:
   m_dabecf4652b4: Update diagnostic logs
   m_db0a4c75d56f: Network status
   m_db0ec63cc027: Member sort
+  m_db4badf90328: Same source
   m_db60fe9bb890: URL fetching
   m_db62bee76c63: Open navigation
   m_db76a849ed60: Remove delivery channel?
@@ -4289,6 +4301,7 @@ webui_v2:
   m_f1764bac98e1: Read-only
   m_f17b418bd665: Could not delete. Remove role bindings and check billing configuration first.
   m_f18c1911d114: New price from version {0}
+  m_f18eb8303612: Merge candidates
   m_f1b72c45450f: Restart required {0}
   m_f1db6ad31828: The server preserves codes linked to redemption history.
   m_f26ca26e2ac5: Alias / bilingual match
@@ -4336,6 +4349,7 @@ webui_v2:
   m_f7c4b52417fd: Search skills, use cases, or tools
   m_f7edee094424: Clean queue history
   m_f839b6b1f76a: Refresh semantic issue search to identify related discussions.
+  m_f8430bdbfe40: Merge reason
   m_f8786025e920: Webhook secret
   m_f88346e0bf84: Payment
   m_f8b14cca218e: Remove enrollment requirement
@@ -4378,6 +4392,7 @@ webui_v2:
   m_fdb532c774f5: Enter prices and conversion parameters explicitly. Publishing creates a new version and preserves historical pricing.
   m_fde32be91e77: Save as a candidate
   m_fe0599d9ebd3: No matching conversations.
+  m_fe5936843c5f: Merge another memory
   m_fe6f9d7d35d1: Create Agent task
   m_fe8b12cb211d: Reasoning / million tokens (optional)
   m_feb20f545078: Discard changes?

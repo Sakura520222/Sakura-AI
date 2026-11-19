@@ -323,6 +323,10 @@
     "部分设置未保存成功，请核对原因",
     "Some changes were not saved; review details"
   ],
+  "[\"下架条目\",\"Retired entry\"]": [
+    "下架条目",
+    "Retired entry"
+  ],
   "[\"请从订单列表查看支付状态\",\"Open your order to view payment status\"]": [
     "请从订单列表查看支付状态",
     "Open your order to view payment status"
@@ -1855,6 +1859,10 @@
     "仓库互助已开启",
     "Repository community is enabled"
   ],
+  "[\"确认合并\",\"Merge entries\"]": [
+    "确认合并",
+    "Merge entries"
+  ],
   "[\"结果待核对\",\"Awaiting reconciliation\"]": [
     "结果待核对",
     "Awaiting reconciliation"
@@ -2247,6 +2255,10 @@
     "两步验证已开启",
     "Two-step verification is on"
   ],
+  "[\"保留条目\",\"Retained entry\"]": [
+    "保留条目",
+    "Retained entry"
+  ],
   "[\"系统维护\",\"System maintenance\"]": [
     "系统维护",
     "System maintenance"
@@ -2415,6 +2427,10 @@
     "AI 摘要",
     "AI summary"
   ],
+  "[\"选择其他条目\",\"Choose another entry\"]": [
+    "选择其他条目",
+    "Choose another entry"
+  ],
   "[\"运行中\",\"Running\"]": [
     "运行中",
     "Running"
@@ -2542,6 +2558,10 @@
   "[\"启用邮件（true / false）\",\"Enable email (true / false)\"]": [
     "启用邮件（true / false）",
     "Enable email (true / false)"
+  ],
+  "[\"查找同仓库记忆\",\"Find memories in this repository\"]": [
+    "查找同仓库记忆",
+    "Find memories in this repository"
   ],
   "[\"余额\",\"Balance\"]": [
     "余额",
@@ -3291,6 +3311,10 @@
     "评审结论与批准/阻断策略",
     "Approval & blocking policy"
   ],
+  "[\"版本 {0}\",\"Version {0}\"]": [
+    "版本 {0}",
+    "Version {0}"
+  ],
   "[\"JSON 文件，最大\",\"JSON file, up to\"]": [
     "JSON 文件，最大",
     "JSON file, up to"
@@ -3598,6 +3622,14 @@
   "[\"此页面需要超级管理员权限\",\"Super administrator access required\"]": [
     "此页面需要超级管理员权限",
     "Super administrator access required"
+  ],
+  "[\"条目已更新或无法合并。请加载最新版本后重新比对。\",\"An entry has changed or is unavailable. Load the latest versions and compare again.\"]": [
+    "条目已更新或无法合并。请加载最新版本后重新比对。",
+    "An entry has changed or is unavailable. Load the latest versions and compare again."
+  ],
+  "[\"已合并\",\"Merged\"]": [
+    "已合并",
+    "Merged"
   ],
   "[\"模型未返回工具调用，请选择支持工具调用的模型。\",\"The model returned no tool call. Choose a model that supports tool calling.\"]": [
     "模型未返回工具调用，请选择支持工具调用的模型。",
@@ -4131,6 +4163,10 @@
     "列表（{0} 项）",
     "List ({0} items)"
   ],
+  "[\"保留选定的权威内容及其核实状态。另一条记忆将从检索下架，双方证据和版本仍可查看。\",\"Keep the authoritative content and its verification status. Retire the other entry from retrieval and keep both sources and version histories.\"]": [
+    "保留选定的权威内容及其核实状态。另一条记忆将从检索下架，双方证据和版本仍可查看。",
+    "Keep the authoritative content and its verification status. Retire the other entry from retrieval and keep both sources and version histories."
+  ],
   "[\"默认语言与全局输出\",\"Default language & output\"]": [
     "默认语言与全局输出",
     "Default language & output"
@@ -4150,6 +4186,10 @@
   "[\"审查详情\",\"Review details\"]": [
     "审查详情",
     "Review details"
+  ],
+  "[\"已合并来源\",\"Merged source\"]": [
+    "已合并来源",
+    "Merged source"
   ],
   "[\"设置执行租约及 GitHub Check Runs。\",\"Configure execution leases and GitHub Check Runs.\"]": [
     "设置执行租约及 GitHub Check Runs。",
@@ -5907,6 +5947,10 @@
     "通行密钥",
     "Passkeys"
   ],
+  "[\"合并项目记忆\",\"Merge project memories\"]": [
+    "合并项目记忆",
+    "Merge project memories"
+  ],
   "[\"大于 {0}\",\"> {0}\"]": [
     "大于 {0}",
     "> {0}"
@@ -6422,6 +6466,10 @@
   "[\"成员排序\",\"Member sort\"]": [
     "成员排序",
     "Member sort"
+  ],
+  "[\"相同来源\",\"Same source\"]": [
+    "相同来源",
+    "Same source"
   ],
   "[\"网页链接抓取\",\"URL fetching\"]": [
     "网页链接抓取",
@@ -7071,6 +7119,10 @@
     "基于版本 {0} 新建报价",
     "New price from version {0}"
   ],
+  "[\"可合并条目\",\"Merge candidates\"]": [
+    "可合并条目",
+    "Merge candidates"
+  ],
   "[\"需要重启 {0}\",\"Restart required {0}\"]": [
     "需要重启 {0}",
     "Restart required {0}"
@@ -7259,6 +7311,10 @@
     "更新 Issue 语义索引，用于识别相关问题。",
     "Refresh semantic issue search to identify related discussions."
   ],
+  "[\"合并理由\",\"Merge reason\"]": [
+    "合并理由",
+    "Merge reason"
+  ],
   "[\"Webhook 密钥\",\"Webhook secret\"]": [
     "Webhook 密钥",
     "Webhook secret"
@@ -7426,6 +7482,10 @@
   "[\"暂无匹配的对话。\",\"No matching conversations.\"]": [
     "暂无匹配的对话。",
     "No matching conversations."
+  ],
+  "[\"合并另一条记忆\",\"Merge another memory\"]": [
+    "合并另一条记忆",
+    "Merge another memory"
   ],
   "[\"创建 Agent 任务\",\"Create Agent task\"]": [
     "创建 Agent 任务",

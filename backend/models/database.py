@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     Column,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -1145,6 +1146,28 @@ class RepositoryMemoryRevision(Base):
     content = Column(Text, nullable=False)
     status = Column(String(16), nullable=False)
     created_at = Column(UTCDateTime, nullable=False, default=utc_now)
+
+
+class RepositoryMemoryMerge(Base):
+    """Links both immutable revisions produced by a project-memory decision."""
+
+    __tablename__ = "repository_memory_merges"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["retained_id", "retained_version"],
+            ["repository_memory_revisions.memory_id", "repository_memory_revisions.version"],
+        ),
+        ForeignKeyConstraint(
+            ["retired_id", "retired_version"],
+            ["repository_memory_revisions.memory_id", "repository_memory_revisions.version"],
+        ),
+    )
+
+    retained_id = Column(Integer, primary_key=True)
+    retained_version = Column(Integer, primary_key=True)
+    retired_id = Column(Integer, unique=True, nullable=False)
+    retired_version = Column(Integer, nullable=False)
+    reason = Column(String(400), nullable=False)
 
 
 class RepositoryMemoryExtraction(Base):

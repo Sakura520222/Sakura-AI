@@ -68,6 +68,32 @@
 .memory-history li {
   margin-bottom: 20px;
 }
+.memory-merge-previews {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+  margin-block: 16px;
+}
+.memory-merge-preview {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.memory-merge-preview h3 {
+  margin-top: 0;
+}
+.memory-merge-choices {
+  max-height: 18rem;
+  overflow-y: auto;
+  margin-block: 12px;
+}
+.memory-layout .memory-merge-choices button {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.memory-layout .memory-merge-choices button:hover {
+  color: var(--accent);
+}
 @media (max-width: 900px) {
   .memory-layout {
     grid-template-columns: 1fr;

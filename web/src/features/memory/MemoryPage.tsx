@@ -15,12 +15,14 @@ import {
 } from "../../components/workflow/Workflow";
 import { MutationError } from "../billing/BillingCommon";
 import { GlobalExperiencePanel } from "./GlobalExperiencePanel";
+import { MemoryMergePanel } from "./MemoryMergePanel";
 import "./memory.css";
 
-type Status = "candidate" | "verified" | "expired" | "deleted";
-type Decision = Exclude<Status, "expired">;
-interface Memory {
+type Status = "candidate" | "verified" | "expired" | "deleted" | "merged";
+type Decision = Exclude<Status, "expired" | "merged">;
+export interface Memory {
   id: number;
+  repository_id: string;
   repository: string;
   source_kind: "pull_request" | "issue";
   source_number: number;
@@ -33,12 +35,20 @@ interface Memory {
 }
 interface Revision {
   version: number;
-  status: Decision;
+  status: Decision | "merged";
   content: string;
   created_at: string;
   actor_user_id: number | null;
+  merge: {
+    retained: boolean;
+    peer_id: number;
+    peer_version: number;
+    peer_source_kind: Memory["source_kind"];
+    peer_source_number: number;
+    reason: string;
+  } | null;
 }
-const base = "/api/v1/console/memory";
+const memoryApiPath = "/api/v1/console/memory";
 
 export default function MemoryPage() {
   const [params] = useSearchParams();
@@ -61,6 +71,7 @@ function useStatusLabels() {
     verified: t("已核实", "Verified"),
     expired: t("已过期", "Expired"),
     deleted: t("已删除", "Deleted"),
+    merged: t("已合并", "Merged"),
   };
 }
 
@@ -76,7 +87,7 @@ function MemoryWorkspace() {
   const repositories = useQuery({
     queryKey: ["memory-repositories"],
     queryFn: ({ signal }) =>
-      api<{ items: { id: string; repo: string }[] }>(base, { signal }),
+      api<{ items: { id: string; repo: string }[] }>(memoryApiPath, { signal }),
   });
   const repoId = repositories.data?.items.find(
     (item) => item.id === repo || item.repo === repo,
@@ -91,7 +102,7 @@ function MemoryWorkspace() {
       });
       if (before) filters.set("before", before);
       return api<{ items: Memory[]; next: number | null }>(
-        `${base}/entries?${filters}`,
+        `${memoryApiPath}/entries?${filters}`,
         { signal },
       );
     },
@@ -243,7 +254,11 @@ function MemoryWorkspace() {
           </aside>
           <section>
             {repoId && selected ? (
-              <MemoryEditor key={selected} id={selected} />
+              <MemoryEditor
+                key={`${repoId}:${selected}`}
+                id={selected}
+                repositoryId={repoId}
+              />
             ) : (
               <EmptyState
                 title={
@@ -260,7 +275,13 @@ function MemoryWorkspace() {
   );
 }
 
-function MemoryEditor({ id }: { id: string }) {
+function MemoryEditor({
+  id,
+  repositoryId,
+}: {
+  id: string;
+  repositoryId: string;
+}) {
   const { t } = useLocale();
   const labels = useStatusLabels();
   const client = useQueryClient();
@@ -269,9 +290,10 @@ function MemoryEditor({ id }: { id: string }) {
     content: string;
     version: number;
   } | null>(null);
+  const [mergeSnapshot, setMergeSnapshot] = useState<Memory | null>(null);
   const bypass = useRef(false);
-  useUnsavedChanges(draft !== null, bypass);
-  const entryUrl = `${base}/entries/${encodeURIComponent(id)}`;
+  useUnsavedChanges(draft !== null || mergeSnapshot !== null, bypass);
+  const entryUrl = `${memoryApiPath}/entries/${encodeURIComponent(id)}`;
   const detail = useQuery({
     queryKey: ["memory-entry", id],
     queryFn: ({ signal }) =>
@@ -298,8 +320,26 @@ function MemoryEditor({ id }: { id: string }) {
     },
   });
   if (detail.isPending) return <LoadingState />;
-  if (detail.isError) return <ErrorState retry={() => void detail.refetch()} />;
+  if (detail.isError || detail.data.repository_id !== repositoryId)
+    return <ErrorState retry={() => void detail.refetch()} />;
   const entry = detail.data;
+  if (mergeSnapshot)
+    return (
+      <MemoryMergePanel
+        entryUrl={entryUrl}
+        labels={labels}
+        retained={mergeSnapshot}
+        stale={mergeSnapshot.version !== entry.version}
+        onClose={() => setMergeSnapshot(null)}
+        onRefresh={async () => {
+          await Promise.all([
+            client.invalidateQueries({ queryKey: ["memory-entries"] }),
+            client.invalidateQueries({ queryKey: ["memory-entry"] }),
+            client.invalidateQueries({ queryKey: ["memory-merge-candidates"] }),
+          ]);
+        }}
+      />
+    );
   const content = draft?.content ?? entry.content;
   const sourcePath = entry.source_kind === "pull_request" ? "pull" : "issues";
   const source = `https://github.com/${entry.repository.split("/").map(encodeURIComponent).join("/")}/${sourcePath}/${entry.source_number}`;
@@ -329,7 +369,7 @@ function MemoryEditor({ id }: { id: string }) {
         <summary>{t("来源证据", "Supporting evidence")}</summary>
         <blockquote className="memory-evidence">{entry.evidence}</blockquote>
       </details>
-      {entry.status !== "deleted" && (
+      {entry.status !== "deleted" && entry.status !== "merged" && (
         <>
           <label className="memory-field">
             {t("记忆内容", "Memory content")}
@@ -394,6 +434,15 @@ function MemoryEditor({ id }: { id: string }) {
             >
               {t("删除", "Delete")}
             </button>
+            {(entry.status === "candidate" || entry.status === "verified") && (
+              <button
+                className="button"
+                disabled={mutate.isPending || draft !== null}
+                onClick={() => setMergeSnapshot(entry)}
+              >
+                {t("合并另一条记忆", "Merge another memory")}
+              </button>
+            )}
           </div>
         </>
       )}
@@ -427,6 +476,7 @@ function MemoryEditor({ id }: { id: string }) {
             <li key={item.version}>
               <p>
                 <strong>{labels[item.status]}</strong> ·{" "}
+                {t("版本 {0}", "Version {0}", [item.version])} ·{" "}
                 <Timestamp value={item.created_at} />
               </p>
               <p className="muted">
@@ -438,6 +488,26 @@ function MemoryEditor({ id }: { id: string }) {
               </p>
               {item.content && (
                 <p className="memory-evidence">{item.content}</p>
+              )}
+              {item.merge && (
+                <>
+                  <p>
+                    {item.merge.retained
+                      ? t("已合并来源", "Merged source")
+                      : t("保留条目", "Retained entry")}{" "}
+                    ·{" "}
+                    <Link
+                      to={`?repo=${repositoryId}&entry=${item.merge.peer_id}`}
+                    >
+                      {item.merge.peer_source_kind === "pull_request"
+                        ? "PR"
+                        : "Issue"}{" "}
+                      #{item.merge.peer_source_number} ·{" "}
+                      {t("版本 {0}", "Version {0}", [item.merge.peer_version])}
+                    </Link>
+                  </p>
+                  <p className="memory-evidence">{item.merge.reason}</p>
+                </>
               )}
             </li>
           ))}
