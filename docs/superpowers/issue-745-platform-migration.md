@@ -7,9 +7,9 @@
 - [x] **从空库开始。** 使用新的数据库、Redis 命名空间和检索存储。首次 Setup 只接受当前配置格式，重新配置 GitHub App、管理员和已验证的 AI Provider。移除工作流、模型、记忆和计费的旧数据导入与兼容路径。对旧架构库和旧备份返回明确的启用诊断。验证空 MySQL 和空 PostgreSQL 建库、真实 Setup、重启及当前格式的备份恢复。
 - [x] **删除黑名单设置。** 清查配置元数据、设置页面、API、环境字段和实际消费者。删除 URL 域名黑名单以及审查文件和目录的可配置排除规则，按 Git 证据、仓库权限与文件类型确定实际分析范围。继续执行内置 SSRF、路径、凭据、工作区及沙箱约束。验证配置搜不到已删字段，直接写入旧字段被拒绝。
 - [x] **模型价格保存即生效。** 按账号、供应商、模型和调用类型保存唯一当前价格，管理员保存后新发起的调用立即使用新值。移除价格版本发布、选择、回滚及其设置界面。结算保留每次实际使用的用量、数字单价、汇率和扣费结果，以保证退款、重试和重复回执的幂等。验证不重启即可切换当次后续模型调用的价格，以及并发写入、用量缺失和重复结算。
-- [ ] **Docker 默认使用 PostgreSQL。** 生产和源码 Docker Compose 使用 PostgreSQL 17、`asyncpg`、独立持久卷和 PostgreSQL 健康检查。更新连接配置、部署文档和验证脚本。最终隔离部署使用空 PostgreSQL 重跑 Setup、GitHub 工作流和真实计费。已存在的 MySQL 数据和卷保留独立。
-- [ ] **压缩整套 Docker 镜像。** 对比同架构下应用、sandboxd、Agent runner、PostgreSQL 和 Redis 的总镜像体积。先处理重复运行时、构建产物、缓存和完成任务实际用不到的包，按构建后镜像与共享层分别衡量。重跑应用健康检查、Pi、检索和沙箱工具，验证包裁剪后的功能。
-- [ ] **升级 `start.sh`。** 首次交互执行选择中文或英文并记住偏好，支持显式覆盖、可读的彩色分区、步骤状态和部署结果。CI 与非 TTY 环境使用无阻塞默认值，尊重 `NO_COLOR`，保持命令退出状态和私有凭据流程。
+- [x] **Docker 默认使用 PostgreSQL。** 生产和源码 Docker Compose 使用 PostgreSQL 17、`asyncpg`、独立持久卷和 PostgreSQL 健康检查。隔离部署使用空 PostgreSQL 重跑了 Setup、GitHub 工作流和真实计费。原 MySQL 数据和卷保留独立。
+- [x] **压缩整套 Docker 镜像。** 默认栈共享 Python 基础镜像，应用和 sandboxd 缩减构建工具及运行时，Agent runner 保留语言工具链。完成 amd64 镜像及 OCI 共享层比较，实测应用、Pi、ChromaDB 和沙箱工具。
+- [x] **升级 `start.sh`。** 首次交互执行选择中文或英文并记住偏好，支持显式覆盖、彩色分区和步骤状态。CI 与非 TTY 环境使用无阻塞默认值，尊重 `NO_COLOR`，保持命令退出状态和私有凭据流程。
 
 空库验收使用独立的测试部署和新存储。已有隔离环境的阶段验证记录保留在下文。
 
@@ -18,6 +18,15 @@
 - `26ceb90f` 部署在 `ssh server` 的新实例 `127.0.0.1:18046`。Setup 前 MySQL 应用表及 Redis 键均为零。缺少 AI 账号时 Setup 被拒绝，填入已授权的测试账号后通过真实模型验证和初始化。重启后 Setup Token 已撤销。MySQL 8.4 和 PostgreSQL 17 的实库夹具另验证了并发初始化、失败重试、无写入重启和旧库只读拒绝。
 - 实际配置 API 中不存在已移除的域名、文件和目录排除字段。292 项配置及 GitHub 工具定向回归通过。真实备份接口接受同一实例导出的配置 v4，拒绝配置 v3 和用户 v2。
 - 管理员保存同一条 Chat 价格，将输入单价从 1 改为 9。两次真实模型请求各按发起时取得的现价产生一笔收费，规则 ID 与进程启动时间一致。使用同一请求 ID 重放前一次对话后账本只有原两笔。MySQL 和 PostgreSQL 的准确身份与并发现价测试各通过 14 项。
+
+### PostgreSQL Compose、镜像和安装器
+
+- `5526cbc1` 使用正式生产 Compose 模板部署到 `ssh server` 的独立回环端口 `127.0.0.1:18048`。PostgreSQL 17 Alpine 数据库在 Setup 前有零张应用表。应用使用独立的受限数据库所有者，部署后重启应用验证了 Setup Token 撤销。当前配置 v4 备份导入成功，配置 v3 和用户 v2 被拒绝。
+- 实际测试仓库 PR #32 固定到 `d08d3376`，经 Pi 获得 6 项工具结果，报告 29,880 输入和 1,763 输出 Token。Issue #26 固定到 `736d9fe2`，获 2 项工具结果，报告 22,310 输入和 1,997 输出 Token。这个实例的两轮真实 Chat 实测相同价目 ID 即时从 1 调到 9，一轮一笔扣费，重放未追加费用。[PR #32](https://github.com/Sakura520222/sakura-ai-test/pull/32) · [Issue #26](https://github.com/Sakura520222/sakura-ai-test/issues/26)
+- 新空库场景的 Cloud Task #1 完成，生成的草稿正文以 `## Summary` 开始。变更只包含一份测试文档，主分支未移动。首次离线沙箱未通过自动安装依赖的能力检查，验收临时关闭该项并重试同一任务，结束后恢复默认配置。[草稿 PR #34](https://github.com/Sakura520222/sakura-ai-test/pull/34)
+- linux/amd64 的 `docker image inspect` 五镜像 `.Size` 之和从 6,982,965,196 降至 4,800,591,273 字节（31.3%）。分别使用已部署的精简前 Web、sandboxd、runner、MySQL 和 Redis，以及精简后的同角色镜像和 PostgreSQL。用 `docker image save --platform linux/amd64` 导出同一组镜像，以内容摘要去重后，OCI 层压缩数据从 1,799,332,757 降至 1,141,279,555 字节（36.6%）。实测范围为 amd64。
+- 精简 Web 在无网络环境中成功导入应用、探测 Pi、写入并查询临时 ChromaDB 集合。新的 sandboxd 和 runner 通过私有 Unix socket 执行只读命令。另在真实 Linux runner 复验 Go、Java/JLINK、C/C++、Node/npm、Python、Rust/Cargo 和 Git。可选外部 Agent 运行时不属于默认镜像组合。
+- `start.sh` 的 Linux 脚本、伪终端和部署回归通过 198 项。真实 TTY 测试覆盖语言选择、保存、显式覆盖、管道安装、彩色输出和 `NO_COLOR`。CI 和普通重定向不等待语言输入，Setup Token 仍使用私有文件交接。
 
 ## 存储和执行契约
 
