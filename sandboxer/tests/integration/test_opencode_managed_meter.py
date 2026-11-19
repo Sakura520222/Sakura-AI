@@ -341,6 +341,8 @@ async def test_enrolled_opencode_turn_uses_the_deployment_factories(sql_runtime)
         authority.mkdir(mode=0o750)
         os.chown(runtime, 0, 9473)
         os.chown(authority, 0, 9473)
+        runtime.chmod(0o750)
+        authority.chmod(0o750)
         manifest = runtime / "opencode-enrollment.json"
         manifest.write_text(
             json.dumps(
