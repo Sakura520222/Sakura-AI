@@ -9989,6 +9989,211 @@
         }
       }
     },
+    "/api/v1/agent/runtime/catalog/{backend}": {
+      "get": {
+        "tags": [
+          "Agent Management",
+          "Runtime catalog"
+        ],
+        "summary": "Get Catalog",
+        "operationId": "get_catalog_api_v1_agent_runtime_catalog__backend__get",
+        "parameters": [
+          {
+            "name": "backend",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "codex_app_server",
+                "claude_code",
+                "opencode"
+              ],
+              "type": "string",
+              "title": "Backend"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "exclusiveMinimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/runtime/catalog/artifacts": {
+      "post": {
+        "tags": [
+          "Agent Management",
+          "Runtime catalog"
+        ],
+        "summary": "Register",
+        "operationId": "register_api_v1_agent_runtime_catalog_artifacts_post",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterArtifact"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredArtifact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/runtime/catalog/{backend}/selection": {
+      "post": {
+        "tags": [
+          "Agent Management",
+          "Runtime catalog"
+        ],
+        "summary": "Change Selection",
+        "operationId": "change_selection_api_v1_agent_runtime_catalog__backend__selection_post",
+        "parameters": [
+          {
+            "name": "backend",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "codex_app_server",
+                "claude_code",
+                "opencode"
+              ],
+              "type": "string",
+              "title": "Backend"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ActivateArtifact"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DisableArtifact"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RollbackSelection"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "action",
+                  "mapping": {
+                    "activate": "#/components/schemas/ActivateArtifact",
+                    "disable": "#/components/schemas/DisableArtifact",
+                    "rollback": "#/components/schemas/RollbackSelection"
+                  }
+                },
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogChange"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent/runtime": {
       "get": {
         "tags": [
@@ -13491,6 +13696,35 @@
         "title": "AccountSaveRequest",
         "description": "创建/更新账号请求 / Account create-or-update request."
       },
+      "ActivateArtifact": {
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "action": {
+            "type": "string",
+            "const": "activate",
+            "title": "Action"
+          },
+          "artifact_id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Artifact Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "action",
+          "artifact_id"
+        ],
+        "title": "ActivateArtifact"
+      },
       "AgentFeedback": {
         "properties": {
           "id": {
@@ -14650,6 +14884,135 @@
         ],
         "title": "AppSlugRequest"
       },
+      "ArtifactIdentity": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "enum": [
+              "codex_app_server",
+              "claude_code",
+              "opencode"
+            ],
+            "title": "Backend"
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[0-9]+(?:\\.[0-9]+){2}(?:-[a-z0-9.-]+)?(?:\\+[a-z0-9.-]+)?$",
+            "title": "Version"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "jsonl",
+              "claude-agent-sdk",
+              "acp-v1"
+            ],
+            "title": "Protocol"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Digest"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "backend",
+          "version",
+          "protocol",
+          "digest"
+        ],
+        "title": "ArtifactIdentity"
+      },
+      "ArtifactView": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "enum": [
+              "codex_app_server",
+              "claude_code",
+              "opencode"
+            ],
+            "title": "Backend"
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[0-9]+(?:\\.[0-9]+){2}(?:-[a-z0-9.-]+)?(?:\\+[a-z0-9.-]+)?$",
+            "title": "Version"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "jsonl",
+              "claude-agent-sdk",
+              "acp-v1"
+            ],
+            "title": "Protocol"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Digest"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "sandboxd",
+              "trusted_registry"
+            ],
+            "title": "Source"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "registered",
+              "disabled"
+            ],
+            "title": "State"
+          },
+          "registered_at": {
+            "type": "string",
+            "title": "Registered At"
+          },
+          "disabled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled At"
+          },
+          "selectable": {
+            "type": "boolean",
+            "title": "Selectable"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "backend",
+          "version",
+          "protocol",
+          "digest",
+          "id",
+          "source",
+          "state",
+          "registered_at",
+          "disabled_at",
+          "selectable"
+        ],
+        "title": "ArtifactView"
+      },
       "BackupMetadata": {
         "properties": {
           "scopes": {
@@ -14909,6 +15272,92 @@
           "quote"
         ],
         "title": "CaptureMemory"
+      },
+      "CatalogChange": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "CatalogChange"
+      },
+      "CatalogView": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "enum": [
+              "codex_app_server",
+              "claude_code",
+              "opencode"
+            ],
+            "title": "Backend"
+          },
+          "default_backend": {
+            "type": "string",
+            "const": "pi",
+            "title": "Default Backend",
+            "default": "pi"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "active_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Id"
+          },
+          "previous_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactView"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          }
+        },
+        "type": "object",
+        "required": [
+          "backend",
+          "revision",
+          "active_id",
+          "previous_id",
+          "items",
+          "next_before"
+        ],
+        "title": "CatalogView"
       },
       "CompleteSetupRequest": {
         "properties": {
@@ -15731,6 +16180,35 @@
           "approve"
         ],
         "title": "DecideAction"
+      },
+      "DisableArtifact": {
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "action": {
+            "type": "string",
+            "const": "disable",
+            "title": "Action"
+          },
+          "artifact_id": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Artifact Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "action",
+          "artifact_id"
+        ],
+        "title": "DisableArtifact"
       },
       "DocumentSelection": {
         "properties": {
@@ -17408,6 +17886,26 @@
         "type": "object",
         "title": "RefundRequest"
       },
+      "RegisterArtifact": {
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/ArtifactIdentity"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "identity",
+          "expected_revision"
+        ],
+        "title": "RegisterArtifact"
+      },
       "RegisterPasskey": {
         "properties": {
           "challenge_id": {
@@ -17433,6 +17931,24 @@
           "credential"
         ],
         "title": "RegisterPasskey"
+      },
+      "RegisteredArtifact": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "artifact_id": {
+            "type": "integer",
+            "title": "Artifact Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "artifact_id"
+        ],
+        "title": "RegisteredArtifact"
       },
       "ResetRequest": {
         "properties": {
@@ -17710,6 +18226,28 @@
         ],
         "title": "RoleBindingSaveRequest",
         "description": "角色绑定保存请求 / Role-binding save request."
+      },
+      "RollbackSelection": {
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "action": {
+            "type": "string",
+            "const": "rollback",
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "action"
+        ],
+        "title": "RollbackSelection"
       },
       "SaveStepRequest": {
         "properties": {

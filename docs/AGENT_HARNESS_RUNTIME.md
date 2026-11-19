@@ -207,6 +207,12 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 固定版 v0.170.0 对内置目录之外的模型可能附加 `multi_agent_v1` 声明。纯文本适配层只识别这个已观测命名空间及其固定的五条声明形状，并在计量发送前整体丢弃，输出 `tools: []`。工具调用、工具结果、附件和其他命名空间仍被拒绝。
 
+## 替代运行时版本目录
+
+管理员可通过 `/api/v1/agent/runtime/catalog/{backend}` 读取已登记制品。登记只接受 `backend`、`version`、`protocol` 和 OCI manifest 的 `sha256` 摘要。受信主机验证器必须核对这四项以及制品来源。激活或回滚还要求当前存在能够启动该精确制品的已接入工厂。现有生产注入器尚未接入这些验证器和工厂，替代后端不可选。Pi 继续作为核心默认运行时。
+
+每次更改在事务内校验目录修订并记录管理员审计。停用活动制品会清除新任务的选择指针。回滚仅指向上一次选择且仍可由主机运行的制品。已有会话仍使用原工件。后续工厂应在任务准入事务中调用 `pin_active_runtime`，随任务保存其精确绑定。恢复时调用 `resolve_pinned_runtime` 复核同一制品，失败时保留原绑定和诊断。数据库目录本身不负责启动进程或下载制品。
+
 ## English summary
 
 The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The pinned v0.170.0 amd64 runner completed a native text turn through both Unix IPC boundaries and the billing ledger with a synthetic Responses provider. The separate opt-in live smoke reads one already configured Responses account and writes only to an isolated SQLite audit ledger. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)

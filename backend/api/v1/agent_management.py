@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.api.v1.deps import require_api_super_admin
 from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.api.v1.responses import success_response
+from backend.api.v1.runtime_catalog import router as runtime_catalog_router
 from backend.core.time_service import format_rfc3339, from_unix_timestamp
 from backend.models.agent_skill_models import AgentSkill
 from backend.models.agent_team_models import AgentTeamTask
@@ -38,6 +39,7 @@ from backend.webui.helpers.admin_log import log_admin_action
 router = APIRouter(
     prefix="/agent", tags=["Agent Management"], route_class=PrivateAPIRoute
 )
+router.include_router(runtime_catalog_router)
 
 
 class ExternalRuntimeStatus(BaseModel):

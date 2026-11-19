@@ -1,0 +1,194 @@
+"""Administrator-only version governance; production has no host registrar yet."""
+
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.api.v1.deps import require_api_super_admin
+from backend.api.v1.private_routes import PrivateAPIRoute
+from backend.core.time_service import format_rfc3339
+from backend.services import runtime_catalog as catalog
+from backend.webui.deps import get_db, require_csrf_header
+
+
+class _PrivateCatalogRoute(PrivateAPIRoute):
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handle(request):
+            try:
+                return await original(request)
+            except (catalog.CatalogError, RequestValidationError) as exc:
+                raise HTTPException(
+                    exc.status if isinstance(exc, catalog.CatalogError) else 422,
+                    str(exc)
+                    if isinstance(exc, catalog.CatalogError)
+                    else "runtime_catalog_invalid",
+                    headers={
+                        "Cache-Control": "no-store",
+                        "Vary": "Cookie, Authorization",
+                    },
+                ) from None
+
+        return handle
+
+
+router = APIRouter(
+    prefix="/runtime/catalog",
+    tags=["Runtime catalog"],
+    route_class=_PrivateCatalogRoute,
+)
+Revision = Annotated[int, Field(ge=0, lt=2**31 - 1)]
+ArtifactID = Annotated[int, Field(gt=0, le=2**31 - 1)]
+
+
+def runtime_host_registry() -> catalog.RuntimeHostRegistry | None:
+    """Only a real trusted host registry can replace this dependency."""
+    return None
+
+
+class ArtifactView(catalog.ArtifactIdentity):
+    id: int
+    source: catalog.Source
+    state: Literal["registered", "disabled"]
+    registered_at: str
+    disabled_at: str | None
+    selectable: bool
+
+
+class CatalogView(BaseModel):
+    backend: catalog.Backend
+    default_backend: Literal["pi"] = "pi"
+    revision: int
+    active_id: int | None
+    previous_id: int | None
+    items: list[ArtifactView]
+    next_before: int | None
+
+
+class RegisterArtifact(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    identity: catalog.ArtifactIdentity
+    expected_revision: Revision
+
+
+class SelectionCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    expected_revision: Revision
+
+
+class ActivateArtifact(SelectionCommand):
+    action: Literal["activate"]
+    artifact_id: ArtifactID
+
+
+class DisableArtifact(SelectionCommand):
+    action: Literal["disable"]
+    artifact_id: ArtifactID
+
+
+class RollbackSelection(SelectionCommand):
+    action: Literal["rollback"]
+
+
+Command = Annotated[
+    ActivateArtifact | DisableArtifact | RollbackSelection,
+    Field(discriminator="action"),
+]
+
+
+class CatalogChange(BaseModel):
+    revision: int
+
+
+class RegisteredArtifact(CatalogChange):
+    artifact_id: int
+
+
+@router.get("/{backend}", response_model=CatalogView)
+async def get_catalog(
+    backend: catalog.Backend,
+    before: Annotated[int | None, Query(gt=0, le=2**31 - 1)] = None,
+    _user: dict = Depends(require_api_super_admin),
+    db: AsyncSession = Depends(get_db),
+    registry: catalog.RuntimeHostRegistry | None = Depends(runtime_host_registry),
+):
+    page = await catalog.list_artifacts(db, backend, before=before)
+    items = []
+    for item in page.artifacts:
+        identity = catalog.artifact_identity(item)
+        enabled = item.disabled_at is None
+        items.append(
+            ArtifactView(
+                **identity.model_dump(),
+                id=item.id,
+                source=item.source,
+                state="registered" if enabled else "disabled",
+                registered_at=format_rfc3339(item.registered_at),
+                disabled_at=format_rfc3339(item.disabled_at)
+                if item.disabled_at is not None
+                else None,
+                selectable=enabled and await catalog.can_select(registry, identity),
+            )
+        )
+    return CatalogView(
+        backend=backend,
+        revision=page.revision,
+        active_id=page.active_id,
+        previous_id=page.previous_id,
+        items=items,
+        next_before=page.next_before,
+    )
+
+
+@router.post(
+    "/artifacts",
+    response_model=RegisteredArtifact,
+    dependencies=[Depends(require_csrf_header)],
+)
+async def register(
+    body: RegisterArtifact,
+    user: dict = Depends(require_api_super_admin),
+    db: AsyncSession = Depends(get_db),
+    registry: catalog.RuntimeHostRegistry | None = Depends(runtime_host_registry),
+):
+    result, revision = await catalog.register_artifact(
+        db,
+        body.identity,
+        actor=user["user_id"],
+        expected_revision=body.expected_revision,
+        registry=registry,
+    )
+    artifact_id = result.id
+    await db.commit()
+    return RegisteredArtifact(artifact_id=artifact_id, revision=revision)
+
+
+@router.post(
+    "/{backend}/selection",
+    response_model=CatalogChange,
+    dependencies=[Depends(require_csrf_header)],
+)
+async def change_selection(
+    backend: catalog.Backend,
+    body: Command,
+    user: dict = Depends(require_api_super_admin),
+    db: AsyncSession = Depends(get_db),
+    registry: catalog.RuntimeHostRegistry | None = Depends(runtime_host_registry),
+):
+    revision = await catalog.change_selection(
+        db,
+        backend,
+        action=body.action,
+        actor=user["user_id"],
+        expected_revision=body.expected_revision,
+        registry=registry,
+        artifact_id=body.artifact_id if body.action != "rollback" else None,
+    )
+    await db.commit()
+    return CatalogChange(revision=revision)

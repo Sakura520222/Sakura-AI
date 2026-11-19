@@ -792,6 +792,7 @@ def _ensure_model_modules_imported() -> None:
         legacy_entitlement_models,
         notification_models,
         payment_models,
+        runtime_catalog_models,
         service_execution_models,
         star_aid_models,
         telegram_models,
