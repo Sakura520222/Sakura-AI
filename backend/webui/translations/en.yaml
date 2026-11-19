@@ -2493,6 +2493,7 @@ config_center:
 
 # WebUI 2.0 messages (managed by scripts/sync_webui_translations.py)
 webui_v2:
+  m_00047149fdd5: Host-verified images
   m_0030f688e38f: Bind personal email, Telegram or Webhook channels and configure event subscriptions.
   m_0056773352f0: Showing the first 80 of {0} results. Add another keyword to narrow down.
   m_01062ca78304: Skip to content
@@ -2545,6 +2546,7 @@ webui_v2:
   m_072517af141e: Connect a provider and model list, then assign primary and fallback models below.
   m_075708ba35df: Terms
   m_075d87fbb8fa: Your preferences
+  m_077c63c2e58e: Image verified
   m_077cdbe3e0a2: Telegram ID (optional)
   m_07a25915e57e: Current refund status
   m_07c372a0c509: Resource type
@@ -2867,6 +2869,7 @@ webui_v2:
   m_2ff4fa9c93ad: Channel type
   m_3009ded95d14: Backup & restore
   m_3020bdef65bf: Reauthorize
+  m_3036a309db9e: Manifest digest
   m_3067311892da: Artifact details
   m_3073867631ac: Permanently erase the database
   m_3096b3a9dcec: Your workspace is ready. Sign in to get started.
@@ -3036,6 +3039,7 @@ webui_v2:
   m_44c5b7d68c83: PR dependency graph prompts
   m_44d386341d17: Payment status
   m_453299d9362d: Grant a plan
+  m_455b38ccfedd: Protocol handshake passed
   m_4580ce4fb3ae: Open report
   m_4586d7e4f985: Daily
   m_458a1928e92f: Delete “{0}”? Accounts still assigned to a role cannot be deleted.
@@ -3190,6 +3194,7 @@ webui_v2:
   m_5a47187249df: SMTP security mode
   m_5a73c51a783b: No passkeys added yet.
   m_5a917d9aef4c: Finish connecting in Telegram
+  m_5aaf5e1579fa: Protocol handshake pending
   m_5ab373f11ede: Findings
   m_5acc5932fd63: Complete the binding in a private chat using your own Telegram account.
   m_5af584822dc5: Approved
@@ -3484,6 +3489,7 @@ webui_v2:
   m_81d10bfb0206: Release notes
   m_8202d6aadaed: Available balance
   m_8215932376c4: FX rate
+  m_82311313315a: Image identity
   m_823e99577ac9: Input / million tokens
   m_8246013af6e7: Submission could not be confirmed. Refresh your records before trying again.
   m_8248ba81d78c: Could not merge experience. Check that the reason contains only shareable information.
@@ -4104,6 +4110,7 @@ webui_v2:
   m_d09a27a1c6a4: Sender name
   m_d0a64dfae5cc: Confirm this announcement action.
   m_d0b1943d5772: Unread only
+  m_d0bc4f00ae0f: Local image ID
   m_d0e946a21212: Page not found
   m_d1516c39157e: Consumption
   m_d164a9b68706: Select a model from an enabled account to override context limits, capabilities and reasoning.

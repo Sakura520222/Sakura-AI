@@ -40,6 +40,16 @@ test("manage verified runtime versions and refresh conflicts", async ({
     section.getByRole("button", { name: "Register 0.124.0" }),
   ).toBeVisible();
   await expect(section.getByText("0.126.0", { exact: true })).toHaveCount(0);
+  const inventory = section.getByRole("list", { name: "Host-verified images" });
+  await expect(inventory.getByText("0.170.0", { exact: true })).toBeVisible();
+  await expect(inventory.getByText("Protocol handshake pending")).toBeVisible();
+  await inventory.getByText("Image identity", { exact: true }).click();
+  await expect(inventory.getByText("Local image ID")).toBeVisible();
+  await expect(inventory.getByText("Manifest digest")).toHaveCount(0);
+  await expect(section.getByRole("button", { name: /0\.170\.0/ })).toHaveCount(
+    0,
+  );
+  await inventory.getByText("Image identity", { exact: true }).click();
 
   for (const version of ["0.124.0", "0.125.0"]) {
     await section.getByRole("button", { name: `Register ${version}` }).click();

@@ -1,4 +1,8 @@
 {
+  "[\"宿主机已验证镜像\",\"Host-verified images\"]": [
+    "宿主机已验证镜像",
+    "Host-verified images"
+  ],
   "[\"绑定个人邮箱、Telegram 或 Webhook 接收渠道，并设置事件通知规则。\",\"Bind personal email, Telegram or Webhook channels and configure event subscriptions.\"]": [
     "绑定个人邮箱、Telegram 或 Webhook 接收渠道，并设置事件通知规则。",
     "Bind personal email, Telegram or Webhook channels and configure event subscriptions."
@@ -206,6 +210,10 @@
   "[\"个人设置\",\"Your preferences\"]": [
     "个人设置",
     "Your preferences"
+  ],
+  "[\"已验证镜像\",\"Image verified\"]": [
+    "已验证镜像",
+    "Image verified"
   ],
   "[\"Telegram ID（可选）\",\"Telegram ID (optional)\"]": [
     "Telegram ID（可选）",
@@ -1495,6 +1503,10 @@
     "重新授权",
     "Reauthorize"
   ],
+  "[\"清单摘要\",\"Manifest digest\"]": [
+    "清单摘要",
+    "Manifest digest"
+  ],
   "[\"制品详情\",\"Artifact details\"]": [
     "制品详情",
     "Artifact details"
@@ -2171,6 +2183,10 @@
     "发放套餐",
     "Grant a plan"
   ],
+  "[\"协议握手通过\",\"Protocol handshake passed\"]": [
+    "协议握手通过",
+    "Protocol handshake passed"
+  ],
   "[\"打开报告\",\"Open report\"]": [
     "打开报告",
     "Open report"
@@ -2786,6 +2802,10 @@
   "[\"在 Telegram 中完成绑定\",\"Finish connecting in Telegram\"]": [
     "在 Telegram 中完成绑定",
     "Finish connecting in Telegram"
+  ],
+  "[\"等待验证协议握手\",\"Protocol handshake pending\"]": [
+    "等待验证协议握手",
+    "Protocol handshake pending"
   ],
   "[\"扫描发现\",\"Findings\"]": [
     "扫描发现",
@@ -3962,6 +3982,10 @@
   "[\"汇率\",\"FX rate\"]": [
     "汇率",
     "FX rate"
+  ],
+  "[\"镜像身份\",\"Image identity\"]": [
+    "镜像身份",
+    "Image identity"
   ],
   "[\"输入 / 百万 Token\",\"Input / million tokens\"]": [
     "输入 / 百万 Token",
@@ -6442,6 +6466,10 @@
   "[\"只看未读\",\"Unread only\"]": [
     "只看未读",
     "Unread only"
+  ],
+  "[\"本机镜像 ID\",\"Local image ID\"]": [
+    "本机镜像 ID",
+    "Local image ID"
   ],
   "[\"页面不存在\",\"Page not found\"]": [
     "页面不存在",

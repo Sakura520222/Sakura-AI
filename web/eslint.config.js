@@ -3,7 +3,7 @@ import tseslint from 'typescript-eslint';
 import hooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
-  { ignores: ['dist', 'node_modules', 'playwright-report', 'test-results', 'src/api/generated.ts'] },
+  { ignores: ['dist', '.dist-cache', 'node_modules', 'playwright-report', 'test-results', 'src/api/generated.ts'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { files: ['scripts/*.mjs'], languageOptions: { globals: { process: 'readonly', console: 'readonly' } } },

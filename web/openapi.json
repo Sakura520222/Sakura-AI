@@ -15540,6 +15540,13 @@
             "type": "boolean",
             "title": "Host Inventory Available"
           },
+          "installed_artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/InstalledRuntimeArtifact"
+            },
+            "type": "array",
+            "title": "Installed Artifacts"
+          },
           "registration_candidates": {
             "items": {
               "$ref": "#/components/schemas/RegistrationCandidate"
@@ -15575,6 +15582,7 @@
           "active",
           "previous",
           "host_inventory_available",
+          "installed_artifacts",
           "registration_candidates",
           "items",
           "next_before"
@@ -16944,6 +16952,64 @@
           "reason"
         ],
         "title": "IncrementalResumeRequest"
+      },
+      "InstalledRuntimeArtifact": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "enum": [
+              "codex_app_server",
+              "claude_code",
+              "opencode"
+            ],
+            "title": "Backend"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "jsonl",
+              "acp-v1"
+            ],
+            "title": "Protocol"
+          },
+          "manifest_digest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Digest"
+          },
+          "local_config_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Local Config Digest"
+          },
+          "protocol_verified": {
+            "type": "boolean",
+            "title": "Protocol Verified",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "backend",
+          "version",
+          "protocol",
+          "manifest_digest",
+          "local_config_digest"
+        ],
+        "title": "InstalledRuntimeArtifact",
+        "description": "Safe diagnostics. Local image IDs never become OCI catalog identities."
       },
       "Membership": {
         "properties": {

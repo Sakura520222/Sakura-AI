@@ -194,6 +194,42 @@ export function RuntimeBackendCatalog({
               {t("版本变更已保存。", "Version change saved.")}
             </p>
           )}
+          {page.installed_artifacts.length > 0 && (
+            <ul
+              className="settings-runtime-versions"
+              aria-label={t("宿主机已验证镜像", "Host-verified images")}
+            >
+              {page.installed_artifacts.map((item) => (
+                <li
+                  className="settings-runtime-identity"
+                  key={item.local_config_digest}
+                >
+                  <p>
+                    <strong>{item.version}</strong> · {item.protocol} ·{" "}
+                    {t("已验证镜像", "Image verified")}
+                  </p>
+                  <p>
+                    {item.protocol_verified
+                      ? t("协议握手通过", "Protocol handshake passed")
+                      : t("等待验证协议握手", "Protocol handshake pending")}
+                  </p>
+                  <details>
+                    <summary>{t("镜像身份", "Image identity")}</summary>
+                    {item.manifest_digest && (
+                      <p>
+                        {t("清单摘要", "Manifest digest")}{" "}
+                        <code>{item.manifest_digest}</code>
+                      </p>
+                    )}
+                    <p>
+                      {t("本机镜像 ID", "Local image ID")}{" "}
+                      <code>{item.local_config_digest}</code>
+                    </p>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          )}
           {page.registration_candidates.length > 0 && (
             <ul
               className="settings-runtime-versions"

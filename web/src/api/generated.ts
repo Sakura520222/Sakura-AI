@@ -5478,6 +5478,8 @@ export interface components {
             previous: components["schemas"]["ArtifactView"] | null;
             /** Host Inventory Available */
             host_inventory_available: boolean;
+            /** Installed Artifacts */
+            installed_artifacts: components["schemas"]["InstalledRuntimeArtifact"][];
             /** Registration Candidates */
             registration_candidates: components["schemas"]["RegistrationCandidate"][];
             /** Items */
@@ -6018,6 +6020,33 @@ export interface components {
             evidence: string;
             /** Reason */
             reason: string;
+        };
+        /**
+         * InstalledRuntimeArtifact
+         * @description Safe diagnostics. Local image IDs never become OCI catalog identities.
+         */
+        InstalledRuntimeArtifact: {
+            /**
+             * Backend
+             * @enum {string}
+             */
+            backend: "codex_app_server" | "claude_code" | "opencode";
+            /** Version */
+            version: string;
+            /**
+             * Protocol
+             * @enum {string}
+             */
+            protocol: "jsonl" | "acp-v1";
+            /** Manifest Digest */
+            manifest_digest: string | null;
+            /** Local Config Digest */
+            local_config_digest: string;
+            /**
+             * Protocol Verified
+             * @default false
+             */
+            protocol_verified: boolean;
         };
         /** Membership */
         Membership: {

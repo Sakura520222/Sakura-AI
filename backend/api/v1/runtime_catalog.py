@@ -12,6 +12,7 @@ from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.core.time_service import format_rfc3339
 from backend.models.runtime_catalog_models import RuntimeArtifact
 from backend.services import runtime_catalog as catalog
+from backend.services.runtime_host_registry import InstalledRuntimeArtifact
 from backend.webui.deps import get_db, require_csrf_header
 
 
@@ -72,6 +73,7 @@ class CatalogView(BaseModel):
     active: ArtifactView | None
     previous: ArtifactView | None
     host_inventory_available: bool
+    installed_artifacts: list[InstalledRuntimeArtifact]
     registration_candidates: list[RegistrationCandidate]
     items: list[ArtifactView]
     next_before: int | None
@@ -152,6 +154,7 @@ async def get_catalog(
             if item is not None and item.backend == backend:
                 by_id[artifact_id] = await _artifact_view(item, registry)
     available, candidates = await catalog.registration_candidates(db, backend, registry)
+    installed = await registry.diagnostics(backend) if registry is not None else ()
     return CatalogView(
         backend=backend,
         revision=page.revision,
@@ -160,6 +163,7 @@ async def get_catalog(
         active=by_id.get(page.active_id),
         previous=by_id.get(page.previous_id),
         host_inventory_available=available,
+        installed_artifacts=[item for item in installed if item.backend == backend],
         registration_candidates=[
             RegistrationCandidate(**item.identity.model_dump(), source=item.source)
             for item in candidates

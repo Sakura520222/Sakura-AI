@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, tuple_
@@ -21,6 +21,9 @@ from backend.models.admin_action_log import AdminActionLog
 from backend.models.database import ConfigRevision
 from backend.models.runtime_catalog_models import RuntimeArtifact, RuntimeSelection
 from backend.services.config_store import lock_config
+
+if TYPE_CHECKING:
+    from backend.services.runtime_host_registry import InstalledRuntimeArtifact
 
 Backend = Literal["codex_app_server", "claude_code", "opencode"]
 Source = Literal["sandboxd", "trusted_registry"]
@@ -61,6 +64,9 @@ class VerifiedArtifact:
 
 
 class RuntimeHostRegistry(Protocol):
+    async def diagnostics(self, backend: Backend) -> Sequence[InstalledRuntimeArtifact]:
+        """List installed images validated against the host's enrollment."""
+
     async def list_candidates(self, backend: Backend) -> Sequence[ArtifactIdentity]:
         """List exact identities from the trusted host's release inventory."""
 

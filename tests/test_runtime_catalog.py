@@ -16,6 +16,7 @@ from backend.models.database import ConfigRevision
 from backend.models.runtime_catalog_models import RuntimeArtifact, RuntimeSelection
 from backend.models.telegram_models import TelegramUser
 from backend.services import runtime_catalog
+from backend.services.runtime_host_registry import InstalledRuntimeArtifact
 from backend.webui.deps import generate_csrf_token, get_db
 
 BASE = "/api/v1/agent/runtime/catalog"
@@ -57,6 +58,21 @@ class FakeHostRegistry:
         self.proofs[identity] = runtime_catalog.VerifiedArtifact(identity, "sandboxd")
         if routable:
             self.routes.add(identity)
+
+    async def diagnostics(self, backend):
+        return (
+            (
+                InstalledRuntimeArtifact(
+                    backend="codex_app_server",
+                    version="0.170.0",
+                    protocol="jsonl",
+                    manifest_digest=None,
+                    local_config_digest="sha256:" + "e" * 64,
+                ),
+            )
+            if backend == BACKEND
+            else ()
+        )
 
 
 @pytest_asyncio.fixture
@@ -141,6 +157,7 @@ async def test_default_catalog_cannot_register_or_route_and_pi_is_immutable(
         "active": None,
         "previous": None,
         "host_inventory_available": False,
+        "installed_artifacts": [],
         "registration_candidates": [],
     }
     assert response.headers["cache-control"] == "no-store"
@@ -210,6 +227,16 @@ async def test_registration_requires_exact_host_proof_and_does_not_imply_routabi
     )
     catalog = (await http.get(f"{BASE}/{BACKEND}")).json()
     assert not catalog["items"][0]["selectable"] and catalog["active_id"] is None
+    assert catalog["installed_artifacts"] == [
+        {
+            "backend": BACKEND,
+            "version": "0.170.0",
+            "protocol": "jsonl",
+            "manifest_digest": None,
+            "local_config_digest": "sha256:" + "e" * 64,
+            "protocol_verified": False,
+        }
+    ]
     host.routes.add(requested)
     del host.proofs[requested]
     assert not (await http.get(f"{BASE}/{BACKEND}")).json()["items"][0]["selectable"]
