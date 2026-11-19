@@ -6174,8 +6174,8 @@ export interface components {
             content_hash: string;
             /** Grants */
             grants: components["schemas"]["ReviewSkillGrant"][];
-            /** Expected Grants */
-            expected_grants?: components["schemas"]["ReviewSkillGrant"][] | null;
+            /** Expected Revision */
+            expected_revision: string;
         };
         /** ReviewSkillAccessView */
         ReviewSkillAccessView: {
@@ -6185,6 +6185,8 @@ export interface components {
             grants: components["schemas"]["ReviewSkillGrant"][];
             /** Eligible */
             eligible: boolean;
+            /** Revision */
+            revision: string;
         };
         /** ReviewSkillGrant */
         ReviewSkillGrant: {

@@ -105,6 +105,7 @@ async def test_review_skill_access_requires_csrf_and_super_admin_and_can_be_revo
     selected = {
         "content_hash": initial["content_hash"],
         "grants": [{"repository_id": 42, "workflow": "pr_review"}],
+        "expected_revision": initial["revision"],
     }
     assert (await client.put(path, json=selected)).status_code == 422
     actor["role"] = "admin"
@@ -114,13 +115,21 @@ async def test_review_skill_access_requires_csrf_and_super_admin_and_can_be_revo
     wrong = {**selected, "content_hash": "a" * 64}
     assert (await client.put(path, headers=csrf(), json=wrong)).status_code == 422
     assert (await client.put(path, headers=csrf(), json=selected)).status_code == 200
-    assert (await client.get(path)).json() == {**selected, "eligible": True}
-    stale = {**selected, "expected_grants": [], "grants": []}
+    authorized = (await client.get(path)).json()
+    assert authorized["content_hash"] == selected["content_hash"]
+    assert authorized["grants"] == selected["grants"]
+    assert authorized["revision"] != initial["revision"]
+    stale = {**selected, "grants": []}
     assert (await client.put(path, headers=csrf(), json=stale)).status_code == 409
     assert (await client.get(path)).json()["grants"] == selected["grants"]
-    revoke = {**stale, "expected_grants": selected["grants"]}
+    revoke = {**stale, "expected_revision": authorized["revision"]}
     assert (await client.put(path, headers=csrf(), json=revoke)).status_code == 200
-    assert (await client.get(path)).json() == initial
+    revoked = (await client.get(path)).json()
+    assert revoked["grants"] == initial["grants"]
+    assert revoked["revision"] not in {initial["revision"], authorized["revision"]}
+    # A draft from the initial empty state cannot restore a revoked grant.
+    assert (await client.put(path, headers=csrf(), json=selected)).status_code == 409
+    assert (await client.get(path)).json() == revoked
 
 
 @pytest.mark.parametrize("role", ["user", "admin"])

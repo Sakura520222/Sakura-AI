@@ -17439,27 +17439,18 @@
             "maxItems": 100,
             "title": "Grants"
           },
-          "expected_grants": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/ReviewSkillGrant"
-                },
-                "type": "array",
-                "maxItems": 100
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Grants"
+          "expected_revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Expected Revision"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "content_hash",
-          "grants"
+          "grants",
+          "expected_revision"
         ],
         "title": "ReviewSkillAccessUpdate"
       },
@@ -17481,6 +17472,10 @@
           "eligible": {
             "type": "boolean",
             "title": "Eligible"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
           }
         },
         "additionalProperties": false,
@@ -17488,7 +17483,8 @@
         "required": [
           "content_hash",
           "grants",
-          "eligible"
+          "eligible",
+          "revision"
         ],
         "title": "ReviewSkillAccessView"
       },

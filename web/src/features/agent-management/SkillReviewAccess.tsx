@@ -39,7 +39,7 @@ export function SkillReviewAccess({
     }) => {
       const body: components["schemas"]["ReviewSkillAccessUpdate"] = {
         content_hash: access.content_hash,
-        expected_grants: access.grants,
+        expected_revision: access.revision,
         grants,
       };
       return api(endpoint, { method: "PUT", body: JSON.stringify(body) });

@@ -12,6 +12,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlparse
+from uuid import uuid4
 
 import httpx
 import yaml
@@ -698,7 +699,12 @@ class AgentSkillService:
         requires: str = "",
     ) -> AgentSkill:
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-        result = await db.execute(select(AgentSkill).where(AgentSkill.slug == slug))
+        result = await db.execute(
+            select(AgentSkill)
+            .where(AgentSkill.slug == slug)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         skill = result.scalar_one_or_none()
         if skill is None:
             skill = AgentSkill(slug=slug, created_by=created_by)
@@ -716,6 +722,7 @@ class AgentSkillService:
         skill.enabled = 1
         skill.content_hash = content_hash
         skill.review_access = None
+        skill.review_access_revision = uuid4().hex
         skill.file_count = file_count
         skill.allowed_tools = allowed_tools or None
         skill.arguments = arguments or None

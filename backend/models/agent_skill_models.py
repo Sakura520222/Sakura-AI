@@ -33,6 +33,9 @@ class AgentSkill(Base):
     arguments = Column(Text, nullable=True, comment="Skill 命名参数定义，JSON 数组")
     requires = Column(Text, nullable=True, comment="Skill 运行前置条件描述")
     review_access = Column(Text, nullable=True)
+    review_access_revision = Column(
+        String(32), nullable=False, default="0" * 32, server_default="0" * 32
+    )
     created_by = Column(String(100), nullable=True)
     error_message = Column(Text, nullable=True)
     created_at = Column(UTCDateTime, default=utc_now, nullable=False, index=True)

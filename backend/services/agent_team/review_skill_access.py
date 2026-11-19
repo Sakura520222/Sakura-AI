@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Literal
+from uuid import uuid4
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -57,6 +58,7 @@ class _AdmittedSkill:
     slug: str
     install_path: str
     content_hash: str
+    revision: str
 
 
 def persisted_review_access(skill: AgentSkill) -> ReviewSkillAccess | None:
@@ -98,6 +100,7 @@ async def set_review_skill_access(
     ):
         raise ValueError("The installed Skill is no longer eligible for this grant")
     skill.review_access = access.model_dump_json() if access.grants else None
+    skill.review_access_revision = uuid4().hex
     await db.flush()
 
 
@@ -179,6 +182,7 @@ class ReviewSkillReader:
                             skill.slug,
                             skill.install_path,
                             skill.content_hash,
+                            skill.review_access_revision,
                         )
                     )
             return tuple(admitted)
