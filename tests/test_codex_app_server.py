@@ -9,6 +9,8 @@ import pytest
 
 from backend.api.v1 import agent_management
 from backend.services.codex_app_server import (
+    NATIVE_APPROVAL_PARAMETERS,
+    CodexApprovalMode,
     CodexAppServerSession,
     CodexProtocolError,
     CodexTurnResult,
@@ -67,13 +69,23 @@ async def open_session():
         "params": {
             "cwd": "/workspace",
             "approvalPolicy": "never",
+            "approvalsReviewer": "user",
             "sandbox": "read-only",
             "model": "fixture-model",
         },
     }
-    transport.deliver({"id": 2, "result": {"thread": {"id": "thread_fixture"}}})
+    transport.deliver({"id": 2, "result": protected_thread({"id": "thread_fixture"})})
     assert await opening == "thread_fixture"
     return session, transport
+
+
+def protected_thread(thread):
+    return {
+        "thread": thread,
+        "approvalPolicy": "never",
+        "approvalsReviewer": "user",
+        "sandbox": {"type": "readOnly", "networkAccess": False},
+    }
 
 
 def turn_event(method, *, thread="thread_fixture", turn="turn_fixture", **params):
@@ -98,6 +110,7 @@ async def start_turn(session, transport, on_delta=None):
     assert request["id"] == 3 and request["method"] == "turn/start"
     assert request["params"]["threadId"] == "thread_fixture"
     assert request["params"]["approvalPolicy"] == "never"
+    assert request["params"]["approvalsReviewer"] == "user"
     assert request["params"]["sandboxPolicy"] == {
         "type": "readOnly",
         "networkAccess": False,
@@ -169,6 +182,17 @@ async def test_approval_permissions_and_credentials_cannot_be_granted():
     )
     assert await transport.next_sent() == {
         "id": "shell",
+        "result": {"decision": "decline"},
+    }
+    transport.deliver(
+        {
+            "method": "item/fileChange/requestApproval",
+            "id": "file-change",
+            "params": {"threadId": "thread_fixture", "turnId": "turn_fixture"},
+        }
+    )
+    assert await transport.next_sent() == {
+        "id": "file-change",
         "result": {"decision": "decline"},
     }
     transport.deliver(
@@ -275,13 +299,73 @@ async def test_resume_checks_identity_and_idle_status_without_replaying_input(
     assert request["params"]["excludeTurns"] is True
     assert request["params"]["threadId"] == "thread_fixture"
     transport.deliver(
-        {"id": 2, "result": {"thread": {"id": thread_id, "status": {"type": state}}}}
+        {
+            "id": 2,
+            "result": protected_thread({"id": thread_id, "status": {"type": state}}),
+        }
     )
     if thread_id == "thread_fixture" and state == "idle":
         assert await resumed == "thread_fixture"
     else:
         with pytest.raises(CodexProtocolError, match="verified idle"):
             await resumed
+    assert transport.sent.empty()
+    await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "policy", "reviewer"),
+    [
+        (CodexApprovalMode.ASK, "on-request", "user"),
+        (CodexApprovalMode.AUTO, "on-request", "auto_review"),
+        (CodexApprovalMode.BYPASS, "never", "user"),
+    ],
+)
+async def test_pinned_native_mode_mapping_does_not_enable_protected_text_effects(
+    mode,
+    policy,
+    reviewer,
+):
+    assert NATIVE_APPROVAL_PARAMETERS[mode].rpc_fields() == {
+        "approvalPolicy": policy,
+        "approvalsReviewer": reviewer,
+    }
+    session, transport = await initialize()
+    with pytest.raises(CodexProtocolError, match="tool approval modes are unavailable"):
+        await session.open_thread(model="fixture-model", approval_mode=mode)
+    assert transport.sent.empty()
+    await session.aclose()
+
+    session, transport = await open_session()
+    with pytest.raises(CodexProtocolError, match="tool approval modes are unavailable"):
+        await session.run_turn("Text fixture", approval_mode=mode)
+    assert transport.sent.empty()
+    await session.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("approvalPolicy", "on-request"),
+        ("approvalsReviewer", "auto_review"),
+        ("approvalsReviewer", None),
+        ("sandbox", {"type": "readOnly", "networkAccess": True}),
+        ("sandbox", {"type": "externalSandbox", "networkAccess": "restricted"}),
+    ],
+)
+async def test_native_thread_must_acknowledge_the_protected_policy(field, value):
+    session, transport = await initialize()
+    opening = asyncio.create_task(session.open_thread(model="fixture-model"))
+    await transport.next_sent()
+    result = protected_thread({"id": "thread_fixture"})
+    result[field] = value
+    transport.deliver({"id": 2, "result": result})
+    with pytest.raises(CodexProtocolError, match="protected thread policy"):
+        await opening
+    with pytest.raises(CodexProtocolError, match="required state"):
+        await session.run_turn("Must not start")
     assert transport.sent.empty()
     await session.aclose()
 
@@ -349,6 +433,11 @@ async def test_runtime_endpoint_reports_codex_blockers_without_probing_external_
     assert status.backend == "pi" and status.state == "ready"
     codex = status.external_backends[0]
     assert codex.state == "unavailable" and codex.routable is False
+    assert status.model_dump(mode="json")["external_backends"][0]["approval_modes"] == {
+        "ask": False,
+        "auto": False,
+        "bypass": False,
+    }
     assert set(codex.blockers) == {
         "managed_task_factory_unavailable",
         "registered_workspace_tool_policy_unavailable",

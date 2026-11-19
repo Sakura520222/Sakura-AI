@@ -10,6 +10,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from sandboxer.src.sakura_ai_sandboxer.codex_approvals import (
+    NATIVE_APPROVAL_PARAMETERS,
+    PROTECTED_TEXT_APPROVALS,
+    CodexApprovalMode,
+)
+
 _MAX_LINE_BYTES = 1024 * 1024
 _MAX_EARLY_EVENTS = 64
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_.-]{1,128}")
@@ -64,6 +70,7 @@ def codex_runtime_diagnostics() -> dict:
         "state": "unavailable",
         "protocol": "jsonl",
         "routable": False,
+        "approval_modes": {mode: False for mode in NATIVE_APPROVAL_PARAMETERS},
         "blockers": [
             "managed_task_factory_unavailable",
             "registered_workspace_tool_policy_unavailable",
@@ -211,14 +218,19 @@ class CodexAppServerSession:
         self._state = _State.INITIALIZED
 
     async def open_thread(
-        self, *, model: str | None = None, resume_thread_id: str | None = None
+        self,
+        *,
+        model: str | None = None,
+        resume_thread_id: str | None = None,
+        approval_mode: CodexApprovalMode | None = None,
     ) -> str:
         """Resume only an explicitly named, verified idle thread. Never replay its input."""
         self._require(_State.INITIALIZED)
+        self._reject_tool_mode(approval_mode)
         settings = {
             "cwd": "/workspace",
             "sandbox": "read-only",
-            "approvalPolicy": "never",
+            **PROTECTED_TEXT_APPROVALS.rpc_fields(),
         }
         if resume_thread_id is not None:
             _identifier(resume_thread_id)
@@ -231,7 +243,9 @@ class CodexAppServerSession:
             settings.update(model=_identifier(model))
         self._state = _State.OPENING
         try:
-            thread = _mapping((await self._request(method, settings)).get("thread"))
+            result = await self._request(method, settings)
+            self._verify_protected_thread(result)
+            thread = _mapping(result.get("thread"))
             thread_id = _identifier(thread.get("id"))
             if resume_thread_id is not None and (
                 thread_id != resume_thread_id
@@ -248,10 +262,36 @@ class CodexAppServerSession:
         self._state = _State.IDLE
         return thread_id
 
+    @staticmethod
+    def _reject_tool_mode(approval_mode: CodexApprovalMode | None) -> None:
+        if approval_mode is not None:
+            raise CodexProtocolError("Native Codex tool approval modes are unavailable")
+
+    @staticmethod
+    def _verify_protected_thread(result: dict) -> None:
+        sandbox = result.get("sandbox")
+        if (
+            any(
+                result.get(key) != value
+                for key, value in PROTECTED_TEXT_APPROVALS.rpc_fields().items()
+            )
+            or not isinstance(sandbox, dict)
+            or sandbox.get("type") != "readOnly"
+            or sandbox.get("networkAccess", False) is not False
+        ):
+            raise CodexProtocolError(
+                "Codex did not confirm the protected thread policy"
+            )
+
     async def run_turn(
-        self, text: str, *, on_delta: Callable[[str], Awaitable[None]] | None = None
+        self,
+        text: str,
+        *,
+        on_delta: Callable[[str], Awaitable[None]] | None = None,
+        approval_mode: CodexApprovalMode | None = None,
     ) -> CodexTurnResult:
         self._require(_State.IDLE)
+        self._reject_tool_mode(approval_mode)
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Codex turn text is required")
         self._state = _State.STARTING
@@ -262,7 +302,7 @@ class CodexAppServerSession:
                 {
                     "threadId": self._thread_id,
                     "input": [{"type": "text", "text": text}],
-                    "approvalPolicy": "never",
+                    **PROTECTED_TEXT_APPROVALS.rpc_fields(),
                     # The pinned v0.170.0 server rejects readOnly.access.
                     # Docker still pins the only workspace and provides no network.
                     "sandboxPolicy": {"type": "readOnly", "networkAccess": False},

@@ -31,7 +31,10 @@ from backend.services.agent_team.skill_service import (
     AgentSkillService,
 )
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
-from backend.services.codex_app_server import codex_runtime_diagnostics
+from backend.services.codex_app_server import (
+    CodexApprovalMode,
+    codex_runtime_diagnostics,
+)
 from backend.services.platform_runtime import get_platform_runtime
 from backend.webui.deps import get_db, require_csrf_header
 from backend.webui.helpers.admin_log import log_admin_action
@@ -48,6 +51,7 @@ class ExternalRuntimeStatus(BaseModel):
     protocol: Literal["jsonl"]
     routable: Literal[False]
     blockers: list[str]
+    approval_modes: dict[CodexApprovalMode, Literal[False]]
 
 
 class AgentRuntimeStatus(BaseModel):

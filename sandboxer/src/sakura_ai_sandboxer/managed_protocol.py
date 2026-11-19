@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import Field, StrictStr
 
 from .claude_enrollment import CLAUDE_BACKEND, CLAUDE_CLI_VERSION, CLAUDE_INIT_ID
+from .codex_approvals import PROTECTED_TEXT_APPROVALS
 from .errors import InvalidRequestError, PolicyDeniedError
 from .models import REQUEST_ID_PATTERN, WORKSPACE_KEY_PATTERN, StrictModel
 from .opencode_enrollment import OPENCODE_VERSION
@@ -58,10 +59,11 @@ MANAGED_BACKEND_ARGV = {
 }
 MAX_LINE_BYTES = 64 * 1024
 _ID_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+_TEXT_APPROVAL_FIELDS = PROTECTED_TEXT_APPROVALS.rpc_fields()
 _THREAD_DEFAULTS = {
     "cwd": "/workspace",
     "sandbox": "read-only",
-    "approvalPolicy": "never",
+    **_TEXT_APPROVAL_FIELDS,
 }
 _TURN_POLICY = {"type": "readOnly", "networkAccess": False}
 
@@ -278,13 +280,15 @@ def validate_input(data: bytes, maximum_bytes: int, models: frozenset[str]) -> N
     if method == "turn/start" and params.keys() == {
         "threadId",
         "input",
-        "approvalPolicy",
         "sandboxPolicy",
+        *_TEXT_APPROVAL_FIELDS,
     }:
         inputs = params["input"]
         if (
             _identifier(params["threadId"])
-            and params["approvalPolicy"] == "never"
+            and all(
+                params[key] == value for key, value in _TEXT_APPROVAL_FIELDS.items()
+            )
             and params["sandboxPolicy"] == _TURN_POLICY
             and params["sandboxPolicy"]["networkAccess"] is False
             and isinstance(inputs, list)

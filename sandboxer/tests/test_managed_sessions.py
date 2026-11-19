@@ -175,7 +175,12 @@ async def test_codex_client_round_trips_with_fixed_image_argv_and_scope(workspac
                 if method == "initialize":
                     result = {}
                 elif method == "thread/start":
-                    result = {"thread": {"id": "thread_fixture"}}
+                    result = {
+                        "thread": {"id": "thread_fixture"},
+                        "approvalPolicy": "never",
+                        "approvalsReviewer": "user",
+                        "sandbox": {"type": "readOnly", "networkAccess": False},
+                    }
                 else:
                     assert method == "turn/start"
                     result = {"turn": {"id": "turn_fixture"}}
@@ -285,6 +290,7 @@ async def test_token_and_sequence_fence_authenticate_and_prevent_duplicate_write
                 "cwd": "/workspace",
                 "sandbox": "read-only",
                 "approvalPolicy": "never",
+                "approvalsReviewer": "user",
             },
         },
         {
@@ -295,6 +301,7 @@ async def test_token_and_sequence_fence_authenticate_and_prevent_duplicate_write
                 "cwd": "/host",
                 "sandbox": "read-only",
                 "approvalPolicy": "never",
+                "approvalsReviewer": "user",
             },
         },
         {
@@ -322,6 +329,7 @@ async def test_token_and_sequence_fence_authenticate_and_prevent_duplicate_write
                 "cwd": "/workspace",
                 "sandbox": "read-only",
                 "approvalPolicy": "never",
+                "approvalsReviewer": "user",
                 "model": _MODEL,
                 "dynamicTools": [
                     {
@@ -338,6 +346,39 @@ async def test_token_and_sequence_fence_authenticate_and_prevent_duplicate_write
             "result": {
                 "success": True,
                 "contentItems": [{"type": "inputText", "text": "Fixture lookup"}],
+            },
+        },
+        {
+            "id": 3,
+            "method": "turn/start",
+            "params": {
+                "threadId": "thread_fixture",
+                "input": [{"type": "text", "text": "Fixture"}],
+                "approvalPolicy": "on-request",
+                "approvalsReviewer": "user",
+                "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
+            },
+        },
+        {
+            "id": 3,
+            "method": "turn/start",
+            "params": {
+                "threadId": "thread_fixture",
+                "input": [{"type": "text", "text": "Fixture"}],
+                "approvalPolicy": "never",
+                "approvalsReviewer": "auto_review",
+                "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
+            },
+        },
+        {
+            "id": 3,
+            "method": "turn/start",
+            "params": {
+                "threadId": "thread_fixture",
+                "input": [{"type": "text", "text": "Fixture"}],
+                "approvalPolicy": "never",
+                "approvalsReviewer": "user",
+                "sandboxPolicy": {"type": "externalSandbox", "networkAccess": "restricted"},
             },
         },
     ],
