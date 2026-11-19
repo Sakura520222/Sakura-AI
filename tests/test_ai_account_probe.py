@@ -85,12 +85,20 @@ async def test_probe_account_auth_error_is_actionable_without_upstream_leak(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("supports_tools", [True, False])
+@pytest.mark.parametrize(
+    ("protocol", "chat_path"),
+    [
+        ("openai-compatible", "chat/completions"),
+        ("openai_responses", "responses"),
+    ],
+)
 async def test_selected_model_is_verified_with_a_real_tool_request(
-    monkeypatch, supports_tools
+    monkeypatch, supports_tools, protocol, chat_path
 ):
     class Adapter:
         async def chat(self, client, endpoint, credential, request, *, timeout):
             assert endpoint.base_url == "https://example.com/v1/"
+            assert endpoint.chat_path == chat_path
             assert credential == "secret-fixture"
             assert request.model == "selected-model"
             assert request.tool_choice == "sakura_verify"
@@ -100,10 +108,14 @@ async def test_selected_model_is_verified_with_a_real_tool_request(
                 else []
             )
 
-    monkeypatch.setattr(account_probe, "get_adapter", lambda family: Adapter())
+    def get_adapter(family):
+        assert family.value == protocol
+        return Adapter()
+
+    monkeypatch.setattr(account_probe, "get_adapter", get_adapter)
     result = await account_probe.probe_account(
         provider_id="custom",
-        protocol="openai-compatible",
+        protocol=protocol,
         api_base="https://example.com/v1",
         api_key="secret-fixture",
         model="selected-model",

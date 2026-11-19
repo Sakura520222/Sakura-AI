@@ -32,6 +32,11 @@ def test_provider_catalog_uses_latest_2026_baseline_models():
     assert catalog["openai"]["default_models"][0] == "gpt-5.6-sol"
     assert "openai_responses" in catalog["openai"]["supported_families"]
     assert "openai-compatible" in catalog["openai"]["supported_families"]
+    assert catalog["custom"]["family"] == "openai-compatible"
+    assert catalog["custom"]["supported_families"] == [
+        "openai-compatible",
+        "openai_responses",
+    ]
     assert catalog["anthropic"]["default_models"][0] == "claude-fable-5"
     assert catalog["google"]["default_models"] == ["gemini-3.5-flash"]
     assert catalog["deepseek"]["default_models"] == [

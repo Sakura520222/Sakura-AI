@@ -710,9 +710,10 @@ _BUILTIN: list[ProviderDeclaration] = [
         family=ProtocolFamily.OPENAI_COMPATIBLE,
         base_url="",
         auth_scheme=AuthScheme.BEARER,
+        endpoints={ProtocolFamily.OPENAI_RESPONSES: ""},
         default_models=[],
         supports_model_discovery=True,
-        notes="User-supplied OpenAI-compatible base URL.",
+        notes="User-supplied endpoint supporting Chat Completions or Responses.",
     ),
     ProviderDeclaration(
         id="custom-anthropic",
