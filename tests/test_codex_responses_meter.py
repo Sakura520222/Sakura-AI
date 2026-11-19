@@ -441,6 +441,11 @@ async def test_authorized_provider_relay_preserves_events_and_partial_read_progr
     fixture = Harness(idle=0.15)
     candidate = _upstream_candidate()
 
+    reads = []
+
+    async def progressed():
+        reads.append(True)
+
     def http(request):
         assert str(request.url) == candidate.endpoint.base_url + "responses"
         assert request.headers["Authorization"] == "Bearer key"
@@ -467,8 +472,10 @@ async def test_authorized_provider_relay_preserves_events_and_partial_read_progr
                 client=client,
                 payload={"model": _SCOPE.model_id, "input": "hello"},
                 emit=fixture.emit,
+                emit_read_progress=progressed,
             )
             assert monotonic() - began > fixture.timeout
+    assert len(reads) > len(fixture.emitted)
     assert [item["type"] for item in fixture.emitted] == [
         "response.created",
         "response.output_text.delta",

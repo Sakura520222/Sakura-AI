@@ -22,6 +22,7 @@ CONTAINER_PROVIDER_ROOT = "/run/sakura-provider"
 SOCKET_NAME = "responses.sock"
 _HEADER_LIMIT = 8192
 _BODY_LIMIT = 1024 * 1024
+PROVIDER_READ_PROGRESS_FRAME = b": upstream-progress\n\n"
 _FRAME_LIMIT = 256 * 1024
 _RESPONSE_HEADERS = (
     b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
@@ -331,9 +332,14 @@ class ProviderSocket:
                 if (
                     not isinstance(frame, bytes)
                     or not 1 <= len(frame) <= _FRAME_LIMIT
-                    or not frame.startswith(b"data: ")
-                    or not frame.endswith(b"\n\n")
-                    or b"\n" in frame[:-2]
+                    or (
+                        frame != PROVIDER_READ_PROGRESS_FRAME
+                        and (
+                            not frame.startswith(b"data: ")
+                            or not frame.endswith(b"\n\n")
+                            or b"\n" in frame[:-2]
+                        )
+                    )
                     or sent + len(frame) > self._response_limit
                 ):
                     return

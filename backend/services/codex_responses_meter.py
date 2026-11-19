@@ -103,6 +103,7 @@ class CodexResponsesCall:
         client: httpx.AsyncClient,
         payload: dict,
         emit: Callable[[dict], Awaitable[None]],
+        emit_read_progress: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         from backend.services.codex_responses_upstream import (
             open_codex_responses,
@@ -125,6 +126,7 @@ class CodexResponsesCall:
                 client, candidate, body, read_timeout=self._read_timeout
             ),
             emit=emit,
+            emit_read_progress=emit_read_progress,
         )
 
     async def run(
@@ -133,6 +135,7 @@ class CodexResponsesCall:
         *,
         open_frames: Callable[[], AsyncGenerator[dict | None]],
         emit: Callable[[dict], Awaitable[None]],
+        emit_read_progress: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         if identity != self._identity or get_billing_context() != self._billing:
             raise CodexResponsesRejected("Codex Responses scope does not match")
@@ -166,6 +169,8 @@ class CodexResponsesCall:
                             ) from None
                         if event is None:
                             await self._require_live()
+                            if emit_read_progress is not None:
+                                await emit_read_progress()
                             continue
                         if not isinstance(event, dict):
                             raise CodexResponsesRejected(

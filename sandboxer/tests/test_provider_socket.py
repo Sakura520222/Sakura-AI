@@ -10,7 +10,11 @@ import sys
 
 import pytest
 from sakura_ai_sandboxer.errors import InvalidRequestError, RuntimeUnavailableError
-from sakura_ai_sandboxer.provider_socket import ProviderSocket, ProviderSocketBinding
+from sakura_ai_sandboxer.provider_socket import (
+    PROVIDER_READ_PROGRESS_FRAME,
+    ProviderSocket,
+    ProviderSocketBinding,
+)
 
 _RUNTIME_ID = "managed-" + "a" * 32
 _MODEL = "test-model"
@@ -263,7 +267,7 @@ async def test_sse_relay_has_byte_bounds_and_refreshes_read_idle(
     complete = b'data: {"type":"response.completed"}\n\n'
 
     async def sleepy_stream(body):
-        for data in (created, created, created, complete):
+        for data in (PROVIDER_READ_PROGRESS_FRAME, created, created, complete):
             await asyncio.sleep(0.06)
             yield b"data: " + b"x" * 2000 + b"\n\n" if overflow else data
 
@@ -273,5 +277,6 @@ async def test_sse_relay_has_byte_bounds_and_refreshes_read_idle(
         assert not writer.writes
     else:
         assert writer.writes[0].startswith(b"HTTP/1.1 200")
+        assert any(PROVIDER_READ_PROGRESS_FRAME in chunk for chunk in writer.writes)
         assert complete in writer.writes[-2]
         assert writer.writes[-1] == b"0\r\n\r\n"
