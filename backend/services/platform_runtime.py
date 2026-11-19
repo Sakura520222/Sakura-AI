@@ -7,6 +7,7 @@ import inspect
 import json
 import shutil
 from collections.abc import Awaitable, Callable, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -73,6 +74,7 @@ class PlatformRuntime(Protocol):
         ],
         invoke_tool: Callable[[Message], Awaitable[Message | RuntimeToolReply]],
         before_model: Callable[[], Awaitable[Message | None]] | None = None,
+        before_tool: Callable[[Message], Awaitable[bool]] | None = None,
         max_turns: int | None = None,
         on_event: EventSink | None = None,
         refresh_tools: Callable[[], Awaitable[list[ToolDefinition]]] | None = None,
@@ -188,6 +190,7 @@ class PiRuntime:
         ],
         invoke_tool: Callable[[Message], Awaitable[Message | RuntimeToolReply]],
         before_model: Callable[[], Awaitable[Message | None]] | None = None,
+        before_tool: Callable[[Message], Awaitable[bool]] | None = None,
         max_turns: int | None = None,
         on_event: EventSink | None = None,
         refresh_tools: Callable[[], Awaitable[list[ToolDefinition]]] | None = None,
@@ -219,6 +222,7 @@ class PiRuntime:
                 invoke_model=invoke_model,
                 invoke_tool=invoke_tool,
                 before_model=before_model,
+                before_tool=before_tool,
                 max_turns=max_turns,
                 on_event=on_event,
                 refresh_tools=refresh_tools,
@@ -262,6 +266,7 @@ class PiRuntime:
         invoke_model,
         invoke_tool,
         before_model,
+        before_tool,
         max_turns,
         on_event,
         refresh_tools,
@@ -273,7 +278,9 @@ class PiRuntime:
                 {
                     "schema": definition,
                     "parallel": bool(
-                        parallel_tool and parallel_tool(definition["function"]["name"])
+                        before_tool is None
+                        and parallel_tool
+                        and parallel_tool(definition["function"]["name"])
                     ),
                 }
                 for definition in definitions
@@ -297,12 +304,14 @@ class PiRuntime:
                 "tools": native_tools(tools),
                 "maxTurns": max_turns,
                 "refreshTools": refresh_tools is not None,
+                **({"beforeTool": True} if before_tool is not None else {}),
             },
         )
 
         produced: list[Message] = []
         pending: dict[str, Message] = {}
         executed: dict[str, Message] = {}
+        permissions: dict[str, bool] = {}
         known_ids = {
             call["id"]
             for message in messages
@@ -367,6 +376,27 @@ class PiRuntime:
                         ),
                     },
                 )
+            elif kind == "tool_permission" and before_tool is not None:
+                ident = event.get("id")
+                if (
+                    not isinstance(ident, str)
+                    or ident != next(iter(pending), None)
+                    or ident in permissions
+                    or pending[ident]["function"]["name"] not in active_names
+                ):
+                    raise PlatformRuntimeError(
+                        "Pi requested permission for an unadmitted tool call"
+                    )
+                allowed = await before_tool(deepcopy(pending[ident]))
+                if type(allowed) is not bool:
+                    raise PlatformRuntimeError(
+                        "The platform returned an invalid tool permission"
+                    )
+                permissions[ident] = allowed
+                await _write_frame(
+                    writer,
+                    {"type": "tool_permission", "id": ident, "allowed": allowed},
+                )
             elif kind == "tool":
                 ids = event.get("ids")
                 if (
@@ -376,6 +406,10 @@ class PiRuntime:
                     or any(ident in executed for ident in ids)
                 ):
                     raise PlatformRuntimeError("Pi requested an unadmitted tool call")
+                if before_tool is not None and (
+                    len(ids) != 1 or permissions.get(ids[0]) is not True
+                ):
+                    raise PlatformRuntimeError("Pi requested a tool without permission")
                 calls = [pending[ident] for ident in ids]
                 names = [call["function"]["name"] for call in calls]
                 if any(name not in active_names for name in names):
@@ -427,6 +461,12 @@ class PiRuntime:
                     raise PlatformRuntimeError("Pi emitted an unexpected tool result")
                 message = executed.pop(ident, None)
                 rejected = message is None
+                if before_tool is not None:
+                    permissions.pop(ident, None)
+                    if rejected and event.get("isError") is not True:
+                        raise PlatformRuntimeError(
+                            "Pi reported success for an unexecuted tool call"
+                        )
                 if rejected:
                     message = {
                         "role": "tool",

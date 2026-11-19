@@ -93,7 +93,7 @@ async function run(configuration) {
       async execute(id) {
         if (!batchResults.has(id)) {
           const ids = [id];
-          if (parallel) {
+          if (parallel && configuration.beforeTool !== true) {
             const index = turnCalls.findIndex((call) => call.id === id);
             for (const call of turnCalls.slice(index + 1)) {
               const tool = tools.find((item) => item.name === call.name);
@@ -151,10 +151,19 @@ async function run(configuration) {
       stream.push({ type: "done", reason: result.stopReason, message: result });
       return stream;
     },
-    beforeToolCall: async () =>
-      terminate
-        ? { block: true, reason: "An earlier tool completed the workflow." }
-        : undefined,
+    async beforeToolCall({ toolCall }) {
+      if (terminate) {
+        return { block: true, reason: "An earlier tool completed the workflow." };
+      }
+      if (configuration.beforeTool !== true) return;
+      const reply = await request("tool_permission", { id: toolCall.id });
+      if (reply.id !== toolCall.id || typeof reply.allowed !== "boolean") {
+        throw new Error("invalid_tool_permission");
+      }
+      if (!reply.allowed) {
+        return { block: true, reason: "Tool execution was not approved." };
+      }
+    },
     finishTurn({ message }) {
       if (terminate) {
         finishReason = "tool_completed";
