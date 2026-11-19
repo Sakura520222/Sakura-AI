@@ -84,6 +84,7 @@ it.each(["/settings/review", "/settings/agent?q=runtime"])(
           active: null,
           previous: null,
           host_inventory_available: false,
+          installed_artifacts: [],
           registration_candidates: [],
           items: [],
           next_before: null,
