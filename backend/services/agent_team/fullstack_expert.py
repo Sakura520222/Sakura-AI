@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -26,8 +27,12 @@ from backend.services.agent_team.context_compressor import (
 )
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
+    RuntimeBindingConflict,
 )
-from backend.services.agent_team.execution import ExecutionRunner
+from backend.services.agent_team.execution import (
+    ExecutionRunner,
+    execution_workspace_key,
+)
 from backend.services.agent_team.harness_runtime import create_harness_runtime
 from backend.services.agent_team.lifecycle_hooks import HookFailure
 from backend.services.agent_team.prompt_config import (
@@ -108,6 +113,7 @@ class FullStackResult:
             "guidance_admission_failed",
             "repository_context_rejected",
             "runtime_unavailable",
+            "runtime_binding_conflict",
         }:
             return "blocked"
         return "unrecoverable_error"
@@ -414,6 +420,7 @@ class FullStackExpertAgent:
                                                 "reconciliation_required",
                                                 "checkpoint_inconsistent",
                                                 "runtime_unavailable",
+                                                "runtime_binding_conflict",
                                             }
                                         ),
                                         status="cancelled"
@@ -547,14 +554,20 @@ class FullStackExpertAgent:
         ctx.repository_context = RepositoryContext(self.workspace)
         ctx.extra["admin_skills_index"] = dict(ctx.extra.get("skills_index", {}))
         await self._refresh_skills(ctx)
+        bind_runtime = (
+            self.session_id
+            and not self._read_only
+            and isinstance(self.checkpoint, ConversationCheckpointService)
+            and self.checkpoint.native_admission is not None
+        )
+        restored = None
         if self.restored_messages:
             restored = await self._recover(ctx)
             if restored is not None:
-                return restored
-            self._restore_skill_workflows(ctx)
-        await self._harness.hooks.emit("session_start", ctx, status="started")
-        if self._subagents:
-            await self._subagents.start()
+                if not restored.success or not bind_runtime:
+                    return restored
+            else:
+                self._restore_skill_workflows(ctx)
         self._compressor = AgentContextCompressor.from_settings(
             audit_callback=self._persist_compaction_audit
             if self.checkpoint and self.session_id
@@ -907,6 +920,18 @@ class FullStackExpertAgent:
 
         async def on_runtime_event(event):
             nonlocal tool_calls_count
+            if event["type"] == "runtime_verified":
+                check_cancelled()
+                if bind_runtime:
+                    await self.checkpoint.bind_verified_runtime(
+                        self.session_id, event, self._runtime_workspace_identity()
+                    )
+                if restored is not None:
+                    raise _AgentRunStopped(restored)
+                await self._harness.hooks.emit("session_start", ctx, status="started")
+                if self._subagents:
+                    await self._subagents.start()
+                return
             if event["type"] != "tool_result":
                 return
             tool_calls_count += 1
@@ -962,12 +987,27 @@ class FullStackExpertAgent:
             )
         except _AgentRunStopped as exc:
             return exc.result
+        except RuntimeBindingConflict as exc:
+            logger.warning("Agent native runtime binding stopped: {}", exc)
+            return blocked("runtime_binding_conflict")
         except PlatformRuntimeUnavailable as exc:
             logger.warning("Agent Pi runtime unavailable: {}", exc)
             return blocked("runtime_unavailable")
         except PlatformRuntimeError as exc:
             logger.warning("Agent native runtime execution stopped: {}", exc)
             return blocked("reconciliation_required")
+
+    def _runtime_workspace_identity(self) -> str:
+        try:
+            key = execution_workspace_key(self.workspace, self.workspace_service)
+            info = self.workspace.stat(follow_symlinks=False)
+            if not stat.S_ISDIR(info.st_mode) or not info.st_ino:
+                raise ValueError
+        except OSError, ValueError:
+            raise RuntimeBindingConflict(
+                "Agent workspace identity is unavailable"
+            ) from None
+        return hashlib.sha256(f"{key}:{info.st_dev}:{info.st_ino}".encode()).hexdigest()
 
     async def _execute_tool_calls(
         self,

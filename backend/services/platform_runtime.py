@@ -110,13 +110,20 @@ async def _write_frame(writer: asyncio.StreamWriter, frame: dict[str, Any]) -> N
         raise PlatformRuntimeError("Pi bridge closed unexpectedly") from None
 
 
-async def _verify_pi_greeting(reader: asyncio.StreamReader) -> None:
+async def _verify_pi_greeting(reader: asyncio.StreamReader) -> dict[str, Any]:
     try:
         greeting = await asyncio.wait_for(_read_frame(reader), timeout=10)
-        if greeting != {"type": "ready", "protocol": _PI_PROTOCOL, "version": _PI_VERSION}:
+        if greeting != {
+            "type": "ready",
+            "protocol": _PI_PROTOCOL,
+            "version": _PI_VERSION,
+        }:
             raise PlatformRuntimeError("Unsupported Pi bridge protocol or version")
     except TimeoutError, PlatformRuntimeError:
-        raise PlatformRuntimeUnavailable("The installed Pi bridge could not start") from None
+        raise PlatformRuntimeUnavailable(
+            "The installed Pi bridge could not start"
+        ) from None
+    return greeting
 
 
 def _kill_bridge(process: asyncio.subprocess.Process) -> None:
@@ -164,7 +171,11 @@ class PiRuntime:
         finally:
             _kill_bridge(process)
             await process.wait()
-        return status | {"state": "ready", "version": _PI_VERSION, "protocol": _PI_PROTOCOL}
+        return status | {
+            "state": "ready",
+            "version": _PI_VERSION,
+            "protocol": _PI_PROTOCOL,
+        }
 
     async def run(
         self,
@@ -265,7 +276,16 @@ class PiRuntime:
             ]
 
         reader, writer = process.stdout, process.stdin
-        await _verify_pi_greeting(reader)
+        greeting = await _verify_pi_greeting(reader)
+        await _emit(
+            on_event,
+            {
+                "type": "runtime_verified",
+                "backend": "pi",
+                "version": greeting["version"],
+                "protocol": greeting["protocol"],
+            },
+        )
         await _write_frame(
             writer,
             {

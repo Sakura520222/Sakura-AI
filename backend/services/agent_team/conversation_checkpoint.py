@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import database as db_module
@@ -22,6 +22,8 @@ from backend.models.agent_team_models import (
     AgentTeamUserPrompt,
 )
 from backend.models.database import utc_now
+from backend.models.service_execution_models import ServiceExecutionOwnership
+from backend.services.service_execution_capacity import ExecutionOwnership
 
 
 @dataclass(frozen=True)
@@ -34,11 +36,211 @@ class ResumeCursor:
     status: str
 
 
+class RuntimeBindingConflict(RuntimeError):
+    """The verified runtime cannot resume or supersede this checkpoint."""
+
+
+@dataclass(frozen=True)
+class NativeExecutionAdmission:
+    execution_round: int
+    resume_count: int
+    workspace_path: str
+    allow_new_round: bool
+    ownership: ExecutionOwnership
+
+
 class ConversationCheckpointService:
     """追加式保存和恢复 Agent messages。"""
 
-    def __init__(self, task_id: int):
+    def __init__(
+        self, task_id: int, *, native_admission: NativeExecutionAdmission | None = None
+    ):
         self.task_id = task_id
+        self.native_admission = native_admission
+
+    async def bind_verified_runtime(
+        self, session_id: int, evidence: dict[str, Any], workspace_identity: str
+    ) -> None:
+        """Verify the current task carrier and atomically bind the worker's hello."""
+        admission = self.native_admission
+        if admission is None:
+            return
+        ownership = admission.ownership
+        identity = {
+            "backend": evidence["backend"],
+            "version": evidence["version"],
+            "protocol": evidence["protocol"],
+            "workspace_identity": workspace_identity,
+        }
+        async with db_module.async_session() as db:
+            # A conditional no-op UPDATE acquires the task write lock even on
+            # SQLite. Queueing/resuming and competing binders use the same row.
+            guard = await db.execute(
+                update(AgentTeamTask)
+                .where(
+                    AgentTeamTask.id == self.task_id,
+                    AgentTeamTask.execution_round == admission.execution_round,
+                    AgentTeamTask.resume_count == admission.resume_count,
+                    AgentTeamTask.workspace_path == admission.workspace_path,
+                    AgentTeamTask.billing_operation_id == ownership.operation_id,
+                    AgentTeamTask.status.in_(("editing", "iterating")),
+                )
+                .values(
+                    execution_round=AgentTeamTask.execution_round,
+                    updated_at=AgentTeamTask.updated_at,
+                )
+            )
+            if guard.rowcount != 1:
+                raise RuntimeBindingConflict("Agent task admission changed")
+            if not await self._runtime_lease_live(
+                db, ownership.token, ownership.operation_id
+            ):
+                raise RuntimeBindingConflict("Agent worker ownership is unavailable")
+
+            control = await self._control_session(db)
+            previous = self._parse_runtime_binding(control.result_payload)
+            latest = await db.scalar(
+                select(AgentTeamSession.id)
+                .where(
+                    AgentTeamSession.task_id == self.task_id,
+                    AgentTeamSession.role_name == "agent",
+                )
+                .order_by(desc(AgentTeamSession.id))
+                .limit(1)
+            )
+            if latest != session_id and (
+                previous is None or previous["checkpoint_session_id"] != session_id
+            ):
+                raise RuntimeBindingConflict("Agent checkpoint is no longer current")
+
+            if previous is not None:
+                previous_round = previous["execution_round"]
+                fresh_round = (
+                    admission.allow_new_round
+                    and previous_round < admission.execution_round
+                )
+                if previous_round > admission.execution_round or (
+                    not fresh_round
+                    and any(previous[key] != value for key, value in identity.items())
+                ):
+                    raise RuntimeBindingConflict(
+                        "Agent runtime or workspace binding is incompatible"
+                    )
+                previous_token = previous["ownership_token"]
+                if previous_token != ownership.token and await self._runtime_lease_live(
+                    db, previous_token, previous["operation_id"]
+                ):
+                    raise RuntimeBindingConflict(
+                        "Another live worker owns the Agent runtime binding"
+                    )
+
+            binding = {
+                "schema": 1,
+                **identity,
+                "execution_round": admission.execution_round,
+                "resume_count": admission.resume_count,
+                "checkpoint_session_id": session_id,
+                "operation_id": ownership.operation_id,
+                "ownership_token": ownership.token,
+            }
+            if binding == previous:
+                return
+            control.result_payload = json.dumps(binding, sort_keys=True)
+            await self._append_control_event(
+                db,
+                control,
+                {
+                    **evidence,
+                    "kind": "native_runtime_binding",
+                    "workspace_identity": workspace_identity,
+                    "execution_round": admission.execution_round,
+                    "resume_count": admission.resume_count,
+                    "checkpoint_session_id": session_id,
+                },
+            )
+            await db.commit()
+
+    @staticmethod
+    def _parse_runtime_binding(raw: str | None) -> dict | None:
+        if raw is None:
+            return None
+        try:
+            binding = json.loads(raw)
+            if (
+                not isinstance(binding, dict)
+                or binding.get("schema") != 1
+                or any(
+                    type(binding.get(key)) is not int or binding[key] < 0
+                    for key in (
+                        "protocol",
+                        "execution_round",
+                        "resume_count",
+                        "checkpoint_session_id",
+                    )
+                )
+                or any(
+                    not isinstance(binding.get(key), str) or not binding[key]
+                    for key in (
+                        "backend",
+                        "version",
+                        "workspace_identity",
+                        "ownership_token",
+                        "operation_id",
+                    )
+                )
+            ):
+                raise ValueError
+        except ValueError:
+            raise RuntimeBindingConflict("Agent runtime binding is invalid") from None
+        return binding
+
+    @staticmethod
+    async def _runtime_lease_live(
+        db: AsyncSession, token: str, operation_id: str
+    ) -> bool:
+        return (
+            await db.scalar(
+                select(ServiceExecutionOwnership.token).where(
+                    ServiceExecutionOwnership.token == token,
+                    ServiceExecutionOwnership.operation_id == operation_id,
+                    ServiceExecutionOwnership.feature == "agent",
+                    ServiceExecutionOwnership.state == "running",
+                    ServiceExecutionOwnership.expires_at > utc_now(),
+                )
+            )
+            is not None
+        )
+
+    async def _control_session(self, db: AsyncSession) -> AgentTeamSession:
+        rows = await db.execute(
+            select(AgentTeamSession).where(
+                AgentTeamSession.task_id == self.task_id,
+                AgentTeamSession.role_name == "harness_control",
+            )
+        )
+        control = rows.scalar_one_or_none()
+        if control is None:
+            control = AgentTeamSession(
+                task_id=self.task_id,
+                iteration_number=0,
+                role_name="harness_control",
+                status="completed",
+            )
+            db.add(control)
+            await db.flush()
+        return control
+
+    async def _append_control_event(
+        self, db: AsyncSession, control: AgentTeamSession, event: dict[str, Any]
+    ) -> None:
+        payload = {**event, "task_id": self.task_id, "session_id": control.id}
+        await self.append_message_in_session(
+            db,
+            control.id,
+            {"role": "audit", "content": "", "metadata": {"harness_event": payload}},
+            publish_event=False,
+        )
+        control.completed_at = utc_now()
 
     async def record_control_event(self, event: dict[str, Any]) -> None:
         """Persist worker-only capability evidence outside model/resume history."""
@@ -46,30 +248,8 @@ class ConversationCheckpointService:
             task = await db.get(AgentTeamTask, self.task_id, with_for_update=True)
             if task is None:
                 raise ValueError("control_audit_task_missing")
-            rows = await db.execute(
-                select(AgentTeamSession).where(
-                    AgentTeamSession.task_id == self.task_id,
-                    AgentTeamSession.role_name == "harness_control",
-                )
-            )
-            control = rows.scalar_one_or_none()
-            if control is None:
-                control = AgentTeamSession(
-                    task_id=self.task_id,
-                    iteration_number=0,
-                    role_name="harness_control",
-                    status="completed",
-                )
-                db.add(control)
-                await db.flush()
-            payload = {**event, "task_id": self.task_id, "session_id": control.id}
-            await self.append_message_in_session(
-                db,
-                control.id,
-                {"role": "audit", "content": "", "metadata": {"harness_event": payload}},
-                publish_event=False,
-            )
-            control.completed_at = utc_now()
+            control = await self._control_session(db)
+            await self._append_control_event(db, control, event)
             await db.commit()
 
     async def record_usage(self, session_id: int, request_id: str, usage: Any) -> None:
@@ -574,6 +754,31 @@ class ConversationCheckpointService:
 
     async def get_resume_cursor(self) -> ResumeCursor | None:
         async with db_module.async_session() as session:
+            controls = await session.execute(
+                select(AgentTeamSession.result_payload).where(
+                    AgentTeamSession.task_id == self.task_id,
+                    AgentTeamSession.role_name == "harness_control",
+                )
+            )
+            binding = self._parse_runtime_binding(controls.scalar_one_or_none())
+            if binding is not None:
+                bound_session = await session.get(
+                    AgentTeamSession, binding["checkpoint_session_id"]
+                )
+                if (
+                    bound_session is None
+                    or bound_session.task_id != self.task_id
+                    or bound_session.role_name != "agent"
+                ):
+                    raise RuntimeBindingConflict(
+                        "Bound Agent checkpoint is unavailable"
+                    )
+                return ResumeCursor(
+                    bound_session.id,
+                    bound_session.iteration_number,
+                    bound_session.role_name,
+                    bound_session.status,
+                )
             result = await session.execute(
                 select(AgentTeamSession)
                 .where(
