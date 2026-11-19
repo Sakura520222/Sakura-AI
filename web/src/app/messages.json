@@ -3575,6 +3575,10 @@
     "请选择非默认分支。",
     "Choose a non-default branch."
   ],
+  "[\"验证协议握手\",\"Check protocol handshake\"]": [
+    "验证协议握手",
+    "Check protocol handshake"
+  ],
   "[\"（空字符串）\",\"(empty string)\"]": [
     "（空字符串）",
     "(empty string)"
@@ -3702,6 +3706,10 @@
   "[\"全部结论\",\"All decisions\"]": [
     "全部结论",
     "All decisions"
+  ],
+  "[\"正在验证协议…\",\"Checking protocol…\"]": [
+    "正在验证协议…",
+    "Checking protocol…"
   ],
   "[\"维护\",\"Maintenance\"]": [
     "维护",
@@ -7502,6 +7510,10 @@
   "[\"可合并条目\",\"Merge candidates\"]": [
     "可合并条目",
     "Merge candidates"
+  ],
+  "[\"协议握手验证失败，请检查当前版本和部署。\",\"The handshake check failed. Check the installed version and deployment.\"]": [
+    "协议握手验证失败，请检查当前版本和部署。",
+    "The handshake check failed. Check the installed version and deployment."
   ],
   "[\"需要重启 {0}\",\"Restart required {0}\"]": [
     "需要重启 {0}",

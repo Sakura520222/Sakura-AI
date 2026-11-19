@@ -60,6 +60,17 @@ class FakeHostRegistry:
             self.routes.add(identity)
 
     async def diagnostics(self, backend):
+        if backend == "opencode":
+            return (
+                InstalledRuntimeArtifact(
+                    backend=backend,
+                    version="1.19.6",
+                    protocol="acp-v1",
+                    manifest_digest=None,
+                    local_config_digest="sha256:" + "d" * 64,
+                    can_probe=True,
+                ),
+            )
         return (
             (
                 InstalledRuntimeArtifact(
@@ -73,6 +84,15 @@ class FakeHostRegistry:
             if backend == BACKEND
             else ()
         )
+
+    async def probe_installed(self, backend, local_config_digest):
+        for artifact in await self.diagnostics(backend):
+            if (
+                artifact.can_probe
+                and artifact.local_config_digest == local_config_digest
+            ):
+                return artifact.model_copy(update={"protocol_verified": True})
+        return None
 
 
 @pytest_asyncio.fixture
@@ -234,6 +254,7 @@ async def test_registration_requires_exact_host_proof_and_does_not_imply_routabi
             "protocol": "jsonl",
             "manifest_digest": None,
             "local_config_digest": "sha256:" + "e" * 64,
+            "can_probe": False,
             "protocol_verified": False,
         }
     ]
@@ -244,6 +265,42 @@ async def test_registration_requires_exact_host_proof_and_does_not_imply_routabi
         assert [row.action for row in await db.scalars(select(AdminActionLog))] == [
             "runtime_register"
         ]
+
+
+@pytest.mark.asyncio
+async def test_initialization_probe_requires_csrf_super_admin_and_exact_installed_id(
+    catalog_api,
+):
+    http, app, sessions, csrf = catalog_api
+    installed_host(app)
+    endpoint = f"{BASE}/opencode/probe"
+    payload = {"local_config_digest": "sha256:" + "d" * 64}
+    assert (await http.post(endpoint, json=payload)).status_code == 422
+    assert (
+        await http.post(endpoint, headers={"X-CSRF-Token": "invalid"}, json=payload)
+    ).status_code == 403
+    assert (
+        await http.post(endpoint, headers={**csrf, "X-Role": "admin"}, json=payload)
+    ).status_code == 403
+    assert (
+        await http.post(
+            endpoint, headers=csrf, json={**payload, "prompt": "no model access"}
+        )
+    ).status_code == 422
+    assert (
+        await http.post(
+            endpoint, headers=csrf, json={"local_config_digest": "sha256:" + "c" * 64}
+        )
+    ).status_code == 409
+    response = await http.post(endpoint, headers=csrf, json=payload)
+    assert (
+        response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    )
+    assert response.json()["protocol_verified"] is True
+    assert response.json()["local_config_digest"] == payload["local_config_digest"]
+    assert (await http.get(f"{BASE}/opencode")).json()["active_id"] is None
+    async with sessions() as db:
+        assert (await db.scalars(select(RuntimeArtifact))).all() == []
 
 
 @pytest.mark.asyncio

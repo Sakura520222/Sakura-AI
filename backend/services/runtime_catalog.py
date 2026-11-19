@@ -67,6 +67,11 @@ class RuntimeHostRegistry(Protocol):
     async def diagnostics(self, backend: Backend) -> Sequence[InstalledRuntimeArtifact]:
         """List installed images validated against the host's enrollment."""
 
+    async def probe_installed(
+        self, backend: Backend, local_config_digest: str
+    ) -> InstalledRuntimeArtifact | None:
+        """Probe an installed protocol without accepting model or workspace input."""
+
     async def list_candidates(self, backend: Backend) -> Sequence[ArtifactIdentity]:
         """List exact identities from the trusted host's release inventory."""
 

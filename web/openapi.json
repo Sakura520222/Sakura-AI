@@ -10121,6 +10121,73 @@
         }
       }
     },
+    "/api/v1/agent/runtime/catalog/{backend}/probe": {
+      "post": {
+        "tags": [
+          "Agent Management",
+          "Runtime catalog"
+        ],
+        "summary": "Probe Catalog Backend",
+        "operationId": "probe_catalog_backend_api_v1_agent_runtime_catalog__backend__probe_post",
+        "parameters": [
+          {
+            "name": "backend",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "codex_app_server",
+                "claude_code",
+                "opencode"
+              ],
+              "type": "string",
+              "title": "Backend"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeArtifact"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledRuntimeArtifact"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent/runtime/catalog/artifacts": {
       "post": {
         "tags": [
@@ -16994,6 +17061,11 @@
             "pattern": "^sha256:[0-9a-f]{64}$",
             "title": "Local Config Digest"
           },
+          "can_probe": {
+            "type": "boolean",
+            "title": "Can Probe",
+            "default": false
+          },
           "protocol_verified": {
             "type": "boolean",
             "title": "Protocol Verified",
@@ -18287,6 +18359,21 @@
           "limit"
         ],
         "title": "PriceProfilesPage"
+      },
+      "ProbeArtifact": {
+        "properties": {
+          "local_config_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Local Config Digest"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "local_config_digest"
+        ],
+        "title": "ProbeArtifact"
       },
       "RedeemCodeUpdateRequest": {
         "properties": {

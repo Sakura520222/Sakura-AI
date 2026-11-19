@@ -3735,6 +3735,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/runtime/catalog/{backend}/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Probe Catalog Backend */
+        post: operations["probe_catalog_backend_api_v1_agent_runtime_catalog__backend__probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/runtime/catalog/artifacts": {
         parameters: {
             query?: never;
@@ -6043,6 +6060,11 @@ export interface components {
             /** Local Config Digest */
             local_config_digest: string;
             /**
+             * Can Probe
+             * @default false
+             */
+            can_probe: boolean;
+            /**
              * Protocol Verified
              * @default false
              */
@@ -6461,6 +6483,11 @@ export interface components {
             offset: number;
             /** Limit */
             limit: number;
+        };
+        /** ProbeArtifact */
+        ProbeArtifact: {
+            /** Local Config Digest */
+            local_config_digest: string;
         };
         /** RedeemCodeUpdateRequest */
         RedeemCodeUpdateRequest: {
@@ -13978,6 +14005,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    probe_catalog_backend_api_v1_agent_runtime_catalog__backend__probe_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                backend: "codex_app_server" | "claude_code" | "opencode";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeArtifact"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstalledRuntimeArtifact"];
                 };
             };
             /** @description Validation Error */

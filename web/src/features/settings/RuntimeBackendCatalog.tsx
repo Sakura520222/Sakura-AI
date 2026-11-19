@@ -12,6 +12,7 @@ type Schemas = components["schemas"];
 type Catalog = Schemas["CatalogView"];
 type Artifact = Schemas["ArtifactView"];
 type Candidate = Schemas["RegistrationCandidate"];
+type Installed = Schemas["InstalledRuntimeArtifact"];
 type Command =
   | Schemas["RegisterArtifact"]
   | Schemas["ActivateArtifact"]
@@ -61,6 +62,13 @@ export function RuntimeBackendCatalog({
       ),
     onSuccess: refresh,
     onError: refresh,
+  });
+  const probe = useMutation({
+    mutationFn: (item: Installed) =>
+      api<Installed>(`${catalogPath}/${backend}/probe`, {
+        method: "POST",
+        body: JSON.stringify({ local_config_digest: item.local_config_digest }),
+      }),
   });
   const busy = mutation.isPending || query.isFetching;
   const actionsDisabled = busy || query.isError;
@@ -208,11 +216,45 @@ export function RuntimeBackendCatalog({
                     <strong>{item.version}</strong> · {item.protocol} ·{" "}
                     {t("已验证镜像", "Image verified")}
                   </p>
-                  <p>
-                    {item.protocol_verified
+                  <p
+                    role={
+                      probe.data?.local_config_digest ===
+                      item.local_config_digest
+                        ? "status"
+                        : undefined
+                    }
+                  >
+                    {item.protocol_verified ||
+                    (probe.data?.protocol_verified &&
+                      probe.data.local_config_digest ===
+                        item.local_config_digest &&
+                      probe.data.manifest_digest === item.manifest_digest &&
+                      probe.submittedAt >= query.dataUpdatedAt)
                       ? t("协议握手通过", "Protocol handshake passed")
                       : t("等待验证协议握手", "Protocol handshake pending")}
                   </p>
+                  {item.can_probe && (
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      disabled={actionsDisabled || probe.isPending}
+                      onClick={() => probe.mutate(item)}
+                    >
+                      {probe.isPending
+                        ? t("正在验证协议…", "Checking protocol…")
+                        : t("验证协议握手", "Check protocol handshake")}
+                    </button>
+                  )}
+                  {probe.isError &&
+                    probe.variables?.local_config_digest ===
+                      item.local_config_digest && (
+                      <p role="alert">
+                        {t(
+                          "协议握手验证失败，请检查当前版本和部署。",
+                          "The handshake check failed. Check the installed version and deployment.",
+                        )}
+                      </p>
+                    )}
                   <details>
                     <summary>{t("镜像身份", "Image identity")}</summary>
                     {item.manifest_digest && (

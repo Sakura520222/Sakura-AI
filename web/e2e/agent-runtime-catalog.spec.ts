@@ -44,6 +44,17 @@ test("manage verified runtime versions and refresh conflicts", async ({
   await expect(inventory.getByText("0.170.0", { exact: true })).toBeVisible();
   await expect(inventory.getByText("Protocol handshake pending")).toBeVisible();
   await inventory.getByText("Image identity", { exact: true }).click();
+  const opencode = page.getByRole("region", { name: "OpenCode" });
+  const probe = opencode.getByRole("button", {
+    name: "Check protocol handshake",
+  });
+  await probe.click();
+  await expect(opencode.getByRole("status")).toHaveText(
+    "Protocol handshake passed",
+  );
+  await expect(
+    opencode.getByRole("button", { name: /Activate|Register/ }),
+  ).toHaveCount(0);
   await expect(inventory.getByText("Local image ID")).toBeVisible();
   await expect(inventory.getByText("Manifest digest")).toHaveCount(0);
   await expect(section.getByRole("button", { name: /0\.170\.0/ })).toHaveCount(

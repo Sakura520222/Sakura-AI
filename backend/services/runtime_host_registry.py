@@ -6,16 +6,20 @@ import asyncio
 import os
 import stat
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.core.config import get_settings
 from backend.services.agent_team.sandbox_client import (
     SandboxExecutionConfig,
     SandboxExecutionRunner,
+    create_ready_execution_runner,
     sandbox_request,
 )
+from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.claude_sandbox_transport import probe_claude_code
 from backend.services.codex_deployment import AppCodexEnrollment
 from backend.services.opencode_acp_contract import probe_opencode
@@ -69,6 +73,7 @@ class InstalledRuntimeArtifact(BaseModel):
     protocol: _ProfileProtocol
     manifest_digest: _Digest | None
     local_config_digest: _Digest
+    can_probe: bool = False
     protocol_verified: bool = False
 
 
@@ -180,6 +185,7 @@ class SandboxRuntimeHostRegistry:
                 protocol=protocol,
                 manifest_digest=manifest,
                 local_config_digest=proof.local_config_digest,
+                can_probe=backend in {"claude_code", "opencode"},
             ),
         )
 
@@ -203,6 +209,45 @@ class SandboxRuntimeHostRegistry:
     async def can_route(self, _identity: ArtifactIdentity) -> bool:
         # Installed images and probe-only or text-only lanes are not task factories.
         return False
+
+    async def probe_installed(
+        self, backend: Backend, local_config_digest: str
+    ) -> InstalledRuntimeArtifact | None:
+        """Run an initialization-only probe from a private, empty workspace."""
+        before = await self.diagnostics(backend)
+        if (
+            not before
+            or not before[0].can_probe
+            or before[0].local_config_digest != local_config_digest
+        ):
+            return None
+        settings = get_settings()
+        workspaces = AgentTeamWorkspaceService()
+        with TemporaryDirectory(
+            prefix="runtime-probe-", dir=workspaces.base_dir
+        ) as workspace:
+            runner = await create_ready_execution_runner(
+                workspace,
+                workspaces,
+                backend="sandbox",
+                deploy_mode=settings.sakura_deploy_mode,
+                expected_runtime=settings.agent_team_sandbox_runtime,
+                expected_instance_id=settings.agent_team_sandbox_expected_instance_id,
+                expected_workspace_root=settings.agent_team_sandbox_expected_workspace_root,
+                expected_digest=settings.agent_team_sandbox_runner_image_digest,
+            )
+            probe = (
+                self.probe_claude_protocol
+                if backend == "claude_code"
+                else self.probe_opencode_protocol
+            )
+            result = await probe(runner, isolation_id=uuid4(), read_idle_seconds=10.0)
+        if (
+            result is None
+            or result.model_copy(update={"protocol_verified": False}) != before[0]
+        ):
+            return None
+        return result
 
     async def probe_opencode_protocol(
         self,

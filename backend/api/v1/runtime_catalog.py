@@ -12,6 +12,8 @@ from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.core.time_service import format_rfc3339
 from backend.models.runtime_catalog_models import RuntimeArtifact
 from backend.services import runtime_catalog as catalog
+from backend.services.agent_team.sandbox_client import SandboxClientError
+from backend.services.platform_runtime import PlatformRuntimeError
 from backend.services.runtime_host_registry import InstalledRuntimeArtifact
 from backend.webui.deps import get_db, require_csrf_header
 
@@ -85,6 +87,12 @@ class RegisterArtifact(BaseModel):
     identity: catalog.ArtifactIdentity
     expected_revision: Revision
     require_routable: bool = False
+
+
+class ProbeArtifact(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    local_config_digest: Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 
 
 class SelectionCommand(BaseModel):
@@ -171,6 +179,28 @@ async def get_catalog(
         items=items,
         next_before=page.next_before,
     )
+
+
+@router.post(
+    "/{backend}/probe",
+    response_model=InstalledRuntimeArtifact,
+    dependencies=[Depends(require_csrf_header)],
+)
+async def probe_catalog_backend(
+    backend: catalog.Backend,
+    body: ProbeArtifact,
+    _user: dict = Depends(require_api_super_admin),
+    registry: catalog.RuntimeHostRegistry | None = Depends(runtime_host_registry),
+):
+    if registry is None:
+        raise catalog.CatalogError("runtime_verifier_unavailable", 503)
+    try:
+        verified = await registry.probe_installed(backend, body.local_config_digest)
+    except (SandboxClientError, PlatformRuntimeError, OSError, ValueError) as exc:
+        raise catalog.CatalogError("runtime_probe_failed", 503) from exc
+    if verified is None:
+        raise catalog.CatalogError("runtime_artifact_unverified", 409)
+    return verified
 
 
 @router.post(

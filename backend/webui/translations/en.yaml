@@ -3379,6 +3379,7 @@ webui_v2:
   m_73f82b6ed917: Disabled
   m_740a51b29653: The selected model's account is disabled or unavailable.
   m_7439db8734c6: Choose a non-default branch.
+  m_743fc4a71493: Check protocol handshake
   m_744c1f2e2991: (empty string)
   m_745a837aee45: Unverified
   m_74a6a386d7c4: Per-user business execution limit
@@ -3411,6 +3412,7 @@ webui_v2:
   m_78592c655582: Restart application
   m_78865b3e6994: Issue index
   m_78ba7907d4ef: All decisions
+  m_7944af65523d: Checking protocol…
   m_7944d36ea16b: Maintenance
   m_799c24c37e70: No matching experience.
   m_79db5ab8907a: Clear search
@@ -4361,6 +4363,7 @@ webui_v2:
   m_f1764bac98e1: Read-only
   m_f17b418bd665: Could not delete. Remove role bindings and check billing configuration first.
   m_f18eb8303612: Merge candidates
+  m_f1aea233fea4: The handshake check failed. Check the installed version and deployment.
   m_f1b72c45450f: Restart required {0}
   m_f1db6ad31828: The server preserves codes linked to redemption history.
   m_f1fd00f001dd: Selected
