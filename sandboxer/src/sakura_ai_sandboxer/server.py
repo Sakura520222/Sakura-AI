@@ -9,6 +9,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from .app import create_app
+from .claude_enrollment import load_claude_enrollment
 from .codex_enrollment import EnrollmentUnavailable, load_codex_enrollment
 from .config import SandboxdConfig, canonicalize_socket_path
 from .opencode_enrollment import load_opencode_enrollment
@@ -111,13 +112,20 @@ def create_deployment_app(config: SandboxdConfig):
     """Enable enrollment only for the protected, verified deployment profiles."""
     enrollment = _deployment_enrollment(config, load_codex_enrollment)
     opencode = _deployment_enrollment(config, load_opencode_enrollment)
+    claude = _deployment_enrollment(config, load_claude_enrollment)
     if enrollment is not None and opencode is not None and enrollment.image_digest == opencode.image_digest:
         opencode = None
-    if enrollment is None and opencode is None:
+    if claude is not None and any(
+        policy is not None and policy.image_digest == claude.image_digest
+        for policy in (enrollment, opencode)
+    ):
+        claude = None
+    if enrollment is None and opencode is None and claude is None:
         return create_app(config, runtime=create_runtime(config))
 
     runtime = create_runtime(
         config, managed_enrollment=enrollment, managed_opencode_enrollment=opencode,
+        managed_claude_enrollment=claude,
     )
     if enrollment is None:
         return create_app(config, runtime=runtime)

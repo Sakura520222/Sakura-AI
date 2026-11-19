@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import uuid4
 
+from .claude_enrollment import CLAUDE_BACKEND
 from .config import SandboxdConfig, is_immutable_image_reference
 from .docker_runtime import WorkspaceResolver, WorkspaceSnapshot
 from .errors import (
@@ -24,13 +25,15 @@ from .errors import (
 )
 from .managed_protocol import (
     BACKEND,
-    BACKEND_ARGV,
+    MANAGED_BACKEND_ARGV,
     MAX_LINE_BYTES,
     OPENCODE_BACKEND,
-    OPENCODE_BACKEND_ARGV,
     ManagedBackendStart,
+    claude_initialize_response,
+    claude_startup_notice,
     opencode_initialize_response,
     parse_line,
+    validate_claude_initialize,
     validate_input,
     validate_opencode_initialize,
 )
@@ -58,9 +61,7 @@ class ManagedBackendLaunch:
 
     @property
     def argv(self) -> tuple[str, ...]:
-        return (
-            OPENCODE_BACKEND_ARGV if self.backend == OPENCODE_BACKEND else BACKEND_ARGV
-        )
+        return MANAGED_BACKEND_ARGV[self.backend]
 
 
 class ManagedBackendChannel(Protocol):
@@ -130,6 +131,7 @@ class ManagedBackendSessions:
         idle_seconds: float = 120.0,
         poll_seconds: float = 10.0,
         opencode_image_reference: str | None = None,
+        claude_image_reference: str | None = None,
         enrollment_image_digest: str | None = None,
         authorize_provider: Callable[[RegisteredProviderStart], Awaitable[bool]]
         | None = None,
@@ -145,7 +147,14 @@ class ManagedBackendSessions:
             opencode_image_reference
         ):
             raise ValueError("OpenCode managed runtime requires an immutable image")
-        self._opencode_image_reference = opencode_image_reference
+        if claude_image_reference is not None and not is_immutable_image_reference(
+            claude_image_reference
+        ):
+            raise ValueError("Claude Code managed runtime requires an immutable image")
+        self._diagnostic_images = {
+            OPENCODE_BACKEND: opencode_image_reference,
+            CLAUDE_BACKEND: claude_image_reference,
+        }
         self._authorize_provider = authorize_provider
         self._enrollment_image_digest = enrollment_image_digest
         self._resolver = (
@@ -169,23 +178,23 @@ class ManagedBackendSessions:
         *,
         registration: RegisteredProviderStart | None = None,
     ) -> dict:
-        opencode = request.backend == OPENCODE_BACKEND
+        diagnostic = request.backend in self._diagnostic_images
         image = (
-            self._opencode_image_reference
-            if opencode
+            self._diagnostic_images[request.backend]
+            if diagnostic
             else self._enrollment_image_digest or self._config.runner_image_digest
         )
         if (
             self._runtime is None
             or self._resolver is None
             or not is_immutable_image_reference(image)
-            or (not opencode and not self._models)
+            or (not diagnostic and not self._models)
             or not self.max_line_bytes
         ):
             raise RuntimeUnavailableError("managed backend transport is unavailable")
         assert image is not None
         if (
-            not opencode
+            not diagnostic
             and self._enrollment_image_digest is not None
             and registration is None
         ):
@@ -194,7 +203,7 @@ class ManagedBackendSessions:
             )
         if registration is not None:
             if (
-                opencode
+                diagnostic
                 or self._authorize_provider is None
                 or registration.image_digest != image
                 or registration.backend != request.backend
@@ -300,7 +309,7 @@ class ManagedBackendSessions:
             "session_token": token,
             "max_line_bytes": self.max_line_bytes,
         }
-        if opencode:
+        if diagnostic:
             result["image_digest"] = image
         return result
 
@@ -344,6 +353,8 @@ class ManagedBackendSessions:
         record = self._owned(request_id, token)
         if record.request.backend == OPENCODE_BACKEND:
             validate_opencode_initialize(line, self.max_line_bytes, sequence)
+        elif record.request.backend == CLAUDE_BACKEND:
+            validate_claude_initialize(line, self.max_line_bytes, sequence)
         else:
             allowed_models = (
                 frozenset({record.provider.registration.model_id})
@@ -394,16 +405,13 @@ class ManagedBackendSessions:
                 }
             if sequence != record.read_sequence:
                 raise RequestConflictError("backend output sequence does not match")
-            if record.request.backend == OPENCODE_BACKEND and (
+            if record.request.backend in self._diagnostic_images and (
                 sequence != 0 or record.write_sequence != 1
             ):
-                raise RequestConflictError("OpenCode initialization is not pending")
+                raise RequestConflictError("backend initialization is not pending")
             if record.read_task is None:
                 record.read_task = asyncio.create_task(
-                    channel.receive_line(
-                        self.max_line_bytes,
-                        on_progress=lambda: self._progress(record),
-                    )
+                    self._read_backend_line(record, channel)
                 )
             task = record.read_task
             done, _ = await asyncio.wait({task}, timeout=self._poll_seconds)
@@ -419,11 +427,12 @@ class ManagedBackendSessions:
                     await asyncio.shield(self._schedule_close(record))
                     return {"sequence": sequence, "state": "closed"}
                 frame = parse_line(line, self.max_line_bytes)
-                decoded = (
-                    opencode_initialize_response(frame)
-                    if record.request.backend == OPENCODE_BACKEND
-                    else line.decode()
-                )
+                if record.request.backend == OPENCODE_BACKEND:
+                    decoded = opencode_initialize_response(frame)
+                elif record.request.backend == CLAUDE_BACKEND:
+                    decoded = claude_initialize_response(frame)
+                else:
+                    decoded = line.decode()
                 await self._verify_workspace(record)
             except asyncio.CancelledError:
                 # Leave a completed read cached on the task until the caller retries.
@@ -438,6 +447,21 @@ class ManagedBackendSessions:
             record.read_task = None
             self._progress(record)
             return {"sequence": sequence, "state": "ready", "line": decoded}
+
+    async def _read_backend_line(
+        self, record: _Session, channel: ManagedBackendChannel,
+    ) -> bytes:
+        def progress():
+            self._progress(record)
+
+        line = await channel.receive_line(self.max_line_bytes, on_progress=progress)
+        if (
+            line
+            and record.request.backend == CLAUDE_BACKEND
+            and claude_startup_notice(parse_line(line, self.max_line_bytes))
+        ):
+            return await channel.receive_line(self.max_line_bytes, on_progress=progress)
+        return line
 
     async def _provider(self, request_id: str, token: str | None) -> ProviderBroker:
         record = self._owned(request_id, token)

@@ -131,6 +131,42 @@ async def test_codex_inventory_uses_the_apps_enrollment_for_this_socket(artifact
 
 
 @pytest.mark.asyncio
+async def test_claude_inventory_and_explicit_probe_keep_task_selection_disabled(
+    artifacts, monkeypatch
+):
+    artifacts.registry._claude = artifacts.policy
+    artifacts.policy.image_digest = "example.test/claude@" + _OCI
+    artifacts.proof.update(
+        backend="claude_code",
+        version=host.CLAUDE_SDK_VERSION,
+        protocol="claude-agent-sdk",
+        manifest_digest=_OCI,
+    )
+    (artifact,) = await artifacts.registry.diagnostics("claude_code")
+    assert not artifact.protocol_verified and artifact.local_config_digest == _LOCAL_ID
+    (candidate,) = await artifacts.registry.list_candidates("claude_code")
+    assert candidate.digest == _OCI and not await artifacts.registry.can_route(
+        candidate
+    )
+
+    probe = AsyncMock()
+    monkeypatch.setattr(host, "probe_claude_code", probe)
+    runner = SimpleNamespace(
+        config=SimpleNamespace(socket_path=artifacts.path.as_posix())
+    )
+    initialized = await artifacts.registry.probe_claude_protocol(
+        runner,
+        isolation_id=uuid4(),
+        read_idle_seconds=1,
+    )
+    assert initialized and initialized.protocol_verified
+    assert not (await artifacts.registry.diagnostics("claude_code"))[
+        0
+    ].protocol_verified
+    probe.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "drift",
     [

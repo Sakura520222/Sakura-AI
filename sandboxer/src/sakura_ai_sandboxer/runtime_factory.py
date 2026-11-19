@@ -7,6 +7,7 @@ configuration cannot silently select ``UnavailableRuntimeAdapter``.
 
 from __future__ import annotations
 
+from .claude_enrollment import ClaudeEnrollment
 from .codex_enrollment import CodexEnrollment
 from .config import SandboxdConfig, is_immutable_image_reference
 from .docker_runtime import DockerRuntimeAdapter
@@ -19,6 +20,7 @@ def create_runtime(
     *,
     managed_enrollment: CodexEnrollment | None = None,
     managed_opencode_enrollment: OpenCodeEnrollment | None = None,
+    managed_claude_enrollment: ClaudeEnrollment | None = None,
 ) -> RuntimeAdapter:
     """Instantiate the only production runtime supported by sandboxd.
 
@@ -44,6 +46,7 @@ def create_runtime(
     return DockerRuntimeAdapter(
         config, managed_enrollment=managed_enrollment,
         managed_opencode_enrollment=managed_opencode_enrollment,
+        managed_claude_enrollment=managed_claude_enrollment,
     )
 
 

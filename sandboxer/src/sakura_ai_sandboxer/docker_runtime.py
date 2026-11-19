@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol
 
+from .claude_enrollment import CLAUDE_BACKEND, CLAUDE_SDK_VERSION, ClaudeEnrollment
 from .codex_enrollment import (
     ENROLLMENT_SCHEMA,
     PINNED_RELEASE,
@@ -39,6 +40,8 @@ from .errors import (
 from .managed_protocol import (
     BACKEND,
     BACKEND_ARGV,
+    CLAUDE_BACKEND_ARGV,
+    MANAGED_BACKEND_ARGV,
     MAX_LINE_BYTES,
     OPENCODE_BACKEND,
     OPENCODE_BACKEND_ARGV,
@@ -98,6 +101,18 @@ _OPENCODE_ENVIRONMENT = (
     "OPENCODE_PERMISSION={\"*\":\"deny\"}",
     'OPENCODE_CONFIG_CONTENT={"permission":{"*":"deny"},"share":"disabled","snapshot":false,"plugin":[],"mcp":{}}',
 )
+_CLAUDE_ENVIRONMENT = (
+    "NODE_VERSION=",
+    f"XDG_CONFIG_HOME={CONTAINER_HOME}/.config",
+    f"XDG_CACHE_HOME={CONTAINER_HOME}/.cache",
+    f"CLAUDE_CONFIG_DIR={CONTAINER_HOME}/.claude",
+    "DISABLE_AUTOUPDATER=1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+)
+_INIT_ENVIRONMENTS = {
+    OPENCODE_BACKEND: _OPENCODE_ENVIRONMENT,
+    CLAUDE_BACKEND: _CLAUDE_ENVIRONMENT,
+}
 CONTAINER_GIT_ROOT = "/sakura-git"
 CONTAINER_GIT_COMMON = f"{CONTAINER_GIT_ROOT}/common"
 # Keep the task metadata below the common Git directory.  Git's linked
@@ -485,6 +500,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         enable_managed_backend: bool = False,
         opencode_image_reference: str | None = None,
         managed_opencode_enrollment: OpenCodeEnrollment | None = None,
+        claude_image_reference: str | None = None,
+        managed_claude_enrollment: ClaudeEnrollment | None = None,
         managed_enrollment: CodexEnrollment | None = None,
     ) -> None:
         if not config.workspace_root:
@@ -501,6 +518,18 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             raise ValueError("OpenCode runtime image must be an immutable digest")
         if managed_enrollment is not None and opencode_image_reference == managed_enrollment.image_digest:
             raise ValueError("Managed backend images must be independently pinned")
+        if managed_claude_enrollment is not None:
+            if claude_image_reference not in (None, managed_claude_enrollment.image_digest):
+                raise ValueError("Claude Code image does not match host enrollment")
+            claude_image_reference = managed_claude_enrollment.image_digest
+        if claude_image_reference is not None and (
+            not is_immutable_image_reference(claude_image_reference)
+            or claude_image_reference in {
+                config.runner_image_digest, opencode_image_reference,
+                getattr(managed_enrollment, "image_digest", None),
+            }
+        ):
+            raise ValueError("Claude Code runtime requires an independent immutable digest")
         self.config = config
         self.workspace_resolver = WorkspaceResolver(config.workspace_root)
         self._command_runner = command_runner
@@ -509,6 +538,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         self._opencode_image_reference = opencode_image_reference
         self._managed_opencode_enrollment = managed_opencode_enrollment
         self._managed_enrollment = managed_enrollment
+        self._claude_image_reference = claude_image_reference
+        self._managed_claude_enrollment = managed_claude_enrollment
         self._active: dict[str, _ContainerState] = {}
         self._workspace_leases: dict[str, _WorkspaceLease] = {}
         self._lock = asyncio.Lock()
@@ -528,6 +559,10 @@ class DockerRuntimeAdapter(RuntimeAdapter):
     @property
     def opencode_image_reference(self) -> str | None:
         return self._opencode_image_reference
+
+    @property
+    def claude_image_reference(self) -> str | None:
+        return self._claude_image_reference
 
     @property
     def instance_id(self) -> str:
@@ -619,8 +654,12 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         command: tuple[str, ...],
         managed: bool = False,
         provider_socket: ProviderSocket | None = None,
-        opencode: bool = False,
+        init_backend: str | None = None,
     ) -> tuple[str, ...]:
+        if init_backend is not None and (not managed or not read_only or network != "none"):
+            raise InvalidRequestError("runtime initialization requires the offline read-only profile")
+        if init_backend == CLAUDE_BACKEND and source is not None:
+            raise InvalidRequestError("Claude Code initialization cannot mount a workspace")
         labels = (
             SERVICE_LABEL,
             f"{INSTANCE_LABEL_KEY}={self.instance_id}",
@@ -711,12 +750,14 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             ))
         elif (
             not managed
-            or opencode
-            or provider_socket is None
             or git_mount_plan is not None
             or workdir != "."
+            or (
+                init_backend != CLAUDE_BACKEND
+                and (init_backend is not None or provider_socket is None)
+            )
         ):
-            raise InvalidRequestError("unmounted workspace requires the managed text lane")
+            raise InvalidRequestError("unmounted workspace requires a managed internal profile")
         argv.extend(
             (
                 "--workdir",
@@ -724,13 +765,13 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 if workdir != "."
                 else CONTAINER_WORKSPACE,
                 "--entrypoint",
-                OPENCODE_BACKEND_ARGV[0] if opencode else "",
+                MANAGED_BACKEND_ARGV[init_backend][0] if init_backend else "",
             )
         )
         if provider_socket is not None:
             provider_socket.verify()
             source_path = str(provider_socket.directory)
-            if opencode or not managed or any(char in source_path for char in ("\n", "\r", ",")):
+            if init_backend is not None or not managed or any(char in source_path for char in ("\n", "\r", ",")):
                 raise InvalidRequestError("managed provider socket mount is invalid")
             argv.extend(
                 (
@@ -753,8 +794,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 "GIT_TERMINAL_PROMPT=0",
                 "GIT_OPTIONAL_LOCKS=0",
             )
-        if opencode:
-            environment += _OPENCODE_ENVIRONMENT
+        if init_backend:
+            environment += _INIT_ENVIRONMENTS[init_backend]
         elif managed:
             # Codex requires an explicit home to already exist. The
             # dedicated, empty tmpfs exists before the process starts.
@@ -1041,13 +1082,17 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         cancel_event: asyncio.Event,
         deadline: float,
     ) -> _DockerBackendChannel:
-        opencode = launch.backend == OPENCODE_BACKEND
-        enrollment = self._managed_enrollment if launch.backend == BACKEND else None
-        if opencode:
+        backend = launch.backend
+        initialization = backend in _INIT_ENVIRONMENTS
+        enrollment = self._managed_enrollment if backend == BACKEND else None
+        init_enrollment = None
+        if backend == OPENCODE_BACKEND:
             reference, command = self.opencode_image_reference, OPENCODE_BACKEND_ARGV
-            if self._managed_opencode_enrollment is not None and not self._managed_opencode_enrollment.current():
-                raise RuntimeUnavailableError("managed OpenCode enrollment is unavailable")
-        elif launch.backend == BACKEND and self._enable_managed_backend:
+            init_enrollment = self._managed_opencode_enrollment
+        elif backend == CLAUDE_BACKEND:
+            reference, command = self.claude_image_reference, CLAUDE_BACKEND_ARGV
+            init_enrollment = self._managed_claude_enrollment
+        elif backend == BACKEND and self._enable_managed_backend:
             reference = enrollment.image_digest if enrollment is not None else self.image_reference
             command = BACKEND_ARGV
         else:
@@ -1059,7 +1104,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             or launch.argv != command
             or not launch.read_only
             or launch.network_mode != "none"
-            or (opencode and launch.provider_binding is not None)
+            or (initialization and launch.provider_binding is not None)
+            or (init_enrollment is not None and not init_enrollment.current())
         ):
             raise RuntimeUnavailableError("managed backend launch is not admitted")
         snapshot = launch.workspace
@@ -1091,8 +1137,9 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         await self._acquire_workspace_lease(request_id, snapshot, exclusive=True)
         try:
             self._verify_managed_snapshot(snapshot, cancel_event)
-            image = await self._inspect_managed_image(reference, deadline, opencode=opencode)
-            if enrollment is None and self._command_runner is None:
+            image = await self._inspect_managed_image(reference, deadline, backend=backend)
+            mount_workspace = enrollment is None and backend != CLAUDE_BACKEND
+            if mount_workspace and self._command_runner is None:
                 try:
                     await self._ensure_workspace_handoff(snapshot, None)
                 except WorkspaceOwnershipError as exc:
@@ -1121,21 +1168,21 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             create_argv = self._build_container_argv(
                 request_id=request_id,
                 workspace_key=workspace_key,
-                source=source if enrollment is None else None,
+                source=source if mount_workspace else None,
                 container_name=self._container_name(request_id),
                 workdir=".",
                 network="none",
                 read_only=True,
                 git_mount_plan=None,
                 image=image,
-                command=command[1:] if opencode else (_MANAGED_PROVIDER_ARGV if provider_socket else command),
+                command=command[1:] if initialization else (_MANAGED_PROVIDER_ARGV if provider_socket else command),
                 managed=True,
                 provider_socket=provider_socket,
-                opencode=opencode,
+                init_backend=backend if initialization else None,
             )
             self._verify_managed_snapshot(snapshot, cancel_event)
-            if opencode and self._managed_opencode_enrollment is not None and not self._managed_opencode_enrollment.current():
-                raise RuntimeUnavailableError("managed OpenCode enrollment is unavailable")
+            if init_enrollment is not None and not init_enrollment.current():
+                raise RuntimeUnavailableError("managed initialization enrollment is unavailable")
         except BaseException:
             if provider_socket is not None:
                 await provider_socket.close(self._cleanup_deadline_from_now())
@@ -1165,8 +1212,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             channel = state.attach_task.result()
             await self._wait_managed_start(state, deadline)
             self._verify_managed_snapshot(snapshot, cancel_event)
-            if opencode and self._managed_opencode_enrollment is not None and not self._managed_opencode_enrollment.current():
-                raise RuntimeUnavailableError("managed OpenCode enrollment is unavailable")
+            if init_enrollment is not None and not init_enrollment.current():
+                raise RuntimeUnavailableError("managed initialization enrollment is unavailable")
             if provider_socket is not None:
                 provider_socket.verify()
             return channel
@@ -1187,7 +1234,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             ) from exc
 
     async def _inspect_managed_image(
-        self, reference: str, deadline: float, *, opencode: bool = False,
+        self, reference: str, deadline: float, *, backend: str = BACKEND,
     ) -> str:
         # An image-declared anonymous volume would bypass the writable tmpfs
         # layout. Create uses the verified local ID rather than the alias.
@@ -1219,10 +1266,10 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             or os_name != "linux"
             or not isinstance(image_config, dict)
             or image_config.get("Volumes") not in (None, {})
-            or not self._managed_image_environment_allowed(image_config.get("Env"), opencode=opencode)
+            or not self._managed_image_environment_allowed(image_config.get("Env"), backend=backend)
         ):
             raise ImageUnavailableError()
-        if not opencode and self._managed_enrollment is not None:
+        if backend == BACKEND and self._managed_enrollment is not None:
             labels = image_config.get("Labels")
             if (
                 not isinstance(labels, dict)
@@ -1230,12 +1277,20 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 or labels.get(SCHEMA_LABEL) != ENROLLMENT_SCHEMA
             ):
                 raise ImageUnavailableError()
-        elif opencode and self._managed_opencode_enrollment is not None:
+        elif backend == OPENCODE_BACKEND and self._managed_opencode_enrollment is not None:
             labels = image_config.get("Labels")
             if (
                 not isinstance(labels, dict)
                 or labels.get("org.opencontainers.image.version") != OPENCODE_VERSION
                 or labels.get("org.opencontainers.image.source") != "https://github.com/anomalyco/opencode"
+            ):
+                raise ImageUnavailableError()
+        elif backend == CLAUDE_BACKEND:
+            labels = image_config.get("Labels")
+            if (
+                not isinstance(labels, dict)
+                or labels.get("org.sakura-ai.claude.sdk.version") != CLAUDE_SDK_VERSION
+                or labels.get("org.opencontainers.image.source") != "https://github.com/anthropics/claude-agent-sdk-python"
             ):
                 raise ImageUnavailableError()
         return image_id
@@ -1245,16 +1300,22 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         if backend == "opencode":
             enrollment = self._managed_opencode_enrollment
             version, protocol = OPENCODE_VERSION, "acp-v1"
+            runtime_backend = OPENCODE_BACKEND
+        elif backend == "claude_code":
+            enrollment = self._managed_claude_enrollment
+            version, protocol = CLAUDE_SDK_VERSION, "claude-agent-sdk"
+            runtime_backend = CLAUDE_BACKEND
         elif backend == BACKEND:
             enrollment = self._managed_enrollment
             version, protocol = PINNED_RELEASE, "jsonl"
+            runtime_backend = BACKEND
         else:
             return None
         if self.config.docker_binary != "docker" or enrollment is None or not enrollment.current():
             return None
         try:
             local_id = await self._inspect_managed_image(
-                enrollment.image_digest, deadline, opencode=backend == "opencode"
+                enrollment.image_digest, deadline, backend=runtime_backend,
             )
         except ImageUnavailableError:
             return None
@@ -1269,13 +1330,13 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         }
 
     @staticmethod
-    def _managed_image_environment_allowed(environment: object, *, opencode: bool = False) -> bool:
+    def _managed_image_environment_allowed(environment: object, *, backend: str) -> bool:
         # Docker inherits image ENV by default. Admit only keys explicitly
         # overwritten by the fixed create argv; never accept baked auth,
         # proxy, dynamic-loader or provider configuration via image ENV.
         overwritten = {"HOME", "PATH", "LANG", "LC_ALL", "CI", "TERM"}
-        if opencode:
-            overwritten |= {value.partition("=")[0] for value in _OPENCODE_ENVIRONMENT}
+        if backend in _INIT_ENVIRONMENTS:
+            overwritten |= {value.partition("=")[0] for value in _INIT_ENVIRONMENTS[backend]}
         else:
             overwritten.add("CODEX_HOME")
         return environment is None or (

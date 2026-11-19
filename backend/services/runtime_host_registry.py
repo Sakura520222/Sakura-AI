@@ -16,10 +16,16 @@ from backend.services.agent_team.sandbox_client import (
     SandboxExecutionRunner,
     sandbox_request,
 )
+from backend.services.claude_sandbox_transport import probe_claude_code
 from backend.services.codex_deployment import AppCodexEnrollment
 from backend.services.opencode_acp_contract import probe_opencode
 from backend.services.opencode_sandbox_transport import SandboxOpenCodeTransport
 from backend.services.runtime_catalog import ArtifactIdentity, Backend, VerifiedArtifact
+from sandboxer.src.sakura_ai_sandboxer.claude_enrollment import (
+    CLAUDE_SDK_VERSION,
+    ClaudeEnrollment,
+    load_claude_enrollment,
+)
 from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import (
     PINNED_RELEASE,
     CodexEnrollment,
@@ -33,15 +39,21 @@ from sandboxer.src.sakura_ai_sandboxer.opencode_enrollment import (
 
 _Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 _ProofHash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-_Policy = CodexEnrollment | OpenCodeEnrollment
+_Policy = CodexEnrollment | OpenCodeEnrollment | ClaudeEnrollment
+_ProfileProtocol = Literal["jsonl", "acp-v1", "claude-agent-sdk"]
+_IDENTITIES: dict[Backend, tuple[str, _ProfileProtocol]] = {
+    "codex_app_server": (PINNED_RELEASE, "jsonl"),
+    "opencode": (OPENCODE_VERSION, "acp-v1"),
+    "claude_code": (CLAUDE_SDK_VERSION, "claude-agent-sdk"),
+}
 
 
 class _DaemonArtifact(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    backend: Literal["codex_app_server", "opencode"]
+    backend: Backend
     version: str
-    protocol: Literal["jsonl", "acp-v1"]
+    protocol: _ProfileProtocol
     manifest_digest: _Digest | None
     local_config_digest: _Digest
     enrollment_digest: _ProofHash
@@ -54,7 +66,7 @@ class InstalledRuntimeArtifact(BaseModel):
 
     backend: Backend
     version: str
-    protocol: Literal["jsonl", "acp-v1"]
+    protocol: _ProfileProtocol
     manifest_digest: _Digest | None
     local_config_digest: _Digest
     protocol_verified: bool = False
@@ -83,12 +95,18 @@ class SandboxRuntimeHostRegistry:
             self._opencode = load_opencode_enrollment(self._socket.parent)
         except EnrollmentUnavailable:
             self._opencode = None
+        try:
+            self._claude = load_claude_enrollment(self._socket.parent)
+        except EnrollmentUnavailable:
+            self._claude = None
 
     def _enrollment(self, backend: Backend) -> _Policy | None:
         if backend == "codex_app_server":
             return self._codex
         if backend == "opencode":
             return self._opencode
+        if backend == "claude_code":
+            return self._claude
         return None
 
     def _socket_identity(self, enrollment: _Policy) -> tuple[int, ...]:
@@ -140,11 +158,7 @@ class SandboxRuntimeHostRegistry:
         except Exception:
             return ()
 
-        version, protocol = (
-            (PINNED_RELEASE, "jsonl")
-            if backend == "codex_app_server"
-            else (OPENCODE_VERSION, "acp-v1")
-        )
+        version, protocol = _IDENTITIES[backend]
         _, separator, digest = enrollment.image_digest.partition("@")
         manifest = digest if separator else None
         if (
@@ -217,6 +231,31 @@ class SandboxRuntimeHostRegistry:
             cancel_event=cancel_event,
         )
         if await self.diagnostics("opencode") != before:
+            return None
+        return before[0].model_copy(update={"protocol_verified": True})
+
+    async def probe_claude_protocol(
+        self,
+        runner: SandboxExecutionRunner,
+        *,
+        isolation_id: UUID,
+        read_idle_seconds: float,
+        cancel_event: asyncio.Event | None = None,
+    ) -> InstalledRuntimeArtifact | None:
+        enrollment = self._claude
+        if enrollment is None or runner.config.socket_path != self._client.socket_path:
+            return None
+        before = await self.diagnostics("claude_code")
+        if not before:
+            return None
+        await probe_claude_code(
+            runner,
+            isolation_id=isolation_id,
+            image_digest=enrollment.image_digest,
+            read_idle_seconds=read_idle_seconds,
+            cancel_event=cancel_event,
+        )
+        if await self.diagnostics("claude_code") != before:
             return None
         return before[0].model_copy(update={"protocol_verified": True})
 

@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from sakura_ai_sandboxer.claude_enrollment import CLAUDE_BACKEND, CLAUDE_SDK_VERSION
 from sakura_ai_sandboxer.codex_enrollment import (
     ENROLLMENT_SCHEMA,
     PINNED_RELEASE,
@@ -25,6 +26,7 @@ from sakura_ai_sandboxer.errors import (
 )
 from sakura_ai_sandboxer.managed_protocol import (
     BACKEND_ARGV,
+    CLAUDE_BACKEND_ARGV,
     MAX_LINE_BYTES,
     OPENCODE_BACKEND_ARGV,
 )
@@ -203,6 +205,40 @@ async def test_opencode_runtime_uses_separate_image_fixed_entrypoint_and_deny_al
         "PROVIDER" in argument or "CODEX_HOME" in argument for argument in create
     )
     await docker.cancel()
+
+
+@pytest.mark.asyncio
+async def test_claude_initialization_uses_pinned_sdk_image_without_host_mounts(docker):
+    image = "sha256:" + "f" * 64
+    docker.adapter._claude_image_reference = image
+    labels = {
+        "org.sakura-ai.claude.sdk.version": CLAUDE_SDK_VERSION,
+        "org.opencontainers.image.source": "https://github.com/anthropics/claude-agent-sdk-python",
+    }
+    metadata = {"Env": ["ANTHROPIC_API_KEY=fixture"], "Labels": labels}
+    docker.image_metadata = [image, [], "linux", metadata]
+    docker.launch = replace(docker.launch, backend=CLAUDE_BACKEND, image_digest=image)
+
+    with pytest.raises(ImageUnavailableError):
+        await docker.open()
+    assert len(docker.calls) == 1
+    metadata["Env"] = ["NODE_VERSION=fixture", "XDG_CONFIG_HOME=/untrusted"]
+    labels["org.sakura-ai.claude.sdk.version"] = "0.0.0"
+    with pytest.raises(ImageUnavailableError):
+        await docker.open()
+    labels["org.sakura-ai.claude.sdk.version"] = CLAUDE_SDK_VERSION
+    await docker.open()
+    create = next(command for command in docker.calls if command[1] == "create")
+    assert create[create.index("--entrypoint") + 1] == CLAUDE_BACKEND_ARGV[0]
+    assert create[-len(CLAUDE_BACKEND_ARGV):] == (image, *CLAUDE_BACKEND_ARGV[1:])
+    assert create[create.index("--network") + 1] == "none"
+    assert create[create.index("--user") + 1] == "65532:65532"
+    assert "--read-only" in create and "--mount" not in create
+    assert "CLAUDE_CONFIG_DIR=/home/agent/.claude" in create
+    assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1" in create
+    assert not any("/untrusted" in argument or "PROVIDER" in argument or "API_KEY" in argument for argument in create)
+    await docker.cancel()
+    assert not docker.adapter._workspace_leases
 
 
 @pytest.mark.asyncio

@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import Field, StrictStr
 
+from .claude_enrollment import CLAUDE_BACKEND, CLAUDE_CLI_VERSION, CLAUDE_INIT_ID
 from .errors import InvalidRequestError, PolicyDeniedError
 from .models import REQUEST_ID_PATTERN, WORKSPACE_KEY_PATTERN, StrictModel
 from .opencode_enrollment import OPENCODE_VERSION
@@ -27,6 +28,34 @@ OPENCODE_BACKEND_ARGV = (
     "0",
     "--no-mdns",
 )
+CLAUDE_BACKEND_ARGV = (
+    "/usr/local/bin/claude",
+    "--system-prompt",
+    "",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--input-format",
+    "stream-json",
+    "--permission-mode",
+    "dontAsk",
+    "--tools",
+    "",
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--mcp-config",
+    '{"mcpServers":{}}',
+    "--no-session-persistence",
+    "--disable-slash-commands",
+    "--settings",
+    '{"disableAllHooks":true}',
+)
+MANAGED_BACKEND_ARGV = {
+    BACKEND: BACKEND_ARGV,
+    OPENCODE_BACKEND: OPENCODE_BACKEND_ARGV,
+    CLAUDE_BACKEND: CLAUDE_BACKEND_ARGV,
+}
 MAX_LINE_BYTES = 64 * 1024
 _ID_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 _THREAD_DEFAULTS = {
@@ -38,7 +67,7 @@ _TURN_POLICY = {"type": "readOnly", "networkAccess": False}
 
 
 class ManagedBackendStart(StrictModel):
-    backend: Literal["codex_app_server", "opencode_acp"]
+    backend: Literal["codex_app_server", "opencode_acp", "claude_code_init"]
     request_id: StrictStr = Field(pattern=REQUEST_ID_PATTERN)
     workspace_key: StrictStr = Field(pattern=WORKSPACE_KEY_PATTERN)
 
@@ -131,6 +160,60 @@ def opencode_initialize_response(frame: dict) -> str:
                 "result": {
                     "protocolVersion": OPENCODE_PROTOCOL,
                     "agentInfo": {"name": "OpenCode", "version": OPENCODE_VERSION},
+                },
+            }
+        )
+        + "\n"
+    )
+
+
+def validate_claude_initialize(data: bytes, maximum_bytes: int, sequence: int) -> None:
+    if sequence != 0 or parse_line(data, maximum_bytes) != {
+        "type": "control_request",
+        "request_id": CLAUDE_INIT_ID,
+        "request": {"subtype": "initialize", "hooks": None},
+    }:
+        raise PolicyDeniedError(
+            "frame is outside the managed Claude initialization policy"
+        )
+
+
+def claude_startup_notice(frame: dict) -> bool:
+    return (
+        frame.keys() == {"type", "subtype", "event", "session_id", "uuid"}
+        and frame.get("type") == "system"
+        and frame.get("subtype") == "ui_invalidate"
+    )
+
+
+def claude_initialize_response(frame: dict) -> str:
+    reply = frame.get("response")
+    details = reply.get("response") if isinstance(reply, dict) else None
+    if (
+        frame.keys() != {"type", "response"}
+        or frame["type"] != "control_response"
+        or not isinstance(details, dict)
+        or reply.get("subtype") != "success"
+        or reply.get("request_id") != CLAUDE_INIT_ID
+        or reply.get("pending_permission_requests") not in (None, [])
+        or reply.get("pending_user_dialog_requests") not in (None, [])
+        or details.get("claude_code_version") != CLAUDE_CLI_VERSION
+        or details.get("current_permission_mode") != "dontAsk"
+    ):
+        raise InvalidRequestError(
+            "Claude Code did not return the pinned SDK control identity"
+        )
+    return (
+        json.dumps(
+            {
+                "type": "control_response",
+                "response": {
+                    "subtype": "success",
+                    "request_id": CLAUDE_INIT_ID,
+                    "response": {
+                        "claude_code_version": CLAUDE_CLI_VERSION,
+                        "current_permission_mode": "dontAsk",
+                    },
                 },
             }
         )

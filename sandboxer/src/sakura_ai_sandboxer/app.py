@@ -94,16 +94,18 @@ def create_app(
 
     service = SandboxExecutionService(config, runtime)
     opencode_image = getattr(service.runtime, "opencode_image_reference", None)
+    claude_image = getattr(service.runtime, "claude_image_reference", None)
     # A future managed runtime must be the same trusted adapter as /exec so it
     # can share workspace leases and cancellation ownership.
     managed_runtime = (
         cast(ManagedBackendRuntime, service.runtime)
-        if (managed_models or opencode_image) and callable(getattr(service.runtime, "open_backend", None))
+        if (managed_models or opencode_image or claude_image) and callable(getattr(service.runtime, "open_backend", None))
         else None
     )
     sessions = ManagedBackendSessions(
         service.config, managed_runtime, managed_models,
         opencode_image_reference=opencode_image,
+        claude_image_reference=claude_image,
         authorize_provider=authorize_provider_registration,
         enrollment_image_digest=enrollment_image_digest,
     )
@@ -251,7 +253,7 @@ def create_app(
         async def inspect_artifact():
             inspect_proof = getattr(service.runtime, "runtime_artifact_proof", None)
             proof = None
-            if callable(inspect_proof) and backend in {"codex_app_server", "opencode"} and service.health().ready:
+            if callable(inspect_proof) and backend in {"codex_app_server", "opencode", "claude_code"} and service.health().ready:
                 proof = await inspect_proof(backend, deadline=time.monotonic() + service.config.cleanup_margin_seconds)
             return {"artifact": proof}
 

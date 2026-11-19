@@ -20,7 +20,9 @@ PR 审查同样使用 Pi 调度模型和工具轮次。每轮模型调用继续�
 
 用量证据绑定会话、被许可的模型和单条 Messages API 消息。开始帧和终止原因更新帧的累计计数与 `assistant` 用量交叉校验，缺失缓存维度、计数回退或不一致时不给出可结算证据。`result.usage`、`modelUsage` 和 `total_cost_usd` 不用于扣费。当前验证层不接账单服务，省略或冲突证据仍需由未来运行时和计费入口处理。详见 [流式用量](https://platform.claude.com/docs/en/build-with-claude/streaming) 和 [SDK 用量范围](https://code.claude.com/docs/en/agent-sdk/cost-tracking)。
 
-Claude Code 当前没有可启动的产品入口。接入前需由统一沙箱提供锁定版本的 SDK 和 CLI、干净的工作目录与配置目录、进程和网络隔离、限量解码的双向流及可验证的取消清理。SDK 禁用用户和项目设置后仍会读取托管策略，因此需在隔离镜像中验证实际托管配置，并由计费网关确认真实请求、账号和完整用量。启动选项和初始化检查不足以替代这些边界。
+受管诊断可以初始化官方 Claude Agent SDK 0.2.185 wheel 内的 Claude Code CLI 2.1.328。可选的 `claude-enrollment.json` 沿用 OpenCode 控制目录、身份和字段约束，`schema` 为 `sakura-claude-code-init-v1`，`release` 为 `0.2.185`。探针持有已授权工作区的租约，镜像内使用空的 `/workspace` 和独立配置目录。sandboxd 只接受一次固定初始化并核对清理结果。隔离测试验证了只读根文件系统、禁用网络、非 root 和无挂载。
+
+当前宿主目录可以验证制品，显式探针可以验证 SDK 控制握手。完整任务调度仍需要模型入口、计费证据和工具能力验证。
 
 ## 完成、并发与取消
 
