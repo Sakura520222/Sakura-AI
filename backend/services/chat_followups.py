@@ -5,7 +5,7 @@ import json
 from typing import Literal
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend.core.time_service import now_utc
@@ -28,7 +28,7 @@ def pending_rows(conversation_id):
             ChatFollowup.conversation_id == conversation_id,
             ChatFollowup.state == "pending",
         )
-        .order_by(ChatFollowup.created_at, ChatFollowup.id)
+        .order_by(ChatFollowup.position)
     )
 
 
@@ -78,10 +78,16 @@ async def enqueue(
             turn = conversation.active_turn_id
         if turn is None:
             delivery = "queue"
+    last_position = await db.scalar(
+        select(func.max(ChatFollowup.position)).where(
+            ChatFollowup.conversation_id == conversation_id
+        )
+    )
     row = ChatFollowup(
         id=str(uuid4()),
         conversation_id=conversation_id,
         request_id=request_id,
+        position=(last_position or 0) + 1,
         intent_digest=digest,
         message=message,
         delivery=delivery,
@@ -226,7 +232,7 @@ async def delivered_guidance(db, turn_ids):
             ChatFollowup.delivery == "steer",
             ChatFollowup.state == "delivered",
         )
-        .order_by(ChatFollowup.created_at, ChatFollowup.id)
+        .order_by(ChatFollowup.position)
     )
     guidance = {}
     for turn_id, message in rows:

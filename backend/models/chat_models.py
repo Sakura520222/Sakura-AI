@@ -2,6 +2,7 @@
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Column,
     ForeignKey,
@@ -92,9 +93,8 @@ class ChatFollowup(Base):
     __tablename__ = "chat_followups"
     __table_args__ = (
         UniqueConstraint("conversation_id", "request_id"),
-        Index(
-            "ix_chat_followups_pending", "conversation_id", "state", "created_at", "id"
-        ),
+        UniqueConstraint("conversation_id", "position"),
+        Index("ix_chat_followups_pending", "conversation_id", "state", "position"),
     )
 
     id = Column(String(36), primary_key=True)
@@ -104,6 +104,7 @@ class ChatFollowup(Base):
         nullable=False,
     )
     request_id = Column(String(36), nullable=False)
+    position = Column(BigInteger, nullable=False)
     intent_digest = Column(String(64), nullable=False)
     message = Column(Text, nullable=False)
     delivery = Column(String(8), nullable=False)
