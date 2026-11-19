@@ -19,6 +19,7 @@ from PIL import Image, UnidentifiedImageError
 from sqlalchemy import case, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.ai_protocol.gemini_continuation import gemini_chat_turn
 from backend.core.ai_protocol.models import ResolvedModel
 from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
 from backend.core.ai_protocol.stream_response import collect_stream_response
@@ -843,15 +844,16 @@ async def _run_chat(
         )
 
     try:
-        outcome = await runtime.run(
-            messages=history,
-            tools=base_tools,
-            invoke_model=invoke_model,
-            invoke_tool=invoke_tool,
-            before_model=read_guidance,
-            max_turns=_CHAT_MAX_MODEL_TURNS,
-            **({"refresh_tools": refresh_tools} if mcp is not None else {}),
-        )
+        with gemini_chat_turn():
+            outcome = await runtime.run(
+                messages=history,
+                tools=base_tools,
+                invoke_model=invoke_model,
+                invoke_tool=invoke_tool,
+                before_model=read_guidance,
+                max_turns=_CHAT_MAX_MODEL_TURNS,
+                **({"refresh_tools": refresh_tools} if mcp is not None else {}),
+            )
     finally:
         if mcp is not None:
             await mcp.close()

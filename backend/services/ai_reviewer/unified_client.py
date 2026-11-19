@@ -32,6 +32,7 @@ from backend.core.ai_protocol.errors import (
     ContextOverflowError,
     ReviewCancelledError,
 )
+from backend.core.ai_protocol.gemini_continuation import bind_gemini_route
 from backend.core.ai_protocol.models import (
     AIErrorCategory,
     OptionalTransientModelContext,
@@ -1161,6 +1162,7 @@ class UnifiedAIClient:
                     candidate.model.capabilities, "stream_usage", True
                 ),
             )
+            request = bind_gemini_route(request, candidate)
             reasoning_snapshot = _effective_reasoning_snapshot(
                 candidate,
                 request,
@@ -1421,6 +1423,7 @@ class UnifiedAIClient:
             if uses_stream
             else replace(request, stream=False)
         )
+        request = bind_gemini_route(request, candidate)
         last_exc: AIError | None = None
         for attempt in range(cfg.max_retries + 1):
             if cancel_event is not None and cancel_event.is_set():

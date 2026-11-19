@@ -70,11 +70,12 @@ def task_logging(worker: str):
     return decorate
 
 
-def traced_operation(fields=None, *, events: bool = False):
+def traced_operation(fields=None, *, events: bool = False, redactions=None):
     """Scope coroutine/generator work; restore the consumer context before yield.
 
     Save context changes made by the operation between generator advances. Closing
     from another task must not reset a token created in the producer's context.
+    Operation-specific redactions are consumed only by the secret scope.
     """
 
     def decorate(function):
@@ -87,6 +88,7 @@ def traced_operation(fields=None, *, events: bool = False):
             secrets = (
                 arguments.get("credential"),
                 getattr(candidate, "credential", None),
+                *(redactions(arguments) if redactions else ()),
             )
             return {**get_log_context(), **values}, secrets
 

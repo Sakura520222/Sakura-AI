@@ -528,6 +528,7 @@ class UnifiedRequest:
     stream: bool = False
     include_stream_usage: bool = True
     accept_buffered_response: bool = False
+    _gemini_route: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass

@@ -22,6 +22,11 @@ from loguru import logger
 
 from backend.core.ai_protocol.adapters.base import ProtocolAdapter
 from backend.core.ai_protocol.errors import AIError, classify_context_overflow
+from backend.core.ai_protocol.gemini_continuation import (
+    GeminiRoute,
+    gemini_request_redactions,
+    get_gemini_route,
+)
 from backend.core.ai_protocol.models import (
     AIErrorCategory,
     ModelCapabilitySet,
@@ -198,10 +203,15 @@ class GeminiNativeAdapter(ProtocolAdapter):
     # 请求序列化 / Request serialization
     # ------------------------------------------------------------------
     def serialize_request(self, request: UnifiedRequest) -> dict[str, Any]:
-        """UnifiedRequest → Gemini generateContent body."""
+        """Signature-free projection used by Activity and request previews."""
+        return self._request_body(request, route=None)
+
+    def _request_body(
+        self, request: UnifiedRequest, *, route: GeminiRoute | None
+    ) -> dict[str, Any]:
         system, messages = self._split_system(request)
         body: dict[str, Any] = {
-            "contents": [self._serialize_message(m) for m in messages],
+            "contents": self._serialize_contents(messages, route),
         }
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
@@ -245,8 +255,36 @@ class GeminiNativeAdapter(ProtocolAdapter):
             system_parts.insert(0, request.system)
         return "\n\n".join(system_parts), other
 
+    @classmethod
+    def _serialize_contents(
+        cls,
+        messages: list[UnifiedMessage],
+        route: GeminiRoute | None,
+    ) -> list[dict[str, Any]]:
+        if route is None:
+            return [cls._serialize_message(message) for message in messages]
+        contents = []
+        matched: dict[str, dict[str, Any]] = {}
+        previous_tool_is_native = False
+        for message in messages:
+            if message.role != "tool":
+                matched.clear()
+            content = cls._serialize_message(message, route=route, matched=matched)
+            native_tool = message.role == "tool" and message.tool_call_id in matched
+            if native_tool and previous_tool_is_native:
+                contents[-1]["parts"].extend(content["parts"])
+            else:
+                contents.append(content)
+            previous_tool_is_native = native_tool
+        return contents
+
     @staticmethod
-    def _serialize_message(message: UnifiedMessage) -> dict[str, Any]:
+    def _serialize_message(
+        message: UnifiedMessage,
+        *,
+        route: GeminiRoute | None = None,
+        matched: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         role = "model" if message.role == "assistant" else "user"
         # 工具结果 / function response
         if message.role == "tool":
@@ -254,23 +292,28 @@ class GeminiNativeAdapter(ProtocolAdapter):
                 parsed = json.loads(message.content or "{}")
             except json.JSONDecodeError, TypeError:
                 parsed = {"result": message.content or ""}
-            return {
-                "role": "user",
-                "parts": [
-                    {
-                        "functionResponse": {
-                            "name": message.name or message.tool_call_id or "tool",
-                            "response": parsed,
-                        }
-                    }
-                ],
+            native = matched.get(message.tool_call_id) if matched else None
+            function = native["functionCall"] if native else None
+            reply = {
+                "name": function["name"]
+                if function
+                else message.name or message.tool_call_id or "tool",
+                "response": parsed,
             }
+            if function and function.get("id"):
+                reply["id"] = function["id"]
+            return {"role": "user", "parts": [{"functionResponse": reply}]}
         # assistant 工具调用 / function call parts
         if message.role == "assistant" and message.tool_calls:
             parts: list[dict[str, Any]] = []
             if message.content:
                 parts.append({"text": message.content})
             for tc in message.tool_calls:
+                original = route.lookup(tc) if route is not None else None
+                if original is not None and matched is not None:
+                    matched[tc.id] = original
+                    parts.append(original)
+                    continue
                 try:
                     args = json.loads(tc.arguments) if tc.arguments else {}
                 except json.JSONDecodeError, TypeError:
@@ -330,7 +373,12 @@ class GeminiNativeAdapter(ProtocolAdapter):
     # 响应反序列化 / Response deserialization
     # ------------------------------------------------------------------
     def parse_response(
-        self, payload: dict[str, Any], raw: Any, request_model: str
+        self,
+        payload: dict[str, Any],
+        raw: Any,
+        request_model: str,
+        *,
+        route: GeminiRoute | None = None,
     ) -> UnifiedResponse:
         candidates = payload.get("candidates") or []
         candidate = candidates[0] if candidates else {}
@@ -344,26 +392,40 @@ class GeminiNativeAdapter(ProtocolAdapter):
                     if part.get("thought") is not True:
                         text_parts.append(part["text"])
                 elif "functionCall" in part:
-                    fc = part["functionCall"]
-                    try:
-                        arguments = json.dumps(fc.get("args") or {}, ensure_ascii=False)
-                    except TypeError, ValueError:
-                        arguments = "{}"
-                    tool_calls.append(
-                        UnifiedToolCall(
-                            id=fc.get("id") or f"call_{fc.get('name', '')}",
-                            name=fc.get("name") or "",
-                            arguments=arguments,
-                        )
-                    )
+                    tool_calls.append(self._parse_tool_part(part, route))
         usage = self._parse_usage(payload.get("usageMetadata"))
         return UnifiedResponse(
             content="".join(text_parts),
             tool_calls=tool_calls,
             stop_reason=stop_reason,
             usage=usage,
-            raw=raw,
+            raw=raw if route is None else None,
         )
+
+    @staticmethod
+    def _parse_tool_part(
+        part: dict[str, Any],
+        route: GeminiRoute | None,
+        *,
+        streaming: bool = False,
+    ) -> UnifiedToolCall:
+        function = part["functionCall"]
+        name = function.get("name") or ""
+        identifier = function.get("id")
+        if not identifier:
+            identifier = (
+                f"call_{uuid4().hex}"
+                if streaming or route is not None
+                else f"call_{name}"
+            )
+        try:
+            arguments = json.dumps(function.get("args") or {}, ensure_ascii=False)
+        except TypeError, ValueError:
+            arguments = "{}"
+        call = UnifiedToolCall(id=identifier, name=name, arguments=arguments)
+        if route is not None:
+            route.remember(call, part)
+        return call
 
     @staticmethod
     def _parse_usage(raw: Any) -> UnifiedUsage:
@@ -471,7 +533,9 @@ class GeminiNativeAdapter(ProtocolAdapter):
             return body
         return ""
 
-    @traced_operation(provider_log_fields, events=True)
+    @traced_operation(
+        provider_log_fields, events=True, redactions=gemini_request_redactions
+    )
     async def chat(
         self,
         client: httpx.AsyncClient,
@@ -483,10 +547,13 @@ class GeminiNativeAdapter(ProtocolAdapter):
     ) -> UnifiedResponse:
         base = self.resolve_generate_url(endpoint, request.model)
         url = self._with_key(base, credential)
-        body = self.serialize_request(request)
+        route = get_gemini_route(request, endpoint, credential)
+        body = self._request_body(request, route=route)
         headers = self.build_headers(credential, endpoint)
         try:
-            resp = await client.post(url, json=body, headers=headers, timeout=self.transport_timeout(timeout))
+            resp = await client.post(
+                url, json=body, headers=headers, timeout=self.transport_timeout(timeout)
+            )
         except httpx.HTTPError as exc:
             raise self.raise_error(
                 AIErrorCategory.NETWORK,
@@ -502,7 +569,9 @@ class GeminiNativeAdapter(ProtocolAdapter):
             model=request.model,
             operation="Gemini chat 请求",
         )
-        return self._parse_http_answer(payload, resp, endpoint, request.model)
+        return self._parse_http_answer(
+            payload, resp, endpoint, request.model, route=route
+        )
 
     def _reject_refusal(
         self,
@@ -521,9 +590,17 @@ class GeminiNativeAdapter(ProtocolAdapter):
             )
 
     def _parse_http_answer(
-        self, payload: dict[str, Any], raw: Any, endpoint: ResolvedEndpoint, model: str
+        self,
+        payload: dict[str, Any],
+        raw: Any,
+        endpoint: ResolvedEndpoint,
+        model: str,
+        *,
+        route: GeminiRoute | None,
     ) -> UnifiedResponse:
-        response = self.parse_response(payload, raw=raw, request_model=model)
+        response = self.parse_response(
+            payload, raw=raw, request_model=model, route=route
+        )
         self._reject_refusal(response.stop_reason, response.usage, endpoint, model)
         if not response.content and not response.tool_calls:
             raise self.raise_error(
@@ -535,7 +612,9 @@ class GeminiNativeAdapter(ProtocolAdapter):
             )
         return response
 
-    @traced_operation(provider_log_fields, events=True)
+    @traced_operation(
+        provider_log_fields, events=True, redactions=gemini_request_redactions
+    )
     async def stream(
         self,
         client: httpx.AsyncClient,
@@ -550,12 +629,17 @@ class GeminiNativeAdapter(ProtocolAdapter):
             f"{base}?alt=sse" if "?" not in base else f"{base}&alt=sse",
             credential,
         )
-        body = self.serialize_request(request)
+        route = get_gemini_route(request, endpoint, credential)
+        body = self._request_body(request, route=route)
         headers = self.build_headers(credential, endpoint)
         headers["Accept"] = "text/event-stream"
         try:
             async with client.stream(
-                "POST", url, json=body, headers=headers, timeout=self.transport_timeout(timeout)
+                "POST",
+                url,
+                json=body,
+                headers=headers,
+                timeout=self.transport_timeout(timeout),
             ) as resp:
                 if self.accepts_json_stream_fallback(resp, request):
                     await resp.aread()
@@ -563,7 +647,9 @@ class GeminiNativeAdapter(ProtocolAdapter):
                         resp, endpoint, model=request.model
                     )
                     for event in response_events(
-                        self._parse_http_answer(payload, resp, endpoint, request.model)
+                        self._parse_http_answer(
+                            payload, resp, endpoint, request.model, route=route
+                        )
                     ):
                         yield event
                     return
@@ -598,7 +684,7 @@ class GeminiNativeAdapter(ProtocolAdapter):
                             provider=endpoint.base_url, model=request.model, usage_complete=False,
                         )
                     has_terminal_usage = False
-                    for event in self._parse_stream_chunk(chunk):
+                    for event in self._parse_stream_chunk(chunk, route=route):
                         self._reject_refusal(
                             event.stop_reason, event.usage, endpoint, request.model
                         )
@@ -619,7 +705,11 @@ class GeminiNativeAdapter(ProtocolAdapter):
             )
 
     @staticmethod
-    def _parse_stream_chunk(chunk: dict[str, Any]) -> Iterator[UnifiedStreamEvent]:
+    def _parse_stream_chunk(
+        chunk: dict[str, Any],
+        *,
+        route: GeminiRoute | None = None,
+    ) -> Iterator[UnifiedStreamEvent]:
         candidates = chunk.get("candidates") or []
         candidate = candidates[0] if candidates else {}
         finish_reason = _reported_stop(chunk, candidate)
@@ -665,17 +755,10 @@ class GeminiNativeAdapter(ProtocolAdapter):
                 if not thought and isinstance(part.get("text"), str):
                     yield UnifiedStreamEvent(type="text_delta", text=part["text"])
                 if "functionCall" in part:
-                    fc = part["functionCall"]
-                    try:
-                        arguments = json.dumps(fc.get("args") or {}, ensure_ascii=False)
-                    except TypeError, ValueError:
-                        arguments = "{}"
                     yield UnifiedStreamEvent(
                         type="tool_call_start",
-                        tool_call=UnifiedToolCall(
-                            id=fc.get("id") or f"call_{uuid4().hex}",
-                            name=fc.get("name") or "",
-                            arguments=arguments,
+                        tool_call=GeminiNativeAdapter._parse_tool_part(
+                            part, route, streaming=True
                         ),
                         tool_arguments_complete=True,
                     )
