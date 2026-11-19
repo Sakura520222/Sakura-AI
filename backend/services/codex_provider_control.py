@@ -49,9 +49,11 @@ from sandboxer.src.sakura_ai_sandboxer.codex_tool_policy import (
     canonical,
     tool_arguments,
 )
+from sandboxer.src.sakura_ai_sandboxer.image_reference import (
+    is_immutable_image_reference,
+)
 
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
-_IMAGE = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._/-]{0,254}@)?sha256:[a-f0-9]{64}")
 _BASE = "/v1/runtime-sessions"
 
 
@@ -192,7 +194,7 @@ class CodexProviderControl:
                 or not candidate.model.capabilities.tools
             )
             or not isinstance(image, str)
-            or not _IMAGE.fullmatch(image)
+            or not is_immutable_image_reference(image)
             or not math.isfinite(read_idle)
             or read_idle <= 0
             or not math.isfinite(poll_seconds)

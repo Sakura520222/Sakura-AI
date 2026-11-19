@@ -6,13 +6,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .codex_enrollment import (
-    _DIGEST,
     _IDENTITY_FIELDS,
     EnrollmentUnavailable,
     _load_protected_manifest,
     _strict_object,
     _validate_process_identities,
 )
+from .image_reference import is_immutable_image_reference
 
 OPENCODE_VERSION = "1.19.6"
 OPENCODE_MANIFEST_NAME = "opencode-enrollment.json"
@@ -60,7 +60,7 @@ def _opencode_fields(raw: bytes) -> dict:
         or values["schema"] != OPENCODE_ENROLLMENT_SCHEMA
         or values["release"] != OPENCODE_VERSION
         or not isinstance(values["image_digest"], str)
-        or not _DIGEST.fullmatch(values["image_digest"])
+        or not is_immutable_image_reference(values["image_digest"])
     ):
         raise ValueError("OpenCode enrollment identity is invalid")
     if "model_id" in values:

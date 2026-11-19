@@ -6,9 +6,9 @@ from uuid import UUID
 
 from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
 from backend.services.opencode_acp_contract import OpenCodeError, OpenCodeLaunch
-from backend.services.sandbox_initialization import (
-    IMMUTABLE_IMAGE,
-    SandboxBackendConnection,
+from backend.services.sandbox_initialization import SandboxBackendConnection
+from sandboxer.src.sakura_ai_sandboxer.image_reference import (
+    is_immutable_image_reference,
 )
 
 
@@ -21,7 +21,7 @@ class SandboxOpenCodeTransport:
         if (
             not isinstance(isolation_id, UUID)
             or not isinstance(image_digest, str)
-            or not IMMUTABLE_IMAGE.fullmatch(image_digest)
+            or not is_immutable_image_reference(image_digest)
         ):
             raise ValueError(
                 "OpenCode requires an isolated workspace and immutable image"

@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
+from .image_reference import is_immutable_image_reference
+
 MANIFEST_NAME = "codex-enrollment.json"
 AUTHORITY_DIRECTORY = "codex-authority"
 ENROLLMENT_SCHEMA = "sakura-codex-text-v1"
@@ -19,7 +21,6 @@ PINNED_RELEASE = "0.170.0"
 RELEASE_LABEL = "ai.sakura.codex.release"
 SCHEMA_LABEL = "ai.sakura.codex.schema"
 _MAX_BYTES = 2048
-_DIGEST = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._/-]{0,254}@)?sha256:[a-f0-9]{64}")
 _MODEL_ID = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 _FIELDS = {
     "schema",
@@ -115,7 +116,7 @@ def _enrollment_fields(raw: bytes) -> dict:
         values["schema"] != ENROLLMENT_SCHEMA
         or values["release"] != PINNED_RELEASE
         or not isinstance(values["image_digest"], str)
-        or not _DIGEST.fullmatch(values["image_digest"])
+        or not is_immutable_image_reference(values["image_digest"])
         or not isinstance(values["model_id"], str)
         or not _MODEL_ID.fullmatch(values["model_id"])
         or type(values.get("read_tools", False)) is not bool

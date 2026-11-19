@@ -11,6 +11,8 @@ from sakura_ai_sandboxer.config import SandboxdConfig
 from sakura_ai_sandboxer.docker_runtime import DockerRuntimeAdapter
 from sakura_ai_sandboxer.runtime_factory import create_runtime
 
+from backend.services.agent_team.sandbox_client import SandboxExecutionConfig
+
 LOCAL_IMAGE_ID = "sha256:" + "a" * 64
 
 
@@ -58,6 +60,32 @@ def test_config_rejects_mutable_runner_tag_but_accepts_local_image_id(tmp_path: 
     assert _docker_config(tmp_path).runner_image_digest == LOCAL_IMAGE_ID
     with pytest.raises(ValueError, match="immutable sha256"):
         _docker_config(tmp_path, runner_image_digest="sakura-ai-agent-runner:dev")
+
+
+def test_app_and_daemon_admit_the_same_pinned_image_on_a_custom_registry_port(tmp_path):
+    image = f"registry.example:5443/sakura/runner@{LOCAL_IMAGE_ID}"
+    app = SandboxExecutionConfig(
+        socket_path=str(tmp_path / "run" / "sandboxd.sock"),
+        expected_runner_image_digest=image,
+        deploy_mode="production",
+    )
+    assert app.expected_runner_image_digest == image
+    assert create_runtime(_docker_config(tmp_path, runner_image_digest=image)).image_reference == image
+
+
+@pytest.mark.parametrize(
+    "repository",
+    [
+        "registry.example:0/sakura/runner",
+        "registry.example:65536/sakura/runner",
+        "registry.example:invalid/sakura/runner",
+        "registry.example/sakura/runner:latest",
+        "https://registry.example/sakura/runner",
+    ],
+)
+def test_runner_rejects_noncanonical_pinned_registry_references(tmp_path, repository):
+    with pytest.raises(ValueError, match="immutable sha256"):
+        _docker_config(tmp_path, runner_image_digest=f"{repository}@{LOCAL_IMAGE_ID}")
 
 
 def test_server_serve_injects_factory_runtime_before_uvicorn(monkeypatch, tmp_path: Path):

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import PROTOCOL_VERSION, __version__
+from .image_reference import is_immutable_image_reference
 from .models import ErrorCode
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:/")
@@ -41,13 +42,6 @@ DEFAULT_SOCKET_MODE = 0o660
 # default and is intentionally not exposed to Backend request payloads.
 DEFAULT_EGRESS_NETWORK = "bridge"
 
-# Production references carry a repository/name and digest.  A source
-# checkout may instead use Docker's content-addressed local image ID after a
-# local build.  Both forms are immutable; a tag is deliberately not accepted
-# as a runner digest.
-_IMAGE_DIGEST_RE = re.compile(
-    r"^(?:[A-Za-z0-9][A-Za-z0-9._/-]{0,254}@)?sha256:[0-9a-f]{64}$"
-)
 _IMAGE_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$")
 _SAFE_BINARY_NAMES = frozenset({"docker", "podman"})
 _INSTANCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{7,63}$")
@@ -138,16 +132,6 @@ def socket_parent(path: str) -> str:
     if index <= 0:
         return path[:2] + "/" if _WINDOWS_DRIVE_RE.match(path) else "/"
     return path[:index]
-
-
-def is_immutable_image_reference(value: object) -> bool:
-    """Return whether *value* is a registry digest or local image ID.
-
-    This helper is intentionally shared by the trusted runtime factory and
-    the Docker adapter so a mutable tag can never reach ``docker create``.
-    """
-
-    return isinstance(value, str) and bool(_IMAGE_DIGEST_RE.fullmatch(value))
 
 
 @dataclass(frozen=True, slots=True)

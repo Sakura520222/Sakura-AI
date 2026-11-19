@@ -13,11 +13,13 @@ from backend.services.agent_team.sandbox_client import (
     SandboxExecutionRunner,
     SandboxProtocolError,
 )
+from sandboxer.src.sakura_ai_sandboxer.image_reference import (
+    is_immutable_image_reference,
+)
 
 InitializationBackend = Literal["opencode_acp", "claude_code_init"]
 _BASE = "/v1/runtime-sessions"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
-IMMUTABLE_IMAGE = re.compile(r"(?:[a-z0-9_.:/-]+@)?sha256:[0-9a-f]{64}")
 _MAX_LINE_BYTES = 64 * 1024
 
 
@@ -35,7 +37,7 @@ class SandboxBackendConnection:
             backend not in ("opencode_acp", "claude_code_init")
             or not isinstance(isolation_id, UUID)
             or not isinstance(image_digest, str)
-            or not IMMUTABLE_IMAGE.fullmatch(image_digest)
+            or not is_immutable_image_reference(image_digest)
         ):
             raise ValueError(
                 "Managed initialization requires a scoped workspace and immutable image"

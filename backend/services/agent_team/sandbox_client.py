@@ -38,6 +38,9 @@ from backend.services.agent_team.network_policy import (
     network_mode_for_policy,
 )
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
+from sandboxer.src.sakura_ai_sandboxer.image_reference import (
+    is_immutable_image_reference,
+)
 
 # Keep this wire constant independent from the sandboxer package so the Web
 # container never imports host-side daemon code.  v2 requires the explicit
@@ -47,10 +50,6 @@ DEFAULT_SOCKET_PATH = "/run/sakura-ai-sandbox/sandboxd.sock"
 DEFAULT_TIMEOUT_SECONDS = 900.0
 DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 DEFAULT_CLEANUP_MARGIN_SECONDS = 5.0
-_FULL_IMAGE_DIGEST_RE = re.compile(
-    r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}@sha256:[0-9a-f]{64}$"
-)
-_LOCAL_CONTENT_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:/")
 _REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 VALID_EXECUTION_BACKENDS = frozenset({"sandbox", "local"})
@@ -84,9 +83,7 @@ def _is_production_deploy_mode(deploy_mode: object) -> bool:
 
 
 def _is_valid_digest(value: str, deploy_mode: object) -> bool:
-    if _FULL_IMAGE_DIGEST_RE.fullmatch(value):
-        return True
-    return deploy_mode == "source" and _LOCAL_CONTENT_DIGEST_RE.fullmatch(value) is not None
+    return is_immutable_image_reference(value, require_repository=deploy_mode != "source")
 
 
 def _canonicalize_socket_path(value: str) -> str:
