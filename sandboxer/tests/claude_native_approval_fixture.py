@@ -75,6 +75,77 @@ def _blocks(messages, *, role, kind):
     ]
 
 
+def _exact_arithmetic_output(value):
+    # Claude can render MCP results as text, text blocks, or JSON encoded in
+    # either form. Unwrap one result at each layer, with a fixed depth bound.
+    for _ in range(6):
+        if type(value) is int:
+            return value == int(_OUTPUT)
+        if isinstance(value, str):
+            text = value.strip()
+            if text == _OUTPUT:
+                return True
+            if len(text) > 2048 or not text.startswith(("[", "{", '"')):
+                return False
+            try:
+                value = json.loads(text, object_pairs_hook=_unique_fields)
+            except ValueError, RecursionError:
+                return False
+        elif isinstance(value, list) and len(value) == 1:
+            value = value[0]
+        elif isinstance(value, dict):
+            if value.get("type") == "text" and value.keys() <= {
+                "type",
+                "text",
+                "annotations",
+                "_meta",
+                "cache_control",
+            }:
+                value = value.get("text")
+                if not isinstance(value, str):
+                    return False
+            elif value.keys() <= {"content", "isError"} and "content" in value:
+                if value.get("isError", False) is not False:
+                    return False
+                value = value["content"]
+            elif value.keys() in ({"result"}, {"sum"}):
+                amount = next(iter(value.values()))
+                return type(amount) is int and amount == int(_OUTPUT)
+            else:
+                return False
+        else:
+            return False
+    return False
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate fixture result key")
+    return fields
+
+
+def _result_shape(value, depth=0):
+    if isinstance(value, str):
+        text = value.lstrip()
+        if text.startswith("{"):
+            return "json_object_text"
+        if text.startswith("["):
+            return "json_array_text"
+        return "plain_text"
+    if isinstance(value, list):
+        if len(value) == 1 and depth < 2:
+            return f"one_{_result_shape(value[0], depth + 1)}"
+        return "array"
+    if isinstance(value, dict):
+        if value.get("type") == "text" and depth < 2:
+            return f"text_block_{_result_shape(value.get('text'), depth + 1)}"
+        if "content" in value and depth < 2:
+            return f"envelope_{_result_shape(value['content'], depth + 1)}"
+        return "object"
+    return "scalar"
+
+
 class _Scenario:
     def __init__(self, allow):
         self.allow = allow
@@ -118,9 +189,8 @@ class _Scenario:
             if self.allow:
                 content = result.get("content")
                 require(
-                    content == _OUTPUT
-                    or content == [{"type": "text", "text": _OUTPUT}],
-                    "continuation_arithmetic_result",
+                    _exact_arithmetic_output(content),
+                    f"continuation_arithmetic_result_{_result_shape(content)}",
                 )
         self.requests += 1
         return _events(leg, self.allow)

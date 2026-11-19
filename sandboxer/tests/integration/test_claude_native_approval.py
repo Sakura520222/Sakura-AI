@@ -23,6 +23,29 @@ _IMAGE = os.environ.get("SAKURA_CLAUDE_TOOL_FIXTURE_IMAGE")
 _WHEEL = os.environ.get("SAKURA_CLAUDE_TOOL_FIXTURE_WHEEL")
 
 
+@pytest.mark.parametrize(
+    ("content", "valid"),
+    [
+        ("42\n", True),
+        (
+            [{"type": "text", "text": "42", "cache_control": {"type": "ephemeral"}}],
+            True,
+        ),
+        ({"content": [{"type": "text", "text": "42"}], "isError": False}, True),
+        ([{"type": "text", "text": '{"result":42}'}], True),
+        ('[{"type":"text","text":"42"}]', True),
+        ("looks like 42", False),
+        ("142", False),
+        ('{"result":0,"result":42}', False),
+        ('{"result":42.0}', False),
+        ({"content": [{"type": "text", "text": "42"}], "isError": True}, False),
+        ([{"type": "text", "text": "42"}, {"type": "text", "text": "extra"}], False),
+    ],
+)
+def test_synthetic_tool_result_requires_one_exact_value(content, valid):
+    assert fixture._exact_arithmetic_output(content) is valid
+
+
 def test_claude_fixture_checks_denial_and_resists_a_third_messages_request():
     def request(messages):
         return {
