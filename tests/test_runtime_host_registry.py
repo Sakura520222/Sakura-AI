@@ -112,6 +112,27 @@ async def test_registry_uses_exact_manifest_digest_and_never_routes_probe_only_a
 
 
 @pytest.mark.asyncio
+async def test_opencode_chat_requires_an_enrolled_factory_and_exact_manifest(artifacts):
+    path = artifacts.path.as_posix()
+    policy = artifacts.policy
+    policy.image_digest = "example.test/opencode@" + _OCI
+    policy.model_id = "fixture-model"
+    policy.admits = lambda **_: policy.current()
+    artifacts.proof["manifest_digest"] = _OCI
+    enrollment = SimpleNamespace(policy=policy, socket_path=path)
+    registry = host.SandboxRuntimeHostRegistry(
+        path, codex_enrollment=None, opencode_enrollment=enrollment
+    )
+    (candidate,) = await registry.list_candidates(_BACKEND)
+    assert await runtime_catalog.can_select(registry, candidate)
+    assert not await runtime_catalog.can_select(
+        registry, candidate.model_copy(update={"digest": _LOCAL_ID})
+    )
+    policy.current = lambda: False
+    assert not await runtime_catalog.can_select(registry, candidate)
+
+
+@pytest.mark.asyncio
 async def test_codex_inventory_uses_the_apps_enrollment_for_this_socket(artifacts):
     path = artifacts.path.as_posix()
     unrelated = SimpleNamespace(

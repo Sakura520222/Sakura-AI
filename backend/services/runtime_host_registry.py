@@ -23,6 +23,7 @@ from backend.services.agent_team.workspace_service import AgentTeamWorkspaceServ
 from backend.services.claude_sandbox_transport import probe_claude_code
 from backend.services.codex_deployment import AppCodexEnrollment
 from backend.services.opencode_acp_contract import probe_opencode
+from backend.services.opencode_deployment import AppOpenCodeEnrollment
 from backend.services.opencode_sandbox_transport import SandboxOpenCodeTransport
 from backend.services.runtime_catalog import ArtifactIdentity, Backend, VerifiedArtifact
 from sandboxer.src.sakura_ai_sandboxer.claude_enrollment import (
@@ -79,7 +80,11 @@ class InstalledRuntimeArtifact(BaseModel):
 
 class SandboxRuntimeHostRegistry:
     def __init__(
-        self, socket_path: str, *, codex_enrollment: AppCodexEnrollment | None
+        self,
+        socket_path: str,
+        *,
+        codex_enrollment: AppCodexEnrollment | None,
+        opencode_enrollment: AppOpenCodeEnrollment | None = None,
     ):
         self._client = SandboxExecutionConfig(
             socket_path=socket_path,
@@ -100,6 +105,13 @@ class SandboxRuntimeHostRegistry:
             self._opencode = load_opencode_enrollment(self._socket.parent)
         except EnrollmentUnavailable:
             self._opencode = None
+        self._opencode_factory = (
+            opencode_enrollment
+            if opencode_enrollment is not None
+            and opencode_enrollment.socket_path == self._client.socket_path
+            and opencode_enrollment.policy == self._opencode
+            else None
+        )
         try:
             self._claude = load_claude_enrollment(self._socket.parent)
         except EnrollmentUnavailable:
@@ -206,9 +218,19 @@ class SandboxRuntimeHostRegistry:
             return VerifiedArtifact(identity, "sandboxd")
         return None
 
-    async def can_route(self, _identity: ArtifactIdentity) -> bool:
-        # Installed images and probe-only or text-only lanes are not task factories.
-        return False
+    async def can_route(self, identity: ArtifactIdentity) -> bool:
+        if identity.backend != "opencode" or self._opencode_factory is None:
+            return False
+        policy = self._opencode_factory.policy
+        _, separator, manifest = policy.image_digest.partition("@")
+        return bool(
+            separator
+            and identity.digest == manifest
+            and (identity.version, identity.protocol) == _IDENTITIES["opencode"]
+            and policy.admits(
+                image_digest=policy.image_digest, model_id=policy.model_id
+            )
+        )
 
     async def probe_installed(
         self, backend: Backend, local_config_digest: str
@@ -306,13 +328,17 @@ class SandboxRuntimeHostRegistry:
 
 
 def create_runtime_host_registry(
-    socket_path: str | None, codex_enrollment: AppCodexEnrollment | None
+    socket_path: str | None,
+    codex_enrollment: AppCodexEnrollment | None,
+    opencode_enrollment: AppOpenCodeEnrollment | None = None,
 ) -> SandboxRuntimeHostRegistry | None:
     if socket_path is None:
         return None
     try:
         return SandboxRuntimeHostRegistry(
-            socket_path, codex_enrollment=codex_enrollment
+            socket_path,
+            codex_enrollment=codex_enrollment,
+            opencode_enrollment=opencode_enrollment,
         )
     except OSError, ValueError:
         return None

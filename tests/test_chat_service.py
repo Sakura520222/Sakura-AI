@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from starlette.requests import ClientDisconnect
+from starlette.requests import ClientDisconnect, Request
 
 from backend.api.v1.chat import (
     EditTurnApproval,
@@ -1413,6 +1413,7 @@ async def test_http_disconnect_releases_chat_turn(chat_db, monkeypatch, mode):
         response = await send_turn(
             uuid.UUID(conversation),
             SendTurn(request_id=uuid.uuid4(), message="Hello"),
+            Request({"type": "http"}),
             db=db,
             user=USER,
         )

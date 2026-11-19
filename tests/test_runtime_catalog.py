@@ -441,6 +441,33 @@ async def test_reselecting_the_prior_artifact_after_disable_creates_no_self_roll
 
 
 @pytest.mark.asyncio
+async def test_a_disabled_version_requires_explicit_reactivation_and_fresh_host_proof(
+    catalog_api,
+):
+    http, app, _, csrf = catalog_api
+    host = installed_host(app)
+    current = identity("1.19.6", "a", backend="opencode")
+    host.allow(current)
+    row = await register(http, csrf, current)
+    version = row["artifact_id"]
+    enabled = await change(http, csrf, "activate", 1, version, backend="opencode")
+    assert enabled.json() == {"revision": 2}
+    disabled = await change(http, csrf, "disable", 2, version, backend="opencode")
+    assert disabled.json() == {"revision": 3}
+    page = (await http.get(BASE + "/opencode", headers=csrf)).json()
+    assert page["active"] is None and page["items"][0]["can_activate"]
+    assert not page["items"][0]["selectable"]
+    host.routes.clear()
+    assert (
+        await change(http, csrf, "activate", 3, version, backend="opencode")
+    ).status_code == 409
+    host.allow(current)
+    assert (
+        await change(http, csrf, "activate", 3, version, backend="opencode")
+    ).json() == {"revision": 4}
+
+
+@pytest.mark.asyncio
 async def test_concurrent_activations_with_same_cas_have_one_winner(catalog_api):
     http, app, sessions, csrf = catalog_api
     host = installed_host(app)

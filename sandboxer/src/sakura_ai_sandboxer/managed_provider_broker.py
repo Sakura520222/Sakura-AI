@@ -36,6 +36,9 @@ from .opencode_profile import (
     text_profile,
 )
 from .opencode_profile import (
+    chat_provider_call_id as opencode_chat_provider_call_id,
+)
+from .opencode_profile import (
     provider_call_id as opencode_provider_call_id,
 )
 from .provider_socket import (
@@ -154,10 +157,14 @@ class RegisteredProviderStart(ManagedBackendStart):
     @model_validator(mode="after")
     def one_execution_carrier(self):
         task = self.task_id is not None and self.execution_round is not None
+        chat = (
+            self.chat is not None
+            and self.task_id is None
+            and self.execution_round is None
+        )
         if self.backend == OPENCODE_BACKEND:
             valid = (
-                task
-                and self.chat is None
+                ((task and self.chat is None) or chat)
                 and self.read_tool is None
                 and self.opencode_limits is not None
             )
@@ -165,8 +172,7 @@ class RegisteredProviderStart(ManagedBackendStart):
             valid = False
         elif self.chat is not None:
             valid = (
-                self.task_id is None
-                and self.execution_round is None
+                chat
                 and self.read_tool is not None
                 and self.read_tool.name == CHAT_EVIDENCE_TOOL
             )
@@ -180,6 +186,10 @@ class RegisteredProviderStart(ManagedBackendStart):
 
     def provider_call_id(self, *, continuation: bool = False) -> str:
         if self.chat is not None:
+            if self.backend == OPENCODE_BACKEND:
+                return opencode_chat_provider_call_id(
+                    self.chat.conversation_id, self.chat.turn_id, self.request_id
+                )
             return codex_chat_provider_call_id(
                 self.chat.conversation_id,
                 self.chat.turn_id,

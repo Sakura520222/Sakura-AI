@@ -166,6 +166,11 @@ export function RuntimeBackendCatalog({
               </button>
             )}
           </div>
+          {backend === "opencode" && page.active?.selectable && (
+            <p>
+              {t("可用于 OpenCode 文本对话。", "Available for OpenCode text chat.")}
+            </p>
+          )}
           {query.isError && (
             <div className="settings-runtime-line">
               <p role="alert">
@@ -319,7 +324,7 @@ export function RuntimeBackendCatalog({
                               : t("可启动", "Ready to start")
                       }
                     />
-                    {item.selectable && (
+                    {(item.selectable || item.can_activate) && (
                       <div className="settings-runtime-actions">
                         {!active && (
                           <button
@@ -334,17 +339,21 @@ export function RuntimeBackendCatalog({
                               })
                             }
                           >
-                            {t("激活 {0}", "Activate {0}", [item.version])}
+                            {item.state === "disabled"
+                              ? t("启用 {0}", "Enable {0}", [item.version])
+                              : t("激活 {0}", "Activate {0}", [item.version])}
                           </button>
                         )}
-                        <button
-                          type="button"
-                          className="button button-secondary"
-                          disabled={actionsDisabled}
-                          onClick={() => void disable(item, page.revision)}
-                        >
-                          {t("停用 {0}", "Disable {0}", [item.version])}
-                        </button>
+                        {item.selectable && (
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            disabled={actionsDisabled}
+                            onClick={() => void disable(item, page.revision)}
+                          >
+                            {t("停用 {0}", "Disable {0}", [item.version])}
+                          </button>
+                        )}
                       </div>
                     )}
                   </li>

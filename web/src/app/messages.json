@@ -431,6 +431,10 @@
     "接收此通知",
     "Receive this notification"
   ],
+  "[\"OpenCode 文本对话\",\"OpenCode text chat\"]": [
+    "OpenCode 文本对话",
+    "OpenCode text chat"
+  ],
   "[\"加载较早版本\",\"Load older versions\"]": [
     "加载较早版本",
     "Load older versions"
@@ -1307,6 +1311,10 @@
     "暂无用量记录",
     "No usage records"
   ],
+  "[\"OpenCode 用于文本对话。图片、仓库工具和审批可在 Pi 中使用。\",\"OpenCode handles text chat. For images, repository tools, and approvals, use Pi.\"]": [
+    "OpenCode 用于文本对话。图片、仓库工具和审批可在 Pi 中使用。",
+    "OpenCode handles text chat. For images, repository tools, and approvals, use Pi."
+  ],
   "[\"开启后，此对话可以使用管理员为你和此仓库授权的只读 MCP 工具。生成回复时也可以撤销访问。\",\"This conversation can use the read-only MCP tools your administrator granted you for this repository. You can revoke access while a reply is running.\"]": [
     "开启后，此对话可以使用管理员为你和此仓库授权的只读 MCP 工具。生成回复时也可以撤销访问。",
     "This conversation can use the read-only MCP tools your administrator granted you for this repository. You can revoke access while a reply is running."
@@ -1879,6 +1887,10 @@
     "消息",
     "Messages"
   ],
+  "[\"移除图片后即可发送文本。\",\"Remove the image to send text.\"]": [
+    "移除图片后即可发送文本。",
+    "Remove the image to send text."
+  ],
   "[\"GitHub 登录未完成，请重新授权。\",\"GitHub sign-in did not complete. Please authorize again.\"]": [
     "GitHub 登录未完成，请重新授权。",
     "GitHub sign-in did not complete. Please authorize again."
@@ -2182,6 +2194,10 @@
   "[\"可行性\",\"Feasibility\"]": [
     "可行性",
     "Feasibility"
+  ],
+  "[\"按 Enter 将消息排队。\",\"Press Enter to queue the message.\"]": [
+    "按 Enter 将消息排队。",
+    "Press Enter to queue the message."
   ],
   "[\"尚未保存的账号设置将被丢弃。\",\"Unsaved account settings will be lost.\"]": [
     "尚未保存的账号设置将被丢弃。",
@@ -3414,6 +3430,10 @@
   "[\"关联 Issue 识别\",\"Related Issue linking\"]": [
     "关联 Issue 识别",
     "Related Issue linking"
+  ],
+  "[\"这条消息超出 OpenCode 的文本长度限制。请分段发送。\",\"This message exceeds the OpenCode text limit. Send it in smaller parts.\"]": [
+    "这条消息超出 OpenCode 的文本长度限制。请分段发送。",
+    "This message exceeds the OpenCode text limit. Send it in smaller parts."
   ],
   "[\"到期\",\"Expires\"]": [
     "到期",
@@ -5327,6 +5347,10 @@
     "保存套餐",
     "Save plan"
   ],
+  "[\"OpenCode 暂不可用。请检查管理员启用的版本和主模型。\",\"OpenCode is unavailable. Check the version and main model enabled by an administrator.\"]": [
+    "OpenCode 暂不可用。请检查管理员启用的版本和主模型。",
+    "OpenCode is unavailable. Check the version and main model enabled by an administrator."
+  ],
   "[\"参数\",\"Arguments\"]": [
     "参数",
     "Arguments"
@@ -5614,10 +5638,6 @@
   "[\"留空保留已保存的密钥\",\"Leave blank to keep the saved key\"]": [
     "留空保留已保存的密钥",
     "Leave blank to keep the saved key"
-  ],
-  "[\"移除图片后即可发送只读查询。\",\"Remove the image to send the read-only query.\"]": [
-    "移除图片后即可发送只读查询。",
-    "Remove the image to send the read-only query."
   ],
   "[\"任务开始运行后，活动会显示在这里。\",\"Activity appears here when tasks start running.\"]": [
     "任务开始运行后，活动会显示在这里。",
@@ -6083,6 +6103,10 @@
     "应用监听与运行基础",
     "Application listener & runtime"
   ],
+  "[\"可用于 OpenCode 文本对话。\",\"Available for OpenCode text chat.\"]": [
+    "可用于 OpenCode 文本对话。",
+    "Available for OpenCode text chat."
+  ],
   "[\"摘录必须来自这条消息。\",\"Copy an exact excerpt from this message.\"]": [
     "摘录必须来自这条消息。",
     "Copy an exact excerpt from this message."
@@ -6486,6 +6510,10 @@
   "[\"模型在空闲超时内未发送响应数据。\",\"The model stopped sending data for longer than the response idle timeout.\"]": [
     "模型在空闲超时内未发送响应数据。",
     "The model stopped sending data for longer than the response idle timeout."
+  ],
+  "[\"OpenCode 支持发送文本和排队。\",\"OpenCode supports text messages and queued replies.\"]": [
+    "OpenCode 支持发送文本和排队。",
+    "OpenCode supports text messages and queued replies."
   ],
   "[\"目标\",\"Target\"]": [
     "目标",

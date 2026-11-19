@@ -34,12 +34,21 @@ from backend.models.chat_models import (
     ChatTurn,
 )
 from backend.models.telegram_models import TelegramUser
-from backend.services import chat_codex_read_only, chat_followups, chat_tools
+from backend.services import (
+    chat_codex_read_only,
+    chat_followups,
+    chat_opencode,
+    chat_tools,
+)
 from backend.services.agent_team.cloud_tasks import read_owned_cloud_task
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import BillingContext, bind_billing_context
-from backend.services.chat_execution_scope import ChatExecutionScope, active_chat_turn
+from backend.services.chat_execution_scope import (
+    ChatComposerRuntime,
+    ChatExecutionScope,
+    active_chat_turn,
+)
 from backend.services.chat_mcp import ChatMCP
 from backend.services.chat_memory_suggestions import (
     enqueue_completed_turn,
@@ -53,6 +62,7 @@ from backend.services.platform_runtime import (
     get_platform_runtime,
 )
 from backend.services.repository_memory_service import project_memory_context
+from backend.services.runtime_catalog import RuntimePin
 from backend.services.service_execution_capacity import (
     ServiceExecutionLeaseLost,
     current_service_execution_ownership,
@@ -124,6 +134,11 @@ class TurnAdmission:
     reasoning_effort: ReasoningEffort | None = None
     approval_mode: ApprovalMode = "ask"
     codex_read_only: chat_codex_read_only.ReadOnlyRoute | None = field(
+        default=None, repr=False
+    )
+    runtime_backend: ChatComposerRuntime = "pi"
+    runtime_pin: RuntimePin | None = None
+    opencode_route: chat_opencode.OpenCodeChatRoute | None = field(
         default=None, repr=False
     )
 
@@ -371,6 +386,7 @@ async def set_pi_turn_approval(
             ChatTurn.conversation_id == conversation_id,
             ChatTurn.status == "running",
             ChatTurn.codex_image_digest.is_(None),
+            ChatTurn.runtime_pin.is_(None),
         )
         .values(approval_mode=approval_mode)
     )
@@ -400,6 +416,8 @@ async def admit_turn(
     approval_mode: ApprovalMode = "ask",
     queued_followup: ChatFollowup | None = None,
     codex_routes: tuple[chat_codex_read_only.ReadOnlyRoute, ...] | None = None,
+    runtime_backend: ChatComposerRuntime = "pi",
+    opencode_route: chat_opencode.OpenCodeChatRoute | None = None,
 ) -> TurnAdmission:
     owner_id = user["user_id"]
     conversation = await get_conversation(db, conversation_id, owner_id, locked=True)
@@ -421,9 +439,20 @@ async def admit_turn(
             or reasoning_effort is not None
             or approval_mode != "ask"
             or queued_followup is not None
+            or runtime_backend != "pi"
         ):
             raise ChatError(422, "chat_codex_read_only_required")
         intent += (CODEX_READ_ONLY,)
+    if runtime_backend == "opencode":
+        if (
+            image is not None
+            or image_mime_type is not None
+            or reasoning_effort is not None
+            or approval_mode != "ask"
+        ):
+            raise ChatError(422, "chat_opencode_text_required")
+        chat_opencode.validate_message(message)
+        intent += (runtime_backend,)
     digest = hashlib.sha256(json.dumps(intent, ensure_ascii=False).encode()).hexdigest()
     lookup = select(ChatTurn).where(
         ChatTurn.conversation_id == conversation_id,
@@ -442,6 +471,7 @@ async def admit_turn(
             repository_id,
             [],
             True,
+            runtime_backend=runtime_backend,
         )
     if (
         queued_followup is None
@@ -455,8 +485,12 @@ async def admit_turn(
     ):
         raise ChatError(409, "chat_request_conflict")
 
-    candidate = codex_read_only = None
-    if codex_routes is None:
+    candidate = codex_read_only = runtime_pin = None
+    if runtime_backend == "opencode":
+        runtime_pin, candidate = await chat_opencode.admit(
+            db, opencode_route, model_option_id
+        )
+    elif codex_routes is None:
         candidate = await _admit_chat_model(
             model_option_id, reasoning_effort, image, image_mime_type
         )
@@ -516,6 +550,7 @@ async def admit_turn(
             repository_id,
             [],
             True,
+            runtime_backend=runtime_backend,
         )
     if updated.rowcount != 1:
         raise ChatError(409, "chat_turn_in_progress")
@@ -543,6 +578,10 @@ async def admit_turn(
         answer="",
         tool_events=[],
         codex_image_digest=codex_read_only.image_digest if codex_read_only else None,
+        runtime_pin=runtime_pin.model_dump(mode="json") if runtime_pin else None,
+        runtime_model_option_id=chat_model_option_id(candidate)
+        if runtime_pin
+        else None,
         memory_consent_version=conversation.memory_consent_version
         if conversation.memory_suggestions_enabled
         else None,
@@ -568,6 +607,9 @@ async def admit_turn(
         reasoning_effort=reasoning_effort,
         approval_mode=approval_mode,
         codex_read_only=codex_read_only,
+        runtime_backend=runtime_backend,
+        runtime_pin=runtime_pin,
+        opencode_route=opencode_route,
     )
 
 
@@ -823,11 +865,7 @@ async def _admit_tool_action(
         return {**result, "action_id": action.id}
 
 
-async def _run_chat(
-    admission: TurnAdmission, emit: Callable[[dict], Awaitable[None]]
-) -> tuple[str, str]:
-    runtime = get_platform_runtime()
-    client = AIApiClient()
+async def build_chat_context(admission: TurnAdmission):
     history = list(admission.messages)
     repo = None
     instructions = [
@@ -886,6 +924,15 @@ async def _run_chat(
         )
         history.insert(0, {"role": "user", "content": shared_experience})
     history.insert(0, {"role": "system", "content": "\n".join(instructions)})
+    return history, repo
+
+
+async def _run_chat(
+    admission: TurnAdmission, emit: Callable[[dict], Awaitable[None]]
+) -> tuple[str, str]:
+    runtime = get_platform_runtime()
+    client = AIApiClient()
+    history, repo = await build_chat_context(admission)
     events = []
     has_preview = False
     base_tools = chat_tools.definitions() if repo else []
@@ -1078,6 +1125,10 @@ async def _execute_turn(
     )
 
     async def invoke():
+        if admission.opencode_route is not None:
+            return await chat_opencode.run_turn(
+                admission, admission.opencode_route, emit, max_answer=_MAX_ANSWER
+            )
         if admission.codex_read_only is not None:
             return await chat_codex_read_only.run_turn(
                 admission, admission.codex_read_only, emit, max_answer=_MAX_ANSWER
@@ -1140,6 +1191,12 @@ async def stream_turn(admission: TurnAdmission) -> AsyncIterator[dict]:
     }
     if admission.codex_read_only is not None:
         admitted["runtime"] = CODEX_READ_ONLY
+    elif admission.runtime_backend == "opencode":
+        admitted["runtime"] = "opencode"
+        if admission.model_candidate is not None:
+            admitted["model_option_id"] = chat_model_option_id(
+                admission.model_candidate
+            )
     elif not admission.replayed:
         admitted["approval_mode"] = admission.approval_mode
     if admission.replayed:

@@ -14,8 +14,10 @@ from backend.services.agent_team.sandbox_client import (
     SandboxExecutionRunner,
     _canonicalize_socket_path,
 )
+from backend.services.chat_execution_scope import ChatExecutionScope
 from backend.services.codex_registration_authority import CodexRegistrationAuthority
 from backend.services.opencode_provider_control import OpenCodeProviderControl
+from backend.services.runtime_catalog import RuntimePin
 from backend.services.service_execution_capacity import ExecutionOwnership
 from sandboxer.src.sakura_ai_sandboxer.opencode_enrollment import (
     EnrollmentUnavailable,
@@ -34,11 +36,13 @@ class AppOpenCodeEnrollment:
         self,
         runner: SandboxExecutionRunner,
         *,
-        task_id: int,
-        execution_round: int,
+        task_id: int | None = None,
+        execution_round: int | None = None,
         owner: ExecutionOwnership,
         candidate: ResolvedModel,
         read_idle: float | None = None,
+        chat: ChatExecutionScope | None = None,
+        runtime_pin: RuntimePin | None = None,
         session_factory=None,
     ) -> OpenCodeProviderControl:
         image = self.policy.image_digest
@@ -54,6 +58,8 @@ class AppOpenCodeEnrollment:
             candidate=candidate,
             image_digest=image,
             authority=self.authority,
+            chat=chat,
+            runtime_pin=runtime_pin,
             read_idle=read_idle,
             session_factory=session_factory,
         )

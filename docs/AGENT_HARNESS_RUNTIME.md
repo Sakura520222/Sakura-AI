@@ -267,7 +267,9 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 管理员可通过 `/api/v1/agent/runtime/catalog/{backend}` 读取已登记制品。登记使用 `backend`、`version`、`protocol` 和 OCI manifest 的 `sha256` 摘要。App 对照受保护的部署 manifest、现有 sandboxd Unix 套接字身份和 daemon 的只读镜像检查验证制品。Docker 本地镜像配置 ID 单独用于诊断。目录枚举读取已安装镜像，不启动容器。
 
-OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollment.json`。目录由 root 和套接字组持有，权限为 `0750`。文件由相同身份持有，权限为 `0640`。文件字段为 `schema`、`release`、`image_digest`、`app_uid`、`app_gid`、`daemon_uid`、`daemon_gid` 和 `socket_group`，当前 schema 为 `sakura-opencode-acp-v1`，版本为 `1.19.6`。隔离工作区的显式探测可确认 ACP v1 握手。通用任务激活与回滚需要相应工厂，核心任务当前由 Pi 执行。
+OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollment.json`。目录由 root 和套接字组持有，权限为 `0750`。文件由相同身份持有，权限为 `0640`。文件字段为 `schema`、`release`、`image_digest`、`app_uid`、`app_gid`、`daemon_uid`、`daemon_gid` 和 `socket_group`，当前 schema 为 `sakura-opencode-acp-v1`，版本为 `1.19.6`。显式探测可确认 ACP v1 握手。
+
+要启用 OpenCode 文本对话，将 `image_digest` 指向宿主机已安装的 `仓库@sha256:摘要`，并填写与已配置主模型匹配的 `model_id`。创建 `opencode-authority` 子目录，由登记的 App UID 和套接字组持有，权限为 `0750`。Docker 部署需要把此子目录以可写方式单独挂载到 App 使用的控制目录。重启 App 与 sandboxd 后，管理员可在运行时目录登记并激活该版本。停用阻止新轮次接入，显式启用会重新核验镜像。聊天中选择 OpenCode 后可使用多轮文本、记忆、流式输出和排队，图片和仓库工具可在 Pi 中使用。
 
 每次更改在事务内校验目录修订并记录管理员审计。停用活动制品会清除新任务的选择指针。回滚仅指向上一次选择且仍可由主机运行的制品。已有会话仍使用原工件。后续工厂应在任务准入事务中调用 `pin_active_runtime`，随任务保存其精确绑定。恢复时调用 `resolve_pinned_runtime` 复核同一制品，失败时保留原绑定和诊断。数据库目录本身不负责启动进程或下载制品。
 
@@ -275,7 +277,7 @@ OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollmen
 
 Codex supports a scoped Chat query when the protected deployment manifest enables both `read_tools` and `chat_read_tools`. The main role needs a matching OpenAI Responses model with streaming, tools, and token usage. In a repository conversation, choose **Codex read-only** and ask for the published evidence of one of your Cloud Tasks. The runner uses a private provider socket in a networkless, read-only container. The App verifies the conversation owner and current repository access, and meters the initial request and tool continuation separately. Pi remains the default and handles general coding tasks. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
-The OpenCode 1.19.6 Linux test uses the packaged launcher, its private Unix socket, and the App's durable usage meter. A synthetic provider verifies one streamed call, a native history reload, and one wallet debit. The administrator catalog currently offers the ACP probe.
+The OpenCode 1.19.6 host profile supports ACP probes and metered text chat. To enable chat, set `image_digest` to the installed `repository@sha256:digest` and add the `model_id` of a matching configured main model. Create an `opencode-authority` directory with mode `0750`, owned by the registered App UID and socket group. In Docker, bind that subdirectory read-write inside the App's control directory. Restart the App and sandboxd, then register and activate the verified artifact in the administrator catalog. Disabling blocks new turns, and explicitly enabling the version verifies it again. OpenCode Chat supports text history, memory, streaming replies, and queued messages. Pi supports images and repository tools.
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 

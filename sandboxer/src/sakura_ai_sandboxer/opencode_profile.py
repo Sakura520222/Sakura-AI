@@ -19,6 +19,13 @@ def provider_call_id(task_id: int, execution_round: int, request_id: str) -> str
     ).hex
 
 
+def chat_provider_call_id(conversation_id: str, turn_id: str, request_id: str) -> str:
+    return uuid5(
+        NAMESPACE_URL,
+        f"sakura:opencode:chat-provider:{conversation_id}:{turn_id}:{request_id}",
+    ).hex
+
+
 @dataclass(frozen=True, slots=True)
 class OpenCodeProviderRelay:
     port: int

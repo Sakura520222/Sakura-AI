@@ -4743,6 +4743,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/opencode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Opencode Options */
+        get: operations["opencode_options_api_v1_chat_opencode_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/conversations": {
         parameters: {
             query?: never;
@@ -5482,6 +5499,8 @@ export interface components {
             disabled_at: string | null;
             /** Selectable */
             selectable: boolean;
+            /** Can Activate */
+            can_activate: boolean;
         };
         /** BackupMetadata */
         BackupMetadata: {
@@ -5665,7 +5684,9 @@ export interface components {
             /** Mcp Reads Granted */
             mcp_reads_granted: boolean;
             /** Running Runtime */
-            running_runtime: ("pi" | "codex_read_only") | null;
+            running_runtime: ("pi" | "codex_read_only" | "opencode") | null;
+            /** Running Model Option Id */
+            running_model_option_id: string | null;
             active_pi_approval: components["schemas"]["ActivePiApproval"] | null;
             /** Turns */
             turns: {
@@ -5708,15 +5729,6 @@ export interface components {
          * @enum {string}
          */
         CodexApprovalMode: "ask" | "auto" | "bypass";
-        /** CodexReadOnlyModel */
-        CodexReadOnlyModel: {
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            /** Provider */
-            provider: string;
-        };
         /** CodexReadOnlyOptions */
         CodexReadOnlyOptions: {
             /**
@@ -5734,7 +5746,7 @@ export interface components {
             /** Available */
             available: boolean;
             /** Models */
-            models: components["schemas"]["CodexReadOnlyModel"][];
+            models: components["schemas"]["NativeChatModel"][];
         };
         /**
          * CompleteSetupRequest
@@ -6134,6 +6146,12 @@ export interface components {
              * @enum {string}
              */
             approval_mode: "ask" | "auto" | "bypass";
+            /**
+             * Runtime Backend
+             * @default pi
+             * @enum {string}
+             */
+            runtime_backend: "pi" | "opencode";
         };
         /** FollowupView */
         FollowupView: {
@@ -6151,6 +6169,11 @@ export interface components {
              * @enum {string}
              */
             state: "pending" | "delivered" | "cancelled";
+            /**
+             * Runtime Backend
+             * @enum {string}
+             */
+            runtime_backend: "pi" | "opencode";
         };
         /** FollowupsView */
         FollowupsView: {
@@ -6456,6 +6479,15 @@ export interface components {
              */
             reason: string;
         };
+        /** NativeChatModel */
+        NativeChatModel: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Provider */
+            provider: string;
+        };
         /** NewConversation */
         NewConversation: {
             /** Title */
@@ -6477,6 +6509,15 @@ export interface components {
             code: string;
             /** State */
             state: string;
+        };
+        /** OpenCodeChatOptions */
+        OpenCodeChatOptions: {
+            /** Available */
+            available: boolean;
+            /** Version */
+            version: string | null;
+            /** Models */
+            models: components["schemas"]["NativeChatModel"][];
         };
         /** PaymentEventResolutionRequest */
         PaymentEventResolutionRequest: {
@@ -7015,6 +7056,12 @@ export interface components {
              * @enum {string}
              */
             approval_mode: "ask" | "auto" | "bypass";
+            /**
+             * Runtime Backend
+             * @default pi
+             * @enum {string}
+             */
+            runtime_backend: "pi" | "opencode";
         };
         /** SkillList */
         SkillList: {
@@ -16316,6 +16363,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatOptions"];
+                };
+            };
+        };
+    };
+    opencode_options_api_v1_chat_opencode_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenCodeChatOptions"];
                 };
             };
         };

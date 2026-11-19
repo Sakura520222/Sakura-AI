@@ -60,6 +60,7 @@ class ArtifactView(catalog.ArtifactIdentity):
     registered_at: str
     disabled_at: str | None
     selectable: bool
+    can_activate: bool
 
 
 class RegistrationCandidate(catalog.ArtifactIdentity):
@@ -134,6 +135,7 @@ async def _artifact_view(
 ) -> ArtifactView:
     identity = catalog.artifact_identity(item)
     enabled = item.disabled_at is None
+    can_activate = await catalog.can_select(registry, identity)
     return ArtifactView(
         **identity.model_dump(),
         id=item.id,
@@ -141,7 +143,8 @@ async def _artifact_view(
         state="registered" if enabled else "disabled",
         registered_at=format_rfc3339(item.registered_at),
         disabled_at=None if enabled else format_rfc3339(item.disabled_at),
-        selectable=enabled and await catalog.can_select(registry, identity),
+        selectable=enabled and can_activate,
+        can_activate=can_activate,
     )
 
 

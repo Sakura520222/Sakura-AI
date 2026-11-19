@@ -13118,6 +13118,27 @@
         }
       }
     },
+    "/api/v1/chat/opencode": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Opencode Options",
+        "operationId": "opencode_options_api_v1_chat_opencode_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenCodeChatOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/chat/conversations": {
       "get": {
         "tags": [
@@ -15686,6 +15707,10 @@
           "selectable": {
             "type": "boolean",
             "title": "Selectable"
+          },
+          "can_activate": {
+            "type": "boolean",
+            "title": "Can Activate"
           }
         },
         "additionalProperties": false,
@@ -15700,7 +15725,8 @@
           "state",
           "registered_at",
           "disabled_at",
-          "selectable"
+          "selectable",
+          "can_activate"
         ],
         "title": "ArtifactView"
       },
@@ -16181,7 +16207,8 @@
                 "type": "string",
                 "enum": [
                   "pi",
-                  "codex_read_only"
+                  "codex_read_only",
+                  "opencode"
                 ]
               },
               {
@@ -16189,6 +16216,17 @@
               }
             ],
             "title": "Running Runtime"
+          },
+          "running_model_option_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Model Option Id"
           },
           "active_pi_approval": {
             "anyOf": [
@@ -16240,6 +16278,7 @@
           "mcp_reads_enabled",
           "mcp_reads_granted",
           "running_runtime",
+          "running_model_option_id",
           "active_pi_approval",
           "turns",
           "actions",
@@ -16326,29 +16365,6 @@
         ],
         "title": "CodexApprovalMode"
       },
-      "CodexReadOnlyModel": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          },
-          "provider": {
-            "type": "string",
-            "title": "Provider"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "label",
-          "provider"
-        ],
-        "title": "CodexReadOnlyModel"
-      },
       "CodexReadOnlyOptions": {
         "properties": {
           "backend": {
@@ -16369,7 +16385,7 @@
           },
           "models": {
             "items": {
-              "$ref": "#/components/schemas/CodexReadOnlyModel"
+              "$ref": "#/components/schemas/NativeChatModel"
             },
             "type": "array",
             "title": "Models"
@@ -17402,6 +17418,15 @@
             ],
             "title": "Approval Mode",
             "default": "ask"
+          },
+          "runtime_backend": {
+            "type": "string",
+            "enum": [
+              "pi",
+              "opencode"
+            ],
+            "title": "Runtime Backend",
+            "default": "pi"
           }
         },
         "additionalProperties": false,
@@ -17438,6 +17463,14 @@
               "cancelled"
             ],
             "title": "State"
+          },
+          "runtime_backend": {
+            "type": "string",
+            "enum": [
+              "pi",
+              "opencode"
+            ],
+            "title": "Runtime Backend"
           }
         },
         "type": "object",
@@ -17445,7 +17478,8 @@
           "id",
           "message",
           "delivery",
-          "state"
+          "state",
+          "runtime_backend"
         ],
         "title": "FollowupView"
       },
@@ -18261,6 +18295,29 @@
         "type": "object",
         "title": "Moderation"
       },
+      "NativeChatModel": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "provider"
+        ],
+        "title": "NativeChatModel"
+      },
       "NewConversation": {
         "properties": {
           "title": {
@@ -18313,6 +18370,39 @@
         ],
         "title": "OAuthCallbackRequest",
         "description": "OAuth 回调请求（移动端）"
+      },
+      "OpenCodeChatOptions": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/NativeChatModel"
+            },
+            "type": "array",
+            "title": "Models"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "version",
+          "models"
+        ],
+        "title": "OpenCodeChatOptions"
       },
       "PaymentEventResolutionRequest": {
         "properties": {
@@ -19876,6 +19966,15 @@
             ],
             "title": "Approval Mode",
             "default": "ask"
+          },
+          "runtime_backend": {
+            "type": "string",
+            "enum": [
+              "pi",
+              "opencode"
+            ],
+            "title": "Runtime Backend",
+            "default": "pi"
           }
         },
         "additionalProperties": false,

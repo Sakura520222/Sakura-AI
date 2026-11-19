@@ -5,12 +5,13 @@ import json
 from typing import Literal
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend.core.time_service import now_utc
 from backend.models import database
 from backend.models.chat_models import ChatFollowup, ChatTurn
+from backend.services.chat_execution_scope import ChatComposerRuntime
 
 FollowupDelivery = Literal["steer", "queue"]
 
@@ -43,6 +44,7 @@ async def enqueue(
     model_option_id=None,
     reasoning_effort=None,
     approval_mode="ask",
+    runtime_backend: ChatComposerRuntime = "pi",
 ):
     from backend.services.chat_service import CHAT_APPROVAL_MODES, ChatError
 
@@ -53,9 +55,21 @@ async def enqueue(
         raise ChatError(422, "chat_approval_mode_unavailable")
     if delivery == "steer":
         approval_mode = "ask"
+    if runtime_backend == "opencode":
+        from backend.services.chat_opencode import validate_message
+
+        if (
+            delivery != "queue"
+            or approval_mode != "ask"
+            or reasoning_effort is not None
+        ):
+            raise ChatError(422, "chat_opencode_text_required")
+        validate_message(message)
     intent = (message, delivery, model_option_id, reasoning_effort)
     if approval_mode != "ask":
         intent += (approval_mode,)
+    if runtime_backend != "pi":
+        intent += (runtime_backend,)
     digest = hashlib.sha256(json.dumps(intent, ensure_ascii=False).encode()).hexdigest()
     lookup = select(ChatFollowup).where(
         ChatFollowup.conversation_id == conversation_id,
@@ -85,7 +99,10 @@ async def enqueue(
             and await db.scalar(
                 select(ChatTurn.id).where(
                     ChatTurn.id == turn,
-                    ChatTurn.codex_image_digest.is_not(None),
+                    or_(
+                        ChatTurn.codex_image_digest.is_not(None),
+                        ChatTurn.runtime_pin.is_not(None),
+                    ),
                 )
             )
             is not None
@@ -111,6 +128,7 @@ async def enqueue(
         model_option_id=model_option_id,
         reasoning_effort=reasoning_effort,
         approval_mode=approval_mode,
+        runtime_backend=runtime_backend,
     )
     db.add(row)
     try:
@@ -141,6 +159,7 @@ async def list_pending(db, conversation_id, owner_id):
             "id": row.id,
             "message": row.message,
             "state": row.state,
+            "runtime_backend": row.runtime_backend,
             "delivery": "queue"
             if row.delivery == "steer" and row.turn_id != live_turn
             else row.delivery,
@@ -149,7 +168,7 @@ async def list_pending(db, conversation_id, owner_id):
     ]
 
 
-async def start_queued(db, conversation_id, followup_id, user):
+async def start_queued(db, conversation_id, followup_id, user, *, opencode_route=None):
     from backend.services.chat_service import ChatError, admit_turn
 
     conversation = await _owned_conversation(db, conversation_id, user["user_id"])
@@ -181,6 +200,8 @@ async def start_queued(db, conversation_id, followup_id, user):
         model_option_id=row.model_option_id,
         reasoning_effort=row.reasoning_effort,
         approval_mode=row.approval_mode,
+        runtime_backend=row.runtime_backend,
+        opencode_route=opencode_route if row.runtime_backend == "opencode" else None,
         queued_followup=row,
     )
 

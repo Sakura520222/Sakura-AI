@@ -56,13 +56,20 @@ type Conversation = Omit<
   components["schemas"]["ChatConversationDetailResponse"],
   | "mcp_reads_granted"
   | "running_runtime"
+  | "running_model_option_id"
   | "active_pi_approval"
   | "turns"
   | "actions"
   | "next"
 >;
 type ActivePiApproval = components["schemas"]["ActivePiApproval"];
-type ChatRuntime = "pi" | "codex_read_only";
+type ChatRuntime = NonNullable<
+  components["schemas"]["ChatConversationDetailResponse"]["running_runtime"]
+>;
+type NativeChoice = {
+  runtime: Exclude<ChatRuntime, "pi">;
+  model?: string;
+};
 interface ToolEvent {
   name: string;
   status: string;
@@ -79,6 +86,7 @@ interface Turn {
   tool_events: ToolEvent[];
   guidance?: string[];
   runtime?: ChatRuntime;
+  runtime_version?: string;
 }
 interface Action {
   id: string;
@@ -110,6 +118,7 @@ interface LiveTurn {
   runtime: ChatRuntime;
   turnId?: string;
   approvalMode?: ApprovalMode;
+  modelOptionId?: string;
   message: string;
   answer: string;
   tools: ToolEvent[];
@@ -122,6 +131,7 @@ type StreamEvent =
       turn_id: string;
       replayed: boolean;
       approval_mode?: ApprovalMode;
+      model_option_id?: string;
     }
   | { type: "text"; text: string; replace?: boolean }
   | ({ type: "tool" } & ToolEvent)
@@ -174,6 +184,21 @@ function useErrorText() {
         return t(
           "此仓库的 Codex 只读查询暂不可用。",
           "Codex read-only is unavailable for this repository.",
+        );
+      case "chat_opencode_unavailable":
+        return t(
+          "OpenCode 暂不可用。请检查管理员启用的版本和主模型。",
+          "OpenCode is unavailable. Check the version and main model enabled by an administrator.",
+        );
+      case "chat_opencode_text_required":
+        return t(
+          "OpenCode 支持发送文本和排队。",
+          "OpenCode supports text messages and queued replies.",
+        );
+      case "chat_opencode_message_too_long":
+        return t(
+          "这条消息超出 OpenCode 的文本长度限制。请分段发送。",
+          "This message exceeds the OpenCode text limit. Send it in smaller parts.",
         );
       case "chat_request_conflict":
         return t(
@@ -336,8 +361,8 @@ export default function ChatPage() {
   const [repository, setRepository] = useState("");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [choices, setChoices] = useState<Record<string, ComposerSelection>>({});
-  const [readOnlyChoices, setReadOnlyChoices] = useState<
-    Record<string, { model?: string }>
+  const [nativeChoices, setNativeChoices] = useState<
+    Record<string, NativeChoice>
   >({});
   const [historyOpen, setHistoryOpen] = useState(false);
   const [delivery, setDelivery] = useState<FollowupDelivery>("steer");
@@ -403,7 +428,7 @@ export default function ChatPage() {
   });
   const active = detail.data;
   const running = !!live || !!active?.running;
-  const readOnlyChoice = readOnlyChoices[selected];
+  const nativeChoice = nativeChoices[selected];
   const runningRuntime = live?.runtime ?? active?.running_runtime;
   const piApproval = live
     ? live.conversation === selected && live.turnId && live.approvalMode
@@ -413,7 +438,10 @@ export default function ChatPage() {
   const approvalMode =
     piApproval?.approval_mode ?? choice.overrides.approval_mode;
   const codexRunning = running && runningRuntime === "codex_read_only";
-  const codexSelected = codexRunning || (!running && !!readOnlyChoice);
+  const runtime = running ? runningRuntime ?? "pi" : nativeChoice?.runtime ?? "pi";
+  const codexSelected = runtime === "codex_read_only";
+  const opencodeSelected = runtime === "opencode";
+  const nativeSelected = runtime !== "pi";
   const codexOptions = useQuery({
     queryKey: ["chat-codex-read-only", selected],
     queryFn: ({ signal }) =>
@@ -432,13 +460,31 @@ export default function ChatPage() {
     !codexOptions.isError &&
     !!codexOptions.data?.available &&
     codexOptions.data.models.length > 0;
-  const codexModelAvailable =
-    !readOnlyChoice?.model ||
-    codexOptions.data?.models.some(
-      (model) => model.id === readOnlyChoice.model,
-    );
+  const opencodeOptions = useQuery({
+    queryKey: ["chat-opencode"],
+    queryFn: ({ signal }) =>
+      api<components["schemas"]["OpenCodeChatOptions"]>(
+        `${base}/opencode`,
+        { signal },
+      ),
+    retry: false,
+  });
+  const opencodeAvailable =
+    !opencodeOptions.isError &&
+    !!opencodeOptions.data?.available &&
+    opencodeOptions.data.models.length > 0;
+  const nativeOptions = codexSelected ? codexOptions : opencodeOptions;
+  const nativeAvailable = codexSelected ? codexAvailable : opencodeAvailable;
+  const admittedNativeModel =
+    live?.modelOptionId ?? active?.running_model_option_id ?? undefined;
+  const nativeModel =
+    (nativeChoice?.runtime === runtime ? nativeChoice.model : undefined) ??
+    admittedNativeModel;
+  const nativeModelAvailable =
+    !nativeModel || nativeOptions.data?.models.some((model) => model.id === nativeModel);
+  const canSendNative = nativeAvailable && nativeModelAvailable;
   const acceptsImage =
-    !codexSelected &&
+    !nativeSelected &&
     (choice.effectiveModel?.vision ?? !!capabilities.data?.image_input);
   const incompatibleImage = !!draft.image && !acceptsImage;
   const followups = useQuery({
@@ -458,8 +504,9 @@ export default function ChatPage() {
   const canFollow =
     !!selected &&
     followups.isSuccess &&
-    runningRuntime === "pi" &&
+    (runningRuntime === "pi" || runningRuntime === "opencode") &&
     (live ? live.admitted : !!active?.running);
+  const followupDelivery = opencodeSelected ? "queue" : delivery;
   const refresh = async () => {
     await Promise.all([
       client.invalidateQueries({ queryKey: ["chat-list"] }),
@@ -589,6 +636,7 @@ export default function ChatPage() {
               admitted: true,
               turnId: message.turn_id,
               approvalMode: message.approval_mode,
+              modelOptionId: message.model_option_id,
             },
         );
       }
@@ -633,7 +681,7 @@ export default function ChatPage() {
       follow.current = true;
       setLive({
         conversation,
-        runtime: "pi",
+        runtime: item.runtime_backend,
         message: item.message,
         answer: "",
         tools: [],
@@ -717,7 +765,12 @@ export default function ChatPage() {
     )
       return;
     const { model_option_id, reasoning_effort } = choice.overrides;
-    const body = {
+    const body = opencodeSelected ? {
+      message,
+      delivery: "queue",
+      runtime_backend: "opencode",
+      model_option_id: nativeModel,
+    } : {
       message,
       delivery: mode,
       model_option_id,
@@ -768,13 +821,13 @@ export default function ChatPage() {
     )
       return;
     event.preventDefault();
-    void sendFollowup(event.ctrlKey || event.metaKey ? "queue" : delivery);
+    void sendFollowup(event.ctrlKey || event.metaKey ? "queue" : followupDelivery);
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (canFollow) {
-      await sendFollowup(delivery);
+      await sendFollowup(followupDelivery);
       return;
     }
     if (
@@ -782,15 +835,18 @@ export default function ChatPage() {
       active?.running ||
       followupInFlight.current ||
       changeApprovalMode.isPending ||
-      (codexSelected &&
-        (!selected || !codexAvailable || !codexModelAvailable)) ||
+      (codexSelected && !selected) ||
+      (nativeSelected && !canSendNative) ||
       incompatibleImage ||
       (!draft.message.trim() && !draft.image)
     )
       return;
-    const runtime = codexSelected ? "codex_read_only" : "pi";
-    const payload = codexSelected
-      ? { message: draft.message, model_option_id: readOnlyChoice?.model }
+    const payload = nativeSelected
+      ? {
+          message: draft.message,
+          model_option_id: nativeModel,
+          runtime_backend: opencodeSelected ? "opencode" : undefined,
+        }
       : {
           message: draft.message,
           image: draft.image?.data,
@@ -835,6 +891,13 @@ export default function ChatPage() {
           delete next[selected];
           return next;
         });
+        if (nativeChoice) {
+          setNativeChoices((previous) => {
+            const next = { ...previous, [id]: nativeChoice };
+            delete next[selected];
+            return next;
+          });
+        }
         setLive({
           conversation: id,
           runtime,
@@ -871,14 +934,17 @@ export default function ChatPage() {
     } catch (error) {
       if (!request.signal.aborted) setNotice(error);
       if (
-        codexSelected &&
+        nativeSelected &&
         [
           "chat_codex_read_only_unavailable",
+          "chat_opencode_unavailable",
           "chat_model_option_unavailable",
         ].includes(String(chatErrorCode(error)))
       ) {
         void client.invalidateQueries({
-          queryKey: ["chat-codex-read-only", selected],
+          queryKey: codexSelected
+            ? ["chat-codex-read-only", selected]
+            : ["chat-opencode"],
         });
       }
     } finally {
@@ -911,11 +977,18 @@ export default function ChatPage() {
   }
 
   function changeRuntime(runtime: string) {
-    if (running || !selected) return;
+    if (running) return;
     setNotice(null);
-    setReadOnlyChoices((previous) => {
-      if (runtime === "codex_read_only" && codexAvailable) {
-        return { ...previous, [selected]: previous[selected] ?? {} };
+    setNativeChoices((previous) => {
+      if (
+        (runtime === "codex_read_only" && codexAvailable) ||
+        (runtime === "opencode" && opencodeAvailable)
+      ) {
+        const selectedChoice = previous[selected];
+        return {
+          ...previous,
+          [selected]: selectedChoice?.runtime === runtime ? selectedChoice : { runtime },
+        };
       }
       const next = { ...previous };
       delete next[selected];
@@ -1254,6 +1327,7 @@ export default function ChatPage() {
                       tools={turn.tool_events}
                       guidance={turn.guidance}
                       runtime={turn.runtime}
+                      runtimeVersion={turn.runtime_version}
                       date={turn.created_at}
                       error={turn.error}
                       onRemember={
@@ -1340,7 +1414,7 @@ export default function ChatPage() {
                   )}
                 </p>
               )}
-              {unavailable && !codexSelected && (
+              {unavailable && !nativeSelected && (
                 <p role="status" className="wf-notice">
                   {errorText(
                     !capabilities.data?.runtime_available
@@ -1369,18 +1443,23 @@ export default function ChatPage() {
                       />
                     </label>
                   )}
-                  {(codexAvailable || readOnlyChoice || codexRunning) && (
+                  {(codexAvailable || opencodeAvailable || nativeChoice || nativeSelected) && (
                     <label className="chat-composer-choice chat-runtime-choice">
                       <span>{t("运行时", "Runtime")}</span>
                       <select
-                        value={codexSelected ? "codex_read_only" : "pi"}
+                        value={runtime}
                         disabled={running}
                         aria-describedby={
-                          codexSelected ? "chat-codex-help" : undefined
+                          nativeSelected ? "chat-native-help" : undefined
                         }
                         onChange={(event) => changeRuntime(event.target.value)}
                       >
                         <option value="pi">Pi</option>
+                        {(opencodeAvailable || opencodeSelected) && (
+                          <option value="opencode" disabled={!opencodeAvailable}>
+                            {t("OpenCode 文本对话", "OpenCode text chat")}
+                          </option>
+                        )}
                         <option
                           value="codex_read_only"
                           disabled={!codexAvailable}
@@ -1395,8 +1474,8 @@ export default function ChatPage() {
                     aria-describedby={
                       canFollow
                         ? "chat-followup-keyboard"
-                        : codexSelected
-                          ? "chat-codex-help"
+                        : nativeSelected
+                          ? "chat-native-help"
                           : undefined
                     }
                     value={draft.message}
@@ -1443,10 +1522,10 @@ export default function ChatPage() {
                       </button>
                       {incompatibleImage && (
                         <p className="chat-composer-note" role="status">
-                          {codexSelected
+                          {nativeSelected
                             ? t(
-                                "移除图片后即可发送只读查询。",
-                                "Remove the image to send the read-only query.",
+                                "移除图片后即可发送文本。",
+                                "Remove the image to send text.",
                               )
                             : t(
                                 "请选择支持图片的模型，或移除图片。",
@@ -1460,7 +1539,7 @@ export default function ChatPage() {
                     className="chat-composer-toolbar"
                     data-followup={canFollow}
                   >
-                    {!codexSelected && (
+                    {!nativeSelected && (
                       <div className="chat-composer-start">
                         {acceptsImage && !running && (
                           <label
@@ -1530,19 +1609,19 @@ export default function ChatPage() {
                     )}
                     <div
                       className="chat-composer-end"
-                      data-read-only={codexSelected || undefined}
+                      data-read-only={nativeSelected || undefined}
                     >
-                      {codexSelected ? (
+                      {nativeSelected ? (
                         <ModelControl
-                          models={codexOptions.data?.models}
-                          value={readOnlyChoice?.model}
-                          disabled={running || !codexAvailable}
-                          onChange={(model) =>
-                            setReadOnlyChoices((previous) => ({
+                          models={nativeOptions.data?.models}
+                          value={nativeModel}
+                          disabled={codexRunning || !nativeAvailable}
+                          onChange={(model) => {
+                            setNativeChoices((previous) => ({
                               ...previous,
-                              [selected]: { model: model || undefined },
-                            }))
-                          }
+                              [selected]: { runtime, model: model || undefined },
+                            }));
+                          }}
                         />
                       ) : (
                         <ModelControls
@@ -1576,14 +1655,14 @@ export default function ChatPage() {
                             className="button primary chat-send"
                             disabled={
                               sendingFollowup ||
-                              (delivery === "queue" &&
+                              (followupDelivery === "queue" &&
                                 changeApprovalMode.isPending) ||
                               !draft.message.trim() ||
                               !!draft.image
                             }
                           >
                             <Send size={15} />
-                            {delivery === "queue"
+                            {followupDelivery === "queue"
                               ? t("排队", "Queue")
                               : t("引导", "Steer")}
                           </button>
@@ -1592,8 +1671,8 @@ export default function ChatPage() {
                             <button
                               className="button primary chat-send"
                               disabled={
-                                (codexSelected
-                                  ? !codexAvailable || !codexModelAvailable
+                                (nativeSelected
+                                  ? !canSendNative
                                   : !!unavailable ||
                                     capabilities.isPending ||
                                     capabilities.isError) ||
@@ -1611,9 +1690,14 @@ export default function ChatPage() {
                       </div>
                     </div>
                   </div>
-                  {codexSelected ? (
-                    <div id="chat-codex-help" className="chat-composer-note">
-                      {codexRunning
+                  {nativeSelected ? (
+                    <div id="chat-native-help" className="chat-composer-note">
+                      {opencodeSelected
+                        ? t(
+                            "OpenCode 用于文本对话。图片、仓库工具和审批可在 Pi 中使用。",
+                            "OpenCode handles text chat. For images, repository tools, and approvals, use Pi.",
+                          )
+                        : codexRunning
                         ? t(
                             "查询完成后可发送下一条消息。",
                             "Send the next message when this query finishes.",
@@ -1622,21 +1706,22 @@ export default function ChatPage() {
                             "读取你在当前仓库中的云端任务证据。",
                             "Read evidence from one of your Cloud Tasks in this repository.",
                           )}
-                      {!codexRunning &&
-                        (!codexAvailable || !codexModelAvailable) && (
+                      {!running && !canSendNative && (
                           <span role="status">
                             {errorText(
-                              codexAvailable
+                              nativeAvailable
                                 ? "chat_model_option_unavailable"
-                                : "chat_codex_read_only_unavailable",
+                                : opencodeSelected
+                                  ? "chat_opencode_unavailable"
+                                  : "chat_codex_read_only_unavailable",
                             )}
                           </span>
                         )}
-                      {!codexRunning && codexOptions.isError && (
+                      {!running && nativeOptions.isError && (
                         <button
                           type="button"
                           className="button"
-                          onClick={() => void codexOptions.refetch()}
+                          onClick={() => void nativeOptions.refetch()}
                         >
                           {t("重试", "Retry")}
                         </button>
@@ -1667,10 +1752,12 @@ export default function ChatPage() {
                       id="chat-followup-keyboard"
                       className="chat-composer-note"
                     >
-                      {t(
-                        "Enter 提交 · Ctrl+Enter 排队",
-                        "Enter to submit · Ctrl+Enter to queue",
-                      )}
+                      {opencodeSelected
+                        ? t("按 Enter 将消息排队。", "Press Enter to queue the message.")
+                        : t(
+                            "Enter 提交 · Ctrl+Enter 排队",
+                            "Enter to submit · Ctrl+Enter to queue",
+                          )}
                     </p>
                   )}
                 </form>
@@ -1706,6 +1793,7 @@ function TurnView({
   tools,
   guidance,
   runtime,
+  runtimeVersion,
   date,
   image,
   error,
@@ -1719,6 +1807,7 @@ function TurnView({
   tools: ToolEvent[];
   guidance?: string[];
   runtime?: ChatRuntime;
+  runtimeVersion?: string;
   date?: string;
   image?: string;
   error?: string | null;
@@ -1763,6 +1852,11 @@ function TurnView({
         {runtime === "codex_read_only" && (
           <p className="chat-composer-note">
             {t("Codex 只读查询", "Codex read-only")}
+          </p>
+        )}
+        {runtime === "opencode" && (
+          <p className="chat-composer-note">
+            {runtimeVersion ? `OpenCode ${runtimeVersion}` : "OpenCode"}
           </p>
         )}
         {!!guidance?.length && (

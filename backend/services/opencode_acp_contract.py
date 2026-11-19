@@ -5,8 +5,9 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from inspect import isawaitable
 from typing import Protocol
 from uuid import UUID
 
@@ -40,6 +41,7 @@ _STOP_REASONS = ("end_turn", "cancelled", "max_tokens", "refusal")
 # ACP 1.19.6 also advertises the built-in customize-opencode skill. The
 # composer still rejects slash prompts before sending any session/prompt.
 _BUILTIN_COMMANDS = ("init", "review", "compact", "customize-opencode")
+TextSink = Callable[[str], Awaitable[None] | None]
 
 
 class OpenCodeError(PlatformRuntimeError):
@@ -180,7 +182,7 @@ class _TurnEvents:
         session_id: str | None = None,
         *,
         replay: bool = False,
-        on_text: Callable[[str], None] | None = None,
+        on_text: TextSink | None = None,
     ):
         self.session_id = session_id
         self.replay = replay
@@ -192,7 +194,7 @@ class _TurnEvents:
             raise OpenCodeError("opencode_session_mismatch")
         self.session_id = session_id
 
-    def accept(self, params: dict) -> None:
+    async def accept(self, params: dict) -> None:
         session_id = _identifier(params.get("sessionId"), _SESSION_ID)
         update = _object(params.get("update"))
         kind = update.get("sessionUpdate")
@@ -232,7 +234,9 @@ class _TurnEvents:
             raise OpenCodeError("opencode_unexpected_message")
         self.history.add(kind, message_id, content["text"])
         if self.on_text and content["text"]:
-            self.on_text(content["text"])
+            delivery = self.on_text(content["text"])
+            if isawaitable(delivery):
+                await delivery
 
 
 def _verify_commands(update: dict) -> None:
@@ -262,7 +266,7 @@ class _ACPConnection:
         self,
         method: str,
         params: dict,
-        update: Callable[[dict], None] | None = None,
+        update: Callable[[dict], Awaitable[None]] | None = None,
         *,
         stop: asyncio.Event | None = None,
         prompt_session: str | None = None,
@@ -327,7 +331,7 @@ class _ACPConnection:
         return "opencode_outcome_unknown" if self.active_prompt else setup_error
 
     async def _response(
-        self, request_id: int, update: Callable[[dict], None] | None
+        self, request_id: int, update: Callable[[dict], Awaitable[None]] | None
     ) -> dict:
         while True:
             try:
@@ -370,13 +374,13 @@ class _ACPConnection:
             return _object(frame["result"])
 
     async def _inbound(
-        self, frame: dict, update: Callable[[dict], None] | None
+        self, frame: dict, update: Callable[[dict], Awaitable[None]] | None
     ) -> None:
         name = frame["method"]
         if "id" not in frame:
             if name != "session/update" or update is None:
                 raise OpenCodeError("opencode_unexpected_capability")
-            update(_object(frame.get("params")))
+            await update(_object(frame.get("params")))
             return
         request_id = frame["id"]
         if type(request_id) not in (str, int):
@@ -512,7 +516,8 @@ class OpenCodeAdapter:
         *,
         resume: bool = False,
         cancel_event: asyncio.Event | None = None,
-        on_text: Callable[[str], None] | None = None,
+        on_text: TextSink | None = None,
+        on_session: Callable[[str], Awaitable[None]] | None = None,
     ) -> OpenCodeResult:
         if (
             not isinstance(prompt, str)
@@ -542,7 +547,7 @@ class OpenCodeAdapter:
                 if wire.isolation_id != self._launch.isolation_id:
                     raise OpenCodeError("opencode_scope_mismatch")
                 result, verified = await self._run(
-                    rpc, prompt, checkpoint, cancel_event, on_text
+                    rpc, prompt, checkpoint, cancel_event, on_text, on_session
                 )
             except BaseException as failure:
                 try:
@@ -560,7 +565,8 @@ class OpenCodeAdapter:
         prompt: str,
         checkpoint: _Checkpoint | None,
         stop: asyncio.Event | None,
-        on_text: Callable[[str], None] | None,
+        on_text: TextSink | None,
+        on_session: Callable[[str], Awaitable[None]] | None,
     ) -> tuple[OpenCodeResult, _Checkpoint | None]:
         info = await _initialize(rpc, stop)
         capabilities = _object(info.get("agentCapabilities", {}))
@@ -582,11 +588,15 @@ class OpenCodeAdapter:
                 raise OpenCodeError("opencode_unexpected_message")
             _verify_config(session, self._launch.model)
         session_id = _identifier(events.session_id, _SESSION_ID)
+        if on_session is not None:
+            await on_session(session_id)
         history = events.history
 
-        def emit(text: str) -> None:
+        async def emit(text: str) -> None:
             if on_text is not None and (stop is None or not stop.is_set()):
-                on_text(text)
+                delivery = on_text(text)
+                if isawaitable(delivery):
+                    await delivery
 
         turn = _TurnEvents(session_id, on_text=emit)
         response = await rpc.exchange(

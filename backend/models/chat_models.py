@@ -73,6 +73,10 @@ class ChatTurn(Base):
     )
     codex_image_digest = Column(String(326), nullable=True)
     codex_workspace_key = Column(String(128), nullable=True)
+    runtime_pin = Column(JSON(none_as_null=True), nullable=True)
+    runtime_model_option_id = Column(String(64), nullable=True)
+    runtime_workspace_key = Column(String(128), nullable=True)
+    runtime_session_id = Column(String(128), nullable=True)
     message = Column(Text, nullable=False)
     image = Column(Text().with_variant(MEDIUMTEXT, "mysql"), nullable=True)
     image_mime_type = Column(String(40), nullable=True)
@@ -119,6 +123,9 @@ class ChatFollowup(Base):
     )
     model_option_id = Column(String(64), nullable=True)
     reasoning_effort = Column(String(8), nullable=True)
+    runtime_backend = Column(
+        String(32), nullable=False, default="pi", server_default="pi"
+    )
     approval_mode = Column(
         String(8), nullable=False, default="ask", server_default="ask"
     )

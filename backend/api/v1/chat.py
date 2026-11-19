@@ -22,8 +22,14 @@ from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
 from backend.services import (
     chat_codex_read_only,
     chat_followups,
+    chat_opencode,
     chat_service,
     chat_tools,
+)
+from backend.services.chat_execution_scope import (
+    ChatComposerRuntime,
+    ChatRuntime,
+    chat_runtime,
 )
 from backend.services.chat_mcp import chat_mcp_reads_granted
 from backend.services.platform_runtime import get_platform_runtime
@@ -59,6 +65,7 @@ class SendTurn(ChatInput):
     model_option_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     reasoning_effort: chat_service.ReasoningEffort | None = None
     approval_mode: chat_service.ApprovalMode = "ask"
+    runtime_backend: ChatComposerRuntime = "pi"
 
     @model_validator(mode="after")
     def require_content(self):
@@ -75,7 +82,7 @@ class SendCodexReadOnlyTurn(ChatInput):
     model_option_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
-class CodexReadOnlyModel(BaseModel):
+class NativeChatModel(BaseModel):
     id: str
     label: str
     provider: str
@@ -85,7 +92,13 @@ class CodexReadOnlyOptions(BaseModel):
     backend: Literal["codex_app_server"] = "codex_app_server"
     scope: Literal["cloud_task_evidence"] = "cloud_task_evidence"
     available: bool
-    models: list[CodexReadOnlyModel]
+    models: list[NativeChatModel]
+
+
+class OpenCodeChatOptions(BaseModel):
+    available: bool
+    version: str | None
+    models: list[NativeChatModel]
 
 
 class DecideAction(ChatInput):
@@ -103,6 +116,7 @@ class FollowupInput(ChatInput):
     model_option_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     reasoning_effort: chat_service.ReasoningEffort | None = None
     approval_mode: chat_service.ApprovalMode = "ask"
+    runtime_backend: ChatComposerRuntime = "pi"
 
 
 class FollowupView(BaseModel):
@@ -112,6 +126,7 @@ class FollowupView(BaseModel):
     message: str
     delivery: chat_followups.FollowupDelivery
     state: Literal["pending", "delivered", "cancelled"]
+    runtime_backend: ChatComposerRuntime
 
 
 class FollowupsView(BaseModel):
@@ -181,7 +196,8 @@ class ActivePiApproval(TypedDict):
 
 class ChatConversationDetailResponse(ChatConversationResponse):
     mcp_reads_granted: bool
-    running_runtime: Literal["pi", "codex_read_only"] | None
+    running_runtime: ChatRuntime | None
+    running_model_option_id: str | None
     active_pi_approval: ActivePiApproval | None
     turns: list[dict]
     actions: list[dict]
@@ -211,6 +227,7 @@ def _turn(row: ChatTurn, conversation: ChatConversation) -> dict:
         or conversation.active_until is None
         or conversation.active_until <= now_utc()
     )
+    runtime = chat_runtime(row.codex_image_digest, row.runtime_pin)
     return {
         "id": row.id,
         "message": row.message,
@@ -220,9 +237,10 @@ def _turn(row: ChatTurn, conversation: ChatConversation) -> dict:
         "status": "failed" if expired else row.status,
         "error": "chat_interrupted" if expired else row.error_code,
         "tool_events": row.tool_events,
+        **({"runtime": runtime} if runtime != "pi" else {}),
         **(
-            {"runtime": chat_service.CODEX_READ_ONLY}
-            if row.codex_image_digest is not None
+            {"runtime_version": row.runtime_pin["identity"]["version"]}
+            if runtime == "opencode"
             else {}
         ),
     }
@@ -277,6 +295,37 @@ async def chat_options(_user: dict = Depends(require_api_auth)):
             for mode in chat_service.CHAT_APPROVAL_MODES
         ],
         default_approval_mode="ask",
+    )
+
+
+def _opencode_route(request: Request) -> chat_opencode.OpenCodeChatRoute | None:
+    enrollment = getattr(request.app.state, "opencode_enrollment", None)
+    registry = getattr(request.app.state, "runtime_host_registry", None)
+    if enrollment is None or registry is None:
+        return None
+    return chat_opencode.OpenCodeChatRoute(enrollment, registry)
+
+
+@router.get("/opencode", response_model=OpenCodeChatOptions)
+async def opencode_options(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _user: dict = Depends(require_api_auth),
+):
+    identity, candidates = await chat_opencode.available_models(
+        db, _opencode_route(request)
+    )
+    return OpenCodeChatOptions(
+        available=identity is not None,
+        version=identity.version if identity else None,
+        models=[
+            NativeChatModel(
+                id=chat_service.chat_model_option_id(model),
+                label=model.model.display_name or model.model.model_id,
+                provider=model.provider.label,
+            )
+            for model in candidates
+        ],
     )
 
 
@@ -370,13 +419,18 @@ async def conversation(
         db, [turn.id for turn in turns[:50]]
     )
     summary = _conversation(row)
-    running_runtime: Literal["pi", "codex_read_only"] | None = None
+    running_runtime: ChatRuntime | None = None
+    running_model_option_id: str | None = None
     active_pi_approval: ActivePiApproval | None = None
     if summary["running"]:
         running = (
             await db.execute(
                 select(
-                    ChatTurn.id, ChatTurn.codex_image_digest, ChatTurn.approval_mode
+                    ChatTurn.id,
+                    ChatTurn.codex_image_digest,
+                    ChatTurn.runtime_pin,
+                    ChatTurn.approval_mode,
+                    ChatTurn.runtime_model_option_id,
                 ).where(
                     ChatTurn.id == row.active_turn_id,
                     ChatTurn.conversation_id == row.id,
@@ -385,10 +439,14 @@ async def conversation(
             )
         ).one_or_none()
         if running is not None:
-            turn_id, codex_image_digest, approval_mode = running
-            running_runtime = (
-                chat_service.CODEX_READ_ONLY if codex_image_digest else "pi"
-            )
+            (
+                turn_id,
+                codex_image_digest,
+                runtime_pin,
+                approval_mode,
+                running_model_option_id,
+            ) = running
+            running_runtime = chat_runtime(codex_image_digest, runtime_pin)
             if running_runtime == "pi":
                 active_pi_approval = {
                     "turn_id": turn_id,
@@ -397,6 +455,7 @@ async def conversation(
     return {
         **summary,
         "running_runtime": running_runtime,
+        "running_model_option_id": running_model_option_id,
         "active_pi_approval": active_pi_approval,
         "mcp_reads_granted": not row.archived_at
         and await chat_mcp_reads_granted(
@@ -460,6 +519,7 @@ async def delete_conversation(
 async def send_turn(
     conversation_id: UUID,
     body: SendTurn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     user: dict = Depends(require_api_auth),
 ):
@@ -475,6 +535,10 @@ async def send_turn(
             model_option_id=body.model_option_id,
             reasoning_effort=body.reasoning_effort,
             approval_mode=body.approval_mode,
+            runtime_backend=body.runtime_backend,
+            opencode_route=_opencode_route(request)
+            if body.runtime_backend == "opencode"
+            else None,
         )
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc
@@ -526,7 +590,7 @@ async def codex_read_only_options(
     return CodexReadOnlyOptions(
         available=bool(routes),
         models=[
-            CodexReadOnlyModel(
+            NativeChatModel(
                 id=chat_service.chat_model_option_id(route.candidate),
                 label=route.candidate.model.display_name
                 or route.candidate.model.model_id,
@@ -589,6 +653,7 @@ async def add_followup(
             model_option_id=body.model_option_id,
             reasoning_effort=body.reasoning_effort,
             approval_mode=body.approval_mode,
+            runtime_backend=body.runtime_backend,
         )
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc
@@ -616,12 +681,17 @@ async def list_followups(
 async def start_followup(
     conversation_id: UUID,
     followup_id: UUID,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     user: dict = Depends(require_api_auth),
 ):
     try:
         admission = await chat_followups.start_queued(
-            db, str(conversation_id), str(followup_id), user
+            db,
+            str(conversation_id),
+            str(followup_id),
+            user,
+            opencode_route=_opencode_route(request),
         )
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc

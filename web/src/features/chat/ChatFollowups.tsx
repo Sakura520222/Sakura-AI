@@ -1,13 +1,9 @@
 import { useLocale } from "../../app/locale";
+import type { components } from "../../api/generated";
 
 export type FollowupDelivery = "steer" | "queue";
 
-export interface ChatFollowup {
-  id: string;
-  message: string;
-  delivery: FollowupDelivery;
-  state: "pending" | "delivered" | "cancelled";
-}
+export type ChatFollowup = components["schemas"]["FollowupView"];
 
 export function ChatFollowups({
   items,

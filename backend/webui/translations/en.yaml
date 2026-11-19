@@ -2593,6 +2593,7 @@ webui_v2:
   m_0dd8ccbb93f8: Live
   m_0dd9358a739f: Goal (optional)
   m_0e6cb4d42965: Receive this notification
+  m_0e722687bd41: OpenCode text chat
   m_0e7a4713e8e0: Load older versions
   m_0e7f62706aed: Not set
   m_0e9d1e9c783f: Host Updater reports no active job, but the previous request outcome remains unconfirmed. After checking the deployment, unlock this page and run preflight again.
@@ -2812,6 +2813,7 @@ webui_v2:
   m_288d680147c1: Model usage
   m_288f9ea8d0ea: Verify and sign in
   m_28be8b877799: No usage records
+  m_28f1c6970bd5: OpenCode handles text chat. For images, repository tools, and approvals, use Pi.
   m_293d5083ec3d: This conversation can use the read-only MCP tools your administrator granted you for this repository. You can revoke access while a reply is running.
   m_294be1dcee8a: Model test failed. Check the model capability, endpoint, and credentials.
   m_29665382ccbf: Time
@@ -2955,6 +2957,7 @@ webui_v2:
   m_392d2394f660: Submitted for background processing.
   m_3938f5f206b0: Add provider endpoints, credentials and model lists used by role bindings below.
   m_395fc29b0ff8: Messages
+  m_3978bfa8a46e: Remove the image to send text.
   m_39971e843a63: GitHub sign-in did not complete. Please authorize again.
   m_39a70d4ba0c0: Remove user
   m_39c18788d750: Delete queue record?
@@ -3031,6 +3034,7 @@ webui_v2:
   m_4342da4b13b5: Not set
   m_437c98af7e59: Operation charges
   m_43906f2fcc39: Feasibility
+  m_439b21e95c26: Press Enter to queue the message.
   m_43f3b0123087: Unsaved account settings will be lost.
   m_43fec8fb0578: This changes the deployment update channel. Confirm the selected channel.
   m_440d6a085c1a: Application domain
@@ -3339,6 +3343,7 @@ webui_v2:
   m_6aedc40ccc1c: Older entries
   m_6af81ae0148f: No entries match these filters
   m_6b41d2de3ec0: Related Issue linking
+  m_6b54171afbc0: This message exceeds the OpenCode text limit. Send it in smaller parts.
   m_6b7b135c40cb: Expires
   m_6bbbd92b5627: Tasks
   m_6bd3bbc03b00: Verify it's you
@@ -3817,6 +3822,7 @@ webui_v2:
   m_a6727b7613d6: Saved {0} item(s) ({1} require application restart)
   m_a67d9bc34fca: Choose one to eight short keywords.
   m_a6a59ac138aa: Save plan
+  m_a6fb5f2f399e: OpenCode is unavailable. Check the version and main model enabled by an administrator.
   m_a704adad1edb: Arguments
   m_a717906cbfa6: Call kind
   m_a75042ac2561: Clear failed records?
@@ -3889,7 +3895,6 @@ webui_v2:
   m_af9f98f2b2c9: Attested source
   m_afa508a8dde5: Remove file
   m_afe2f4d4b4a3: Leave blank to keep the saved key
-  m_afec1dbd6498: Remove the image to send the read-only query.
   m_b006836bd854: Activity appears here when tasks start running.
   m_b0299ce1e0c4: Related issue (optional)
   m_b02e574438ca: Ascending
@@ -4006,6 +4011,7 @@ webui_v2:
   m_beee9b52d339: No audit records
   m_bf014482c474: Monthly
   m_bf5b57d440f0: Application listener & runtime
+  m_bf60277ad004: Available for OpenCode text chat.
   m_bfd2d68dd373: Copy an exact excerpt from this message.
   m_bfe4773ceecc: Input / output tokens
   m_c0280eac7684: Match quick, standard, deep and large review tiers by PR size and customize prompts.
@@ -4107,6 +4113,7 @@ webui_v2:
   m_cdbe94f00dd9: This updates the repository community state.
   m_ce38d9f6be09: Branch and execution options
   m_ce4bffaa1e63: The model stopped sending data for longer than the response idle timeout.
+  m_ce6b71e43876: OpenCode supports text messages and queued replies.
   m_ce6cb799a805: Target
   m_ce7f09c7301c: PR reviews
   m_cea225db1aa7: View protected content

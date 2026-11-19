@@ -617,7 +617,9 @@ async def lifespan(app: FastAPI):
         ):
             app.state.codex_enrollment = codex_enrollment
             app.state.opencode_enrollment = opencode_enrollment
-            app.state.runtime_host_registry = create_runtime_host_registry(socket_path, codex_enrollment)
+            app.state.runtime_host_registry = create_runtime_host_registry(
+                socket_path, codex_enrollment, opencode_enrollment
+            )
             try:
                 yield
             finally:

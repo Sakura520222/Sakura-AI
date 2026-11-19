@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import false, func, select
+from sqlalchemy import and_, false, func, select
 
 from backend.core.time_service import now_utc
 from backend.models.chat_models import ChatConversation, ChatTurn
@@ -14,6 +14,17 @@ from backend.models.telegram_models import TelegramUser
 
 if TYPE_CHECKING:
     from backend.services.service_execution_capacity import ExecutionOwnership
+
+ChatRuntime = Literal["pi", "codex_read_only", "opencode"]
+ChatComposerRuntime = Literal["pi", "opencode"]
+
+
+def chat_runtime(
+    codex_image_digest: str | None, runtime_pin: dict | None
+) -> ChatRuntime:
+    if runtime_pin is not None:
+        return "opencode"
+    return "codex_read_only" if codex_image_digest else "pi"
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +62,7 @@ def active_chat_turn(
         .where(
             ChatTurn.id == scope.turn_id,
             ChatTurn.status == "running",
-            ChatTurn.codex_image_digest.is_(None)
+            and_(ChatTurn.codex_image_digest.is_(None), ChatTurn.runtime_pin.is_(None))
             if pi_tools
             else ChatTurn.approval_mode == scope.approval_mode,
             ChatConversation.id == scope.conversation_id,

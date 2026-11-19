@@ -316,7 +316,7 @@ async def change_selection(
             if artifact_id is None:
                 raise CatalogError("runtime_artifact_missing", 404)
             artifact = await _artifact(preview, backend, artifact_id)
-            if artifact.disabled_at is not None:
+            if action == "rollback" and artifact.disabled_at is not None:
                 raise CatalogError("runtime_artifact_disabled", 409)
             identity = artifact_identity(artifact)
         await _require_route(registry, identity)
@@ -342,7 +342,9 @@ async def change_selection(
                 selected.active_id = None
         else:
             if artifact.disabled_at is not None:
-                raise CatalogError("runtime_artifact_disabled", 409)
+                if action != "activate":
+                    raise CatalogError("runtime_artifact_disabled", 409)
+                artifact.disabled_at = None
             if selected is None:
                 selected = RuntimeSelection(backend=backend)
                 db.add(selected)
@@ -367,22 +369,32 @@ async def change_selection(
         return control.revision
 
 
+async def preview_active_runtime(
+    db: AsyncSession, backend: Backend, registry: RuntimeHostRegistry | None
+) -> tuple[int, ArtifactIdentity]:
+    selected = await _select(db, backend)
+    if selected is None or selected.active_id is None:
+        raise CatalogError("runtime_selection_unavailable", 409)
+    artifact = await _artifact(db, backend, selected.active_id)
+    if artifact.disabled_at is not None:
+        raise CatalogError("runtime_selection_unavailable", 409)
+    identity = artifact_identity(artifact)
+    await _require_route(registry, identity)
+    return artifact.id, identity
+
+
 async def pin_active_runtime(
     db: AsyncSession, backend: Backend, registry: RuntimeHostRegistry | None
 ) -> RuntimePin:
     """Check the host and hold the catalog lock through the caller's admission commit."""
     async with AsyncSession(db.bind) as preview:
-        selected = await _select(preview, backend)
-        if selected is None or selected.active_id is None:
-            raise CatalogError("runtime_selection_unavailable", 409)
-        artifact_id = selected.active_id
-        identity = artifact_identity(await _artifact(preview, backend, artifact_id))
-    await _require_route(registry, identity)
+        artifact_id, identity = await preview_active_runtime(preview, backend, registry)
     control = await lock_config(db, _key(backend))
     selected = await _select(db, backend, lock=True)
     artifact = await _artifact(db, backend, artifact_id, lock=True)
     if (
         selected is None
+        or control.revision <= 0
         or selected.active_id != artifact_id
         or artifact.disabled_at is not None
         or artifact_identity(artifact) != identity
