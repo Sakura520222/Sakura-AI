@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -77,7 +78,13 @@ def test_runner_and_daemon_images_are_separate_and_hardened():
     daemon = (ROOT / "docker" / "Dockerfile.sandboxd").read_text(encoding="utf-8")
     assert "USER 65532:65532" in runner
     assert "docker.sock" not in runner
-    assert "docker.io" in daemon
+    assert "docker-cli" not in runner
+    assert re.search(
+        r"^FROM docker:29-cli@sha256:[0-9a-f]{64} AS docker-cli$",
+        daemon,
+        re.MULTILINE,
+    )
+    assert "COPY --from=docker-cli /usr/local/bin/docker /usr/bin/docker" in daemon
     assert "com.sakura-ai.component=\"sandboxd\"" in daemon
     assert runner != daemon
 
@@ -356,8 +363,15 @@ def test_state_missing_recovery_uses_exact_name_and_structured_labels():
 
 
 def test_sandboxd_base_python_is_digest_pinned_and_release_manifest_carries_both():
+    web = (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
     daemon = (ROOT / "docker" / "Dockerfile.sandboxd").read_text(encoding="utf-8")
-    assert "FROM python:3.14-slim-bookworm@sha256:" in daemon
+    image = r"(python:3\.14-slim-trixie@sha256:[0-9a-f]{64})"
+    runtime = re.search(rf"^FROM {image} AS runtime$", web, re.MULTILINE)
+    assert runtime is not None
+    assert re.findall(rf"^FROM {image}(?: AS builder)?$", daemon, re.MULTILINE) == [
+        runtime[1],
+        runtime[1],
+    ]
     release = (ROOT / ".github/workflows/release-on-pr-merge.yml").read_text(encoding="utf-8")
     assert "publish-stable-sandbox.outputs.sandboxd_digest" in release
     assert "publish-stable-sandbox.outputs.runner_digest" in release
