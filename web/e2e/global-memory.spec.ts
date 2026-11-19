@@ -1,8 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 test("admins can verify, publish, revise and revoke a general experience", async ({
   page,
 }) => {
+  const run = randomUUID().slice(0, 8);
+  const source = `Keep retry usage tied to the original attempt. ${run}`;
+  const revised = `Preserve original retry usage when reconnecting. ${run}`;
   await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
   await page.goto("/app/memory");
   await page
@@ -16,7 +20,7 @@ test("admins can verify, publish, revise and revoke a general experience", async
     .click();
   await page
     .getByRole("textbox", { name: "General experience text" })
-    .fill("Keep retry usage tied to the original attempt.");
+    .fill(source);
   await page
     .getByRole("textbox", { name: "Retrieval keywords (comma separated)" })
     .fill("retry, usage");
@@ -48,16 +52,14 @@ test("admins can verify, publish, revise and revoke a general experience", async
   await page.getByRole("button", { name: "Edit note", exact: true }).click();
   await page
     .getByRole("textbox", { name: "General experience text" })
-    .fill("Preserve original retry usage when reconnecting.");
+    .fill(revised);
   await page.getByRole("button", { name: "Save candidate" }).click();
-  await expect(
-    page.getByText("Preserve original retry usage when reconnecting.").last(),
-  ).toBeVisible();
-  await expect(
-    page
-      .getByRole("navigation", { name: "Global experience entries" })
-      .getByText("Needs verification", { exact: true }),
-  ).toBeVisible();
+  await expect(page.locator(".memory-editor > .memory-evidence")).toHaveText(revised);
+  const entry = page
+    .getByRole("navigation", { name: "Global experience entries" })
+    .getByRole("button")
+    .filter({ hasText: revised });
+  await expect(entry).toContainText("Needs verification");
   await page
     .getByRole("button", { name: "Revoke experience", exact: true })
     .click();
@@ -67,11 +69,7 @@ test("admins can verify, publish, revise and revoke a general experience", async
   await page
     .getByRole("button", { name: "Revoke experience", exact: true })
     .click();
-  await expect(
-    page
-      .getByRole("navigation", { name: "Global experience entries" })
-      .getByText("Revoked", { exact: true }),
-  ).toBeVisible();
+  await expect(entry).toContainText("Revoked");
   await page.getByText("Revision history", { exact: true }).click();
   await expect(
     page.getByText("Retired this practice.", { exact: true }),
@@ -98,8 +96,9 @@ test("merge two global practices while retaining the existing publication and bo
 }) => {
   await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
   await page.goto("/app/memory?scope=global");
-  const kept = "Expire stale cache entries before reuse.";
-  const retired = "Use stale cache entries until the next release.";
+  const run = randomUUID().slice(0, 8);
+  const kept = `Expire stale cache entries before reuse. ${run}`;
+  const retired = `Use stale cache entries until the next release. ${run}`;
   const entries = page.getByRole("navigation", {
     name: "Global experience entries",
   });
@@ -196,7 +195,9 @@ test("merge two global practices while retaining the existing publication and bo
     }),
   ).toBeVisible();
   await page.getByRole("link", { name: /Experience #\d+, version 3/ }).click();
-  await expect(page.getByText(retired, { exact: true }).last()).toBeVisible();
+  await expect(
+    page.locator(".memory-editor > .memory-evidence"),
+  ).toHaveText(retired);
   await page.getByText("Revision history", { exact: true }).click();
   await expect(
     page.getByRole("link", { name: /Experience #\d+, version 3/ }),
