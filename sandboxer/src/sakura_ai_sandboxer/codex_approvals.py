@@ -33,3 +33,32 @@ NATIVE_APPROVAL_PARAMETERS = MappingProxyType(
 
 # This is a deny-only protocol guard, independent of product approval modes.
 PROTECTED_TEXT_APPROVALS = CodexApprovalParameters("never", "user")
+
+
+@dataclass(frozen=True, slots=True)
+class CodexWorkspacePolicy:
+    """Native approval settings for a workspace already isolated by its host."""
+
+    mode: CodexApprovalMode
+
+    def thread_fields(self) -> dict:
+        return {
+            "cwd": "/workspace",
+            "sandbox": "workspace-write",
+            **NATIVE_APPROVAL_PARAMETERS[self.mode].rpc_fields(),
+        }
+
+    def turn_fields(self) -> dict:
+        sandbox = (
+            {"type": "externalSandbox", "networkAccess": "restricted"}
+            if self.mode == CodexApprovalMode.BYPASS
+            else {
+                "type": "workspaceWrite",
+                "writableRoots": ["/workspace"],
+                "networkAccess": False,
+            }
+        )
+        return {
+            **NATIVE_APPROVAL_PARAMETERS[self.mode].rpc_fields(),
+            "sandboxPolicy": sandbox,
+        }

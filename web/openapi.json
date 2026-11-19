@@ -14657,7 +14657,12 @@
         "properties": {
           "backend": {
             "type": "string",
-            "const": "pi",
+            "enum": [
+              "pi",
+              "codex_app_server",
+              "opencode",
+              "claude_code"
+            ],
             "title": "Backend"
           },
           "version": {
@@ -14665,7 +14670,19 @@
             "title": "Version"
           },
           "protocol": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "jsonl",
+                  "acp-v1",
+                  "claude-agent-sdk"
+                ]
+              }
+            ],
             "title": "Protocol"
           },
           "execution_round": {

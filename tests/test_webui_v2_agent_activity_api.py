@@ -179,6 +179,46 @@ async def test_agent_detail_projects_only_verified_fields_under_existing_acl(api
         "state": "historical",
     }
 
+    native = {
+        **binding,
+        "backend": "codex_app_server",
+        "version": "0.170.0",
+        "protocol": "jsonl",
+        "resume_count": 2,
+        "native_session_id": "private-native-session",
+        "native_turn_id": "private-native-turn",
+        "runtime_pin": {
+            "artifact_id": 3,
+            "admitted_revision": 7,
+            "identity": {
+                "backend": "codex_app_server",
+                "version": "0.170.0",
+                "protocol": "jsonl",
+                "digest": "sha256:" + "d" * 64,
+            },
+        },
+    }
+    async with app.state.agent_test_sessions() as db:
+        control = await db.get(AgentTeamSession, 1)
+        control.result_payload = json.dumps(native)
+        await db.commit()
+    verified = await client.get("/api/v1/agent/tasks/1")
+    assert verified.json()["data"]["runtime_binding"] == {
+        **expected,
+        "backend": "codex_app_server",
+        "version": "0.170.0",
+        "protocol": "jsonl",
+    }
+    assert all(
+        key not in verified.text
+        for key in (
+            "private-native-session",
+            "private-native-turn",
+            "runtime_pin",
+            "artifact_id",
+        )
+    )
+
     async with app.state.agent_test_sessions() as db:
         control = await db.get(AgentTeamSession, 1)
         control.result_payload = '{"type":"runtime_selected","backend":"pi"}'

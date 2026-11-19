@@ -375,10 +375,6 @@
     "已到期",
     "Expired"
   ],
-  "[\"已验证运行时 Pi {0} · 协议 {1} · 当前第 {2} 轮\",\"Verified runtime Pi {0} · protocol {1} · current round {2}\"]": [
-    "已验证运行时 Pi {0} · 协议 {1} · 当前第 {2} 轮",
-    "Verified runtime Pi {0} · protocol {1} · current round {2}"
-  ],
   "[\"新的分析任务\",\"New analysis task\"]": [
     "新的分析任务",
     "New analysis task"
@@ -2786,6 +2782,10 @@
   "[\"余额\",\"Balance\"]": [
     "余额",
     "Balance"
+  ],
+  "[\"已验证运行时 {0} {1} · 协议 {2} · 当前第 {3} 轮\",\"Verified runtime {0} {1} · protocol {2} · current round {3}\"]": [
+    "已验证运行时 {0} {1} · 协议 {2} · 当前第 {3} 轮",
+    "Verified runtime {0} {1} · protocol {2} · current round {3}"
   ],
   "[\"后续消息\",\"Follow-up delivery\"]": [
     "后续消息",
@@ -5799,6 +5799,10 @@
     "GitHub 拒绝提交。请检查分支规则和当前账号的写入权限。",
     "GitHub rejected the commit. Check branch rules and current write access."
   ],
+  "[\"已验证运行时 {0} {1} · 协议 {2} · 第 {3} 轮（历史记录）\",\"Verified runtime {0} {1} · protocol {2} · round {3} (historical)\"]": [
+    "已验证运行时 {0} {1} · 协议 {2} · 第 {3} 轮（历史记录）",
+    "Verified runtime {0} {1} · protocol {2} · round {3} (historical)"
+  ],
   "[\"验证已安装的 Pi 能否启动并报告运行协议。\",\"Verify that the installed Pi can start and report its protocol version.\"]": [
     "验证已安装的 Pi 能否启动并报告运行协议。",
     "Verify that the installed Pi can start and report its protocol version."
@@ -7834,10 +7838,6 @@
   "[\"测试对话\",\"Test chat\"]": [
     "测试对话",
     "Test chat"
-  ],
-  "[\"已验证运行时 Pi {0} · 协议 {1} · 第 {2} 轮（历史记录）\",\"Verified runtime Pi {0} · protocol {1} · round {2} (historical)\"]": [
-    "已验证运行时 Pi {0} · 协议 {1} · 第 {2} 轮（历史记录）",
-    "Verified runtime Pi {0} · protocol {1} · round {2} (historical)"
   ],
   "[\"校验或保存未通过\",\"Needs attention\"]": [
     "校验或保存未通过",

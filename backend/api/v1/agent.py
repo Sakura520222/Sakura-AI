@@ -111,9 +111,9 @@ class AgentFeedback(BaseModel):
 
 
 class AgentRuntimeBinding(BaseModel):
-    backend: Literal["pi"]
+    backend: Literal["pi", "codex_app_server", "opencode", "claude_code"]
     version: str
-    protocol: int
+    protocol: int | Literal["jsonl", "acp-v1", "claude-agent-sdk"]
     execution_round: int
     state: Literal["current", "historical"]
 

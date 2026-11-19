@@ -5179,13 +5179,13 @@ export interface components {
         AgentRuntimeBinding: {
             /**
              * Backend
-             * @constant
+             * @enum {string}
              */
-            backend: "pi";
+            backend: "pi" | "codex_app_server" | "opencode" | "claude_code";
             /** Version */
             version: string;
             /** Protocol */
-            protocol: number;
+            protocol: number | ("jsonl" | "acp-v1" | "claude-agent-sdk");
             /** Execution Round */
             execution_round: number;
             /**

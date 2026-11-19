@@ -532,6 +532,12 @@ function AgentDetail({ id }: { id: string }) {
   const publicationUnknown = task.failed_phase === "publication_unknown";
   const pr = safeExternalUrl(task.pr_url);
   const runtime = task.runtime_binding;
+  const runtimeName = {
+    pi: "Pi",
+    codex_app_server: "Codex",
+    opencode: "OpenCode",
+    claude_code: "Claude Code",
+  }[runtime?.backend ?? "pi"];
   return (
     <div>
       <Link className="agent-back" to={cloud ? "/cloud-tasks" : "/agent"}>
@@ -562,14 +568,14 @@ function AgentDetail({ id }: { id: string }) {
           {runtime
             ? runtime.state === "current"
               ? t(
-                  "已验证运行时 Pi {0} · 协议 {1} · 当前第 {2} 轮",
-                  "Verified runtime Pi {0} · protocol {1} · current round {2}",
-                  [runtime.version, runtime.protocol, runtime.execution_round],
+                  "已验证运行时 {0} {1} · 协议 {2} · 当前第 {3} 轮",
+                  "Verified runtime {0} {1} · protocol {2} · current round {3}",
+                  [runtimeName, runtime.version, runtime.protocol, runtime.execution_round],
                 )
               : t(
-                  "已验证运行时 Pi {0} · 协议 {1} · 第 {2} 轮（历史记录）",
-                  "Verified runtime Pi {0} · protocol {1} · round {2} (historical)",
-                  [runtime.version, runtime.protocol, runtime.execution_round],
+                  "已验证运行时 {0} {1} · 协议 {2} · 第 {3} 轮（历史记录）",
+                  "Verified runtime {0} {1} · protocol {2} · round {3} (historical)",
+                  [runtimeName, runtime.version, runtime.protocol, runtime.execution_round],
                 )
             : t("尚无已验证的运行时记录", "No verified runtime recorded")}
         </span>

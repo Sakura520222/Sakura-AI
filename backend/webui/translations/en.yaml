@@ -2579,7 +2579,6 @@ webui_v2:
   m_0c2a784cd0d0: Delete permanently
   m_0c385a622d2f: More usage details
   m_0c6ad484fe0c: Expired
-  m_0c80faef541e: Verified runtime Pi {0} · protocol {1} · current round {2}
   m_0c8ba1f38680: New analysis task
   m_0c9115f03b39: Inbox
   m_0cbafaf9fd46: No operation charges
@@ -3182,6 +3181,7 @@ webui_v2:
   m_55cebc53bc6a: Enable email (true / false)
   m_55e41d0e44aa: Find memories in this repository
   m_55f9292f30c3: Balance
+  m_56043dd7712c: Verified runtime {0} {1} · protocol {2} · current round {3}
   m_56524c92157a: Follow-up delivery
   m_56d7e1634873: Orders
   m_573350868f8c: Event
@@ -3935,6 +3935,7 @@ webui_v2:
   m_b4a5b7aabf9f: Checking available versions…
   m_b4aa334b62d1: Delete memory
   m_b4b7157917c3: GitHub rejected the commit. Check branch rules and current write access.
+  m_b4bdc93acdd5: Verified runtime {0} {1} · protocol {2} · round {3} (historical)
   m_b4cbd0af117d: Verify that the installed Pi can start and report its protocol version.
   m_b4ed2ae2aaae: Update available
   m_b4f6af8fc5d4: Rerank threshold
@@ -4444,7 +4445,6 @@ webui_v2:
   m_f6684186983a: Apply
   m_f68f1c3a1eb2: Settings unavailable
   m_f69039679280: Test chat
-  m_f70cb18e1543: Verified runtime Pi {0} · protocol {1} · round {2} (historical)
   m_f70e5eb0a78e: Needs attention
   m_f721113932ae: Publication days
   m_f728949e790e: Read announcement

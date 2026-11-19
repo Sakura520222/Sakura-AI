@@ -12,6 +12,7 @@ import socket
 import struct
 import sys
 import tempfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -50,7 +51,7 @@ _TOOL_SPEC = {
 }
 
 
-def _response_events(index):
+def _response_events(index, first_item=_PROVIDER_CALL, *, answer=_ANSWER):
     response = {
         "id": f"resp_fixture_{index}",
         "object": "response",
@@ -61,7 +62,7 @@ def _response_events(index):
     }
     events = [{"type": "response.created", "response": response}]
     if index == 1:
-        item = _PROVIDER_CALL
+        item = first_item
         events.extend(
             [
                 {
@@ -80,14 +81,14 @@ def _response_events(index):
                     "item_id": item["id"],
                     "output_index": 0,
                     "arguments": item["arguments"],
-                    "name": _TOOL,
+                    "name": item["name"],
                 },
             ]
         )
     else:
         part = {
             "type": "output_text",
-            "text": _ANSWER,
+            "text": answer,
             "annotations": [],
             "logprobs": [],
         }
@@ -114,13 +115,13 @@ def _response_events(index):
                 {
                     "type": "response.output_text.delta",
                     **position,
-                    "delta": _ANSWER,
+                    "delta": answer,
                     "logprobs": [],
                 },
                 {
                     "type": "response.output_text.done",
                     **position,
-                    "text": _ANSWER,
+                    "text": answer,
                     "logprobs": [],
                 },
                 {"type": "response.content_part.done", **position, "part": part},
@@ -249,7 +250,17 @@ async def exercise_pinned_codex_dynamic_fixture(fixture):
             "Set a pinned official fixture image on an isolated Linux Docker test host"
         )
     assert re.fullmatch(r"sha256:[a-f0-9]{64}", image)
-    container = f"s745-dynamic-rpc-{uuid4().hex[:12]}"
+    async with _native_process(image, fixture) as process:
+        try:
+            await _exercise_rpc(process, fixture)
+        finally:
+            if fixture.continuation is not None:
+                fixture.continuation.revoke()
+
+
+@asynccontextmanager
+async def _native_process(image, fixture, *, workspace: Path | None = None):
+    container = f"s745-native-rpc-{uuid4().hex[:12]}"
     with tempfile.TemporaryDirectory(prefix="s745-dynamic-", dir="/tmp") as path:
         directory = Path(path) / "provider"
         directory.mkdir()
@@ -261,6 +272,14 @@ async def exercise_pinned_codex_dynamic_fixture(fixture):
         )
         os.chown(endpoint, 0, 65532)
         endpoint.chmod(0o660)
+        workspace_mount = (
+            (
+                "--mount",
+                f"type=bind,src={workspace},dst=/workspace,bind-recursive=disabled,bind-propagation=rprivate",
+            )
+            if workspace is not None
+            else ()
+        )
         async with server:
             process = await asyncio.create_subprocess_exec(
                 "docker",
@@ -295,6 +314,7 @@ async def exercise_pinned_codex_dynamic_fixture(fixture):
                 "/tmp:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=16m",
                 "--mount",
                 f"type=bind,src={directory},dst=/run/sakura-provider,readonly,bind-recursive=disabled,bind-propagation=rprivate",
+                *workspace_mount,
                 "--env",
                 "SAKURA_PROVIDER_READ_IDLE_MS=10000",
                 "--entrypoint",
@@ -306,10 +326,8 @@ async def exercise_pinned_codex_dynamic_fixture(fixture):
                 limit=256 * 1024,
             )
             try:
-                await _exercise_rpc(process, fixture)
+                yield process
             finally:
-                if fixture.continuation is not None:
-                    fixture.continuation.revoke()
                 process.stdin.close()
                 try:
                     await asyncio.wait_for(process.wait(), 5)

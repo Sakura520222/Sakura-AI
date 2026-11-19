@@ -13,10 +13,20 @@ from typing import Any, Protocol
 from jsonschema import Draft202012Validator
 from referencing import Registry
 
+from backend.services.codex_workspace_approval import (
+    WORKSPACE_APPROVAL_METHODS,
+    WORKSPACE_ITEM_TYPES,
+    CodexApprovalDecision,
+    CodexWorkspaceApproval,
+    CodexWorkspaceApprovals,
+    CodexWorkspaceReceipt,
+    InvalidWorkspaceApproval,
+)
 from sandboxer.src.sakura_ai_sandboxer.codex_approvals import (
     NATIVE_APPROVAL_PARAMETERS,
     PROTECTED_TEXT_APPROVALS,
     CodexApprovalMode,
+    CodexWorkspacePolicy,
 )
 
 _MAX_LINE_BYTES = 1024 * 1024
@@ -33,6 +43,9 @@ _TEXT_ITEMS = {"userMessage", "agentMessage", "reasoning", "plan", "contextCompa
 _TOOL_REQUEST = "item/tool/call"
 _TOOL_ITEM = "dynamicToolCall"
 _TOOL_VERSION = re.compile(r"(?<![0-9])0\.170\.0(?![0-9])")
+WorkspaceApprovalHandler = Callable[
+    [CodexWorkspaceApproval], Awaitable[CodexApprovalDecision]
+]
 
 
 class CodexAppServerTransport(Protocol):
@@ -231,7 +244,7 @@ def _unique_keys(pairs):
 
 
 class CodexAppServerSession:
-    """Read one thread/turn per channel and decline native privilege requests."""
+    """Stream native turns through a transport admitted by the host."""
 
     def __init__(self, transport: CodexAppServerTransport):
         self._transport = transport
@@ -242,7 +255,9 @@ class CodexAppServerSession:
         self._turn_id: str | None = None
         self._interrupt_id: int | None = None
         self._interrupt_acknowledged = False
+        self._approval_stopped = asyncio.Event()
         self._read_only_tool: _ToolDefinition | None = None
+        self._workspace: CodexWorkspacePolicy | None = None
 
     def _require(self, expected: _State) -> None:
         if self._state is not expected:
@@ -321,6 +336,7 @@ class CodexAppServerSession:
         early: list[dict] | None = None,
         *,
         read_only_tool: bool = False,
+        workspace: bool = False,
     ):
         request_id = self._reserve_id()
         await self._send({"id": request_id, "method": method, "params": params})
@@ -329,8 +345,12 @@ class CodexAppServerSession:
             if "method" not in frame:
                 return self._result(frame, request_id)
             is_tool_request = read_only_tool and frame["method"] == _TOOL_REQUEST
+            is_approval_request = (
+                workspace and frame["method"] in WORKSPACE_APPROVAL_METHODS
+            )
             if early is not None and (
                 is_tool_request
+                or is_approval_request
                 or ("id" not in frame and frame["method"] in _TURN_EVENTS)
             ):
                 if len(early) >= _MAX_EARLY_EVENTS:
@@ -386,6 +406,19 @@ class CodexAppServerSession:
         self._read_only_tool = approved
         return thread
 
+    async def open_workspace_thread(
+        self, *, model: str, approval_mode: CodexApprovalMode
+    ) -> str:
+        """Open a native editing thread within an externally isolated workspace."""
+        self._require(_State.NEW)
+        if not isinstance(approval_mode, CodexApprovalMode):
+            raise ValueError("A native workspace approval mode is required")
+        workspace = CodexWorkspacePolicy(approval_mode)
+        await self._initialize(experimental_tools=True)
+        thread = await self._open_thread(model=model, workspace=workspace)
+        self._workspace = workspace
+        return thread
+
     async def open_thread(
         self,
         *,
@@ -404,13 +437,18 @@ class CodexAppServerSession:
         model: str | None,
         resume_thread_id: str | None = None,
         read_only_tool: _ToolDefinition | None = None,
+        workspace: CodexWorkspacePolicy | None = None,
     ) -> str:
         self._require(_State.INITIALIZED)
-        settings = {
-            "cwd": "/workspace",
-            "sandbox": "read-only",
-            **PROTECTED_TEXT_APPROVALS.rpc_fields(),
-        }
+        settings = (
+            workspace.thread_fields()
+            if workspace is not None
+            else {
+                "cwd": "/workspace",
+                "sandbox": "read-only",
+                **PROTECTED_TEXT_APPROVALS.rpc_fields(),
+            }
+        )
         if resume_thread_id is not None:
             _identifier(resume_thread_id)
             if model is not None:
@@ -422,13 +460,31 @@ class CodexAppServerSession:
             settings.update(model=_identifier(model))
             if read_only_tool is not None:
                 settings.update(ephemeral=True, dynamicTools=[read_only_tool.wire])
+            elif workspace is not None:
+                settings["ephemeral"] = True
         self._state = _State.OPENING
         try:
             result = await self._request(method, settings)
-            self._verify_protected_thread(result)
+            if workspace is None:
+                self._verify_protected_thread(result)
+            else:
+                sandbox = _mapping(result.get("sandbox"))
+                approvals = NATIVE_APPROVAL_PARAMETERS[workspace.mode].rpc_fields()
+                if (
+                    result.get("cwd") != "/workspace"
+                    or result.get("model") != model
+                    or sandbox.get("type") != "workspaceWrite"
+                    or sandbox.get("networkAccess") is not False
+                    or any(result.get(key) != value for key, value in approvals.items())
+                ):
+                    raise CodexProtocolError(
+                        "Codex did not confirm the native workspace policy"
+                    )
             thread = _mapping(result.get("thread"))
             thread_id = _identifier(thread.get("id"))
-            if read_only_tool is not None and thread.get("ephemeral") is not True:
+            if (read_only_tool is not None or workspace is not None) and thread.get(
+                "ephemeral"
+            ) is not True:
                 raise CodexProtocolError(
                     "Codex did not confirm an ephemeral tool thread"
                 )
@@ -479,6 +535,8 @@ class CodexAppServerSession:
         self._reject_tool_mode(approval_mode)
         if self._read_only_tool is not None:
             raise CodexProtocolError("Codex text turn requires a text-only thread")
+        if self._workspace is not None:
+            raise CodexProtocolError("Use the workspace turn interface for this thread")
         return await self._run_turn(text, on_delta=on_delta)
 
     async def run_tool_turn(
@@ -496,36 +554,73 @@ class CodexAppServerSession:
             text, on_delta=on_delta, tool=_ToolTurn(self._read_only_tool, execute)
         )
 
+    async def run_workspace_turn(
+        self,
+        text: str,
+        *,
+        on_approval: WorkspaceApprovalHandler | None = None,
+        on_started: Callable[[str, str], Awaitable[None]] | None = None,
+        on_effect: Callable[[CodexWorkspaceReceipt], Awaitable[None]] | None = None,
+        on_delta: Callable[[str], Awaitable[None]] | None = None,
+    ) -> CodexTurnResult:
+        self._require(_State.IDLE)
+        if self._workspace is None:
+            raise CodexProtocolError("Native Codex workspace turn is unavailable")
+        if (self._workspace.mode == CodexApprovalMode.ASK) != (on_approval is not None):
+            raise CodexProtocolError(
+                "Native workspace approval handler does not match the mode"
+            )
+        return await self._run_turn(
+            text,
+            on_delta=on_delta,
+            on_approval=on_approval,
+            on_started=on_started,
+            on_effect=on_effect,
+        )
+
     async def _run_turn(
         self,
         text: str,
         *,
         on_delta: Callable[[str], Awaitable[None]] | None,
         tool: _ToolTurn | None = None,
+        on_approval: WorkspaceApprovalHandler | None = None,
+        on_started: Callable[[str, str], Awaitable[None]] | None = None,
+        on_effect: Callable[[CodexWorkspaceReceipt], Awaitable[None]] | None = None,
     ) -> CodexTurnResult:
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Codex turn text is required")
         self._state = _State.STARTING
         early: list[dict] = []
+        policy = (
+            self._workspace.turn_fields()
+            if self._workspace is not None
+            else {
+                **PROTECTED_TEXT_APPROVALS.rpc_fields(),
+                "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
+            }
+        )
         try:
             result = await self._request(
                 "turn/start",
                 {
                     "threadId": self._thread_id,
                     "input": [{"type": "text", "text": text}],
-                    **PROTECTED_TEXT_APPROVALS.rpc_fields(),
-                    # The pinned v0.170.0 server rejects readOnly.access.
-                    # Docker still pins the only workspace and provides no network.
-                    "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
+                    **policy,
                 },
                 early,
                 read_only_tool=tool is not None,
+                workspace=self._workspace is not None,
             )
             turn = _mapping(result.get("turn"))
             self._require(_State.STARTING)
             self._turn_id = _identifier(turn.get("id"))
             self._state = _State.ACTIVE
-            turn_result = await self._read_turn(early, on_delta, tool)
+            if on_started is not None:
+                await on_started(self._thread_id, self._turn_id)
+            turn_result = await self._read_turn(
+                early, on_delta, tool, on_approval=on_approval, on_effect=on_effect
+            )
             self._require(_State.ACTIVE)
         except BaseException:
             self._mark_uncertain()
@@ -533,7 +628,9 @@ class CodexAppServerSession:
         self._turn_id = None
         self._interrupt_id = None
         self._interrupt_acknowledged = False
-        self._state = _State.IDLE if tool is None else _State.FINISHED
+        self._state = (
+            _State.IDLE if tool is None and self._workspace is None else _State.FINISHED
+        )
         return turn_result
 
     async def _answer_tool(self, tool: _ToolTurn) -> None:
@@ -567,12 +664,53 @@ class CodexAppServerSession:
             tool_reply=True,
         )
 
+    async def _answer_workspace_approval(
+        self,
+        request: CodexWorkspaceApproval,
+        decide: WorkspaceApprovalHandler,
+    ) -> None:
+        async def answer():
+            return await decide(request)
+
+        approval = asyncio.create_task(answer())
+        stopped = asyncio.create_task(self._approval_stopped.wait())
+        try:
+            await asyncio.wait((approval, stopped), return_when=asyncio.FIRST_COMPLETED)
+            if self._approval_stopped.is_set():
+                return
+            decision = await approval
+            if (
+                not isinstance(decision, CodexApprovalDecision)
+                or decision not in request.decisions
+            ):
+                raise CodexProtocolError("Native approval decision is not allowed")
+            await self._send(
+                {"id": request.request_id, "result": {"decision": decision.value}},
+                tool_reply=True,
+            )
+        finally:
+            for task in (approval, stopped):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(approval, stopped, return_exceptions=True)
+
     async def _read_turn(
-        self, early, on_delta, tool: _ToolTurn | None = None
+        self,
+        early,
+        on_delta,
+        tool: _ToolTurn | None = None,
+        *,
+        on_approval: WorkspaceApprovalHandler | None = None,
+        on_effect: Callable[[CodexWorkspaceReceipt], Awaitable[None]] | None = None,
     ) -> CodexTurnResult:
         buffered = iter(early)
         status = None
         usage_observed = False
+        workspace = (
+            CodexWorkspaceApprovals(self._thread_id, self._turn_id)
+            if self._workspace is not None
+            else None
+        )
         while status is None or (
             self._interrupt_id is not None and not self._interrupt_acknowledged
         ):
@@ -580,6 +718,26 @@ class CodexAppServerSession:
             if frame is None:
                 frame = await self._receive()
             method = frame.get("method")
+            if (
+                workspace is not None
+                and on_approval is not None
+                and method in WORKSPACE_APPROVAL_METHODS
+                and not self._approval_stopped.is_set()
+            ):
+                if status is not None:
+                    raise CodexProtocolError(
+                        "Workspace approval followed the terminal turn"
+                    )
+                if frame.keys() - {"jsonrpc", "id", "method", "params"}:
+                    raise CodexProtocolError("Invalid native approval request frame")
+                try:
+                    request = workspace.request(
+                        method, frame.get("id"), _mapping(frame.get("params"))
+                    )
+                except InvalidWorkspaceApproval as exc:
+                    raise CodexProtocolError(str(exc)) from None
+                await self._answer_workspace_approval(request, on_approval)
+                continue
             if tool is not None and method == _TOOL_REQUEST:
                 if status is not None:
                     raise CodexProtocolError(
@@ -604,6 +762,20 @@ class CodexAppServerSession:
             if method not in _TURN_EVENTS:
                 continue
             params = _mapping(frame.get("params"))
+            if workspace is not None and method in {"item/started", "item/completed"}:
+                item = _mapping(params.get("item"))
+                if item.get("type") in WORKSPACE_ITEM_TYPES:
+                    if status is not None:
+                        raise CodexProtocolError(
+                            "Workspace effect followed the terminal turn"
+                        )
+                    try:
+                        receipt = workspace.observe(method, params, item)
+                    except InvalidWorkspaceApproval as exc:
+                        raise CodexProtocolError(str(exc)) from None
+                    if receipt is not None and on_effect is not None:
+                        await on_effect(receipt)
+                    continue
             if tool is not None and method in {"item/started", "item/completed"}:
                 item = _mapping(params.get("item"))
                 if item.get("type") == _TOOL_ITEM:
@@ -651,6 +823,14 @@ class CodexAppServerSession:
                     raise CodexProtocolError("Unverified native Codex tool event")
         if tool is not None and status == "completed" and not tool.finished:
             raise CodexProtocolError("Native Codex turn lacks verified tool completion")
+        if (
+            workspace is not None
+            and status == "completed"
+            and workspace.has_unfinished_effects
+        ):
+            raise CodexProtocolError(
+                "Native Codex turn lacks workspace effect completion"
+            )
         return CodexTurnResult(self._thread_id, self._turn_id, status, usage_observed)
 
     async def interrupt(self) -> bool:
@@ -659,6 +839,7 @@ class CodexAppServerSession:
             return False
         if self._interrupt_id is None:
             self._interrupt_id = self._reserve_id()
+            self._approval_stopped.set()
             try:
                 await self._send(
                     {
@@ -678,4 +859,5 @@ class CodexAppServerSession:
     async def aclose(self) -> None:
         if self._state is not _State.CLOSED:
             self._state = _State.CLOSED
+            self._approval_stopped.set()
             await self._transport.aclose()

@@ -26,6 +26,7 @@ from backend.services.agent_team.conversation_checkpoint import (
 )
 from backend.services.agent_team.fullstack_expert import FullStackExpertAgent
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
+from backend.services.runtime_catalog import ArtifactIdentity, RuntimePin
 from backend.services.service_execution_capacity import ExecutionOwnership
 
 PI = {"type": "runtime_verified", "backend": "pi", "version": "1.5.2", "protocol": 1}
@@ -141,6 +142,48 @@ async def test_first_handshake_binds_existing_control_record_once(binding_db):
     assert events[-1]["checkpoint_session_id"] == 1
     assert "ownership_token" not in events[-1]
     assert "native_session_id" not in binding
+
+
+@pytest.mark.asyncio
+async def test_native_turn_pins_the_artifact_and_blocks_unverified_recovery(binding_db):
+    sessions, workspace = binding_db
+    service = checkpoint(workspace)
+    pin = RuntimePin(
+        artifact_id=5,
+        identity=ArtifactIdentity(
+            backend="codex_app_server",
+            version="0.170.0",
+            protocol="jsonl",
+            digest="sha256:" + "b" * 64,
+        ),
+        admitted_revision=4,
+    )
+    ids = {"native_session_id": "thread_workspace", "native_turn_id": "turn_workspace"}
+    await service.bind_native_turn(1, pin, "workspace-a", **ids)
+    await service.bind_native_turn(1, pin, "workspace-a", **ids)
+    binding, events = await read_binding(sessions)
+    assert binding["runtime_pin"] == pin.model_dump(mode="json")
+    assert {key: binding[key] for key in ids} == ids
+    assert len(events) == 1 and events[0]["backend"] == "codex_app_server"
+    assert not ids.keys() & events[0].keys()
+    async with sessions() as db:
+        task = await db.get(AgentTeamTask, 1)
+        visible = await service.public_runtime_binding(db, task)
+        assert visible == {
+            "backend": "codex_app_server",
+            "version": "0.170.0",
+            "protocol": "jsonl",
+            "execution_round": 2,
+            "state": "current",
+        }
+    with pytest.raises(RuntimeBindingConflict, match="incompatible"):
+        await service.bind_native_turn(
+            1, pin, "workspace-a", **{**ids, "native_turn_id": "replacement"}
+        )
+    with pytest.raises(RuntimeBindingConflict, match="incompatible"):
+        await service.bind_verified_runtime(1, PI, "workspace-a")
+    with pytest.raises(RuntimeBindingConflict, match="verification of its saved turn"):
+        await service.get_resume_cursor()
 
 
 @pytest.mark.asyncio

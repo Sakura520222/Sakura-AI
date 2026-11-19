@@ -32,6 +32,31 @@ test("Agent details show current, historical, and legacy runtime evidence only t
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: testInfo.outputPath("agent-runtime-mobile.png") });
 
+  await page.route("**/api/v1/agent/tasks/74511", async (route) => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...payload,
+        data: {
+          ...payload.data,
+          runtime_binding: {
+            backend: "codex_app_server",
+            version: "0.170.0",
+            protocol: "jsonl",
+            execution_round: 2,
+            state: "current",
+          },
+        },
+      },
+    });
+  });
+  await page.reload();
+  await expect(page.getByText("Verified runtime Codex 0.170.0 · protocol jsonl · current round 2")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: testInfo.outputPath("agent-codex-runtime-mobile.png") });
+
   await page.goto("/app/agent/74513");
   await expect(page.getByRole("heading", { name: "Legacy agent task" })).toBeVisible();
   await expect(page.getByText("No verified runtime recorded")).toBeVisible();

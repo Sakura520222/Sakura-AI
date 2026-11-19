@@ -24,6 +24,7 @@ from backend.models.agent_team_models import (
 )
 from backend.models.database import utc_now
 from backend.models.service_execution_models import ServiceExecutionOwnership
+from backend.services.runtime_catalog import RuntimePin
 from backend.services.service_execution_capacity import ExecutionOwnership
 
 
@@ -39,6 +40,10 @@ class ResumeCursor:
 
 class RuntimeBindingConflict(RuntimeError):
     """The verified runtime cannot resume or supersede this checkpoint."""
+
+
+_NATIVE_ID = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+_RUNTIME_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.\-+]+)?")
 
 
 @dataclass(frozen=True)
@@ -63,6 +68,50 @@ class ConversationCheckpointService:
         self, session_id: int, evidence: dict[str, Any], workspace_identity: str
     ) -> None:
         """Verify the current task carrier and atomically bind the worker's hello."""
+        if evidence.get("backend") != "pi":
+            raise RuntimeBindingConflict(
+                "An alternative Agent runtime requires an artifact pin"
+            )
+        await self._bind_runtime(session_id, evidence, workspace_identity, {})
+
+    async def bind_native_turn(
+        self,
+        session_id: int,
+        pin: RuntimePin,
+        workspace_identity: str,
+        *,
+        native_session_id: str,
+        native_turn_id: str,
+    ) -> None:
+        """Persist actual native IDs against the pinned artifact before accepting a decision."""
+        if self.native_admission is None or not all(
+            isinstance(value, str) and _NATIVE_ID.fullmatch(value)
+            for value in (native_session_id, native_turn_id)
+        ):
+            raise RuntimeBindingConflict("Agent native execution admission is invalid")
+        identity = pin.identity
+        await self._bind_runtime(
+            session_id,
+            {
+                "backend": identity.backend,
+                "version": identity.version,
+                "protocol": identity.protocol,
+            },
+            workspace_identity,
+            {
+                "runtime_pin": pin.model_dump(mode="json"),
+                "native_session_id": native_session_id,
+                "native_turn_id": native_turn_id,
+            },
+        )
+
+    async def _bind_runtime(
+        self,
+        session_id: int,
+        evidence: dict[str, Any],
+        workspace_identity: str,
+        native_identity: dict[str, Any],
+    ) -> None:
         admission = self.native_admission
         if admission is None:
             return
@@ -72,6 +121,7 @@ class ConversationCheckpointService:
             "version": evidence["version"],
             "protocol": evidence["protocol"],
             "workspace_identity": workspace_identity,
+            **native_identity,
         }
         async with db_module.async_session() as db:
             # A conditional no-op UPDATE acquires the task write lock even on
@@ -122,7 +172,9 @@ class ConversationCheckpointService:
                 )
                 if previous_round > admission.execution_round or (
                     not fresh_round
-                    and any(previous[key] != value for key, value in identity.items())
+                    and any(
+                        previous.get(key) != value for key, value in identity.items()
+                    )
                 ):
                     raise RuntimeBindingConflict(
                         "Agent runtime or workspace binding is incompatible"
@@ -173,7 +225,6 @@ class ConversationCheckpointService:
                 or any(
                     type(binding.get(key)) is not int or binding[key] < 0
                     for key in (
-                        "protocol",
                         "execution_round",
                         "resume_count",
                         "checkpoint_session_id",
@@ -191,6 +242,22 @@ class ConversationCheckpointService:
                 )
             ):
                 raise ValueError
+            if binding["backend"] == "pi":
+                if type(binding.get("protocol")) is not int or binding["protocol"] <= 0:
+                    raise ValueError
+            else:
+                pin = RuntimePin.model_validate(binding.get("runtime_pin"))
+                if (
+                    pin.identity.backend != binding["backend"]
+                    or pin.identity.version != binding["version"]
+                    or pin.identity.protocol != binding.get("protocol")
+                    or not all(
+                        isinstance(binding.get(key), str)
+                        and _NATIVE_ID.fullmatch(binding[key])
+                        for key in ("native_session_id", "native_turn_id")
+                    )
+                ):
+                    raise ValueError
         except ValueError:
             raise RuntimeBindingConflict("Agent runtime binding is invalid") from None
         return binding
@@ -216,12 +283,8 @@ class ConversationCheckpointService:
             return None
         if (
             binding is None
-            or binding["backend"] != "pi"
             or len(binding["version"]) > 64
-            or not re.fullmatch(
-                r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.\-+]+)?", binding["version"]
-            )
-            or binding["protocol"] <= 0
+            or not _RUNTIME_VERSION.fullmatch(binding["version"])
             or binding["execution_round"] > task.execution_round
         ):
             return None
@@ -800,6 +863,10 @@ class ConversationCheckpointService:
         async with db_module.async_session() as session:
             binding = await self._load_runtime_binding(session, self.task_id)
             if binding is not None:
+                if binding["backend"] != "pi":
+                    raise RuntimeBindingConflict(
+                        "Native Agent recovery requires verification of its saved turn"
+                    )
                 bound_session = await session.get(
                     AgentTeamSession, binding["checkpoint_session_id"]
                 )

@@ -15,6 +15,13 @@ from backend.services.codex_app_server import (
     CodexProtocolError,
     CodexTurnResult,
 )
+from backend.services.codex_workspace_approval import (
+    COMMAND_APPROVAL,
+    FILE_APPROVAL,
+    CodexApprovalDecision,
+    CodexWorkspaceApprovals,
+    InvalidWorkspaceApproval,
+)
 
 
 class FixtureTransport:
@@ -77,6 +84,173 @@ async def open_session():
     transport.deliver({"id": 2, "result": protected_thread({"id": "thread_fixture"})})
     assert await opening == "thread_fixture"
     return session, transport
+
+
+async def open_workspace_session(mode):
+    wire = FixtureTransport()
+    session = CodexAppServerSession(wire)
+    opening = asyncio.create_task(
+        session.open_workspace_thread(model="fixture-model", approval_mode=mode)
+    )
+    hello = await wire.next_sent()
+    assert hello["params"]["capabilities"] == {"experimentalApi": True}
+    wire.deliver({"id": hello["id"], "result": {"userAgent": "sakura_ai/0.170.0"}})
+    assert (await wire.next_sent())["method"] == "initialized"
+    thread = await wire.next_sent()
+    assert thread["method"] == "thread/start"
+    assert thread["params"] == {
+        "cwd": "/workspace",
+        "sandbox": "workspace-write",
+        "ephemeral": True,
+        "model": "fixture-model",
+        **NATIVE_APPROVAL_PARAMETERS[mode].rpc_fields(),
+    }
+    wire.deliver(
+        {
+            "id": thread["id"],
+            "result": {
+                "thread": {"id": "thread_fixture", "ephemeral": True},
+                "cwd": "/workspace",
+                "model": "fixture-model",
+                "sandbox": {"type": "workspaceWrite", "networkAccess": False},
+                **NATIVE_APPROVAL_PARAMETERS[mode].rpc_fields(),
+            },
+        }
+    )
+    assert await opening == "thread_fixture"
+    return session, wire
+
+
+_WORKSPACE_TURN = {"threadId": "thread_fixture", "turnId": "turn_fixture"}
+
+
+def command_approval_frames(wire, *, request_turn="turn_fixture"):
+    item = {
+        "id": "command_fixture",
+        "type": "commandExecution",
+        "status": "inProgress",
+        "cwd": "/workspace",
+        "command": "printf harmless",
+    }
+    wire.deliver(
+        {"method": "item/started", "params": {**_WORKSPACE_TURN, "item": item}}
+    )
+    wire.deliver(
+        {
+            "id": 0,
+            "method": COMMAND_APPROVAL,
+            "params": {
+                **_WORKSPACE_TURN,
+                "turnId": request_turn,
+                "itemId": item["id"],
+                "kind": "command",
+                "startedAtMs": 1,
+                "cwd": item["cwd"],
+                "command": item["command"],
+                "availableDecisions": ["accept", "cancel", "acceptForSession"],
+            },
+        }
+    )
+
+
+@pytest.mark.asyncio
+async def test_native_workspace_approval_cannot_cross_turns():
+    session, wire = await open_workspace_session(CodexApprovalMode.ASK)
+    decide = AsyncMock(return_value=CodexApprovalDecision.ACCEPT)
+    turn = asyncio.create_task(session.run_workspace_turn("Test", on_approval=decide))
+    start = await wire.next_sent()
+    assert start["params"]["sandboxPolicy"] == {
+        "type": "workspaceWrite",
+        "networkAccess": False,
+        "writableRoots": ["/workspace"],
+    }
+    wire.deliver({"id": start["id"], "result": {"turn": {"id": "turn_fixture"}}})
+    command_approval_frames(wire, request_turn="other_turn")
+    with pytest.raises(CodexProtocolError, match="outside its active item"):
+        await turn
+    decide.assert_not_awaited()
+    assert wire.sent.empty()
+    await session.aclose()
+
+
+@pytest.mark.asyncio
+async def test_interrupt_cancels_a_waiting_workspace_approval():
+    session, wire = await open_workspace_session(CodexApprovalMode.ASK)
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def decide(request):
+        assert request.decisions == (
+            CodexApprovalDecision.ACCEPT,
+            CodexApprovalDecision.CANCEL,
+        )
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    turn = asyncio.create_task(session.run_workspace_turn("Test", on_approval=decide))
+    start = await wire.next_sent()
+    wire.deliver({"id": start["id"], "result": {"turn": {"id": "turn_fixture"}}})
+    command_approval_frames(wire)
+    await asyncio.wait_for(started.wait(), 2)
+    assert await session.interrupt()
+    interrupt = await wire.next_sent()
+    assert interrupt["method"] == "turn/interrupt"
+    wire.deliver({"id": interrupt["id"], "result": {}})
+    wire.deliver(
+        {
+            "method": "turn/completed",
+            "params": {
+                "threadId": "thread_fixture",
+                "turn": {"id": "turn_fixture", "status": "interrupted"},
+            },
+        }
+    )
+    assert (await turn).status == "interrupted"
+    assert cancelled.is_set() and wire.sent.empty()
+    await session.aclose()
+
+
+def test_native_file_approval_retains_exact_diff_and_rejects_an_external_move():
+    effects = CodexWorkspaceApprovals("thread_fixture", "turn_fixture")
+    preview = {
+        "path": "/workspace/docs/a.md",
+        "kind": {"type": "update", "move_path": "docs/b.md"},
+        "diff": "@@\n-Hi\n+Hello\n",
+    }
+    item = {
+        "id": "patch_1",
+        "type": "fileChange",
+        "status": "inProgress",
+        "changes": [preview],
+    }
+    effects.observe("item/started", _WORKSPACE_TURN, item)
+    req = {**_WORKSPACE_TURN, "itemId": "patch_1", "startedAtMs": 1}
+    with pytest.raises(InvalidWorkspaceApproval, match="does not match"):
+        effects.request(FILE_APPROVAL, 8, {**req, "grantRoot": "/etc"})
+    native = effects.request(FILE_APPROVAL, 8, req)
+    (change,) = native.effect.changes
+    assert (change.path, change.move_path, change.diff) == (
+        preview["path"],
+        preview["kind"]["move_path"],
+        preview["diff"],
+    )
+    with pytest.raises(InvalidWorkspaceApproval, match="outside its active item"):
+        effects.request(FILE_APPROVAL, 8, req)
+    with pytest.raises(InvalidWorkspaceApproval, match="move is invalid"):
+        effects.observe(
+            "item/started",
+            _WORKSPACE_TURN,
+            {
+                **item,
+                "id": "patch_2",
+                "changes": [
+                    {**preview, "kind": {"type": "update", "move_path": "../b.md"}}
+                ],
+            },
+        )
 
 
 def protected_thread(thread):
