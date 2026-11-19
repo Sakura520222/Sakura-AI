@@ -48,6 +48,35 @@ class ProviderSocketBinding:
     read_idle_seconds: float
 
 
+def _text_input(value: object) -> bool:
+    if isinstance(value, str):
+        return bool(value)
+    if not isinstance(value, list) or not value:
+        return False
+    for message in value:
+        if (
+            not isinstance(message, dict)
+            or set(message) - {"type", "role", "content"}
+            or message.get("type", "message") != "message"
+            or message.get("role") not in ("user", "assistant", "developer", "system")
+        ):
+            return False
+        content = message.get("content")
+        if not isinstance(content, str) and (
+            not isinstance(content, list)
+            or not content
+            or not all(
+                isinstance(part, dict)
+                and set(part) == {"type", "text"}
+                and part["type"] in ("input_text", "output_text")
+                and isinstance(part["text"], str)
+                for part in content
+            )
+        ):
+            return False
+    return True
+
+
 def _identity(metadata: os.stat_result) -> tuple[int, int]:
     return metadata.st_dev, metadata.st_ino
 
@@ -298,11 +327,14 @@ class ProviderSocket:
             body.extend(chunk)
         request = parse_line(bytes(body) + b"\n", _BODY_LIMIT + 1)
         if (
-            set(request) - {"model", "input", "stream", "store"}
+            set(request)
+            - {"model", "input", "instructions", "stream", "store", "tools"}
             or request.get("model") != self._binding.model_id
             or request.get("stream") is not True
             or request.get("store") is not False
-            or not isinstance(request.get("input"), str)
+            or not isinstance(request.get("instructions", ""), str)
+            or request.get("tools", []) != []
+            or not _text_input(request.get("input"))
         ):
             raise InvalidRequestError(
                 "managed provider model or request fields are not admitted"

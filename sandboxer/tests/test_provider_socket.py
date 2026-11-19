@@ -280,3 +280,47 @@ async def test_sse_relay_has_byte_bounds_and_refreshes_read_idle(
         assert any(PROVIDER_READ_PROGRESS_FRAME in chunk for chunk in writer.writes)
         assert complete in writer.writes[-2]
         assert writer.writes[-1] == b"0\r\n\r\n"
+
+
+@pytest.mark.asyncio
+async def test_provider_accepts_structured_text_without_tool_or_attachment_access(
+    tmp_path,
+):
+    relay = relay_for(tmp_path)
+    payload = {
+        **_BODY,
+        "instructions": "Fixture guidance",
+        "tools": [],
+        "input": [
+            {"type": "message", "role": "developer", "content": "Review the fixture."},
+            {"role": "user", "content": [{"type": "input_text", "text": "Continue."}]},
+            {
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "Done."}],
+            },
+        ],
+    }
+    assert (
+        await relay._read_request(await reader_for(request_bytes(payload))) == payload
+    )
+    for disallowed in (
+        {**payload, "tools": [{"type": "web_search"}]},
+        {**payload, "previous_response_id": "other-turn"},
+        {
+            **payload,
+            "input": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "input_image",
+                            "image_url": "https://elsewhere.invalid/image",
+                        },
+                    ],
+                }
+            ],
+        },
+        {**payload, "input": [{"role": "tool", "content": "untrusted result"}]},
+    ):
+        with pytest.raises(InvalidRequestError):
+            await relay._read_request(await reader_for(request_bytes(disallowed)))
