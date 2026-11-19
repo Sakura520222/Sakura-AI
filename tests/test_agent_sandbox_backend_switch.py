@@ -536,9 +536,18 @@ async def test_dependency_installation_uses_dependency_profile_only(
 
 
 @pytest.mark.asyncio
-async def test_dependency_installation_is_explicitly_skipped_for_offline_policy(
+@pytest.mark.parametrize(
+    ("policy", "expected_status"),
+    [
+        (AgentTeamNetworkPolicy.OFFLINE, "network_policy_offline"),
+        (AgentTeamNetworkPolicy.WEB_TOOLS, "sandbox_egress_unavailable"),
+    ],
+)
+async def test_dependency_installation_records_why_offline_work_can_continue(
     monkeypatch,
     tmp_path: Path,
+    policy: AgentTeamNetworkPolicy,
+    expected_status: str,
 ):
     service = AgentTeamWorkspaceService(tmp_path)
     workspace = service.ensure_workspace("owner", "repo")
@@ -569,22 +578,29 @@ async def test_dependency_installation_is_explicitly_skipped_for_offline_policy(
     )
     monkeypatch.setattr(
         "backend.services.agent_team.git_workspace_service.get_agent_team_network_policy",
-        lambda: _async_value(AgentTeamNetworkPolicy.OFFLINE),
+        lambda: _async_value(policy),
     )
 
     git_service = AgentTeamGitWorkspaceService(workspace_service=service)
-    await git_service.install_workspace_dependencies(workspace, OfflineSandboxRunner())
+    report = await git_service.install_workspace_dependencies(
+        workspace, OfflineSandboxRunner()
+    )
 
+    assert report is not None and report.status == expected_status
+    assert report.command == "" and report.attempts == ()
     assert requests == []
     assert not (workspace / ".venv").exists()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("egress_capability", ["host", "bridge", "container:other", "bad network"])
+@pytest.mark.parametrize(
+    "egress_capability",
+    [None, "none", "host", "bridge", "container:other", "bad network"],
+)
 async def test_dependency_installation_rejects_uncontrolled_network_capability(
     monkeypatch,
     tmp_path: Path,
-    egress_capability: str,
+    egress_capability: str | None,
 ):
     service = AgentTeamWorkspaceService(tmp_path)
     workspace = service.ensure_workspace("owner", "repo")

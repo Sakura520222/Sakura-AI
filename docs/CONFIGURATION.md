@@ -293,7 +293,7 @@ sandboxd 服务端固定使用 `SAKURA_SANDBOX_EGRESS_NETWORK`（默认 Docker `
 全局配置页的网络状态保留原有后端就绪信息，并分别显示普通 Shell 与临时依赖的授权模式。
 `/config/agent-network-status` 的 `agent_network_mode`、`dependency_network_mode` 表示策略授权；
 `dependency_egress_available` 只有在策略允许、sandboxd 就绪且广告 `egress` 能力时才为 true。
-缺少出口不会影响 `web_tools` 的普通离线执行就绪状态。local 的两个模式为 `not_applicable`、
+缺少出口时，`web_tools` 的任务会记录跳过在线依赖安装，并继续在离线工作区执行。缺少依赖的测试须在结果中说明。local 的两个模式为 `not_applicable`、
 临时依赖出口为 false，宿主网络由原有 `local_host_network` 字段单独说明。
 
 生产 sandboxd 的镜像、runner 镜像、Docker 参数、网络、mount、UID/GID、capabilities、资源限制和宿主 workspace root 均由部署侧控制，不能由模型请求或 Web 动态配置覆盖。Web 与 runner 不挂载 Docker socket；只有独立 sandboxd 容器持有该 socket。

@@ -462,12 +462,21 @@ class AgentTeamGitWorkspaceService(DependencyVenvLifecycleMixin):
                 "跳过在线依赖安装，仅消费镜像内依赖或显式离线缓存。",
                 network_policy.value,
             )
+            self.dependency_setup_report = DependencySetupReport(
+                "network_policy_offline", "", ()
+            )
             return
 
         # Dependency executions may use temporary egress under web_tools or
         # full_access. The runner authorizes every request against fresh policy;
         # no deployment network name is read or accepted by this service.
         egress_capability = getattr(executor, "egress_capability", None)
+        if egress_capability == "none" and network_policy.network_mode == "none":
+            logger.warning("Sandboxd 未提供依赖出口，继续通过离线工作区执行任务。")
+            self.dependency_setup_report = DependencySetupReport(
+                "sandbox_egress_unavailable", "", ()
+            )
+            return
         if egress_capability != "egress":
             raise ExecutionError(
                 "Agent dependency installation requires the sandboxd egress capability"
