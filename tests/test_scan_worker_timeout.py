@@ -10,6 +10,7 @@ import pytest
 from backend.models.scan_models import ScanStatus
 from backend.workers import scan_worker as scan_worker_module
 from backend.workers.scan_worker import ScanCheckout, ScanWorker
+from tests.platform_runtime_fixture import install_platform_runtime
 
 
 @pytest.mark.asyncio
@@ -214,7 +215,9 @@ class _ObservingExecution:
 def _tool_call(call_id):
     return SimpleNamespace(
         id=call_id,
-        function=SimpleNamespace(name="read_file", arguments="{}"),
+        function=SimpleNamespace(
+            name="read_file", arguments='{"file_path":"app.py"}'
+        ),
     )
 
 
@@ -438,26 +441,9 @@ async def test_process_scan_delegates_without_elapsed_budget(monkeypatch):
 @pytest.mark.asyncio
 async def test_scan_normal_tool_call_path_remains_executable(monkeypatch, tmp_path):
     """未到 deadline 时，扫描仍执行工具并把正常结果交给下一轮。"""
-    from backend.services import global_memory_service, platform_runtime
+    from backend.services import global_memory_service
 
-    async def run(*, messages, tools, invoke_model, invoke_tool, on_event):
-        assert [tool["function"]["name"] for tool in tools] == [
-            "read_file",
-            "list_directory",
-            "search_in_files",
-        ]
-        first = (await invoke_model(list(messages), tools)).message
-        await on_event({"type": "assistant", "message": first})
-        [call] = first["tool_calls"]
-        reply = (await invoke_tool(call)).message
-        await on_event({"type": "tool_result", "message": reply, "call": call})
-        final = (await invoke_model([*messages, first, reply], tools)).message
-        await on_event({"type": "assistant", "message": final})
-        return platform_runtime.RuntimeResult([first, reply, final], "stop")
-
-    monkeypatch.setattr(
-        platform_runtime, "get_platform_runtime", lambda: SimpleNamespace(run=run)
-    )
+    install_platform_runtime(monkeypatch)
 
     load_experience = AsyncMock(return_value="published general scan reference")
     monkeypatch.setattr(
@@ -492,7 +478,11 @@ async def test_scan_normal_tool_call_path_remains_executable(monkeypatch, tmp_pa
     assert result["parse_source"] == "tagged"
     assert iteration == 2
     tool_handler.assert_awaited_once()
-    assert client.calls[0]["tools"]
+    assert [tool["function"]["name"] for tool in client.calls[0]["tools"]] == [
+        "read_file",
+        "list_directory",
+        "search_in_files",
+    ]
     assert client.calls[0]["tool_choice"] == "auto"
     for call in client.calls:
         assert await call["transient_context"]() == "published general scan reference"

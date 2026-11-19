@@ -663,38 +663,21 @@ class AIReviewer:
             elif kind == "assistant" and event["message"].get("tool_calls"):
                 await persist_tool_request(event["message"])
 
-        runtime = get_platform_runtime()
         try:
-            if runtime.available():
-                outcome = await runtime.run(
-                    messages=messages,
-                    tools=enabled_tools,
-                    invoke_model=model_turn,
-                    invoke_tool=invoke_tool,
-                    on_event=on_runtime_event,
-                    cancel_event=cancel_event,
-                )
-                answer = next(
-                    message
-                    for message in reversed(outcome.messages)
-                    if message["role"] == "assistant"
-                )
-                return await finish_review(answer.get("content") or "")
-
-            # Source installs without Pi keep the same model, tool, checkpoint
-            # and publication callbacks through the compatibility driver.
-            while True:
-                reply = await model_turn(messages, enabled_tools)
-                calls = reply.message.get("tool_calls", [])
-                if calls:
-                    await persist_tool_request(reply.message)
-                    for call in calls:
-                        result = await invoke_tool(call)
-                        await persist_tool_result(
-                            result.message, is_error=result.is_error
-                        )
-                elif reply.continue_with is None:
-                    return await finish_review(reply.message["content"])
+            outcome = await get_platform_runtime().run(
+                messages=messages,
+                tools=enabled_tools,
+                invoke_model=model_turn,
+                invoke_tool=invoke_tool,
+                on_event=on_runtime_event,
+                cancel_event=cancel_event,
+            )
+            answer = next(
+                message
+                for message in reversed(outcome.messages)
+                if message["role"] == "assistant"
+            )
+            return await finish_review(answer.get("content") or "")
         except asyncio.CancelledError:
             current = asyncio.current_task()
             if current is None or not current.cancelling():
