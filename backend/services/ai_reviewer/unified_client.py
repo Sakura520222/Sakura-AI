@@ -35,6 +35,7 @@ from backend.core.ai_protocol.errors import (
 from backend.core.ai_protocol.models import (
     AIErrorCategory,
     ResolvedModel,
+    TransientModelContext,
     UnifiedMessage,
     UnifiedRequest,
     UnifiedResponse,
@@ -122,6 +123,7 @@ class _CallState:
     logical_call_factory: Any
     fallback_config: FallbackConfig
     last_attempt_id: int | None = None
+    transient_context: TransientModelContext | None = None
 
 
 def _filter_params_by_capability(
@@ -586,6 +588,7 @@ class UnifiedAIClient:
         observer: Any = None,
         logical_call_factory: Any = uuid4,
         attempt_kind: str | None = None,
+        transient_context: TransientModelContext | None = None,
     ) -> UnifiedResponse:
         """统一调用入口（对外契约与旧 AIApiClient.call_with_retry 对齐）.
 
@@ -611,6 +614,7 @@ class UnifiedAIClient:
             observer=active_observer,
             logical_call_factory=active_logical_call_factory,
             fallback_config=replace(self.fallback_config),
+            transient_context=transient_context,
         )
         if not candidates:
             raise AllCandidatesFailedError(
@@ -827,7 +831,8 @@ class UnifiedAIClient:
                     candidate.model.context_window_tokens
                 )
                 response.meta.served_capabilities = candidate.model.capabilities
-                response.meta.effective_request = policy.safe_log_dict()
+                if transient_context is None or not response.meta.effective_request:
+                    response.meta.effective_request = policy.safe_log_dict()
                 # 记录该 role 的成功候选，供后续调用 sticky 提升
                 self._remember_successful_candidate(
                     role, candidate, candidates, call_state.fallback_config
@@ -1080,7 +1085,9 @@ class UnifiedAIClient:
                         clamp_to_context=False,
                         stream=True,
                     )
-                    compressor_kwargs = {"tools": unified_tools} if unified_tools else {}
+                    compressor_kwargs = (
+                        {"tools": unified_tools} if unified_tools else {}
+                    )
                     (
                         _compressed,
                         candidate_messages,
@@ -1417,6 +1424,54 @@ class UnifiedAIClient:
             if cancel_event is not None and cancel_event.is_set():
                 raise ReviewCancelledError()
             try:
+                transient_text = (
+                    await self._await_with_cancel(
+                        call_state.transient_context(), cancel_event
+                    )
+                    if call_state.transient_context is not None
+                    else None
+                )
+                wire_request = request
+                transient_policy = None
+                if transient_text is not None:
+                    if (
+                        not isinstance(transient_text, str)
+                        or len(transient_text.encode("utf-8")) > 32 * 1024
+                    ):
+                        raise ValueError(
+                            "Transient model context exceeds its text contract"
+                        )
+                    outgoing = [
+                        *request.messages,
+                        UnifiedMessage(role="user", content=transient_text),
+                    ]
+                    transient_policy = resolve_effective_request_policy(
+                        candidate,
+                        outgoing,
+                        role=role,
+                        max_tokens=request.max_tokens,
+                        temperature=request.temperature,
+                        top_p=request.top_p,
+                        top_k=request.top_k,
+                        thinking=request.thinking,
+                        effort=request.effort,
+                        tools=request.tools,
+                        stream=request.stream,
+                    )
+                    if not transient_policy.fits_context:
+                        raise ContextOverflowError(
+                            "Transient model context does not fit the candidate",
+                            estimated_tokens=transient_policy.estimated_input_tokens,
+                            model=candidate.model.model_id,
+                            provider=candidate.provider.id,
+                        )
+                    wire_request = replace(
+                        request,
+                        messages=outgoing,
+                        max_tokens=transient_policy.max_output_tokens,
+                    )
+                if cancel_event is not None and cancel_event.is_set():
+                    raise ReviewCancelledError()
                 async with ProviderUsageMeter.for_candidate(
                     candidate,
                     call_kind="chat_stream" if uses_stream else "chat",
@@ -1424,14 +1479,14 @@ class UnifiedAIClient:
                     logical_call_id=logical_call_id,
                 ) as usage_meter:
                     self._mark_logical_attempt(logical_call_id)
-                    with sensitive_log_scope(candidate.credential):
+                    with sensitive_log_scope(candidate.credential, transient_text):
                         if sender is None:
                             response = await self._await_with_cancel(
                                 complete_provider_response(
                                     adapter,
                                     self.http_client,
                                     candidate,
-                                    request,
+                                    wire_request,
                                     timeout=read_timeout,
                                 ),
                                 cancel_event,
@@ -1462,6 +1517,8 @@ class UnifiedAIClient:
                                 "requested": requested_candidate or candidate,
                                 "reasoning_snapshot": reasoning_snapshot,
                             }
+                            if wire_request is not request:
+                                options["provider_request"] = wire_request
                             if uses_stream:
                                 try:
                                     events = sender.send_stream(
@@ -1491,6 +1548,8 @@ class UnifiedAIClient:
                                     cancel_event,
                                 )
                     usage_meter.usage = response.usage
+                if transient_policy is not None:
+                    response.meta.effective_request = transient_policy.safe_log_dict()
                 return response
             except AIError as exc:
                 last_exc = exc

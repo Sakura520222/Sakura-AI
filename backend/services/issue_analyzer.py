@@ -21,6 +21,7 @@ from backend.core.time_service import now_utc
 from backend.services.activity_observability.publication_service import (
     coordinate_publication,
 )
+from backend.services.agent_team.review_skill_access import review_skill_context
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.ai_reviewer.token_tracker import TokenTracker
 from backend.services.ai_reviewer.tools import (
@@ -539,6 +540,11 @@ class IssueAnalyzer:
         )
 
         repo_full_name = f"{repo_owner}/{repo_name}"
+        transient_context = (
+            review_skill_context(issue_info, repo, "issue_analysis")
+            if code_snapshot is not None
+            else None
+        )
 
         # 获取仓库标签（使用 LabelService 缓存）
         from backend.services.label_service import label_service
@@ -858,6 +864,8 @@ class IssueAnalyzer:
                     "context": invocation_context,
                     "observer": observer,
                 }
+                if transient_context is not None:
+                    call_kwargs["transient_context"] = transient_context
                 response = await self.api_client.call_with_retry(**call_kwargs)
             except ReviewCancelledError:
                 raise

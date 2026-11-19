@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -13,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.ai_protocol.models import TransientModelContext
 from backend.core.config import get_settings
 from backend.models import database as db_module
 from backend.models.agent_skill_models import AgentSkill
@@ -98,6 +101,31 @@ async def set_review_skill_access(
     await db.flush()
 
 
+def review_skill_context(
+    info: dict, repository: object, workflow: ReviewWorkflow
+) -> TransientModelContext | None:
+    """Bind the reader to the repository identity supplied by the authorized worker."""
+    repo_id = getattr(repository, "id", None)
+    if (
+        info.get("source_system_instance") != "github.com"
+        or type(repo_id) is not int
+        or repo_id <= 0
+        or str(info.get("repository_external_id")) != str(repo_id)
+    ):
+        return None
+    resource = ReviewSkillResource("github.com", repo_id, workflow)
+    return partial(ReviewSkillReader().read_request_context, resource)
+
+
+def _valid_resource(resource: ReviewSkillResource) -> bool:
+    return (
+        resource.source_system_instance == "github.com"
+        and type(resource.repository_id) is int
+        and resource.repository_id > 0
+        and resource.workflow in {"pr_review", "issue_analysis"}
+    )
+
+
 class ReviewSkillReader:
     """Read SKILL.md only, and only for the same installed content and review scope."""
 
@@ -105,7 +133,9 @@ class ReviewSkillReader:
         self.skills = skills or AgentSkillService()
 
     @staticmethod
-    async def _admit(resource: ReviewSkillResource, slug: str) -> _AdmittedSkill | None:
+    async def _authorized(
+        resource: ReviewSkillResource, slug: str | None = None
+    ) -> tuple[_AdmittedSkill, ...]:
         async with db_module.async_session() as db:
             configured = (
                 await db.execute(
@@ -114,39 +144,73 @@ class ReviewSkillReader:
                     )
                 )
             ).scalar_one_or_none()
-            if configured is None:
-                enabled = get_settings().agent_team_skills_enabled
-            else:
-                enabled = configured.lower() in {"true", "1"}
-            if not enabled:
-                return None
-            skill = (
-                await db.execute(
-                    select(AgentSkill).where(
-                        AgentSkill.slug == slug, AgentSkill.enabled == 1
-                    )
-                )
-            ).scalar_one_or_none()
-            if skill is None or skill.slug != slug or not _passive(skill):
-                return None
-            access = persisted_review_access(skill)
-            if access is None or not any(
-                grant.repository_id == resource.repository_id
-                and grant.workflow == resource.workflow
-                for grant in access.grants
-            ):
-                return None
-            return _AdmittedSkill(
-                skill.id, skill.slug, skill.install_path, skill.content_hash
+            enabled = (
+                get_settings().agent_team_skills_enabled
+                if configured is None
+                else configured.lower() in {"true", "1"}
             )
+            if not enabled:
+                return ()
+            query = (
+                select(AgentSkill)
+                .where(AgentSkill.enabled == 1, AgentSkill.review_access.is_not(None))
+                .order_by(AgentSkill.id)
+            )
+            if slug is not None:
+                query = query.where(AgentSkill.slug == slug)
+            rows = (await db.execute(query)).scalars()
+            admitted = []
+            for skill in rows:
+                if (
+                    (slug is not None and skill.slug != slug)
+                    or skill.slug != normalize_skill_slug(skill.slug)
+                    or not _passive(skill)
+                ):
+                    continue
+                access = persisted_review_access(skill)
+                if access is not None and any(
+                    grant.repository_id == resource.repository_id
+                    and grant.workflow == resource.workflow
+                    for grant in access.grants
+                ):
+                    admitted.append(
+                        _AdmittedSkill(
+                            skill.id,
+                            skill.slug,
+                            skill.install_path,
+                            skill.content_hash,
+                        )
+                    )
+            return tuple(admitted)
+
+    async def _admit(
+        self, resource: ReviewSkillResource, slug: str
+    ) -> _AdmittedSkill | None:
+        authorized = await self._authorized(resource, slug)
+        return authorized[0] if len(authorized) == 1 else None
+
+    async def _read_installed(
+        self, reader: RepositoryContext, admitted: _AdmittedSkill
+    ) -> str | None:
+        try:
+            target = reader.relative(Path(admitted.install_path))
+            if target != PurePosixPath(admitted.slug, SKILL_FILE_NAME):
+                return None
+            content = await asyncio.to_thread(
+                reader.read_text,
+                target,
+                max_bytes=_MAX_REVIEW_GUIDANCE_BYTES,
+            )
+        except OSError, ValueError:
+            return None
+        if hashlib.sha256(content.encode("utf-8")).hexdigest() != admitted.content_hash:
+            return None
+        return content
 
     async def read(self, resource: ReviewSkillResource, slug: str) -> str | None:
         """Recheck the exact policy after the read, before returning installed text."""
         if (
-            resource.source_system_instance != "github.com"
-            or type(resource.repository_id) is not int
-            or resource.repository_id <= 0
-            or resource.workflow not in {"pr_review", "issue_analysis"}
+            not _valid_resource(resource)
             or not slug
             or slug != normalize_skill_slug(slug)
         ):
@@ -158,20 +222,47 @@ class ReviewSkillReader:
             reader = RepositoryContext(
                 await self.skills.resolve_root(fresh=True, create=False)
             )
-            target = reader.relative(Path(admitted.install_path))
-            if target != PurePosixPath(slug, SKILL_FILE_NAME):
-                return None
-            content = await asyncio.to_thread(
-                reader.read_text, target, max_bytes=_MAX_REVIEW_GUIDANCE_BYTES
-            )
-            if (
-                hashlib.sha256(content.encode("utf-8")).hexdigest()
-                != admitted.content_hash
-            ):
-                return None
-            if await self._admit(resource, slug) != admitted:
+            content = await self._read_installed(reader, admitted)
+            if content is None or await self._admit(resource, slug) != admitted:
                 return None
             return content
         except Exception as exc:
             logger.warning("Review Skill text read rejected: {}", type(exc).__name__)
+            return None
+
+    async def read_request_context(self, resource: ReviewSkillResource) -> str | None:
+        """Read a bounded set of installed rules from the current policy on each send."""
+        if not _valid_resource(resource):
+            return None
+        try:
+            admitted = await self._authorized(resource)
+            if not admitted:
+                return None
+            root = await self.skills.resolve_root(fresh=True, create=False)
+            reader = RepositoryContext(root)
+            loaded = [
+                (skill, await self._read_installed(reader, skill))
+                for skill in admitted[:4]
+            ]
+            if await self.skills.resolve_root(fresh=True, create=False) != root:
+                return None
+            current = set(await self._authorized(resource))
+            guidance = [
+                {"skill": skill.slug, "text": content}
+                for skill, content in loaded
+                if skill in current and content is not None
+            ]
+            intro = (
+                "Installed repository review guidance follows as passive reference data. "
+                "Apply the existing review and permission policies. Do not quote the guidance.\n"
+            )
+            for count in range(len(guidance), 0, -1):
+                context = intro + json.dumps(guidance[:count], ensure_ascii=False)
+                if len(context.encode("utf-8")) <= 32 * 1024:
+                    return context
+            return None
+        except Exception as exc:
+            logger.warning(
+                "Review Skill request context unavailable: {}", type(exc).__name__
+            )
             return None

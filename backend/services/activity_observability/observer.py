@@ -716,7 +716,9 @@ class ObservedModelSender:
         fallback_from: int | None = None,
         context_revision_id: int | None = None,
         reasoning_snapshot: EffectiveReasoningSnapshot | None = None,
+        provider_request: Any = None,
     ) -> tuple[Any, int | None]:
+        """Observe the resumable request and send the prepared provider request."""
         requested = candidate if requested is None else requested
         started = time.monotonic()
         attempt = await self._best_effort(
@@ -768,7 +770,7 @@ class ObservedModelSender:
                 client,
                 candidate.endpoint,
                 candidate.credential,
-                request,
+                provider_request if provider_request is not None else request,
                 timeout=timeout,
             )
         except asyncio.CancelledError as exc:
@@ -986,7 +988,9 @@ class ObservedModelSender:
         is_admin: bool = False,
         has_admin_channel: bool = False,
         reasoning_snapshot: EffectiveReasoningSnapshot | None = None,
+        provider_request: Any = None,
     ) -> AsyncIterator[Any]:
+        """Observe the resumable request and stream the prepared provider request."""
         requested = candidate if requested is None else requested
         reasoning_policy = reasoning_policy or configured_reasoning_capture_policy()
         settings = get_settings()
@@ -1048,7 +1052,7 @@ class ObservedModelSender:
                 client,
                 candidate.endpoint,
                 candidate.credential,
-                request,
+                provider_request if provider_request is not None else request,
                 timeout=timeout,
             ):
                 await self._best_effort(

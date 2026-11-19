@@ -19,6 +19,7 @@ from backend.services.agent_team.review_skill_access import (
     ReviewSkillReader,
     ReviewSkillResource,
     persisted_review_access,
+    review_skill_context,
     set_review_skill_access,
 )
 from backend.services.agent_team.skill_service import AgentSkillService
@@ -97,6 +98,27 @@ async def test_same_registry_applies_exact_repo_and_workflow_grants(skills):
 
 
 @pytest.mark.asyncio
+async def test_model_context_reloads_and_checks_role_specific_grants(
+    skills, monkeypatch
+):
+    from backend.services.agent_team import review_skill_access
+
+    monkeypatch.setattr(review_skill_access, "ReviewSkillReader", lambda: skills.reader)
+    source = {"source_system_instance": "github.com", "repository_external_id": "42"}
+    repository = SimpleNamespace(id=42)
+    assert review_skill_context(source, SimpleNamespace(id=43), "pr_review") is None
+    pr = review_skill_context(source, repository, "pr_review")
+    issue = review_skill_context(source, repository, "issue_analysis")
+    assert await pr() is None and await issue() is None
+    await grant(skills, "pr_review", "issue_analysis")
+    assert "Check boundary cases." in await pr()
+    assert "Check boundary cases." in await issue()
+    await grant(skills, "issue_analysis")
+    assert await pr() is None
+    assert "Check boundary cases." in await issue()
+
+
+@pytest.mark.asyncio
 async def test_recheck_refuses_mid_read_revocation(skills, monkeypatch):
     await grant(skills, "pr_review")
     ready = asyncio.Event()
@@ -118,6 +140,21 @@ async def test_recheck_refuses_mid_read_revocation(skills, monkeypatch):
     finally:
         release.set()
     assert await read is None
+
+
+@pytest.mark.asyncio
+async def test_provider_context_revalidates_loaded_text_as_a_group(skills, monkeypatch):
+    await grant(skills, "pr_review")
+    original = skills.reader._read_installed
+
+    async def revoke_after_read(*args):
+        content = await original(*args)
+        assert content is not None
+        await grant(skills)
+        return content
+
+    monkeypatch.setattr(skills.reader, "_read_installed", revoke_after_read)
+    assert await skills.reader.read_request_context(REPO) is None
 
 
 @pytest.mark.asyncio

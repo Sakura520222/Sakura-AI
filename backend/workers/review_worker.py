@@ -38,6 +38,7 @@ from backend.models.database import (
 from backend.services.activity_observability.integration_service import (
     PRHeadEvidenceBusy,
 )
+from backend.services.agent_team.review_skill_access import review_skill_context
 from backend.services.ai_reviewer import AIReviewer
 from backend.services.ai_reviewer.reviewer import ACTIVITY_TOOL_ERROR_FIELD
 from backend.services.ai_reviewer.token_tracker import TokenTracker
@@ -1050,6 +1051,9 @@ class ReviewWorker:
                 context = await self.analyzer.prepare_review_context(
                     analysis, pr, code_repo=code_repo
                 )
+                guidance = review_skill_context(pr_info, repo, "pr_review")
+                if guidance is not None:
+                    context["transient_model_context"] = guidance
                 evidence = PRHeadEvidence(head_sha, code_repo, analysis, context)
                 context["user_id"] = pr_info.get("user_id")
                 context["output_language"] = output_language
@@ -1249,6 +1253,8 @@ class ReviewWorker:
                             pr,
                             code_repo=new_repo,
                         )
+                        if guidance is not None:
+                            next_context["transient_model_context"] = guidance
                         next_context.update(
                             user_id=pr_info.get("user_id"),
                             output_language=output_language,

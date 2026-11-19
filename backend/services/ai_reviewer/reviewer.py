@@ -368,6 +368,7 @@ class AIReviewer:
             ]
 
             # 调用AI API
+            transient_context = context.get("transient_model_context")
             response = await self.api_client.call_with_retry(
                 model="",
                 messages=messages,
@@ -375,6 +376,11 @@ class AIReviewer:
                 cancel_event=cancel_event,
                 context=invocation_context,
                 observer=observer,
+                **(
+                    {"transient_context": transient_context}
+                    if transient_context is not None
+                    else {}
+                ),
             )
             tracker.accumulate(response)
 
@@ -535,6 +541,12 @@ class AIReviewer:
                 "context": invocation_context,
                 "observer": observer,
             }
+            turn_context = (
+                active_evidence.context if active_evidence is not None else context
+            )
+            transient_context = turn_context.get("transient_model_context")
+            if transient_context is not None:
+                call_kwargs["transient_context"] = transient_context
             response = await self.api_client.call_with_retry(**call_kwargs)
             check_cancelled()
 

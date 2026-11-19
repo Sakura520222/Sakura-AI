@@ -81,7 +81,10 @@ def _issue_info():
 
 
 @pytest.mark.asyncio
-async def test_issue_analyzer_reraises_provider_cancellation(monkeypatch):
+@pytest.mark.parametrize("verified_repository", [False, True])
+async def test_issue_analyzer_reraises_provider_cancellation(
+    monkeypatch, verified_repository
+):
     cancellation = ReviewCancelledError("provider cancelled")
 
     class _Client:
@@ -99,7 +102,12 @@ async def test_issue_analyzer_reraises_provider_cancellation(monkeypatch):
                 )
             ]
 
-        async def call_with_retry(self, **_kwargs):
+        async def call_with_retry(self, **kwargs):
+            if verified_repository:
+                assert kwargs["transient_context"].args[0].workflow == "issue_analysis"
+                assert kwargs["transient_context"].args[0].repository_id == 42
+            else:
+                assert "transient_context" not in kwargs
             raise cancellation
 
     analyzer = IssueAnalyzer.__new__(IssueAnalyzer)
@@ -107,9 +115,15 @@ async def test_issue_analyzer_reraises_provider_cancellation(monkeypatch):
 
     with pytest.raises(ReviewCancelledError) as raised:
         await analyzer.analyze_issue(
-            _issue_info(),
+            {
+                **_issue_info(),
+                "source_system_instance": "github.com",
+                "repository_external_id": 42 if verified_repository else 43,
+            },
             "owner",
             "repo",
+            repo=SimpleNamespace(id=42),
+            code_snapshot=AsyncMock(),
             cancel_event=asyncio.Event(),
         )
 

@@ -229,7 +229,10 @@ async def test_model_tool_turn_uses_one_repository_and_diff_head(monkeypatch):
             sha,
             SimpleNamespace(commit_sha=sha),
             SimpleNamespace(head_sha=sha),
-            {"files": [{"path": "a.py", "patch": patch}]},
+            {
+                "files": [{"path": "a.py", "patch": patch}],
+                "transient_model_context": AsyncMock(return_value=None),
+            },
         )
 
     old = evidence("a" * 40, "old")
@@ -256,6 +259,9 @@ async def test_model_tool_turn_uses_one_repository_and_diff_head(monkeypatch):
         return result
 
     async def invoke(**kwargs):
+        assert (
+            kwargs["transient_context"] is selected.context["transient_model_context"]
+        )
         if turn == 2:
             assert kwargs["messages"][-1]["content"] == "new head admitted"
         return reply(turn)

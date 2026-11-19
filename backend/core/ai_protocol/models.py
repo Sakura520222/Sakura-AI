@@ -9,6 +9,7 @@ Adapters translate between these structures and each vendor's wire format.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -17,6 +18,7 @@ from urllib.parse import urlsplit
 # 未发现或未配置单模型元数据时的默认上下文窗口（tokens）。
 # Default context window when a model has no discovered or user-provided metadata.
 DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000
+TransientModelContext = Callable[[], Awaitable[str | None]]
 
 
 # =============================================================================

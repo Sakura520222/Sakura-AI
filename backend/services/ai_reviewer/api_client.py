@@ -14,6 +14,7 @@ from uuid import uuid4
 from loguru import logger
 
 from backend.core.ai_protocol.errors import AllCandidatesFailedError
+from backend.core.ai_protocol.models import TransientModelContext
 from backend.core.time_service import now_utc
 from backend.services.activity_observability.contracts import (
     InvocationContext,
@@ -101,6 +102,7 @@ class AIApiClient:
         observer: Any = None,
         logical_call_factory: Any = uuid4,
         attempt_kind: str | None = None,
+        transient_context: TransientModelContext | None = None,
     ) -> Any:
         """按角色调用统一协议层 / Call the unified protocol layer by role."""
         if not role:
@@ -124,6 +126,11 @@ class AIApiClient:
             observer=observer,
             logical_call_factory=logical_call_factory,
             attempt_kind=attempt_kind,
+            **(
+                {"transient_context": transient_context}
+                if transient_context is not None
+                else {}
+            ),
         )
 
     async def stream_with_retry(
@@ -183,6 +190,7 @@ class AIApiClient:
         observer: Any = None,
         logical_call_factory: Any = uuid4,
         attempt_kind: str | None = None,
+        transient_context: TransientModelContext | None = None,
     ) -> Any:
         """解析角色候选链后调用统一客户端 / Resolve and invoke unified client."""
         try:
@@ -247,6 +255,11 @@ class AIApiClient:
             observer=observer,
             logical_call_factory=logical_call_factory,
             attempt_kind=attempt_kind,
+            **(
+                {"transient_context": transient_context}
+                if transient_context is not None
+                else {}
+            ),
         )
 
     def _get_unified_client(self) -> Any:
