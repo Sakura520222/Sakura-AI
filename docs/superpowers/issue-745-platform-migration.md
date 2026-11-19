@@ -42,6 +42,12 @@
 - `8a110fa2` 的 PostgreSQL 生产 Compose 测试实例为 PR #31 的修复提交准备一条尚未收到成功回执的测试任务。两个恢复进程竞争后，依据 GitHub 返回的同来源成功 Status `59311465724` 只写入一次确认结果。没有重推、重新触发 CI 或写入 GitHub。补偿进程使用隔离策略及测试时钟。[测试 PR #31](https://github.com/Sakura520222/sakura-ai-test/pull/31)
 - 初次漏送的补偿支持仓库策略已登记的 Actions Workflow。真实 GitHub API 能按 PR #33 的精确 head 和 workflow 取到对应运行，使用错误基准 SHA 或分支没有结果。此运行已经成功且超出回查窗口，正确生成零候选。失败观察入库、与签名事件去重及一次修复准入由独立夹具覆盖。[测试运行](https://github.com/Sakura520222/sakura-ai-test/actions/runs/44422204104)
 
+### Chat 输入区与原生权限
+
+- `1a3e6bf7` 使用采用当前卷布局的官方 Compose，在 `127.0.0.1:18052` 从空 PostgreSQL 完成 Setup。真实 Chat 选择了已配置模型，发送一条引导并取得同回合的更新结果，然后启动独立的排队回合。会话重读保留原引导和队列顺序，当前不支持的完全访问请求返回 422。
+- 聊天模型与思考强度绑定到即将提交的回合。模型列表使用已配置的主模型和回退候选，响应不含账号凭据。已选模型从配置移除时取消继续发送，重放同一个请求不会切换模型或改变计费身份。
+- 固定 Codex 0.170.0 的原生 schema 已确认请求批准、自动评审和无交互策略的 RPC 字段。当前受管 Codex 通路仍只接收文本，App 和 sandboxd 验证固定的只读及凭据作用域。Pi 使用原生 `steer` 推送活动 Chat 的引导，Sakura 的仓库写入仍沿用人工确认。Auto 和 Bypass 要等可调度的安全原生工具和审批通路接通后才能选择。[Codex 沙盒和审批文档](https://learn.chatgpt.com/docs/sandboxing)
+
 ## 存储和执行契约
 
 | 领域 | 权威状态 |
