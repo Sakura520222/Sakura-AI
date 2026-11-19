@@ -20,14 +20,7 @@ _THREAD_DEFAULTS = {
     "sandbox": "read-only",
     "approvalPolicy": "never",
 }
-_TURN_POLICY = {
-    "type": "readOnly",
-    "access": {
-        "type": "restricted",
-        "includePlatformDefaults": False,
-        "readableRoots": ["/workspace"],
-    },
-}
+_TURN_POLICY = {"type": "readOnly", "networkAccess": False}
 
 
 class ManagedBackendStart(StrictModel):
@@ -133,7 +126,7 @@ def validate_input(data: bytes, maximum_bytes: int, models: frozenset[str]) -> N
             _identifier(params["threadId"])
             and params["approvalPolicy"] == "never"
             and params["sandboxPolicy"] == _TURN_POLICY
-            and params["sandboxPolicy"]["access"]["includePlatformDefaults"] is False
+            and params["sandboxPolicy"]["networkAccess"] is False
             and isinstance(inputs, list)
             and len(inputs) == 1
             and isinstance(inputs[0], dict)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import re
 import socket
 import stat
 import struct
@@ -75,6 +76,137 @@ def _text_input(value: object) -> bool:
         ):
             return False
     return True
+
+
+_TEXT_FIELDS = frozenset({"model", "input", "instructions", "stream", "store", "tools"})
+_NATIVE_ENVELOPE = frozenset(
+    {
+        "client_metadata",
+        "include",
+        "parallel_tool_calls",
+        "prompt_cache_key",
+        "reasoning",
+        "text",
+        "tool_choice",
+    }
+)
+_NATIVE_METADATA = frozenset(
+    {
+        "x-codex-window-id",
+        "turn_id",
+        "x-codex-installation-id",
+        "root_turn_id",
+        "thread_id",
+        "x-codex-turn-metadata",
+        "session_id",
+    }
+)
+_NATIVE_FUNCTIONS = frozenset(
+    {
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+    }
+)
+
+
+def _is_native_declaration(tool: object) -> bool:
+    if not isinstance(tool, dict) or not isinstance(tool.get("description"), str):
+        return False
+    kind = tool.get("type")
+    if kind == "function":
+        return (
+            set(tool) == {"type", "name", "description", "parameters", "strict"}
+            and isinstance(tool["name"], str)
+            and tool["name"] in _NATIVE_FUNCTIONS
+            and isinstance(tool["parameters"], dict)
+            and type(tool["strict"]) is bool
+        )
+    if kind == "custom":
+        return (
+            set(tool) == {"type", "name", "description", "format"}
+            and tool["name"] == "apply_patch"
+            and isinstance(tool["format"], dict)
+        )
+    return (
+        kind == "tool_search"
+        and set(tool) == {"type", "description", "execution", "parameters"}
+        and isinstance(tool["execution"], str)
+        and isinstance(tool["parameters"], dict)
+    )
+
+
+def _discard_native_fields(request: dict) -> dict:
+    """Project only the observed pinned v0.170.0 envelope onto the text lane."""
+    metadata = request.get("client_metadata")
+    tools = request.get("tools")
+    cache_key = request.get("prompt_cache_key")
+    if (
+        set(request) - _TEXT_FIELDS - _NATIVE_ENVELOPE
+        or request.get("tool_choice") != "auto"
+        or type(request.get("parallel_tool_calls")) is not bool
+        or not isinstance(metadata, dict)
+        or set(metadata) - _NATIVE_METADATA
+        or any(
+            not isinstance(value, str) or len(value) > 8192
+            for value in metadata.values()
+        )
+        or not isinstance(cache_key, str)
+        or not 0 < len(cache_key) <= 128
+        or request.get("include") not in ([], ["reasoning.encrypted_content"])
+        or not isinstance(tools, list)
+        or len(tools) > 16
+        or not all(map(_is_native_declaration, tools))
+    ):
+        raise InvalidRequestError("managed native Responses envelope is not admitted")
+    for key_name, keys in (
+        ("reasoning", {"effort", "summary"}),
+        ("text", {"verbosity"}),
+    ):
+        selector = request.get(key_name, {})
+        if (
+            not isinstance(selector, dict)
+            or set(selector) - keys
+            or any(
+                not isinstance(value, str) or len(value) > 32
+                for value in selector.values()
+            )
+        ):
+            raise InvalidRequestError(
+                "managed native Responses selector is not admitted"
+            )
+
+    projected = {key: value for key, value in request.items() if key in _TEXT_FIELDS}
+    messages = projected.get("input")
+    if isinstance(messages, list):
+        normalized = []
+        for item in messages:
+            if not isinstance(item, dict):
+                raise InvalidRequestError("managed native Responses message is invalid")
+            item_id = item.get("id")
+            if item_id is not None and (
+                not isinstance(item_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", item_id)
+            ):
+                raise InvalidRequestError(
+                    "managed native Responses message id is invalid"
+                )
+            normalized.append(
+                {key: value for key, value in item.items() if key != "id"}
+            )
+        projected["input"] = normalized
+    return {**projected, "tools": []}
+
+
+def normalize_provider_request(request: dict, model_id: str) -> dict:
+    if set(request) & _NATIVE_ENVELOPE:
+        request = _discard_native_fields(request)
+    validate_provider_request(request, model_id)
+    return request
 
 
 def validate_provider_request(request: dict, model_id: str) -> None:
@@ -341,8 +473,7 @@ class ProviderSocket:
                 raise InvalidRequestError("managed provider body is incomplete")
             body.extend(chunk)
         request = parse_line(bytes(body) + b"\n", _BODY_LIMIT + 1)
-        validate_provider_request(request, self._binding.model_id)
-        return request
+        return normalize_provider_request(request, self._binding.model_id)
 
     async def _write(self, writer: asyncio.StreamWriter, payload: bytes) -> None:
         writer.write(payload)

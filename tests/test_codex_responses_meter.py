@@ -566,6 +566,26 @@ async def test_provider_relay_never_follows_upstream_redirect(sql_runtime, evide
         {"type": "response.output_item.added", "item": {"type": "function_call"}},
         {"type": "response.function_call_arguments.delta", "delta": "fixture"},
         {
+            "type": "response.output_item.done",
+            "item": {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "output_text",
+                        "text": "fixture",
+                        "annotations": [
+                            {"type": "file_citation", "file_id": "fixture-attachment"}
+                        ],
+                    }
+                ],
+            },
+        },
+        {
+            "type": "response.content_part.added",
+            "part": {"type": "output_image", "file_id": "fixture-attachment"},
+        },
+        {
             **_completed(_USAGE),
             "response": {
                 **_completed(_USAGE)["response"],

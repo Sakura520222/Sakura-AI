@@ -520,6 +520,33 @@ async def test_frame_replay_is_same_sequence_only_and_policy_revokes_access(boun
             assert (
                 await runner.transport.post(f"{base}/frame", json=tool, headers=headers)
             ).status_code == 422
+            attachment = {
+                **frame,
+                "sequence": 1,
+                "event": {
+                    "type": "response.output_item.done",
+                    "item": {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": "fixture",
+                                "annotations": [
+                                    {"type": "file_citation", "file_id": "fixture"}
+                                ],
+                            }
+                        ],
+                    },
+                },
+            }
+            assert (
+                await runner.transport.post(
+                    f"{base}/frame",
+                    json=attachment,
+                    headers=headers,
+                )
+            ).status_code == 422
             boundary.revoke_policy = True
             assert (
                 await runner.transport.get(f"{base}/status", headers=headers)
@@ -527,3 +554,49 @@ async def test_frame_replay_is_same_sequence_only_and_policy_revokes_access(boun
             with pytest.raises(RuntimeUnavailableError):
                 await anext(stream)
             assert not boundary.attempts()
+
+
+@pytest.mark.asyncio
+async def test_native_eof_after_terminal_event_preserves_completed_broker_receipt():
+    from sakura_ai_sandboxer.managed_provider_broker import (
+        ProviderBroker,
+        ProviderFrame,
+        RegisteredProviderStart,
+    )
+
+    broker = ProviderBroker(
+        RegisteredProviderStart(
+            backend="codex_app_server",
+            request_id="native-fixture",
+            workspace_key="fixture-workspace",
+            task_id=1,
+            execution_round=1,
+            lease_fingerprint="a" * 64,
+            image_digest=_DIGEST,
+            model_id=_SCOPE.model_id,
+            read_idle_seconds=1.0,
+        ),
+        maximum_request_bytes=8192,
+        on_progress=lambda: None,
+    )
+    stream = broker.open_stream(_INPUT)
+    first_read = asyncio.create_task(anext(stream))
+    await asyncio.sleep(0)
+    created = ProviderFrame(
+        call_id=broker.call_id, sequence=0, kind="event", event=_created()
+    )
+    broker.publish(created)
+    assert b"response.created" in await first_read
+    terminal = ProviderFrame(
+        call_id=broker.call_id, sequence=1, kind="event", event=_completed(_USAGE)
+    )
+    broker.publish(terminal)
+    ending_read = asyncio.create_task(anext(stream))
+    await asyncio.sleep(0)
+    assert not ending_read.done()
+    seal = ProviderFrame(call_id=broker.call_id, sequence=2, kind="completed")
+    assert broker.publish(seal) == {"state": "accepted", "sequence": 2}
+    assert b"response.completed" in await ending_read
+    await stream.aclose()
+    assert broker.request() == {"state": "finished"}
+    assert broker.publish(seal) == {"state": "accepted", "sequence": 2}

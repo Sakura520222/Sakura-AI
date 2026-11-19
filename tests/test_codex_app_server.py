@@ -98,9 +98,10 @@ async def start_turn(session, transport, on_delta=None):
     assert request["id"] == 3 and request["method"] == "turn/start"
     assert request["params"]["threadId"] == "thread_fixture"
     assert request["params"]["approvalPolicy"] == "never"
-    assert request["params"]["sandboxPolicy"]["access"]["readableRoots"] == [
-        "/workspace"
-    ]
+    assert request["params"]["sandboxPolicy"] == {
+        "type": "readOnly",
+        "networkAccess": False,
+    }
     return running
 
 

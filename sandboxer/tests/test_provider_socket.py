@@ -324,3 +324,95 @@ async def test_provider_accepts_structured_text_without_tool_or_attachment_acces
     ):
         with pytest.raises(InvalidRequestError):
             await relay._read_request(await reader_for(request_bytes(disallowed)))
+
+
+_NATIVE_REQUEST = {
+    **_BODY,
+    "input": [
+        {
+            "type": "message",
+            "role": "user",
+            "id": None,
+            "content": [{"type": "input_text", "text": "fixture"}],
+        }
+    ],
+    "tools": [
+        {
+            "type": "function",
+            "name": "exec_command",
+            "description": "fixture declaration",
+            "parameters": {"type": "object"},
+            "strict": False,
+        }
+    ],
+    "client_metadata": {"thread_id": "fixture"},
+    "include": ["reasoning.encrypted_content"],
+    "parallel_tool_calls": True,
+    "prompt_cache_key": "fixture",
+    "reasoning": {"effort": "medium"},
+    "text": {"verbosity": "medium"},
+    "tool_choice": "auto",
+}
+
+
+@pytest.mark.asyncio
+async def test_observed_native_envelope_projects_only_text_and_discards_tool_offers(
+    tmp_path,
+):
+    relay = relay_for(tmp_path)
+    result = await relay._read_request(
+        await reader_for(request_bytes(body=_NATIVE_REQUEST))
+    )
+    assert result == {
+        "model": _MODEL,
+        "stream": True,
+        "store": False,
+        "tools": [],
+        "input": [
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "fixture"}],
+            }
+        ],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"tool_choice": "required"},
+        {"tools": [{"type": "mcp", "url": "https://fixture.invalid"}]},
+        {"url": "https://fixture.invalid"},
+        {
+            "input": [
+                {
+                    "type": "function_call_output",
+                    "call_id": "fixture",
+                    "output": "fixture",
+                }
+            ]
+        },
+        {
+            "input": [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [
+                        {"type": "input_image", "image_url": "https://fixture.invalid"}
+                    ],
+                }
+            ]
+        },
+        {"text": {"format": {"type": "json_schema", "schema": {}}}},
+    ],
+)
+async def test_native_projection_refuses_tools_attachments_and_other_extensions(
+    tmp_path, override
+):
+    relay = relay_for(tmp_path)
+    with pytest.raises(InvalidRequestError):
+        await relay._read_request(
+            await reader_for(request_bytes(body={**_NATIVE_REQUEST, **override}))
+        )

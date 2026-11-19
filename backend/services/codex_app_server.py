@@ -262,14 +262,9 @@ class CodexAppServerSession:
                     "threadId": self._thread_id,
                     "input": [{"type": "text", "text": text}],
                     "approvalPolicy": "never",
-                    "sandboxPolicy": {
-                        "type": "readOnly",
-                        "access": {
-                            "type": "restricted",
-                            "includePlatformDefaults": False,
-                            "readableRoots": ["/workspace"],
-                        },
-                    },
+                    # The pinned v0.170.0 server rejects readOnly.access.
+                    # Docker still pins the only workspace and provides no network.
+                    "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
                 },
                 early,
             )

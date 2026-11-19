@@ -156,7 +156,7 @@ docker image import --platform linux/amd64 codex-runner.tar sakura-codex-runner:
 docker image inspect --format '{{.Id}}' sakura-codex-runner:0.170.0
 ```
 
-Linux amd64 隔离容器已用官方二进制和平台协议客户端验证 `initialize`、`initialized` 和关闭退出。握手中 `CODEX_HOME` 指向已存在的空 `/home/agent` tmpfs。容器无网络、以 UID 65532 运行、工作区和根文件系统只读，未挂载宿主文件或传入凭据。真实任务、原生工具、联合计量和 arm64 真机运行仍待验证。 [App Server 初始化](https://learn.chatgpt.com/docs/app-server#initialization)
+Linux amd64 隔离容器已用官方二进制和平台协议客户端验证 `initialize`、`initialized` 和关闭退出。握手中 `CODEX_HOME` 指向已存在的空 `/home/agent` tmpfs。容器无网络、以 UID 65532 运行、工作区和根文件系统只读，未挂载宿主文件或传入凭据。在同一 amd64 制品上，真实 App Server 还完成了一个无仓库的纯文本 turn。App 和 sandboxd 经私有 Unix 登记，合成 SSE 上游接收一次无凭据请求并提供测试用量。Codex 返回唯一 `turn/completed`，测试账本依据 SSE 记录 17 输入、5 输出 token 和一条用量收费记录。CLI 的累计用量事件只作为诊断。真实供应商与原生 Codex 的联合请求、仓库工具和 arm64 真机仍待验证。 [App Server 初始化](https://learn.chatgpt.com/docs/app-server#initialization)
 
 ## OpenCode ACP 协议验证
 
@@ -166,9 +166,17 @@ OpenCode 的测试适配固定官方不可变版本 `1.19.6` 与 ACP v1。它使
 
 当前只运行注入的本地测试传输。正式启用仍需统一沙箱锁定二进制和配置来源、隔离 `/workspace`、HOME/XDG 与托管配置，限制进程和网络，并通过归属凭据证明重连是在同一隔离 scope 内。OpenCode v1 的 ACP 命令还会启动内部 loopback HTTP 服务，该服务须留在隔离网络内。逐调用结算仍需要上游账号及用量证据。 [OpenCode 1.19.6 ACP 实现](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/cli/cmd/acp.ts)
 
+完整端到端夹具使用上面已校验的本地镜像。v0.170.0 的注册 turn 使用 `readOnly` 和 `networkAccess: false`，并保留外层 Docker 只读/无网边界。代理只投影已知版本的原生请求为纯文本，丢弃工具声明和会话元数据，拒绝工具调用、工具结果和附件。合成供应商的完成事件在 App 持久化用量并封尾后才发送，避免原生进程读到终态后过早关闭 HTTP 导致丢失 turn 通知。
+
+```sh
+sudo env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
+  "SAKURA_CODEX_TEXT_FIXTURE_IMAGE=$(docker image inspect --format '{{.Id}}' sakura-codex-runner:0.170.0)" \
+  "$VIRTUAL_ENV/bin/python" -m pytest -q -s sandboxer/tests/integration/test_codex_native_text_turn.py
+```
+
 ## English summary
 
-The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The offline builder produces a pinned runner, verified for the native amd64 handshake. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The pinned v0.170.0 amd64 runner completed a native text turn through both Unix IPC boundaries and the billing ledger with a synthetic Responses provider. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 

@@ -107,6 +107,57 @@ def _request_body(payload: dict, model_id: str) -> bytes:
     return data
 
 
+def _text_part(part: object) -> bool:
+    if not isinstance(part, dict):
+        return False
+    if part.get("type") == "output_text":
+        return (
+            not set(part) - {"type", "text", "annotations", "logprobs"}
+            and isinstance(part.get("text"), str)
+            and part.get("annotations", []) == []
+            and part.get("logprobs", []) == []
+        )
+    return (
+        part.get("type") == "refusal"
+        and set(part) == {"type", "refusal"}
+        and isinstance(part["refusal"], str)
+    )
+
+
+def _reasoning_text(parts: object, *, kind: str) -> bool:
+    return isinstance(parts, list) and all(
+        isinstance(part, dict)
+        and set(part) == {"type", "text"}
+        and part["type"] == kind
+        and isinstance(part["text"], str)
+        for part in parts
+    )
+
+
+def _text_output_item(item: object) -> bool:
+    if not isinstance(item, dict):
+        return False
+    if item.get("type") == "message":
+        content = item.get("content")
+        return (
+            not set(item) - {"type", "id", "role", "status", "content", "phase"}
+            and item.get("role") == "assistant"
+            and isinstance(content, list)
+            and all(map(_text_part, content))
+        )
+    return (
+        item.get("type") == "reasoning"
+        and not set(item)
+        - {"type", "id", "status", "summary", "content", "encrypted_content"}
+        and item.get("encrypted_content") is None
+        and _reasoning_text(item.get("summary", []), kind="summary_text")
+        and (
+            item.get("content") is None
+            or _reasoning_text(item["content"], kind="reasoning_text")
+        )
+    )
+
+
 def _ensure_text_event(event: dict) -> None:
     kind = event.get("type")
     if not isinstance(kind, str):
@@ -117,19 +168,13 @@ def _ensure_text_event(event: dict) -> None:
         )
     if kind in {"response.content_part.added", "response.content_part.done"}:
         part = event.get("part")
-        if not isinstance(part, dict) or part.get("type") not in (
-            "output_text",
-            "refusal",
-        ):
+        if not _text_part(part):
             raise CodexResponsesRejected(
                 "Managed Responses text lane rejected an unsupported content part"
             )
     if kind in {"response.output_item.added", "response.output_item.done"}:
         item = event.get("item")
-        if not isinstance(item, dict) or item.get("type") not in (
-            "message",
-            "reasoning",
-        ):
+        if not _text_output_item(item):
             raise CodexResponsesRejected(
                 "Managed Responses text lane rejected a tool item"
             )
@@ -140,11 +185,8 @@ def _ensure_text_event(event: dict) -> None:
             if (
                 response.get("tools", []) != []
                 or not isinstance(output, list)
-                or any(
-                    not isinstance(item, dict)
-                    or item.get("type") not in ("message", "reasoning")
-                    for item in output
-                )
+                or "attachments" in response
+                or not all(map(_text_output_item, output))
             ):
                 raise CodexResponsesRejected(
                     "Managed Responses text lane rejected tool output"

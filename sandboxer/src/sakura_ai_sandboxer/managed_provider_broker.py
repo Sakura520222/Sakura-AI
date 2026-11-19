@@ -44,6 +44,57 @@ _TEXT_EVENTS = frozenset(
 )
 
 
+def _text_part(part: object) -> bool:
+    if not isinstance(part, dict):
+        return False
+    if part.get("type") == "output_text":
+        return (
+            not set(part) - {"type", "text", "annotations", "logprobs"}
+            and isinstance(part.get("text"), str)
+            and part.get("annotations", []) == []
+            and part.get("logprobs", []) == []
+        )
+    return (
+        part.get("type") == "refusal"
+        and set(part) == {"type", "refusal"}
+        and isinstance(part["refusal"], str)
+    )
+
+
+def _reasoning_text(parts: object, *, kind: str) -> bool:
+    return isinstance(parts, list) and all(
+        isinstance(part, dict)
+        and set(part) == {"type", "text"}
+        and part["type"] == kind
+        and isinstance(part["text"], str)
+        for part in parts
+    )
+
+
+def _text_output_item(item: object) -> bool:
+    if not isinstance(item, dict):
+        return False
+    if item.get("type") == "message":
+        content = item.get("content")
+        return (
+            not set(item) - {"type", "id", "role", "status", "content", "phase"}
+            and item.get("role") == "assistant"
+            and isinstance(content, list)
+            and all(map(_text_part, content))
+        )
+    return (
+        item.get("type") == "reasoning"
+        and not set(item)
+        - {"type", "id", "status", "summary", "content", "encrypted_content"}
+        and item.get("encrypted_content") is None
+        and _reasoning_text(item.get("summary", []), kind="summary_text")
+        and (
+            item.get("content") is None
+            or _reasoning_text(item["content"], kind="reasoning_text")
+        )
+    )
+
+
 class RegisteredProviderStart(ManagedBackendStart):
     task_id: StrictInt = Field(gt=0)
     execution_round: StrictInt = Field(ge=0)
@@ -152,7 +203,13 @@ class ProviderBroker:
             or frame.sequence != self._next_sequence
         ):
             raise RequestConflictError("managed provider sequence does not match")
-        if self._pending is not None:
+        completing = (
+            frame.kind == "completed"
+            and self._completed_event
+            and self._pending is not None
+            and self._pending.kind == "event"
+        )
+        if self._pending is not None and not completing:
             return {"state": "pending", "sequence": frame.sequence}
 
         if frame.kind == "event":
@@ -162,7 +219,8 @@ class ProviderBroker:
             raise RequestConflictError("managed provider completion was not observed")
 
         self._pending = frame
-        self._encoded = data
+        if not completing:
+            self._encoded = data
         self._next_sequence += 1
         self._last_digest = digest
         self._progress()
@@ -179,19 +237,13 @@ class ProviderBroker:
             raise InvalidRequestError("managed provider event is not admitted")
         if kind in {"response.output_item.added", "response.output_item.done"}:
             item = event.get("item")
-            if not isinstance(item, dict) or item.get("type") not in (
-                "message",
-                "reasoning",
-            ):
+            if not _text_output_item(item):
                 raise InvalidRequestError(
                     "managed provider tool output is not admitted"
                 )
         if kind in {"response.content_part.added", "response.content_part.done"}:
             part = event.get("part")
-            if not isinstance(part, dict) or part.get("type") not in (
-                "output_text",
-                "refusal",
-            ):
+            if not _text_part(part):
                 raise InvalidRequestError("managed provider content is not admitted")
         if kind in {"response.created", "response.completed"}:
             response = event.get("response")
@@ -207,11 +259,8 @@ class ProviderBroker:
                 or len(identity) > 255
                 or response.get("tools", []) != []
                 or not isinstance(output, list)
-                or any(
-                    not isinstance(item, dict)
-                    or item.get("type") not in ("message", "reasoning")
-                    for item in output
-                )
+                or "attachments" in response
+                or not all(map(_text_output_item, output))
             ):
                 raise InvalidRequestError("managed provider response is not admitted")
             if kind == "response.created" and self._response_id is None:
@@ -248,17 +297,22 @@ class ProviderBroker:
         self._progress()
         try:
             while not self._revoked:
-                if self._pending is None:
+                if self._pending is None or (
+                    self._completed_event and self._pending.kind == "event"
+                ):
+                    # Native Codex may close HTTP immediately on the last
+                    # event. Hold it until the App seals the metered stream.
                     self._wake.clear()
                     await self._wake.wait()
                     continue
                 frame, encoded = self._pending, self._encoded
                 self._pending = None
                 self._encoded = None
+                assert encoded is not None
                 if frame.kind == "completed":
                     self._finished = True
+                    yield encoded
                     return
-                assert encoded is not None
                 yield (
                     PROVIDER_READ_PROGRESS_FRAME
                     if frame.kind == "progress"
