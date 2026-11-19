@@ -14,6 +14,14 @@ Issue 分析默认使用 Pi 调度模型和工具轮次。关系证据、图片�
 
 PR 审查同样使用 Pi 调度模型和工具轮次。每轮模型调用继续消费增量指导和压缩后的有效历史；工具结果按原顺序写入 Activity，阶段进度继续发送给 Check Run。协议修复与最终发布沿用已有流程。PR 仓库证据继续使用 GitHub App 授权的工具接口。源码安装缺少 Pi 时，兼容驱动共用相同的模型、工具和结果回调。
 
+## Claude Code 协议验证
+
+`ClaudeCodeAdapter` 使用注入的本地测试传输校验官方 TypeScript Agent SDK 的一次性文本会话。由 Sakura 分配新 UUID，绑定 SDK 初始化、顶层模型消息、最终结果及正常结束。单条 API 消息的多个 `assistant` 分片必须与流式文本一致。测试传输接受固定选项，禁用工具、MCP、项目和用户配置、插件、命令、Hook、权限绕过及持久化。收到其他会话的消息、工具调用或能力扩大时中止。SDK 启动配置与消息格式见 [Agent SDK 参考](https://code.claude.com/docs/en/agent-sdk/typescript) 和 [CLI 参考](https://code.claude.com/docs/en/cli-reference)。
+
+用量证据绑定会话、被许可的模型和单条 Messages API 消息。开始帧和终止原因更新帧的累计计数与 `assistant` 用量交叉校验，缺失缓存维度、计数回退或不一致时不给出可结算证据。`result.usage`、`modelUsage` 和 `total_cost_usd` 不用于扣费。当前验证层不接账单服务，省略或冲突证据仍需由未来运行时和计费入口处理。详见 [流式用量](https://platform.claude.com/docs/en/build-with-claude/streaming) 和 [SDK 用量范围](https://code.claude.com/docs/en/agent-sdk/cost-tracking)。
+
+Claude Code 当前没有可启动的产品入口。接入前需由统一沙箱提供锁定版本的 SDK 和 CLI、干净的工作目录与配置目录、进程和网络隔离、限量解码的双向流及可验证的取消清理。SDK 禁用用户和项目设置后仍会读取托管策略，因此需在隔离镜像中验证实际托管配置，并由计费网关确认真实请求、账号和完整用量。启动选项和初始化检查不足以替代这些边界。
+
 ## 完成、并发与取消
 
 普通 assistant 文本不是成功事件。只有运行时认可的 `finish_task` 才能正常完成；必需的 `before_finish` 检查失败时，模型收到失败证据并可继续修正。其他工具的返回值不能伪造终态。取消、不可恢复错误和无法安全继续的 blocked 状态保留各自原因；blocked 不表示等待人工授权。
