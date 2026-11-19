@@ -21,10 +21,11 @@ RUN if [ "$SAKURA_WEBUI_PREBUILT" = "1" ]; then \
 FROM node:26-bookworm-slim AS platform-runtime-builder
 WORKDIR /pi
 COPY backend/runtime/pi/package.json backend/runtime/pi/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+    && find node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete
 
 # Stage 1: builder — Python 依赖构建（含编译头文件）
-FROM python:3.14-bookworm AS builder
+FROM python:3.14-trixie AS builder
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -32,7 +33,7 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 # Python wheel 构建所需开发包（libjpeg/zlib 用于 Pillow/qrcode，libmariadb 用于 asyncmy）
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install --no-install-recommends -y \
     gcc \
     g++ \
     git \
@@ -46,12 +47,16 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN python -m venv /opt/venv \
-    && /opt/venv/bin/pip install --upgrade pip \
-    && /opt/venv/bin/pip install -r requirements.txt
+# Repository QA commands run in the Agent runner. The Web process uses the
+# same runtime dependencies without shipping either toolchain or pip.
+RUN grep -Ev '^(pytest|ruff)[<>=!~]' requirements.txt > /tmp/runtime-requirements.txt \
+    && python -m venv --without-pip /opt/venv \
+    && python -m pip --python /opt/venv install --no-compile -r /tmp/runtime-requirements.txt
+COPY updater ./updater
+RUN python -m pip --python /opt/venv install --no-deps --no-compile ./updater
 
 # Stage 2: runtime — 只保留运行所需
-FROM python:3.14-slim-bookworm AS runtime
+FROM python:3.14-slim-trixie@sha256:51dafde81dbdb6bede285137a295cf18a47ca95234fe388a343719cb97305b3d AS runtime
 
 ARG SAKURA_BUILD_CHANNEL=source
 ARG SAKURA_BUILD_VERSION=unknown
@@ -78,7 +83,7 @@ LABEL org.opencontainers.image.source="https://github.com/Sakura520222/Sakura-AI
 # git 用于 TrustedGitRunner，curl 用于探活，Node 只运行受限的 Pi 编排进程。
 # Agent 编译
 # 工具链已迁移至独立的 sakura-ai-agent-runner 镜像（docker/Dockerfile.agent-sandbox）
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install --no-install-recommends -y \
     git \
     curl \
     ca-certificates \
@@ -91,8 +96,6 @@ RUN node --version
 
 # ── 应用代码（显式 COPY，不用 COPY . .）──
 WORKDIR /app
-COPY updater ./updater
-RUN pip install --no-cache-dir --no-deps ./updater
 COPY backend ./backend
 COPY sandboxer/src/sakura_ai_sandboxer/codex_enrollment.py ./sandboxer/src/sakura_ai_sandboxer/codex_enrollment.py
 COPY --from=platform-runtime-builder /pi/node_modules ./backend/runtime/pi/node_modules

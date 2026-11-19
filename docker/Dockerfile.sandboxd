@@ -11,7 +11,16 @@ ARG SAKURA_BUILD_REVISION=unknown
 ARG SAKURA_BUILD_CREATED=1970-01-01T00:00:00Z
 ARG SAKURA_BUILD_CHANNEL=unknown
 
-FROM python:3.14-slim-bookworm@sha256:516b51cb9db2ef061e465c803e50f64361b82cefd91e525b889b967b83e83527
+FROM docker:29-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d AS docker-cli
+FROM python:3.14-slim-trixie@sha256:51dafde81dbdb6ebde285137a295cf18a47ca95234fe388a343719cb97305b3d AS builder
+
+WORKDIR /opt/sakura-ai-sandboxer
+COPY sandboxer/pyproject.toml ./pyproject.toml
+COPY sandboxer/src ./src
+RUN python -m venv --without-pip /opt/venv \
+    && python -m pip --python /opt/venv install --no-cache-dir --no-compile .
+
+FROM python:3.14-slim-trixie@sha256:51dafde81dbdb6ebde285137a295cf18a47ca95234fe388a343719cb97305b3d
 
 ARG SAKURA_BUILD_VERSION=unknown
 ARG SAKURA_BUILD_REVISION=unknown
@@ -22,6 +31,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PATH="/opt/venv/bin:${PATH}" \
     HOME=/root \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
@@ -40,14 +50,12 @@ LABEL org.opencontainers.image.source="https://github.com/Sakura520222/Sakura-AI
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
         ca-certificates \
-        docker.io \
         tini \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/sakura-ai-sandboxer
-COPY sandboxer/pyproject.toml ./pyproject.toml
-COPY sandboxer/src ./src
-RUN python -m pip install --no-cache-dir .
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=docker-cli /usr/local/bin/docker /usr/bin/docker
 
 RUN install -d -m 0750 /run/sakura-ai-sandbox /var/lib/sakura-ai-sandbox
 
