@@ -39,6 +39,7 @@ import {
 import {
   ApprovalControl,
   ApprovalHelp,
+  ModelControl,
   ModelControls,
   resolveComposerSelection,
   type ChatOptions,
@@ -52,8 +53,9 @@ const pathFor = (id: string) =>
 
 type Conversation = Omit<
   components["schemas"]["ChatConversationDetailResponse"],
-  "mcp_reads_granted" | "turns" | "actions" | "next"
+  "mcp_reads_granted" | "running_runtime" | "turns" | "actions" | "next"
 >;
+type ChatRuntime = "pi" | "codex_read_only";
 interface ToolEvent {
   name: string;
   status: string;
@@ -69,6 +71,7 @@ interface Turn {
   created_at: string;
   tool_events: ToolEvent[];
   guidance?: string[];
+  runtime?: ChatRuntime;
 }
 interface Action {
   id: string;
@@ -97,6 +100,7 @@ interface Draft {
 }
 interface LiveTurn {
   conversation: string;
+  runtime: ChatRuntime;
   turnId?: string;
   message: string;
   answer: string;
@@ -152,6 +156,16 @@ function useErrorText() {
         return t(
           "对话运行时当前不可用。",
           "The chat runtime is currently unavailable.",
+        );
+      case "chat_codex_read_only_unavailable":
+        return t(
+          "此仓库的 Codex 只读查询暂不可用。",
+          "Codex read-only is unavailable for this repository.",
+        );
+      case "chat_request_conflict":
+        return t(
+          "本次提交与已登记的请求冲突。请重新编辑消息后发送。",
+          "This submission conflicts with an existing request. Edit the message and try again.",
         );
       case "chat_model_unavailable":
         return t(
@@ -309,6 +323,9 @@ export default function ChatPage() {
   const [repository, setRepository] = useState("");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [choices, setChoices] = useState<Record<string, ComposerSelection>>({});
+  const [readOnlyChoices, setReadOnlyChoices] = useState<
+    Record<string, { model?: string }>
+  >({});
   const [historyOpen, setHistoryOpen] = useState(false);
   const [delivery, setDelivery] = useState<FollowupDelivery>("steer");
   const [sendingFollowup, setSendingFollowup] = useState(false);
@@ -352,9 +369,6 @@ export default function ChatPage() {
   const limitedApproval = options.data?.approval_modes.some(
     (mode) => !mode.available && mode.id !== "ask",
   );
-  const acceptsImage =
-    choice.effectiveModel?.vision ?? !!capabilities.data?.image_input;
-  const incompatibleImage = !!draft.image && !acceptsImage;
   const list = useQuery({
     queryKey: ["chat-list", query, archived, listOffset],
     queryFn: ({ signal }) =>
@@ -376,6 +390,37 @@ export default function ChatPage() {
   });
   const active = detail.data;
   const running = !!live || !!active?.running;
+  const readOnlyChoice = readOnlyChoices[selected];
+  const runningRuntime = live?.runtime ?? active?.running_runtime;
+  const codexRunning = running && runningRuntime === "codex_read_only";
+  const codexSelected = codexRunning || (!running && !!readOnlyChoice);
+  const codexOptions = useQuery({
+    queryKey: ["chat-codex-read-only", selected],
+    queryFn: ({ signal }) =>
+      api<components["schemas"]["CodexReadOnlyOptions"]>(
+        `${pathFor(selected)}/codex-read-only`,
+        { signal },
+      ),
+    enabled:
+      !!selected &&
+      active?.id === selected &&
+      !!active.repository &&
+      !active.archived_at,
+    retry: false,
+  });
+  const codexAvailable =
+    !codexOptions.isError &&
+    !!codexOptions.data?.available &&
+    codexOptions.data.models.length > 0;
+  const codexModelAvailable =
+    !readOnlyChoice?.model ||
+    codexOptions.data?.models.some(
+      (model) => model.id === readOnlyChoice.model,
+    );
+  const acceptsImage =
+    !codexSelected &&
+    (choice.effectiveModel?.vision ?? !!capabilities.data?.image_input);
+  const incompatibleImage = !!draft.image && !acceptsImage;
   const followups = useQuery({
     queryKey: ["chat-followups", selected],
     queryFn: ({ signal }) =>
@@ -393,6 +438,7 @@ export default function ChatPage() {
   const canFollow =
     !!selected &&
     followups.isSuccess &&
+    runningRuntime === "pi" &&
     (live ? live.admitted : !!active?.running);
   const refresh = async () => {
     await Promise.all([
@@ -529,6 +575,7 @@ export default function ChatPage() {
       follow.current = true;
       setLive({
         conversation,
+        runtime: "pi",
         message: item.message,
         answer: "",
         tools: [],
@@ -671,11 +718,21 @@ export default function ChatPage() {
       controller.current ||
       active?.running ||
       followupInFlight.current ||
+      (codexSelected &&
+        (!selected || !codexAvailable || !codexModelAvailable)) ||
       incompatibleImage ||
       (!draft.message.trim() && !draft.image)
     )
       return;
-    const overrides = choice.overrides;
+    const runtime = codexSelected ? "codex_read_only" : "pi";
+    const payload = codexSelected
+      ? { message: draft.message, model_option_id: readOnlyChoice?.model }
+      : {
+          message: draft.message,
+          image: draft.image?.data,
+          image_mime_type: draft.image?.mimeType,
+          ...choice.overrides,
+        };
     const request = new AbortController();
     controller.current = request;
     setNotice(null);
@@ -686,6 +743,7 @@ export default function ChatPage() {
     let id = selected;
     setLive({
       conversation: id,
+      runtime,
       message: draft.message,
       answer: "",
       tools: [],
@@ -715,6 +773,7 @@ export default function ChatPage() {
         });
         setLive({
           conversation: id,
+          runtime,
           message: draft.message,
           answer: "",
           tools: [],
@@ -722,24 +781,17 @@ export default function ChatPage() {
           admitted: false,
         });
       }
-      const key = JSON.stringify([
-        id,
-        draft.message,
-        draft.image?.data,
-        overrides,
-      ]);
+      const key = JSON.stringify([id, runtime, payload]);
       if (intent.current?.key !== key)
         intent.current = { key, id: crypto.randomUUID() };
-      const response = await apiResponse(`${pathFor(id)}/turns`, {
+      const endpoint = codexSelected ? "/codex-read-only/turns" : "/turns";
+      const response = await apiResponse(`${pathFor(id)}${endpoint}`, {
         method: "POST",
         signal: request.signal,
         headers: { Accept: "text/event-stream" },
         body: JSON.stringify({
           request_id: intent.current.id,
-          message: draft.message,
-          image: draft.image?.data,
-          image_mime_type: draft.image?.mimeType,
-          ...overrides,
+          ...payload,
         }),
       });
       await showReply(response, id, () => {
@@ -754,6 +806,17 @@ export default function ChatPage() {
       intent.current = null;
     } catch (error) {
       if (!request.signal.aborted) setNotice(error);
+      if (
+        codexSelected &&
+        [
+          "chat_codex_read_only_unavailable",
+          "chat_model_option_unavailable",
+        ].includes(String(chatErrorCode(error)))
+      ) {
+        void client.invalidateQueries({
+          queryKey: ["chat-codex-read-only", selected],
+        });
+      }
     } finally {
       try {
         await refresh();
@@ -769,6 +832,19 @@ export default function ChatPage() {
       ...previous,
       [selected]: { ...previous[selected], ...changes },
     }));
+  }
+
+  function changeRuntime(runtime: string) {
+    if (running || !selected) return;
+    setNotice(null);
+    setReadOnlyChoices((previous) => {
+      if (runtime === "codex_read_only" && codexAvailable) {
+        return { ...previous, [selected]: previous[selected] ?? {} };
+      }
+      const next = { ...previous };
+      delete next[selected];
+      return next;
+    });
   }
 
   const preview = live?.conversation === selected ? live : null;
@@ -1101,6 +1177,7 @@ export default function ChatPage() {
                       answer={turn.answer}
                       tools={turn.tool_events}
                       guidance={turn.guidance}
+                      runtime={turn.runtime}
                       date={turn.created_at}
                       error={turn.error}
                       onRemember={
@@ -1145,6 +1222,7 @@ export default function ChatPage() {
                     answer={preview.answer}
                     tools={preview.tools}
                     guidance={preview.guidance.map((item) => item.message)}
+                    runtime={preview.runtime}
                     loading
                   />
                 )}
@@ -1186,7 +1264,7 @@ export default function ChatPage() {
                   )}
                 </p>
               )}
-              {unavailable && (
+              {unavailable && !codexSelected && (
                 <p role="status" className="wf-notice">
                   {errorText(
                     !capabilities.data?.runtime_available
@@ -1215,10 +1293,35 @@ export default function ChatPage() {
                       />
                     </label>
                   )}
+                  {(codexAvailable || readOnlyChoice || codexRunning) && (
+                    <label className="chat-composer-choice chat-runtime-choice">
+                      <span>{t("运行时", "Runtime")}</span>
+                      <select
+                        value={codexSelected ? "codex_read_only" : "pi"}
+                        disabled={running}
+                        aria-describedby={
+                          codexSelected ? "chat-codex-help" : undefined
+                        }
+                        onChange={(event) => changeRuntime(event.target.value)}
+                      >
+                        <option value="pi">Pi</option>
+                        <option
+                          value="codex_read_only"
+                          disabled={!codexAvailable}
+                        >
+                          {t("Codex 只读查询", "Codex read-only")}
+                        </option>
+                      </select>
+                    </label>
+                  )}
                   <textarea
                     aria-label={t("消息", "Message")}
                     aria-describedby={
-                      canFollow ? "chat-followup-keyboard" : undefined
+                      canFollow
+                        ? "chat-followup-keyboard"
+                        : codexSelected
+                          ? "chat-codex-help"
+                          : undefined
                     }
                     value={draft.message}
                     onChange={(event) =>
@@ -1234,7 +1337,14 @@ export default function ChatPage() {
                     onCompositionEnd={() => {
                       composing.current = false;
                     }}
-                    placeholder={t("输入消息", "Write a message")}
+                    placeholder={
+                      codexSelected
+                        ? t(
+                            "例如：查询云端任务 #42 的提交和 PR",
+                            "For example, find the commit and PR for Cloud Task #42",
+                          )
+                        : t("输入消息", "Write a message")
+                    }
                     maxLength={20_000}
                     rows={2}
                     disabled={running && !canFollow}
@@ -1257,10 +1367,15 @@ export default function ChatPage() {
                       </button>
                       {incompatibleImage && (
                         <p className="chat-composer-note" role="status">
-                          {t(
-                            "请选择支持图片的模型，或移除图片。",
-                            "Choose a model that supports images, or remove the image.",
-                          )}
+                          {codexSelected
+                            ? t(
+                                "移除图片后即可发送只读查询。",
+                                "Remove the image to send the read-only query.",
+                              )
+                            : t(
+                                "请选择支持图片的模型，或移除图片。",
+                                "Choose a model that supports images, or remove the image.",
+                              )}
                         </p>
                       )}
                     </div>
@@ -1269,84 +1384,107 @@ export default function ChatPage() {
                     className="chat-composer-toolbar"
                     data-followup={canFollow}
                   >
-                    <div className="chat-composer-start">
-                      {acceptsImage && !running && (
-                        <label
-                          className="button chat-attachment"
-                          title={t("添加图片", "Attach image")}
-                        >
-                          <ImagePlus size={17} aria-hidden="true" />
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            aria-label={t("添加图片", "Attach image")}
-                            disabled={!!live}
-                            onChange={async (event) => {
-                              const file = event.currentTarget.files?.[0];
-                              event.currentTarget.value = "";
-                              if (!file) return;
-                              try {
-                                const image = await readAttachment(file);
-                                setDrafts((older) => ({
-                                  ...older,
-                                  [selected]: {
-                                    ...(older[selected] ?? { message: "" }),
-                                    image,
-                                  },
-                                }));
-                              } catch (error) {
-                                setNotice(error);
-                              }
-                            }}
-                          />
-                        </label>
-                      )}
-                      <ApprovalControl
-                        options={options.data}
-                        value={choice.overrides.approval_mode}
-                        descriptionId={
-                          choice.overrides.approval_mode
-                            ? "chat-approval-help"
-                            : undefined
-                        }
-                        onChange={(approval_mode) =>
-                          changeComposer({ approval_mode })
-                        }
-                      />
-                      {canFollow && (
-                        <label className="chat-composer-choice">
-                          <span>{t("后续消息", "Follow-up delivery")}</span>
-                          <select
-                            value={delivery}
-                            onChange={(event) =>
-                              setDelivery(
-                                event.target.value === "queue"
-                                  ? "queue"
-                                  : "steer",
-                              )
-                            }
+                    {!codexSelected && (
+                      <div className="chat-composer-start">
+                        {acceptsImage && !running && (
+                          <label
+                            className="button chat-attachment"
+                            title={t("添加图片", "Attach image")}
                           >
-                            <option value="steer">{t("引导", "Steer")}</option>
-                            <option value="queue">{t("排队", "Queue")}</option>
-                          </select>
-                        </label>
+                            <ImagePlus size={17} aria-hidden="true" />
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              aria-label={t("添加图片", "Attach image")}
+                              disabled={!!live}
+                              onChange={async (event) => {
+                                const file = event.currentTarget.files?.[0];
+                                event.currentTarget.value = "";
+                                if (!file) return;
+                                try {
+                                  const image = await readAttachment(file);
+                                  setDrafts((older) => ({
+                                    ...older,
+                                    [selected]: {
+                                      ...(older[selected] ?? { message: "" }),
+                                      image,
+                                    },
+                                  }));
+                                } catch (error) {
+                                  setNotice(error);
+                                }
+                              }}
+                            />
+                          </label>
+                        )}
+                        <ApprovalControl
+                          options={options.data}
+                          value={choice.overrides.approval_mode}
+                          descriptionId={
+                            choice.overrides.approval_mode
+                              ? "chat-approval-help"
+                              : undefined
+                          }
+                          onChange={(approval_mode) =>
+                            changeComposer({ approval_mode })
+                          }
+                        />
+                        {canFollow && (
+                          <label className="chat-composer-choice">
+                            <span>{t("后续消息", "Follow-up delivery")}</span>
+                            <select
+                              value={delivery}
+                              onChange={(event) =>
+                                setDelivery(
+                                  event.target.value === "queue"
+                                    ? "queue"
+                                    : "steer",
+                                )
+                              }
+                            >
+                              <option value="steer">
+                                {t("引导", "Steer")}
+                              </option>
+                              <option value="queue">
+                                {t("排队", "Queue")}
+                              </option>
+                            </select>
+                          </label>
+                        )}
+                      </div>
+                    )}
+                    <div
+                      className="chat-composer-end"
+                      data-read-only={codexSelected || undefined}
+                    >
+                      {codexSelected ? (
+                        <ModelControl
+                          models={codexOptions.data?.models}
+                          value={readOnlyChoice?.model}
+                          disabled={running || !codexAvailable}
+                          onChange={(model) =>
+                            setReadOnlyChoices((previous) => ({
+                              ...previous,
+                              [selected]: { model: model || undefined },
+                            }))
+                          }
+                        />
+                      ) : (
+                        <ModelControls
+                          options={options.data}
+                          model={choice.model}
+                          effort={choice.overrides.reasoning_effort}
+                          onModel={(model_option_id) =>
+                            changeComposer({
+                              model_option_id,
+                              reasoning_effort: undefined,
+                            })
+                          }
+                          onEffort={(reasoning_effort) =>
+                            changeComposer({ reasoning_effort })
+                          }
+                        />
                       )}
-                    </div>
-                    <div className="chat-composer-end">
-                      <ModelControls
-                        options={options.data}
-                        model={choice.model}
-                        effort={choice.overrides.reasoning_effort}
-                        onModel={(model_option_id) =>
-                          changeComposer({
-                            model_option_id,
-                            reasoning_effort: undefined,
-                          })
-                        }
-                        onEffort={(reasoning_effort) =>
-                          changeComposer({ reasoning_effort })
-                        }
-                      />
                       <div className="chat-submit-actions">
                         {live && (
                           <button
@@ -1377,9 +1515,11 @@ export default function ChatPage() {
                             <button
                               className="button primary chat-send"
                               disabled={
-                                !!unavailable ||
-                                capabilities.isPending ||
-                                capabilities.isError ||
+                                (codexSelected
+                                  ? !codexAvailable || !codexModelAvailable
+                                  : !!unavailable ||
+                                    capabilities.isPending ||
+                                    capabilities.isError) ||
                                 incompatibleImage ||
                                 !!active?.running ||
                                 (!draft.message.trim() && !draft.image)
@@ -1393,7 +1533,38 @@ export default function ChatPage() {
                       </div>
                     </div>
                   </div>
-                  {options.isError ? (
+                  {codexSelected ? (
+                    <div id="chat-codex-help" className="chat-composer-note">
+                      {codexRunning
+                        ? t(
+                            "查询完成后可发送下一条消息。",
+                            "Send the next message when this query finishes.",
+                          )
+                        : t(
+                            "读取你在当前仓库中的云端任务证据。",
+                            "Read evidence from one of your Cloud Tasks in this repository.",
+                          )}
+                      {!codexRunning &&
+                        (!codexAvailable || !codexModelAvailable) && (
+                          <span role="status">
+                            {errorText(
+                              codexAvailable
+                                ? "chat_model_option_unavailable"
+                                : "chat_codex_read_only_unavailable",
+                            )}
+                          </span>
+                        )}
+                      {!codexRunning && codexOptions.isError && (
+                        <button
+                          type="button"
+                          className="button"
+                          onClick={() => void codexOptions.refetch()}
+                        >
+                          {t("重试", "Retry")}
+                        </button>
+                      )}
+                    </div>
+                  ) : options.isError ? (
                     <div className="chat-composer-note" role="status">
                       {t("无法读取对话选项。", "Could not load chat options.")}
                       <button
@@ -1456,6 +1627,7 @@ function TurnView({
   answer,
   tools,
   guidance,
+  runtime,
   date,
   image,
   error,
@@ -1468,6 +1640,7 @@ function TurnView({
   answer: string;
   tools: ToolEvent[];
   guidance?: string[];
+  runtime?: ChatRuntime;
   date?: string;
   image?: string;
   error?: string | null;
@@ -1509,6 +1682,11 @@ function TurnView({
         )}
       </div>
       <div className="chat-answer">
+        {runtime === "codex_read_only" && (
+          <p className="chat-composer-note">
+            {t("Codex 只读查询", "Codex read-only")}
+          </p>
+        )}
         {!!guidance?.length && (
           <div className="chat-guidance">
             <span>{t("中途引导", "Steering messages")}</span>

@@ -4797,6 +4797,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/conversations/{conversation_id}/codex-read-only": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Codex Read Only Options */
+        get: operations["codex_read_only_options_api_v1_chat_conversations__conversation_id__codex_read_only_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat/conversations/{conversation_id}/codex-read-only/turns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Codex Read Only Turn */
+        post: operations["send_codex_read_only_turn_api_v1_chat_conversations__conversation_id__codex_read_only_turns_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/conversations/{conversation_id}/followups": {
         parameters: {
             query?: never;
@@ -5603,6 +5637,8 @@ export interface components {
             mcp_reads_enabled: boolean;
             /** Mcp Reads Granted */
             mcp_reads_granted: boolean;
+            /** Running Runtime */
+            running_runtime: ("pi" | "codex_read_only") | null;
             /** Turns */
             turns: {
                 [key: string]: unknown;
@@ -5644,6 +5680,34 @@ export interface components {
          * @enum {string}
          */
         CodexApprovalMode: "ask" | "auto" | "bypass";
+        /** CodexReadOnlyModel */
+        CodexReadOnlyModel: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Provider */
+            provider: string;
+        };
+        /** CodexReadOnlyOptions */
+        CodexReadOnlyOptions: {
+            /**
+             * Backend
+             * @default codex_app_server
+             * @constant
+             */
+            backend: "codex_app_server";
+            /**
+             * Scope
+             * @default cloud_task_evidence
+             * @constant
+             */
+            scope: "cloud_task_evidence";
+            /** Available */
+            available: boolean;
+            /** Models */
+            models: components["schemas"]["CodexReadOnlyModel"][];
+        };
         /**
          * CompleteSetupRequest
          * @description 完成 Setup 请求；未知旧字段必须被忽略而不是写入 AppConfig。
@@ -6879,6 +6943,18 @@ export interface components {
             q: string;
             /** Before */
             before?: number | null;
+        };
+        /** SendCodexReadOnlyTurn */
+        SendCodexReadOnlyTurn: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Message */
+            message: string;
+            /** Model Option Id */
+            model_option_id?: string | null;
         };
         /** SendTurn */
         SendTurn: {
@@ -16394,6 +16470,74 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SendTurn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    codex_read_only_options_api_v1_chat_conversations__conversation_id__codex_read_only_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodexReadOnlyOptions"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_codex_read_only_turn_api_v1_chat_conversations__conversation_id__codex_read_only_turns_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendCodexReadOnlyTurn"];
             };
         };
         responses: {

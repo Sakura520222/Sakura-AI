@@ -2,10 +2,13 @@ import { useLocale } from "../../app/locale";
 
 type ApprovalMode = "ask" | "auto" | "bypass";
 
-interface ModelOption {
+interface ModelIdentity {
   id: string;
   label: string;
   provider: string;
+}
+
+interface ModelOption extends ModelIdentity {
   vision: boolean;
   efforts: string[];
 }
@@ -142,6 +145,42 @@ export function ApprovalHelp({
   );
 }
 
+export function ModelControl({
+  models,
+  value,
+  disabled,
+  onChange,
+}: {
+  models?: ModelIdentity[];
+  value?: string;
+  disabled?: boolean;
+  onChange: (id: string) => void;
+}) {
+  const { t } = useLocale();
+  return (
+    <label className="chat-composer-choice chat-composer-model">
+      <span>{t("模型", "Model")}</span>
+      <select
+        value={value ?? ""}
+        disabled={disabled || !models?.length}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">{t("默认模型", "Default model")}</option>
+        {!!value && !models?.some((item) => item.id === value) && (
+          <option value={value} disabled>
+            {t("所选模型已不可用", "Selected model unavailable")}
+          </option>
+        )}
+        {models?.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.label} · {item.provider}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export function ModelControls({
   options,
   model,
@@ -164,21 +203,11 @@ export function ModelControls({
   };
   return (
     <>
-      <label className="chat-composer-choice chat-composer-model">
-        <span>{t("模型", "Model")}</span>
-        <select
-          value={model?.id ?? ""}
-          disabled={!options?.models.length}
-          onChange={(event) => onModel(event.target.value)}
-        >
-          <option value="">{t("默认模型", "Default model")}</option>
-          {options?.models.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.label} · {item.provider}
-            </option>
-          ))}
-        </select>
-      </label>
+      <ModelControl
+        models={options?.models}
+        value={model?.id}
+        onChange={onModel}
+      />
       <label className="chat-composer-choice">
         <span>{t("推理强度", "Reasoning effort")}</span>
         <select

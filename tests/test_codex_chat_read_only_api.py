@@ -224,6 +224,13 @@ async def test_owned_codex_chat_turn_pins_identity_and_never_replays(
                     message="Steer the turn",
                     delivery="steer",
                 )
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as observer:
+            detail = await observer.get(base, params={"q": "absent from every message"})
+            assert detail.status_code == 200
+            assert detail.json()["turns"] == []
+            assert detail.json()["running_runtime"] == "codex_read_only"
         if scenario == "repository_revoked":
             authorize.return_value = SimpleNamespace(
                 id=55, full_name=_REPOSITORY.full_name

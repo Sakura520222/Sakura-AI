@@ -172,6 +172,7 @@ class ChatConversationResponse(TypedDict):
 
 class ChatConversationDetailResponse(ChatConversationResponse):
     mcp_reads_granted: bool
+    running_runtime: Literal["pi", "codex_read_only"] | None
     turns: list[dict]
     actions: list[dict]
     next: int | None
@@ -358,8 +359,23 @@ async def conversation(
     guidance = await chat_followups.delivered_guidance(
         db, [turn.id for turn in turns[:50]]
     )
+    summary = _conversation(row)
+    running_runtime: Literal["pi", "codex_read_only"] | None = None
+    if summary["running"]:
+        running = (
+            await db.execute(
+                select(ChatTurn.codex_image_digest).where(
+                    ChatTurn.id == row.active_turn_id,
+                    ChatTurn.conversation_id == row.id,
+                    ChatTurn.status == "running",
+                )
+            )
+        ).one_or_none()
+        if running is not None:
+            running_runtime = chat_service.CODEX_READ_ONLY if running[0] else "pi"
     return {
-        **_conversation(row),
+        **summary,
+        "running_runtime": running_runtime,
         "mcp_reads_granted": not row.archived_at
         and await chat_mcp_reads_granted(
             user_id=row.owner_id,

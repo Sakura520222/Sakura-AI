@@ -2719,6 +2719,7 @@ webui_v2:
   m_1e18fc052cec: Verify delivery channel
   m_1e202de4e83a: Delete this code?
   m_1e2b81834e89: Cloud tasks
+  m_1e5bcf35e024: This submission conflicts with an existing request. Edit the message and try again.
   m_1e75b6db3719: Selected
   m_1ed12e6163b8: Save changes ({0})
   m_1f0917f65eb9: '{0} approved'
@@ -2874,6 +2875,7 @@ webui_v2:
   m_3096b3a9dcec: Your workspace is ready. Sign in to get started.
   m_30ac847128e0: Enter a nonnegative amount with at most six decimal places.
   m_30cdf415a947: Disable user
+  m_30ef22a1f813: 'For example, find the commit and PR for Cloud Task #42'
   m_30f3c444989e: Automatic label recommendation
   m_313742ee5aa5: Memory entries
   m_31585a9c1bd7: Future tasks will stop retrieving the revoked entry.
@@ -2909,6 +2911,7 @@ webui_v2:
   m_3473d55589e2: Setup expired. Please start again.
   m_349f43d80b07: The reply reached its execution limit.
   m_34c6e3e1a6ba: Enable channel
+  m_34f14beae96b: Selected model unavailable
   m_34fdd5f8460c: No usage yet
   m_34ffc7de9aeb: Could not load the version catalog.
   m_350776c06f06: Cache write support
@@ -3262,6 +3265,7 @@ webui_v2:
   m_6151e3f7cff0: Review comments
   m_61666353f5ba: Add an authenticator or passkey to continue to your workspace.
   m_61a301f4d3ae: Stable
+  m_61f3d0d53a6d: Codex read-only
   m_6201b9d0ece4: Save revision
   m_62cb80d713f7: The saved evidence will be processed using the existing idempotency rules.
   m_63326f579ee3: No matching issues
@@ -3718,6 +3722,7 @@ webui_v2:
   m_9b7299260186: Manage indexes and follow review activity across your connected repositories.
   m_9b817f1a6b37: Save and publish
   m_9b868c23996a: Database connection
+  m_9b996b86c2e5: Read evidence from one of your Cloud Tasks in this repository.
   m_9bbdf408962e: This change is recorded in the financial ledger. Confirm the user and amount.
   m_9be9eec92be1: Repository memory
   m_9c04cd0b41a2: The application is preparing the sign-in page.
@@ -3754,6 +3759,7 @@ webui_v2:
   m_9f49c76cda6b: Connected, refresh
   m_9f4e38c875e1: Weekly
   m_9f56de851a2f: My community plan
+  m_9f630093c172: Codex read-only is unavailable for this repository.
   m_9f75a5301ab6: Some recovery codes cannot be migrated. Regenerate codes for affected accounts.
   m_9f75f3907d4d: The announcement will be published and delivered according to user preferences.
   m_9f81a10385a7: Loading settings
@@ -3884,6 +3890,7 @@ webui_v2:
   m_af9f98f2b2c9: Attested source
   m_afa508a8dde5: Remove file
   m_afe2f4d4b4a3: Leave blank to keep the saved key
+  m_afec1dbd6498: Remove the image to send the read-only query.
   m_b006836bd854: Activity appears here when tasks start running.
   m_b0299ce1e0c4: Related issue (optional)
   m_b02e574438ca: Ascending
@@ -4086,6 +4093,7 @@ webui_v2:
   m_cba8e2c35e66: Release notes
   m_cbeace414302: Receive notifications through email, Telegram, or a webhook.
   m_cbebe3e491dd: Refund currency
+  m_cc0400261984: Runtime
   m_cc265c36f69b: Started
   m_cc7e766a0063: GitHub PR information is unavailable
   m_ccb69047a545: All categories
@@ -4471,6 +4479,7 @@ webui_v2:
   m_fad6a6a4b187: Conversations
   m_fad9d8279690: Secure your account
   m_faf42acc16ab: Pagination
+  m_fb34d14796aa: Send the next message when this query finishes.
   m_fb3e52a2364e: Discard your draft and load the current server value?
   m_fb6983f38015: Well supported
   m_fbc31281df67: 'For example: email me when an Agent task needs attention.'

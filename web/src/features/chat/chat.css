@@ -382,6 +382,15 @@
   gap: 8px;
 }
 
+.chat-composer-end[data-read-only="true"] {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.chat-runtime-choice {
+  justify-self: start;
+}
+
 .chat-submit-actions {
   display: flex;
   flex-wrap: wrap;

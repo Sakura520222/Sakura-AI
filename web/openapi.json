@@ -13462,6 +13462,109 @@
         }
       }
     },
+    "/api/v1/chat/conversations/{conversation_id}/codex-read-only": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Codex Read Only Options",
+        "operationId": "codex_read_only_options_api_v1_chat_conversations__conversation_id__codex_read_only_get",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodexReadOnlyOptions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chat/conversations/{conversation_id}/codex-read-only/turns": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Send Codex Read Only Turn",
+        "operationId": "send_codex_read_only_turn_api_v1_chat_conversations__conversation_id__codex_read_only_turns_post",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendCodexReadOnlyTurn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/chat/conversations/{conversation_id}/followups": {
       "post": {
         "tags": [
@@ -15977,6 +16080,21 @@
             "type": "boolean",
             "title": "Mcp Reads Granted"
           },
+          "running_runtime": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pi",
+                  "codex_read_only"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Runtime"
+          },
           "turns": {
             "items": {
               "additionalProperties": true,
@@ -16016,6 +16134,7 @@
           "memory_suggestions_enabled",
           "mcp_reads_enabled",
           "mcp_reads_granted",
+          "running_runtime",
           "turns",
           "actions",
           "next"
@@ -16100,6 +16219,62 @@
           "bypass"
         ],
         "title": "CodexApprovalMode"
+      },
+      "CodexReadOnlyModel": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "provider"
+        ],
+        "title": "CodexReadOnlyModel"
+      },
+      "CodexReadOnlyOptions": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "const": "codex_app_server",
+            "title": "Backend",
+            "default": "codex_app_server"
+          },
+          "scope": {
+            "type": "string",
+            "const": "cloud_task_evidence",
+            "title": "Scope",
+            "default": "cloud_task_evidence"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/CodexReadOnlyModel"
+            },
+            "type": "array",
+            "title": "Models"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "models"
+        ],
+        "title": "CodexReadOnlyOptions"
       },
       "CompleteSetupRequest": {
         "properties": {
@@ -19463,6 +19638,40 @@
           "q"
         ],
         "title": "SearchMemories"
+      },
+      "SendCodexReadOnlyTurn": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Request Id"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Message"
+          },
+          "model_option_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Option Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "message"
+        ],
+        "title": "SendCodexReadOnlyTurn"
       },
       "SendTurn": {
         "properties": {

@@ -935,6 +935,10 @@
     "云端任务",
     "Cloud tasks"
   ],
+  "[\"本次提交与已登记的请求冲突。请重新编辑消息后发送。\",\"This submission conflicts with an existing request. Edit the message and try again.\"]": [
+    "本次提交与已登记的请求冲突。请重新编辑消息后发送。",
+    "This submission conflicts with an existing request. Edit the message and try again."
+  ],
   "[\"已选择\",\"Selected\"]": [
     "已选择",
     "Selected"
@@ -1555,6 +1559,10 @@
     "停用用户",
     "Disable user"
   ],
+  "[\"例如：查询云端任务 #42 的提交和 PR\",\"For example, find the commit and PR for Cloud Task #42\"]": [
+    "例如：查询云端任务 #42 的提交和 PR",
+    "For example, find the commit and PR for Cloud Task #42"
+  ],
   "[\"自动标签推荐\",\"Automatic label recommendation\"]": [
     "自动标签推荐",
     "Automatic label recommendation"
@@ -1694,6 +1702,10 @@
   "[\"启用渠道\",\"Enable channel\"]": [
     "启用渠道",
     "Enable channel"
+  ],
+  "[\"所选模型已不可用\",\"Selected model unavailable\"]": [
+    "所选模型已不可用",
+    "Selected model unavailable"
   ],
   "[\"暂无使用记录\",\"No usage yet\"]": [
     "暂无使用记录",
@@ -3106,6 +3118,10 @@
   "[\"稳定版\",\"Stable\"]": [
     "稳定版",
     "Stable"
+  ],
+  "[\"Codex 只读查询\",\"Codex read-only\"]": [
+    "Codex 只读查询",
+    "Codex read-only"
   ],
   "[\"保存修订\",\"Save revision\"]": [
     "保存修订",
@@ -4931,6 +4947,10 @@
     "数据库连接",
     "Database connection"
   ],
+  "[\"读取你在当前仓库中的云端任务证据。\",\"Read evidence from one of your Cloud Tasks in this repository.\"]": [
+    "读取你在当前仓库中的云端任务证据。",
+    "Read evidence from one of your Cloud Tasks in this repository."
+  ],
   "[\"变更会记入财务流水。请确认用户和金额。\",\"This change is recorded in the financial ledger. Confirm the user and amount.\"]": [
     "变更会记入财务流水。请确认用户和金额。",
     "This change is recorded in the financial ledger. Confirm the user and amount."
@@ -5074,6 +5094,10 @@
   "[\"我的互助计划\",\"My community plan\"]": [
     "我的互助计划",
     "My community plan"
+  ],
+  "[\"此仓库的 Codex 只读查询暂不可用。\",\"Codex read-only is unavailable for this repository.\"]": [
+    "此仓库的 Codex 只读查询暂不可用。",
+    "Codex read-only is unavailable for this repository."
   ],
   "[\"部分恢复码不能迁移，请为受影响账号重新生成恢复码。\",\"Some recovery codes cannot be migrated. Regenerate codes for affected accounts.\"]": [
     "部分恢复码不能迁移，请为受影响账号重新生成恢复码。",
@@ -5594,6 +5618,10 @@
   "[\"留空保留已保存的密钥\",\"Leave blank to keep the saved key\"]": [
     "留空保留已保存的密钥",
     "Leave blank to keep the saved key"
+  ],
+  "[\"移除图片后即可发送只读查询。\",\"Remove the image to send the read-only query.\"]": [
+    "移除图片后即可发送只读查询。",
+    "Remove the image to send the read-only query."
   ],
   "[\"任务开始运行后，活动会显示在这里。\",\"Activity appears here when tasks start running.\"]": [
     "任务开始运行后，活动会显示在这里。",
@@ -6402,6 +6430,10 @@
   "[\"退款币种\",\"Refund currency\"]": [
     "退款币种",
     "Refund currency"
+  ],
+  "[\"运行时\",\"Runtime\"]": [
+    "运行时",
+    "Runtime"
   ],
   "[\"开始\",\"Started\"]": [
     "开始",
@@ -7942,6 +7974,10 @@
   "[\"分页\",\"Pagination\"]": [
     "分页",
     "Pagination"
+  ],
+  "[\"查询完成后可发送下一条消息。\",\"Send the next message when this query finishes.\"]": [
+    "查询完成后可发送下一条消息。",
+    "Send the next message when this query finishes."
   ],
   "[\"放弃本地草稿并读取当前服务端值？\",\"Discard your draft and load the current server value?\"]": [
     "放弃本地草稿并读取当前服务端值？",
