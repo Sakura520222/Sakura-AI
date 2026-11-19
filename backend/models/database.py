@@ -6,7 +6,6 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     BigInteger,
-    Boolean,
     Column,
     ForeignKey,
     ForeignKeyConstraint,
@@ -717,16 +716,12 @@ class IssueAnalysisQueue(Base):
 
 
 async def migrate_schema_async() -> None:
-    """Run all idempotent async schema upgrades after tables exist."""
+    """Create or verify the current schema generation without upgrading old data."""
     if async_engine is None:
         raise RuntimeError("异步数据库引擎未初始化,请先调用 init_async_db()")
-    await _auto_migrate()
-    # The physical legacy user table is retained for FK compatibility, while
-    # identities/endpoints are backfilled through the new abstraction layer.
-    # Keep this after DDL so fresh and upgraded installations share one path.
-    from backend.services.identity_service import migrate_legacy_identity_data
+    from backend.models.schema_state import initialize_schema
 
-    await migrate_legacy_identity_data()
+    await initialize_schema(async_engine)
 
 
 _LEGACY_ACTIVITY_TABLES = (
@@ -752,29 +747,8 @@ def _drop_legacy_activity_tables(sync_conn) -> tuple[str, ...]:
 
 
 async def create_tables_async():
-    """异步创建所有数据库表"""
-    import logging
-
-    logger = logging.getLogger(__name__)
-
-    if async_engine is None:
-        raise RuntimeError("异步数据库引擎未初始化,请先调用 init_async_db()")
-
-    try:
-        _ensure_model_modules_imported()
-
-        # 在异步上下文中创建表
-        async with async_engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-            dropped = await conn.run_sync(_drop_legacy_activity_tables)
-
-        logger.info("数据库表已就绪")
-        if dropped:
-            logger.info("已移除旧版实时监控表: %s", ", ".join(dropped))
-
-    except Exception as e:
-        logger.error(f"数据库表创建失败: {e}")
-        raise
+    """Initialize the same clean schema generation as normal startup."""
+    await migrate_schema_async()
 
 
 def _ensure_model_modules_imported() -> None:
@@ -900,81 +874,19 @@ async def insert_default_configs_async():
 
 
 def init_database(database_url: str):
-    """初始化数据库,创建所有表(同步版本,仅用于迁移等特殊场景)
-
-    Args:
-        database_url: 数据库连接字符串
-    """
-    import logging
-
+    """Synchronous entry for the same empty-database admission contract."""
     from sqlalchemy import create_engine
 
-    logger = logging.getLogger(__name__)
+    from backend.models.schema_state import initialize_schema_connection
 
+    engine = create_engine(database_url, echo=False, hide_parameters=True)
     try:
-        # 创建数据库引擎
-        engine = create_engine(database_url, echo=False)
-
-        _ensure_model_modules_imported()
-
-        # 创建所有表
-        Base.metadata.create_all(engine)
-        with engine.begin() as connection:
-            dropped = _drop_legacy_activity_tables(connection)
-        if dropped:
-            logger.info("已移除旧版实时监控表: %s", ", ".join(dropped))
-
-        logger.info("数据库表初始化完成")
-
-        # 插入默认配置
-        # Note: strategy.*/label.* 节键的一次性 YAML 迁移不在本同步路径执行，
-        # 统一由 lifespan 的 migrate_yaml_files_to_db
-        # （backend/core/config_sections.py）在首次正常启动时完成，避免双份
-        # 迁移实现漂移；Setup 完成后的重启必然走 lifespan 路径。
-        from sqlalchemy.orm import Session
-
-        session = Session(engine)
-
-        try:
-            # 检查是否已有配置
-            existing_configs = session.query(AppConfig).count()
-
-            # 默认行与异步路径共用同一来源（_build_default_configs 从
-            # Settings 派生），同步路径不再手抄，消除 600/300、true/false 分叉
-            default_configs = _build_default_configs()
-
-            # 从 config 模块追加动态配置默认值
-            # Defaults are inherited, never materialized as database overrides.
-
-            added = 0
-            for cfg in default_configs:
-                existing = (
-                    session.query(AppConfig)
-                    .filter(AppConfig.key_name == cfg.key_name)
-                    .first()
-                )
-                if not existing:
-                    session.add(cfg)
-                    added += 1
-            if added > 0:
-                session.commit()
-                logger.info(
-                    f"{'已插入默认配置' if existing_configs == 0 else f'补插 {added} 条缺失配置'}"
-                )
-            else:
-                logger.info("配置已是最新，无需补插")
-
-        except Exception as e:
-            session.rollback()
-            logger.error(f"插入默认配置失败: {e}")
-        finally:
-            session.close()
-
-        return engine
-
-    except Exception as e:
-        logger.error(f"数据库初始化失败: {e}")
+        with engine.connect() as connection:
+            initialize_schema_connection(connection)
+    except BaseException:
+        engine.dispose()
         raise
+    return engine
 
 
 def init_async_db(database_url: str):
@@ -1063,49 +975,6 @@ class WebUIConfig(Base):
 
     def __repr__(self):
         return f"<WebUIConfig(user_id={self.user_id}, theme={self.theme})>"
-
-
-class SakuraMemoryState(Base):
-    """Sakura 记忆系统状态跟踪 / Sakura memory system state tracking"""
-
-    __tablename__ = "sakura_memory_states"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    repo_full_name = Column(String(255), unique=True, nullable=False, index=True)
-
-    # 状态跟踪 / State tracking
-    reflection_count = Column(Integer, default=0, nullable=False)
-    last_consolidation_at = Column(UTCDateTime, nullable=True)
-    last_consolidation_count = Column(
-        Integer, nullable=True
-    )  # 上次合并时的 reflection_count
-    is_initialized = Column(Boolean, default=False, nullable=False)
-
-    # 知识提取状态 / Knowledge extraction state
-    knowledge_extracted = Column(
-        Boolean, default=False, nullable=False
-    )  # deprecated: 保留向后兼容
-    last_extraction_count = Column(
-        Integer, nullable=True
-    )  # 上次知识提取时的 reflection_count
-
-    # 最后写入的文件 SHA / Last written file SHAs
-    last_sakura_md_sha = Column(String(40), nullable=True)
-    last_memory_md_sha = Column(String(40), nullable=True)
-
-    # 配置覆盖 / Config override
-    consolidation_interval = Column(Integer, default=5, nullable=False)
-
-    created_at = Column(UTCDateTime, default=lambda: utc_now(), nullable=False)
-    updated_at = Column(
-        UTCDateTime,
-        default=lambda: utc_now(),
-        onupdate=lambda: utc_now(),
-        nullable=False,
-    )
-
-    def __repr__(self):
-        return f"<SakuraMemoryState(repo={self.repo_full_name}, initialized={self.is_initialized})>"
 
 
 class RepositoryMemory(Base):

@@ -626,22 +626,17 @@ class SetupService:
         from backend.models import database as db_module
         from backend.models.database import (
             init_async_db,
-            insert_default_configs_async,
             migrate_schema_async,
             normalize_database_url,
         )
-        from backend.models.schema_state import (
-            record_schema_checkpoint,
-            schema_is_current,
-        )
+        from backend.models.schema_state import SchemaAdmissionError
 
         normalized_url = normalize_database_url(database_url)
         with sensitive_log_scope(
             database_url, normalized_url, make_url(normalized_url).password
         ):
             async with _database_setup_lock:
-                # This must precede engine replacement, create_all, legacy-table
-                # cleanup, every migration, defaults, and the Setup marker.
+                # Check target/schema before replacing the application engine.
                 report = await check_database(database_url)
                 if not report["success"]:
                     raise DatabaseSetupError(report)
@@ -656,15 +651,7 @@ class SetupService:
                 try:
                     if replacing:
                         init_async_db(database_url)
-                    if await schema_is_current(db_module.async_engine):
-                        logger.info("数据库结构已是当前版本，跳过重复初始化")
-                    else:
-                        stage = "migration"
-                        # migrate_schema_async already creates missing tables.
-                        await migrate_schema_async()
-                        stage = "defaults"
-                        await insert_default_configs_async()
-                        await record_schema_checkpoint(db_module.async_engine)
+                    await migrate_schema_async()
                 except BaseException as exc:
                     if replacing:
                         failed_engine = db_module.async_engine
@@ -677,12 +664,18 @@ class SetupService:
                             await failed_engine.dispose()
                     if not isinstance(exc, Exception):
                         raise
-                    from backend.core.setup_database import _fail
+                    from backend.core.setup_database import (
+                        _fail,
+                        schema_admission_report,
+                    )
+
+                    if isinstance(exc, SchemaAdmissionError):
+                        raise DatabaseSetupError(schema_admission_report(report, exc)) from None
 
                     logger.bind(database_type=report["dialect"], setup_stage=stage).opt(
                         exception=exc
                     ).error("Setup database initialization failed")
-                    report["partial_schema"] = True
+                    report["partial_schema"] = report["dialect"] in {"mysql", "mariadb"}
                     report["schema_changes_started"] = True
                     _fail(
                         report,

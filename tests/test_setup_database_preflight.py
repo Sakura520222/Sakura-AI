@@ -134,12 +134,6 @@ async def test_partial_initialization_can_retry_without_losing_previous_engine(
     monkeypatch,
 ):
     monkeypatch.setattr(
-        "backend.models.schema_state.schema_is_current", AsyncMock(return_value=False)
-    )
-    monkeypatch.setattr(
-        "backend.models.schema_state.record_schema_checkpoint", AsyncMock()
-    )
-    monkeypatch.setattr(
         service_module,
         "check_database",
         AsyncMock(side_effect=lambda _: setup_db._report("mysql")),
@@ -163,7 +157,7 @@ async def test_partial_initialization_can_retry_without_losing_previous_engine(
     monkeypatch.setattr(db_module, "insert_default_configs_async", defaults)
     with pytest.raises(setup_db.DatabaseSetupError) as failed:
         await SetupService().init_database("mysql+asyncmy://u:p@db/sakura")
-    assert failed.value.report["stage"] == "migration"
+    assert failed.value.report["stage"] == "ddl"
     assert failed.value.report["code"] == "database_initialization_failed"
     assert failed.value.report["schema_changes_started"] is True
     assert db_module.async_engine is None
@@ -171,7 +165,26 @@ async def test_partial_initialization_can_retry_without_losing_previous_engine(
     defaults.assert_not_awaited()
     await SetupService().init_database("mysql+asyncmy://u:p@db/sakura")
     create.assert_not_awaited()
-    defaults.assert_awaited_once()
+    assert migrate.await_count == 2
+    defaults.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_setup_rechecks_admission_without_reporting_legacy_ddl_started(monkeypatch):
+    from backend.models.schema_state import SchemaAdmissionError
+
+    monkeypatch.setattr(service_module, "check_database", AsyncMock(return_value=setup_db._report("mysql")))
+    monkeypatch.setattr(db_module, "async_engine", object())
+    monkeypatch.setattr(db_module, "migrate_schema_async", AsyncMock(
+        side_effect=SchemaAdmissionError("database_requires_empty_schema")
+    ))
+    with pytest.raises(setup_db.DatabaseSetupError) as failure:
+        await SetupService().init_database("mysql://fixture:secret@localhost/legacy")
+    report = failure.value.report
+    assert report["code"] == "database_requires_empty_schema"
+    assert "empty database" in report["message"]
+    assert report["schema_changes_started"] is False
+    assert setup_db.setup_database_status(report) == 409
 
 
 @pytest.mark.asyncio
