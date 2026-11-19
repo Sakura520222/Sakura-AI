@@ -52,6 +52,10 @@ test("chat streams into durable history and supports conversation management", a
   ).toBeLessThanOrEqual(390);
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Start a conversation" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Conversation history" }).click();
   await expect(page.getByText("No matching conversations.")).toBeVisible();
 });
 

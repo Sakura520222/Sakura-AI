@@ -699,6 +699,10 @@
     "强制验证",
     "Enrollment required"
   ],
+  "[\"免确认\",\"Bypass\"]": [
+    "免确认",
+    "Bypass"
+  ],
   "[\"通知投递与 Webhook 策略\",\"Notification delivery & Webhook policy\"]": [
     "通知投递与 Webhook 策略",
     "Notification delivery & Webhook policy"
@@ -1103,6 +1107,10 @@
     "编辑兑换码",
     "Edit code"
   ],
+  "[\"可以直接提问，也可以关联 GitHub 仓库来查看 Issue、PR 和检查结果。\",\"Ask a question or connect a GitHub repository to look up issues, pull requests, and checks.\"]": [
+    "可以直接提问，也可以关联 GitHub 仓库来查看 Issue、PR 和检查结果。",
+    "Ask a question or connect a GitHub repository to look up issues, pull requests, and checks."
+  ],
   "[\"采用服务端值\",\"Use server value\"]": [
     "采用服务端值",
     "Use server value"
@@ -1166,6 +1174,10 @@
   "[\"保存价格\",\"Save price\"]": [
     "保存价格",
     "Save price"
+  ],
+  "[\"审批\",\"Approval\"]": [
+    "审批",
+    "Approval"
   ],
   "[\"没有匹配的意见\",\"No matching feedback\"]": [
     "没有匹配的意见",
@@ -1851,6 +1863,10 @@
     "配置未完成",
     "Setup did not complete"
   ],
+  "[\"请选择此模型支持的推理强度。\",\"Choose a reasoning effort supported by this model.\"]": [
+    "请选择此模型支持的推理强度。",
+    "Choose a reasoning effort supported by this model."
+  ],
   "[\"退出并撤销本功能添加的 Star？\",\"Leave and remove stars added by this feature?\"]": [
     "退出并撤销本功能添加的 Star？",
     "Leave and remove stars added by this feature?"
@@ -2531,6 +2547,10 @@
     "已生成的代码反馈",
     "Feedback generated for your code"
   ],
+  "[\"询问\",\"Ask\"]": [
+    "询问",
+    "Ask"
+  ],
   "[\"会话\",\"Session\"]": [
     "会话",
     "Session"
@@ -3075,6 +3095,10 @@
     "重启",
     "Restart"
   ],
+  "[\"请选择支持图片的模型，或移除图片。\",\"Choose a model that supports images, or remove the image.\"]": [
+    "请选择支持图片的模型，或移除图片。",
+    "Choose a model that supports images, or remove the image."
+  ],
   "[\"安装位置\",\"Installed at\"]": [
     "安装位置",
     "Installed at"
@@ -3599,6 +3623,10 @@
     "配置外部搜索引擎供应商、API 密钥、返回条数与超时限制。",
     "Configure search provider, API key, result count and timeout."
   ],
+  "[\"请选择当前运行时支持的审批方式。\",\"Choose an approval mode supported by the current runtime.\"]": [
+    "请选择当前运行时支持的审批方式。",
+    "Choose an approval mode supported by the current runtime."
+  ],
   "[\"相关代码\",\"Relevant code\"]": [
     "相关代码",
     "Relevant code"
@@ -3754,6 +3782,10 @@
   "[\"工作树已清理\",\"Worktrees cleaned\"]": [
     "工作树已清理",
     "Worktrees cleaned"
+  ],
+  "[\"推理强度\",\"Reasoning effort\"]": [
+    "推理强度",
+    "Reasoning effort"
   ],
   "[\"搜索仓库…\",\"Search repositories…\"]": [
     "搜索仓库…",
@@ -5515,6 +5547,10 @@
     "源码部署可检查版本；更新请使用现有源码部署流程。",
     "Source deployments can check versions. Apply updates using the source deployment workflow."
   ],
+  "[\"自动\",\"Auto\"]": [
+    "自动",
+    "Auto"
+  ],
   "[\"在所有设置中搜索\",\"Search all settings\"]": [
     "在所有设置中搜索",
     "Search all settings"
@@ -6903,10 +6939,6 @@
     "对话运行时当前不可用。",
     "The chat runtime is currently unavailable."
   ],
-  "[\"提问，或选择一个 GitHub 仓库来查看 Issue、PR 和检查结果。\",\"Ask a question, or choose a GitHub repository to look up issues, pull requests, and checks.\"]": [
-    "提问，或选择一个 GitHub 仓库来查看 Issue、PR 和检查结果。",
-    "Ask a question, or choose a GitHub repository to look up issues, pull requests, and checks."
-  ],
   "[\"管理通知并发、重试退避、外部 Webhook 安全限制与验证码有效期。\",\"Manage notification concurrency, retry backoff, Webhook policy and verification limits.\"]": [
     "管理通知并发、重试退避、外部 Webhook 安全限制与验证码有效期。",
     "Manage notification concurrency, retry backoff, Webhook policy and verification limits."
@@ -7010,6 +7042,10 @@
   "[\"状态说明\",\"Status details\"]": [
     "状态说明",
     "Status details"
+  ],
+  "[\"部分审批方式需要运行时支持。\",\"Some approval modes require runtime support.\"]": [
+    "部分审批方式需要运行时支持。",
+    "Some approval modes require runtime support."
   ],
   "[\"扫描记录\",\"Scan history\"]": [
     "扫描记录",
@@ -7555,6 +7591,10 @@
     "选择仓库",
     "Choose repository"
   ],
+  "[\"所选模型已不可用。请选择其他模型。\",\"The selected model is unavailable. Choose another model.\"]": [
+    "所选模型已不可用。请选择其他模型。",
+    "The selected model is unavailable. Choose another model."
+  ],
   "[\"按已启用账号中的具体模型覆盖 Token 上限、流式用量、思考模式与采样参数。\",\"Override context window, max output tokens, tool/vision capabilities and thinking mode per model.\"]": [
     "按已启用账号中的具体模型覆盖 Token 上限、流式用量、思考模式与采样参数。",
     "Override context window, max output tokens, tool/vision capabilities and thinking mode per model."
@@ -7622,6 +7662,10 @@
   "[\"更早消息\",\"Older messages\"]": [
     "更早消息",
     "Older messages"
+  ],
+  "[\"无法读取对话选项。\",\"Could not load chat options.\"]": [
+    "无法读取对话选项。",
+    "Could not load chat options."
   ],
   "[\"编辑公告\",\"Edit announcement\"]": [
     "编辑公告",

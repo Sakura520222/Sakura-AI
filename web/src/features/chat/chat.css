@@ -7,13 +7,20 @@
 
 .chat-history {
   min-width: 0;
-  display: grid;
-  gap: 12px;
   padding-right: 16px;
   border-right: 1px solid var(--border);
 }
 
-.chat-history > input,
+.chat-history-body {
+  display: grid;
+  gap: 12px;
+}
+
+.chat-history .chat-history-toggle {
+  display: none;
+}
+
+.chat-history-body > input,
 .chat-repository input,
 .chat-composer textarea {
   width: 100%;
@@ -65,6 +72,9 @@
 
 .chat-session {
   min-width: 0;
+  min-height: max(25rem, calc(100dvh - 15rem));
+  display: flex;
+  flex-direction: column;
 }
 
 .chat-session-header {
@@ -91,11 +101,49 @@
 }
 
 .chat-transcript {
-  min-height: min(32vh, 260px);
-  max-height: max(38vh, calc(100dvh - 350px));
+  width: min(100%, 50rem);
+  align-self: center;
+  flex: 1 1 auto;
+  min-height: 10rem;
+  max-height: max(38vh, calc(100dvh - 24rem));
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 6px 10px 0;
+  padding: 16px 6px 0 0;
+}
+
+.chat-transcript[data-empty="true"] {
+  display: grid;
+  place-items: center;
+  max-height: none;
+  padding: 24px 0;
+}
+
+.chat-transcript[data-empty="true"] > .chat-actions:empty {
+  display: none;
+}
+
+.chat-invitation {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 38rem);
+  padding-inline: 12px;
+  text-align: center;
+}
+
+.chat-invitation h2,
+.chat-invitation p {
+  margin: 0;
+  text-wrap: balance;
+}
+
+.chat-invitation h2 {
+  font-size: 1.75rem;
+  line-height: 1.25;
+}
+
+.chat-invitation p {
+  color: var(--muted);
+  line-height: 1.6;
 }
 
 .chat-turn {
@@ -271,31 +319,104 @@
 
 .chat-composer {
   display: grid;
-  gap: 10px;
+  gap: 8px;
+  align-self: center;
+  width: min(100%, 50rem);
+  margin-block-start: auto;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--surface);
 }
 
 .chat-composer textarea {
   resize: vertical;
-  min-height: 76px;
+  min-height: 60px;
+  max-height: 38dvh;
+  padding: 8px;
+  border-color: transparent;
+  background: var(--surface);
 }
 
 .chat-repository {
-  display: grid;
-  gap: 6px;
-  max-width: 36ch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
 }
 
-.chat-send {
-  margin-inline-start: auto;
+.chat-repository input {
+  flex: 1 1 8rem;
+  max-width: 16rem;
+  min-height: 34px;
+  padding-block: 4px;
+}
+
+.chat-composer-start,
+.chat-composer-attachment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+
+.chat-composer-toolbar {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: end;
+  gap: 8px 16px;
+}
+
+.chat-composer-end {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.chat-composer-end .chat-composer-choice {
+  display: grid;
+  gap: 3px;
+}
+
+.chat-composer-choice {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 4px 6px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.chat-composer-choice select {
+  min-height: 36px;
+  max-width: 100%;
+  padding-block: 4px;
+}
+
+.chat-composer-model select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+
+.chat-composer-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
 }
 
 .chat-attachment {
   position: relative;
   overflow: hidden;
+  padding-inline: 9px;
 }
 
 .chat-attachment input {
@@ -328,11 +449,52 @@
     padding: 0 0 8px;
   }
 
+  .chat-history .chat-history-toggle {
+    display: flex;
+    width: 100%;
+  }
+
+  .chat-history-chevron {
+    margin-inline-start: auto;
+  }
+
+  .chat-history-toggle[aria-expanded="true"] .chat-history-chevron {
+    transform: rotate(180deg);
+  }
+
+  .chat-history-body {
+    padding-block-start: 12px;
+  }
+
+  .chat-history-body[data-expanded="false"] {
+    display: none;
+  }
+
   .chat-history nav {
     max-height: 130px;
   }
 
   .chat-transcript {
     max-height: 52vh;
+  }
+
+  .chat-session {
+    min-height: max(22rem, calc(100dvh - 23rem));
+  }
+
+  .chat-composer-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat-invitation h2 {
+    font-size: 1.5rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .chat-composer-choice select,
+  .chat-composer .chat-attachment,
+  .chat-composer .chat-send {
+    min-height: 44px;
   }
 }

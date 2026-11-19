@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, Plus, Send, Square } from "lucide-react";
+import {
+  ChevronDown,
+  GitBranch,
+  History as HistoryIcon,
+  ImagePlus,
+  Plus,
+  Send,
+  Square,
+} from "lucide-react";
 import { api, apiResponse, ApiError } from "../../api/client";
 import type { components } from "../../api/generated";
 import { useLocale } from "../../app/locale";
 import { useConfirm } from "../../components/ui/ConfirmProvider";
 import {
-  EmptyState,
   ErrorState,
   LoadingState,
   Markdown,
@@ -17,14 +24,23 @@ import {
 } from "../../components/workflow/Workflow";
 import { ChatMemoryPanel } from "./ChatMemoryPanel";
 import { ChatMcpPanel } from "./ChatMcpPanel";
+import {
+  ApprovalControl,
+  ModelControls,
+  resolveComposerSelection,
+  type ChatOptions,
+  type ComposerSelection,
+} from "./ComposerControls";
 import "./chat.css";
 
 const base = "/api/v1/chat";
 const pathFor = (id: string) =>
   `${base}/conversations/${encodeURIComponent(id)}`;
 
-type Conversation = Omit<components["schemas"]["ChatConversationDetailResponse"],
-  "mcp_reads_granted" | "turns" | "actions" | "next">;
+type Conversation = Omit<
+  components["schemas"]["ChatConversationDetailResponse"],
+  "mcp_reads_granted" | "turns" | "actions" | "next"
+>;
 interface ToolEvent {
   name: string;
   status: string;
@@ -49,7 +65,10 @@ interface Action {
   status: string;
   result: { url?: string; error?: string; task_id?: number } | null;
 }
-interface History extends Omit<components["schemas"]["ChatConversationDetailResponse"], "turns" | "actions"> {
+interface History extends Omit<
+  components["schemas"]["ChatConversationDetailResponse"],
+  "turns" | "actions"
+> {
   turns: Turn[];
   actions: Action[];
 }
@@ -108,6 +127,21 @@ function useErrorText() {
         return t(
           "请先在设置中配置可用的主模型。",
           "Configure a usable main model in Settings to start chatting.",
+        );
+      case "chat_model_option_unavailable":
+        return t(
+          "所选模型已不可用。请选择其他模型。",
+          "The selected model is unavailable. Choose another model.",
+        );
+      case "chat_reasoning_effort_unavailable":
+        return t(
+          "请选择此模型支持的推理强度。",
+          "Choose a reasoning effort supported by this model.",
+        );
+      case "chat_approval_mode_unavailable":
+        return t(
+          "请选择当前运行时支持的审批方式。",
+          "Choose an approval mode supported by the current runtime.",
         );
       case "chat_repository_denied":
         return t(
@@ -244,6 +278,8 @@ export default function ChatPage() {
   const [turnOffset, setTurnOffset] = useState(0);
   const [repository, setRepository] = useState("");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [choices, setChoices] = useState<Record<string, ComposerSelection>>({});
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [memoryPanel, setMemoryPanel] = useState<{
     conversation: string;
@@ -255,6 +291,7 @@ export default function ChatPage() {
   const controller = useRef<AbortController | null>(null);
   const intent = useRef<{ key: string; id: string } | null>(null);
   const transcript = useRef<HTMLDivElement | null>(null);
+  const mobileHistoryButton = useRef<HTMLButtonElement | null>(null);
   const follow = useRef(true);
   const draft = drafts[selected] ?? { message: "" };
   const capabilities = useQuery({
@@ -266,6 +303,20 @@ export default function ChatPage() {
         image_input: boolean;
       }>(`${base}/capabilities`, { signal }),
   });
+  const options = useQuery({
+    queryKey: ["chat-options"],
+    queryFn: ({ signal }) => api<ChatOptions>(`${base}/options`, { signal }),
+    retry: false,
+  });
+  const choice = resolveComposerSelection(
+    options.data,
+    choices[selected] ?? {},
+  );
+  const limitedApproval = options.data?.approval_modes.some(
+    (mode) => !mode.available && mode.id !== "ask",
+  );
+  const acceptsImage = choice.model?.vision ?? !!capabilities.data?.image_input;
+  const incompatibleImage = !!draft.image && !acceptsImage;
   const list = useQuery({
     queryKey: ["chat-list", query, archived, listOffset],
     queryFn: ({ signal }) =>
@@ -344,13 +395,23 @@ export default function ChatPage() {
     setEditing(null);
     setMemoryPanel(null);
     setMcpPanel(null);
+    setHistoryOpen(false);
+    if (historyOpen && id) {
+      requestAnimationFrame(() => mobileHistoryButton.current?.focus());
+    }
     follow.current = true;
     setParams(id ? { id } : {});
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (controller.current || (!draft.message.trim() && !draft.image)) return;
+    if (
+      controller.current ||
+      incompatibleImage ||
+      (!draft.message.trim() && !draft.image)
+    )
+      return;
+    const overrides = choice.overrides;
     const request = new AbortController();
     controller.current = request;
     setNotice(null);
@@ -381,6 +442,11 @@ export default function ChatPage() {
         id = created.id;
         setParams({ id });
         setDrafts((previous) => ({ ...previous, [id]: draft }));
+        setChoices((previous) => {
+          const next = { ...previous, [id]: previous[selected] ?? {} };
+          delete next[selected];
+          return next;
+        });
         setLive({
           conversation: id,
           message: draft.message,
@@ -388,7 +454,12 @@ export default function ChatPage() {
           tools: [],
         });
       }
-      const key = JSON.stringify([id, draft.message, draft.image?.data]);
+      const key = JSON.stringify([
+        id,
+        draft.message,
+        draft.image?.data,
+        overrides,
+      ]);
       if (intent.current?.key !== key)
         intent.current = { key, id: crypto.randomUUID() };
       const response = await apiResponse(`${pathFor(id)}/turns`, {
@@ -400,6 +471,7 @@ export default function ChatPage() {
           message: draft.message,
           image: draft.image?.data,
           image_mime_type: draft.image?.mimeType,
+          ...overrides,
         }),
       });
       await readReply(response, (message) => {
@@ -409,7 +481,9 @@ export default function ChatPage() {
             (older) =>
               older && {
                 ...older,
-                answer: message.replace ? message.text : older.answer + message.text,
+                answer: message.replace
+                  ? message.text
+                  : older.answer + message.text,
               },
           );
         if (message.type === "tool")
@@ -432,6 +506,13 @@ export default function ChatPage() {
       setLive(null);
       await refresh();
     }
+  }
+
+  function changeComposer(changes: ComposerSelection) {
+    setChoices((previous) => ({
+      ...previous,
+      [selected]: { ...previous[selected], ...changes },
+    }));
   }
 
   const active = detail.data;
@@ -464,84 +545,106 @@ export default function ChatPage() {
           className="chat-history"
           aria-label={t("对话历史", "Conversation history")}
         >
-          <input
-            type="search"
-            aria-label={t(
-              "搜索对话、消息和工具调用",
-              "Search conversations, messages and tool calls",
-            )}
-            value={query}
-            maxLength={200}
-            placeholder={t("搜索历史", "Search history")}
-            disabled={!!live}
-            onChange={(event) => {
-              setListOffset(0);
-              setTurnOffset(0);
-              setQuery(event.target.value);
-            }}
-          />
-          <label className="chat-archive-toggle">
+          <button
+            type="button"
+            className="button chat-history-toggle"
+            ref={mobileHistoryButton}
+            aria-expanded={historyOpen}
+            aria-controls="chat-history-body"
+            onClick={() => setHistoryOpen(!historyOpen)}
+          >
+            <HistoryIcon size={16} />
+            {t("对话历史", "Conversation history")}
+            <ChevronDown
+              size={15}
+              className="chat-history-chevron"
+              aria-hidden="true"
+            />
+          </button>
+          <div
+            id="chat-history-body"
+            className="chat-history-body"
+            data-expanded={historyOpen}
+          >
             <input
-              type="checkbox"
-              checked={archived}
+              type="search"
+              aria-label={t(
+                "搜索对话、消息和工具调用",
+                "Search conversations, messages and tool calls",
+              )}
+              value={query}
+              maxLength={200}
+              placeholder={t("搜索历史", "Search history")}
               disabled={!!live}
               onChange={(event) => {
                 setListOffset(0);
-                setArchived(event.target.checked);
+                setTurnOffset(0);
+                setQuery(event.target.value);
               }}
             />
-            {t("已归档", "Archived")}
-          </label>
-          {list.isPending ? (
-            <LoadingState />
-          ) : list.isError ? (
-            <ErrorState retry={() => void list.refetch()} />
-          ) : (
-            <>
-              <nav aria-label={t("会话列表", "Conversations")}>
-                {list.data.items.map((item) => (
-                  <button
-                    type="button"
-                    key={item.id}
-                    aria-current={selected === item.id ? "page" : undefined}
-                    disabled={!!live}
-                    onClick={() => select(item.id)}
-                  >
-                    <span>{item.title}</span>
-                    {item.repository && <small>{item.repository}</small>}
-                  </button>
-                ))}
-              </nav>
-              {list.data.items.length === 0 && (
-                <p className="muted">
-                  {t("暂无匹配的对话。", "No matching conversations.")}
-                </p>
-              )}
-              <div className="chat-actions">
-                {listOffset > 0 && (
-                  <button className="button" onClick={() => setListOffset(0)}>
-                    {t("最新", "Newest")}
-                  </button>
+            <label className="chat-archive-toggle">
+              <input
+                type="checkbox"
+                checked={archived}
+                disabled={!!live}
+                onChange={(event) => {
+                  setListOffset(0);
+                  setArchived(event.target.checked);
+                }}
+              />
+              {t("已归档", "Archived")}
+            </label>
+            {list.isPending ? (
+              <LoadingState />
+            ) : list.isError ? (
+              <ErrorState retry={() => void list.refetch()} />
+            ) : (
+              <>
+                <nav aria-label={t("会话列表", "Conversations")}>
+                  {list.data.items.map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      aria-current={selected === item.id ? "page" : undefined}
+                      disabled={!!live}
+                      onClick={() => select(item.id)}
+                    >
+                      <span>{item.title}</span>
+                      {item.repository && <small>{item.repository}</small>}
+                    </button>
+                  ))}
+                </nav>
+                {list.data.items.length === 0 && (
+                  <p className="muted">
+                    {t("暂无匹配的对话。", "No matching conversations.")}
+                  </p>
                 )}
-                {list.data.next !== null && (
-                  <button
-                    className="button"
-                    onClick={() => setListOffset(list.data.next ?? 0)}
-                  >
-                    {t("更早", "Older")}
-                  </button>
-                )}
-              </div>
-            </>
-          )}
+                <div className="chat-actions">
+                  {listOffset > 0 && (
+                    <button className="button" onClick={() => setListOffset(0)}>
+                      {t("最新", "Newest")}
+                    </button>
+                  )}
+                  {list.data.next !== null && (
+                    <button
+                      className="button"
+                      onClick={() => setListOffset(list.data.next ?? 0)}
+                    >
+                      {t("更早", "Older")}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </aside>
         <section
           className="chat-session"
           aria-label={t("当前对话", "Active conversation")}
         >
-          {selected && detail.isError ? (
+          {selected && detail.isError && !live ? (
             <ErrorState retry={() => void detail.refetch()} />
-          ) : selected && detail.isPending ? (
+          ) : selected && detail.isPending && !live ? (
             <LoadingState />
           ) : (
             <>
@@ -687,6 +790,7 @@ export default function ChatPage() {
               )}
               <div
                 className="chat-transcript"
+                data-empty={!active && !preview ? "true" : undefined}
                 ref={transcript}
                 onScroll={(event) => {
                   const element = event.currentTarget;
@@ -698,13 +802,15 @@ export default function ChatPage() {
                 }}
               >
                 {!active && !preview && (
-                  <EmptyState
-                    title={t("开始对话", "Start a conversation")}
-                    description={t(
-                      "提问，或选择一个 GitHub 仓库来查看 Issue、PR 和检查结果。",
-                      "Ask a question, or choose a GitHub repository to look up issues, pull requests, and checks.",
-                    )}
-                  />
+                  <div className="chat-invitation">
+                    <h2>{t("开始对话", "Start a conversation")}</h2>
+                    <p>
+                      {t(
+                        "可以直接提问，也可以关联 GitHub 仓库来查看 Issue、PR 和检查结果。",
+                        "Ask a question or connect a GitHub repository to look up issues, pull requests, and checks.",
+                      )}
+                    </p>
+                  </div>
                 )}
                 <div className="chat-actions">
                   {turnOffset > 0 && (
@@ -803,7 +909,13 @@ export default function ChatPage() {
                 <form className="chat-composer" onSubmit={submit}>
                   {!selected && (
                     <label className="chat-repository">
-                      {t("GitHub 仓库（可选）", "GitHub repository (optional)")}
+                      <GitBranch size={16} aria-hidden="true" />
+                      <span>
+                        {t(
+                          "GitHub 仓库（可选）",
+                          "GitHub repository (optional)",
+                        )}
+                      </span>
                       <input
                         value={repository}
                         onChange={(event) => setRepository(event.target.value)}
@@ -824,40 +936,11 @@ export default function ChatPage() {
                     }
                     placeholder={t("输入消息", "Write a message")}
                     maxLength={20_000}
-                    rows={3}
+                    rows={2}
                     disabled={!!live || !!active?.running}
                   />
-                  <div className="chat-actions">
-                    {capabilities.data?.image_input && (
-                      <label className="button chat-attachment">
-                        <ImagePlus size={16} />
-                        {t("添加图片", "Attach image")}
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          aria-label={t("添加图片", "Attach image")}
-                          disabled={!!live}
-                          onChange={async (event) => {
-                            const file = event.currentTarget.files?.[0];
-                            event.currentTarget.value = "";
-                            if (!file) return;
-                            try {
-                              const image = await readAttachment(file);
-                              setDrafts((older) => ({
-                                ...older,
-                                [selected]: {
-                                  ...(older[selected] ?? { message: "" }),
-                                  image,
-                                },
-                              }));
-                            } catch (error) {
-                              setNotice(error);
-                            }
-                          }}
-                        />
-                      </label>
-                    )}
-                    {draft.image && (
+                  {draft.image && (
+                    <div className="chat-composer-attachment">
                       <button
                         type="button"
                         className="button chat-filename"
@@ -872,32 +955,128 @@ export default function ChatPage() {
                       >
                         {draft.image.name} ×
                       </button>
-                    )}
-                    {live ? (
+                      {incompatibleImage && (
+                        <p className="chat-composer-note" role="status">
+                          {t(
+                            "请选择支持图片的模型，或移除图片。",
+                            "Choose a model that supports images, or remove the image.",
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  <div className="chat-composer-toolbar">
+                    <div className="chat-composer-start">
+                      {acceptsImage && (
+                        <label
+                          className="button chat-attachment"
+                          title={t("添加图片", "Attach image")}
+                        >
+                          <ImagePlus size={17} aria-hidden="true" />
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            aria-label={t("添加图片", "Attach image")}
+                            disabled={!!live}
+                            onChange={async (event) => {
+                              const file = event.currentTarget.files?.[0];
+                              event.currentTarget.value = "";
+                              if (!file) return;
+                              try {
+                                const image = await readAttachment(file);
+                                setDrafts((older) => ({
+                                  ...older,
+                                  [selected]: {
+                                    ...(older[selected] ?? { message: "" }),
+                                    image,
+                                  },
+                                }));
+                              } catch (error) {
+                                setNotice(error);
+                              }
+                            }}
+                          />
+                        </label>
+                      )}
+                      <ApprovalControl
+                        options={options.data}
+                        value={choice.overrides.approval_mode}
+                        descriptionId={
+                          limitedApproval
+                            ? "chat-approval-capability"
+                            : undefined
+                        }
+                        onChange={(approval_mode) =>
+                          changeComposer({ approval_mode })
+                        }
+                      />
+                    </div>
+                    <div className="chat-composer-end">
+                      <ModelControls
+                        options={options.data}
+                        model={choice.model}
+                        effort={choice.overrides.reasoning_effort}
+                        onModel={(model_option_id) =>
+                          changeComposer({
+                            model_option_id,
+                            reasoning_effort: undefined,
+                          })
+                        }
+                        onEffort={(reasoning_effort) =>
+                          changeComposer({ reasoning_effort })
+                        }
+                      />
+                      {live ? (
+                        <button
+                          type="button"
+                          className="button chat-send"
+                          onClick={() => controller.current?.abort()}
+                        >
+                          <Square size={15} />
+                          {t("停止", "Stop")}
+                        </button>
+                      ) : (
+                        <button
+                          className="button primary chat-send"
+                          disabled={
+                            !!unavailable ||
+                            capabilities.isPending ||
+                            capabilities.isError ||
+                            incompatibleImage ||
+                            !!active?.running ||
+                            (!draft.message.trim() && !draft.image)
+                          }
+                        >
+                          <Send size={15} />
+                          {t("发送", "Send")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {options.isError ? (
+                    <div className="chat-composer-note" role="status">
+                      {t("无法读取对话选项。", "Could not load chat options.")}
                       <button
                         type="button"
-                        className="button chat-send"
-                        onClick={() => controller.current?.abort()}
+                        className="button"
+                        onClick={() => void options.refetch()}
                       >
-                        <Square size={15} />
-                        {t("停止", "Stop")}
+                        {t("重试", "Retry")}
                       </button>
-                    ) : (
-                      <button
-                        className="button primary chat-send"
-                        disabled={
-                          !!unavailable ||
-                          capabilities.isPending ||
-                          capabilities.isError ||
-                          !!active?.running ||
-                          (!draft.message.trim() && !draft.image)
-                        }
+                    </div>
+                  ) : (
+                    limitedApproval && (
+                      <p
+                        id="chat-approval-capability"
+                        className="chat-composer-note"
                       >
-                        <Send size={15} />
-                        {t("发送", "Send")}
-                      </button>
-                    )}
-                  </div>
+                        {t(
+                          "部分审批方式需要运行时支持。",
+                          "Some approval modes require runtime support.",
+                        )}
+                      </p>
+                    )
+                  )}
                 </form>
               )}
             </>

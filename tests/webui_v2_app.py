@@ -407,7 +407,18 @@ async def browser_lifespan(application):
         chat_role = SimpleNamespace(
             candidates=[
                 SimpleNamespace(
-                    model=SimpleNamespace(capabilities=SimpleNamespace(vision=True))
+                    account_id="browser-fixture",
+                    provider=SimpleNamespace(id="fixture", label="Fixture provider"),
+                    effective_protocol=SimpleNamespace(value="openai_chat_completions"),
+                    model=SimpleNamespace(
+                        model_id=model_id,
+                        display_name=label,
+                        capabilities=SimpleNamespace(vision=True, effort=True),
+                    ),
+                )
+                for model_id, label in (
+                    ("fixture-reasoner", "Fixture Reasoner"),
+                    ("fixture-assistant", "Fixture Assistant"),
                 )
             ]
         )

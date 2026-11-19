@@ -2660,6 +2660,7 @@ webui_v2:
   m_16a886d3a200: All sources
   m_16e00f6c700d: Review strategies
   m_171f81d17d52: Enrollment required
+  m_1720f0f8ee9f: Bypass
   m_17264ab3620e: Notification delivery & Webhook policy
   m_172b4f7ec37d: Actions
   m_1746dfba4a5a: Sort by
@@ -2761,6 +2762,7 @@ webui_v2:
   m_23ba45d5fefa: This list contains a repository ID the browser cannot represent exactly. Manage these grants through the API.
   m_23ebb1a8859b: Redis connection
   m_2404a3658e82: Edit code
+  m_2413eb8cec89: Ask a question or connect a GitHub repository to look up issues, pull requests, and checks.
   m_241909335748: Use server value
   m_244620c0ffb4: Verify the receiver again after replacing its secret.
   m_245d4ea81583: Search memories
@@ -2777,6 +2779,7 @@ webui_v2:
   m_25150bc22a65: Project links
   m_2519e76e7e19: Usage
   m_255c36e6625d: Save price
+  m_2569468b2f78: Approval
   m_25c247e62289: No matching feedback
   m_25c66e736041: Arguments and result
   m_25d536e565fc: Publication history
@@ -2948,6 +2951,7 @@ webui_v2:
   m_39a70d4ba0c0: Remove user
   m_39c18788d750: Delete queue record?
   m_39fa27275064: Setup did not complete
+  m_3a20d82c2274: Choose a reasoning effort supported by this model.
   m_3a259c803a1b: Leave and remove stars added by this feature?
   m_3a2d8766587f: Exceeded
   m_3a40299ce07b: Pi (default)
@@ -3118,6 +3122,7 @@ webui_v2:
   m_4fdcc127f6e6: Processing
   m_4fde234f79ef: Use an app such as Google Authenticator to generate one-time codes.
   m_4fe9d82e91eb: Feedback generated for your code
+  m_5000ee456af8: Ask
   m_5010daf96f94: Session
   m_5044e0c63125: View content
   m_505151db32d7: Customize the system prompt used for full-repository scans.
@@ -3254,6 +3259,7 @@ webui_v2:
   m_63a725137922: Restore committed, but its audit record could not be saved. Check operational logs.
   m_63aa0ace2c50: Write file
   m_63bbce24ec8f: Restart
+  m_63f305a43c7e: Choose a model that supports images, or remove the image.
   m_63f96e5638b5: Installed at
   m_641ade1f3c7b: No sign-in method is available. Contact your administrator.
   m_642a235b25ad: Checkout currency
@@ -3385,6 +3391,7 @@ webui_v2:
   m_74a6a386d7c4: Per-user business execution limit
   m_74aa4a86161a: 'Max: {0}'
   m_74bc21e0c4b7: Configure search provider, API key, result count and timeout.
+  m_74eee5199156: Choose an approval mode supported by the current runtime.
   m_7501c36a43be: Relevant code
   m_75223a4886f9: Join repository community?
   m_7563a1f9785a: Pull request
@@ -3424,6 +3431,7 @@ webui_v2:
   m_7adebaab74c1: Test rerank
   m_7af529b02a7f: No matching settings
   m_7b6a1c9d4ca8: Worktrees cleaned
+  m_7ba1ace5181e: Reasoning effort
   m_7bd9b5a8bab2: Search repositories…
   m_7bef21343a36: Search community projects
   m_7c24b43c3577: Check failed; keeping the last successful result
@@ -3864,6 +3872,7 @@ webui_v2:
   m_b0299ce1e0c4: Related issue (optional)
   m_b02e574438ca: Ascending
   m_b03a2481cbc8: Source deployments can check versions. Apply updates using the source deployment workflow.
+  m_b0621f914f7e: Auto
   m_b0945602bd1d: Search all settings
   m_b09513d63a09: Triggered by
   m_b0acd684cf5e: API key needs replacement
@@ -4211,7 +4220,6 @@ webui_v2:
   m_dda2ccb423f1: Candidate tasks
   m_ddbfb6c437b5: Configured credential → Will update (hidden)
   m_ddc36f48961c: The chat runtime is currently unavailable.
-  m_ddcb700b1c33: Ask a question, or choose a GitHub repository to look up issues, pull requests, and checks.
   m_dddecc0176a5: Manage notification concurrency, retry backoff, Webhook policy and verification limits.
   m_ddf41461379d: Check your connection and try again. If this continues, check your account permissions.
   m_de1510069bb9: Find the credential in the .setup-token file inside the configuration directory.
@@ -4238,6 +4246,7 @@ webui_v2:
   m_e04ea2ceccd7: Purchase
   m_e07956d140ab: Check currency precision, Credits and integer limits.
   m_e082bac9568c: Status details
+  m_e0c0397f9b24: Some approval modes require runtime support.
   m_e0d539286270: Scan history
   m_e12fab4b4c95: Waiting for the Agent to start.
   m_e17cdb6bf2d6: Action type
@@ -4374,6 +4383,7 @@ webui_v2:
   m_f2f30981c396: No refund requests
   m_f3171248b548: Title (optional)
   m_f31db8e475fb: Choose repository
+  m_f371bee1cf22: The selected model is unavailable. Choose another model.
   m_f37e8dc8a9b1: Override context window, max output tokens, tool/vision capabilities and thinking mode per model.
   m_f37e91cd0131: Create issue
   m_f3952207f6d6: Application timezone (blank uses system)
@@ -4391,6 +4401,7 @@ webui_v2:
   m_f52a759476c4: Default branch
   m_f538dce8806c: No matching queue records
   m_f54be3ef3738: Older messages
+  m_f56775fab1b6: Could not load chat options.
   m_f574ead78d39: Edit announcement
   m_f57aca2e721c: This release has no notes.
   m_f587e342638d: Keep pending verification

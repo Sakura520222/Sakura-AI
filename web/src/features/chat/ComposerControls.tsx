@@ -1,0 +1,147 @@
+import { useLocale } from "../../app/locale";
+
+type ApprovalMode = "ask" | "auto" | "bypass";
+
+interface ModelOption {
+  id: string;
+  label: string;
+  provider: string;
+  vision: boolean;
+  efforts: string[];
+}
+
+export interface ChatOptions {
+  models: ModelOption[];
+  approval_modes: { id: ApprovalMode; available: boolean }[];
+  default_approval_mode: ApprovalMode;
+}
+
+export interface ComposerSelection {
+  model_option_id?: string;
+  reasoning_effort?: string;
+  approval_mode?: ApprovalMode;
+}
+
+export function resolveComposerSelection(
+  options: ChatOptions | undefined,
+  selected: ComposerSelection,
+) {
+  const model = options?.models.find(
+    (item) => item.id === selected.model_option_id,
+  );
+  const effort = model?.efforts.find(
+    (item) => item === selected.reasoning_effort,
+  );
+  const available =
+    options?.approval_modes.filter((mode) => mode.available) ?? [];
+  const approval =
+    available.find((mode) => mode.id === selected.approval_mode) ??
+    available.find((mode) => mode.id === options?.default_approval_mode) ??
+    available[0];
+  return {
+    model,
+    overrides: {
+      model_option_id: model?.id,
+      reasoning_effort: effort,
+      approval_mode: approval?.id,
+    } satisfies ComposerSelection,
+  };
+}
+
+export function ApprovalControl({
+  options,
+  value,
+  descriptionId,
+  onChange,
+}: {
+  options: ChatOptions | undefined;
+  value: ApprovalMode | undefined;
+  descriptionId?: string;
+  onChange: (value: ApprovalMode) => void;
+}) {
+  const { t } = useLocale();
+  const labels = {
+    ask: t("询问", "Ask"),
+    auto: t("自动", "Auto"),
+    bypass: t("免确认", "Bypass"),
+  };
+  return (
+    <label className="chat-composer-choice">
+      <span>{t("审批", "Approval")}</span>
+      <select
+        value={value ?? ""}
+        disabled={!value}
+        aria-describedby={descriptionId}
+        onChange={(event) => {
+          const chosen = options?.approval_modes.find(
+            (mode) => mode.available && mode.id === event.target.value,
+          );
+          if (chosen) onChange(chosen.id);
+        }}
+      >
+        {!value && <option value="">{labels.ask}</option>}
+        {options?.approval_modes.map((mode) => (
+          <option key={mode.id} value={mode.id} disabled={!mode.available}>
+            {labels[mode.id]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function ModelControls({
+  options,
+  model,
+  effort,
+  onModel,
+  onEffort,
+}: {
+  options: ChatOptions | undefined;
+  model: ModelOption | undefined;
+  effort: string | undefined;
+  onModel: (id: string) => void;
+  onEffort: (effort: string) => void;
+}) {
+  const { t } = useLocale();
+  const efforts = model?.efforts ?? [];
+  const effortLabels: Record<string, string> = {
+    low: t("低", "Low"),
+    medium: t("中", "Medium"),
+    high: t("高", "High"),
+  };
+  return (
+    <>
+      <label className="chat-composer-choice chat-composer-model">
+        <span>{t("模型", "Model")}</span>
+        <select
+          value={model?.id ?? ""}
+          disabled={!options?.models.length}
+          onChange={(event) => onModel(event.target.value)}
+        >
+          <option value="">{t("默认模型", "Default model")}</option>
+          {options?.models.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.label} · {item.provider}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="chat-composer-choice">
+        <span>{t("推理强度", "Reasoning effort")}</span>
+        <select
+          value={effort ?? ""}
+          disabled={efforts.length === 0}
+          onChange={(event) => onEffort(event.target.value)}
+        >
+          <option value="">{t("默认", "Default")}</option>
+          {efforts.map((value) => (
+            <option key={value} value={value}>
+              {effortLabels[value] ?? value}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
