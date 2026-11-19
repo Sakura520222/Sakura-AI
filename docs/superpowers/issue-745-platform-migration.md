@@ -32,6 +32,7 @@
 - `06e48a84` 在没有依赖出口的 PostgreSQL 实例中，以默认自动安装设置完成 Cloud Task #2。任务记录了跳过在线安装，随后在精简 Docker runner 内使用已有工具，`pytest` 通过 10 项，12 次真实供应商调用及 14 个工具结果均已记录。草稿正文首行为 `## Summary`，只新增指定文档，`main` SHA 未变化。首次提交遇到验收配置传入不合格的裸镜像 ID，改用该候选镜像的仓库摘要后重试了原任务。[草稿 PR #35](https://github.com/Sakura520222/sakura-ai-test/pull/35)
 - `40463731` 使用另一组全新 PostgreSQL 卷和默认依赖出口部署于 `127.0.0.1:18050`，真实 AI 校验通过后完成 Setup。数据库包含 `ci_failures.webhook_observed` 与 `ci_failures.api_observation_json`，空库之前的实例独立保留。
 - `f462e544` 退役了已经退出启动链的早期数据库升级代码。隔离 PostgreSQL 17 Alpine 与 MySQL 8.4 实库矩阵合计通过 86 次，其中 72 次使用原生数据库，覆盖通知事务、领取竞争、现价隔离、空库准入和拒绝旧库。MySQL 另测了受限账户 Setup。
+- 新 Compose 模板另用了独立日志与 Skills 卷。实机预置两个旧卷哨兵，再启动 PostgreSQL Compose。Web 只挂载新的日志与 Skills 卷，旧卷哨兵均保留。源码默认状态位于 `.deploy/` 的新目录；真实 Compose 另核对了显式工作区覆盖。最新安装器通过 78 项 Linux 启动、伪终端、生命周期测试和 49 项独立 Shell 断言。
 
 ### CI 事件补偿
 
@@ -137,6 +138,8 @@
 - `cc217760` 修复了 Codex 使用兼容模型别名时附带的原生声明。实际无网 runner 从已配置的测试账号读取 Responses 流，完成唯一原生轮次，真实供应商返回 4,939 输入和 41 输出 Token，隔离账本记录一次尝试与一次收费。仅运行纯文本验收，任务内的仓库工具接入仍在进行。
 - 受管 sandboxd 通过独立授权启动固定 Claude Agent SDK 0.2.185 wheel 内的 CLI，实测版本为 2.1.328。容器为非 root、只读、无网络，无宿主工作区挂载或模型凭据，关闭后无残留。管理员版本目录能显示宿主机已验证的镜像。此次初始化无模型请求。[Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/0.2.185/)
 - 固定版本原生 Codex 在无网运行器内完成一次合成只读工具往返。工具请求与第二次 Responses 输入匹配同一个原生调用 ID。真实供应商只验证了已计量的文本通路，原生工具续接还需独立计量身份、结果来源校验和持久恢复。[Codex App Server](https://learn.chatgpt.com/docs/app-server#dynamic-tool-calls-experimental)
+- 独立的真实供应商协议测试随后完成带工具的两段 Responses 调用，返回精确夹具值及 106/32、130/27 两组输入/输出 Token。测试直连已授权的供应商账号，未经过 Codex 的任务控制与结算。`127e461b` 的管理员协议探针另通过真实 Docker 验证了 OpenCode 1.19.6 的 ACP v1 和 Claude CLI 2.1.328 的初始化，撤权及错误摘要均在启动前被拒绝。认证身份使用测试夹具。
+- Windows 后端完整快照 `55bf479b` 通过 6,956 项，依赖环境条件的 346 项跳过。最新 WebUI 129 项 Vitest 与运行时目录的 2 项专项 Chromium 测试通过。此前完整 Chromium 套件通过 39 项。
 - `698726a4` 部署后，真实云端任务 #7 的详情接口返回 Pi 1.5.2、协议 1、执行轮次 2 及当前状态，没有内部租约或工作区信息。加入任务详情后的浏览器回归通过 37 项。
 - 在两个使用独立本机回环端口的数据库上运行 CI 对应的通知与账单矩阵。PostgreSQL 和 MySQL 分别通过 26 项通知测试。MySQL 账户级定价和受限 Setup 通过 8 项。PostgreSQL 账户级定价通过 5 项，跳过 1 项。
 
