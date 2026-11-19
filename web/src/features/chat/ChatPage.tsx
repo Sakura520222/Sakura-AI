@@ -351,7 +351,8 @@ export default function ChatPage() {
   const limitedApproval = options.data?.approval_modes.some(
     (mode) => !mode.available && mode.id !== "ask",
   );
-  const acceptsImage = choice.model?.vision ?? !!capabilities.data?.image_input;
+  const acceptsImage =
+    choice.effectiveModel?.vision ?? !!capabilities.data?.image_input;
   const incompatibleImage = !!draft.image && !acceptsImage;
   const list = useQuery({
     queryKey: ["chat-list", query, archived, listOffset],

@@ -38,28 +38,28 @@ test("composer choices apply to the next turn and fit the mobile layout", async 
   await expect(
     page.getByText("Some approval modes require runtime support."),
   ).toBeVisible();
-  await expect(effort).toBeDisabled();
+  await expect(effort).toBeEnabled();
   await expect(page.getByLabel("Attach image")).toBeEnabled();
 
-  await model.selectOption({ label: "Fixture Reasoner · Fixture provider" });
-  const firstModel = await model.inputValue();
-  expect(firstModel).toMatch(/^[0-9a-f]{64}$/);
+  await expect(model).toHaveValue("");
   await effort.selectOption("high");
   await message.fill("Hold this reply while I revoke MCP access");
   const firstRequest = page.waitForRequest(isTurnRequest);
   await send.click();
   expect((await firstRequest).postDataJSON()).toMatchObject({
-    model_option_id: firstModel,
     reasoning_effort: "high",
     approval_mode: "ask",
   });
+  expect((await firstRequest).postDataJSON()).not.toHaveProperty(
+    "model_option_id",
+  );
   await expect(
     page.getByRole("button", { name: "Stop", exact: true }),
   ).toBeVisible();
 
   await model.selectOption({ label: "Fixture Assistant · Fixture provider" });
   const secondModel = await model.inputValue();
-  expect(secondModel).not.toBe(firstModel);
+  expect(secondModel).toMatch(/^[0-9a-f]{64}$/);
   await expect(effort).toHaveValue("");
   await effort.selectOption("medium");
   await expect(

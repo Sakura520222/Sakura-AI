@@ -29,7 +29,8 @@ export function resolveComposerSelection(
   const model = options?.models.find(
     (item) => item.id === selected.model_option_id,
   );
-  const effort = model?.efforts.find(
+  const effortModel = model ?? options?.models[0];
+  const effort = effortModel?.efforts.find(
     (item) => item === selected.reasoning_effort,
   );
   const available =
@@ -40,6 +41,7 @@ export function resolveComposerSelection(
     available[0];
   return {
     model,
+    effectiveModel: effort ? effortModel : model,
     overrides: {
       model_option_id: model?.id,
       reasoning_effort: effort,
@@ -104,7 +106,7 @@ export function ModelControls({
   onEffort: (effort: string) => void;
 }) {
   const { t } = useLocale();
-  const efforts = model?.efforts ?? [];
+  const efforts = (model ?? options?.models[0])?.efforts ?? [];
   const effortLabels: Record<string, string> = {
     low: t("低", "Low"),
     medium: t("中", "Medium"),
