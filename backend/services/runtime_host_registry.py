@@ -1,4 +1,4 @@
-"""Host-verified inventory for the installed, probe-only sandbox profiles."""
+"""Host-verified inventory and exact runtime factory selection."""
 
 from __future__ import annotations
 

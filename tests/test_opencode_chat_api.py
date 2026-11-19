@@ -207,6 +207,10 @@ async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_histor
             await db.commit()
         assert (await browser.post(next_path)).status_code == 503
         assert events(await browser.post(f"{path}/turns", json=req))[0]["replayed"]
+        wrong_runtime = await browser.post(
+            f"{path}/turns", json={**req, "runtime_backend": "pi"}
+        )
+        assert wrong_runtime.status_code == 409
         assert len(prompts) == 1
         async with chat_db() as db:
             (await db.get(RuntimeSelection, "opencode")).active_id = 50
