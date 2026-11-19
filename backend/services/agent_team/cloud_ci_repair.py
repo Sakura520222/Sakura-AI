@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 from itertools import islice
@@ -14,7 +15,7 @@ from uuid import uuid4
 from github import GithubException
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend.core.config import get_dynamic_config_fresh
@@ -49,6 +50,11 @@ from backend.services.agent_team.execution import (
 from backend.services.agent_team.manual_dispatch import stage_manual_agent_dispatch
 
 _FAILURE_EVENTS = ("check_run", "check_suite", "workflow_job", "workflow_run", "status")
+_FOLLOWUP_GRACE = timedelta(minutes=5)
+_FOLLOWUP_DEADLINE = timedelta(hours=24)
+_FOLLOWUP_LEASE = timedelta(minutes=2)
+_FOLLOWUP_SCAN_LIMIT = 100
+_FOLLOWUP_CONCLUSIONS = {"success", "failure", "timed_out"}
 
 
 def _positive_id(value) -> bool:
@@ -89,7 +95,7 @@ def _parse_ci_signal(event: str, payload: dict) -> CISignal | None:
         item.get("run_attempt") if event in {"workflow_run", "workflow_job"} else None
     )
     if (
-        conclusion not in {"failure", "timed_out", "success"}
+        conclusion not in _FOLLOWUP_CONCLUSIONS
         or not isinstance(name, str)
         or not name
         or len(name) > 255
@@ -292,6 +298,33 @@ class PendingGitHubFailure(RuntimeError):
     """The provider run has not yet reached the required terminal state."""
 
 
+def _current_repair_pr(
+    repo_full_name: str, pr_number: int, head_sha: str, rule: CIRepairRule
+):
+    owner, name = repo_full_name.split("/", 1)
+    github = GitHubAppClient()
+    client = github.get_repo_client(owner, name)
+    if client is None:
+        raise RuntimeError("Repository installation is unavailable")
+    repo = client.get_repo(repo_full_name)
+    canonical = repo.full_name.casefold()
+    if canonical != repo_full_name.casefold() or repo.archived:
+        return None
+    pr = repo.get_pull(pr_number)
+    if (
+        pr.state != "open"
+        or pr.head.repo is None
+        or pr.base.repo.full_name.casefold() != canonical
+        or pr.head.repo.full_name.casefold() != canonical
+        or pr.head.ref in {repo.default_branch, pr.base.ref}
+        or pr.base.ref not in rule.base_branches
+        or not pr.head.ref.startswith(tuple(rule.head_prefixes))
+        or pr.head.sha.lower() != head_sha
+    ):
+        return None
+    return repo, pr
+
+
 def _verify_failure(
     row: CIFailure, rule: CIRepairRule, *, successful: bool = False
 ) -> VerifiedFailure | None:
@@ -306,27 +339,10 @@ def _verify_failure(
         or (row.source == "workflow_run") != bool(signed_attempt)
     ):
         return None
-    owner, name = row.repo_full_name.split("/", 1)
-    github = GitHubAppClient()
-    client = github.get_repo_client(owner, name)
-    if client is None:
-        raise RuntimeError("Repository installation is unavailable")
-    repo = client.get_repo(row.repo_full_name)
-    canonical = repo.full_name.casefold()
-    if canonical != row.repo_full_name.casefold() or repo.archived:
+    resolved = _current_repair_pr(row.repo_full_name, row.pr_number, row.head_sha, rule)
+    if resolved is None:
         return None
-    pr = repo.get_pull(row.pr_number)
-    if (
-        pr.state != "open"
-        or pr.head.repo is None
-        or pr.base.repo.full_name.casefold() != canonical
-        or pr.head.repo.full_name.casefold() != canonical
-        or pr.head.ref in {repo.default_branch, pr.base.ref}
-        or pr.base.ref not in rule.base_branches
-        or not pr.head.ref.startswith(tuple(rule.head_prefixes))
-        or pr.head.sha.lower() != row.head_sha
-    ):
-        return None
+    repo, pr = resolved
     external_id = int(identifier)
     run_attempt = None
     if row.source == "workflow_job":
@@ -424,6 +440,168 @@ def _verify_failure(
         run_attempt,
         producer,
     )
+
+
+def _latest_workflow_run(repo, workflow_id: int, head_sha: str):
+    runs = repo.get_workflow(workflow_id).get_runs(head_sha=head_sha)
+    bounded = list(islice(runs, _FOLLOWUP_SCAN_LIMIT + 1))
+    if len(bounded) > _FOLLOWUP_SCAN_LIMIT:
+        return None
+    return max(
+        (
+            run
+            for run in bounded
+            if run.workflow_id == workflow_id
+            and run.head_sha == head_sha
+            and _positive_id(run.id)
+        ),
+        key=lambda run: run.id,
+        default=None,
+    )
+
+
+def _discover_followup(
+    task: AgentTeamTask, repair: AgentCloudCIRepair, rule: CIRepairRule
+) -> CISignal | None:
+    """Resolve an omitted webhook from the frozen producer and active PR head."""
+    source = repair.event_type
+    producer = re.fullmatch(
+        r"(app|workflow|status):([1-9][0-9]{0,17})", repair.producer_key or ""
+    )
+    if (
+        producer is None
+        or repair.check_name not in rule.checks
+        or not task.pr_head_sha
+        or not _COMMIT.fullmatch(task.pr_head_sha)
+    ):
+        return None
+    kind, raw_id = producer.groups()
+    producer_id = int(raw_id)
+    resolved = _current_repair_pr(
+        task.repo_full_name, repair.pr_number, task.pr_head_sha, rule
+    )
+    if resolved is None:
+        return None
+    repo, _ = resolved
+    attempt = None
+    if kind == "status" and source == "status":
+        statuses = repo.get_commit(task.pr_head_sha).get_statuses()
+        result = next(
+            (
+                item
+                for item in islice(statuses, _FOLLOWUP_SCAN_LIMIT)
+                if item.context == repair.check_name
+            ),
+            None,
+        )
+        if (
+            result is None
+            or getattr(getattr(result, "creator", None), "id", None) != producer_id
+        ):
+            return None
+        conclusion = "failure" if result.state == "error" else result.state
+    else:
+        if kind == "app" and source == "check_run":
+            checks = repo.get_commit(task.pr_head_sha).get_check_runs(
+                check_name=repair.check_name, filter="latest"
+            )
+            result = next(
+                (
+                    item
+                    for item in islice(checks, _FOLLOWUP_SCAN_LIMIT)
+                    if getattr(getattr(item, "app", None), "id", None) == producer_id
+                ),
+                None,
+            )
+            if result is None or result.name != repair.check_name:
+                return None
+        elif kind == "app" and source == "check_suite":
+            suites = repo.get_commit(task.pr_head_sha).get_check_suites(
+                app_id=producer_id
+            )
+            bounded = list(islice(suites, _FOLLOWUP_SCAN_LIMIT + 1))
+            if len(bounded) > _FOLLOWUP_SCAN_LIMIT:
+                return None
+            result = max(bounded, key=lambda item: item.id, default=None)
+            if (
+                result is None
+                or result.app.id != producer_id
+                or f"suite:{result.app.slug}" != repair.check_name
+            ):
+                return None
+        elif kind == "workflow" and source in {"workflow_run", "workflow_job"}:
+            run = _latest_workflow_run(repo, producer_id, task.pr_head_sha)
+            if (
+                run is None
+                or run.status != "completed"
+                or not _positive_id(run.run_attempt)
+            ):
+                return None
+            attempt = run.run_attempt
+            result = run
+            if source == "workflow_job":
+                jobs = list(
+                    islice(run.jobs(_filter="latest"), _FOLLOWUP_SCAN_LIMIT + 1)
+                )
+                matching = [job for job in jobs if job.name == repair.check_name]
+                if len(jobs) > _FOLLOWUP_SCAN_LIMIT or len(matching) != 1:
+                    return None
+                result = matching[0]
+                if result.run_id != run.id or result.run_attempt != attempt:
+                    return None
+            if result.name != repair.check_name:
+                return None
+        else:
+            return None
+        if result.head_sha != task.pr_head_sha or result.status != "completed":
+            return None
+        conclusion = result.conclusion
+    if conclusion not in _FOLLOWUP_CONCLUSIONS or not _positive_id(result.id):
+        return None
+    return CISignal(repair.check_name, task.pr_head_sha, result.id, conclusion, attempt)
+
+
+def _verify_followup(
+    task: AgentTeamTask, repair: AgentCloudCIRepair, rule: CIRepairRule
+) -> CISignal | None:
+    if repair.observed_conclusion is None:
+        signal = _discover_followup(task, repair, rule)
+    else:
+        signal = CISignal(
+            repair.check_name,
+            task.pr_head_sha,
+            repair.observed_event_id,
+            repair.observed_conclusion,
+            repair.observed_run_attempt,
+        )
+    if signal is None or not _positive_id(signal.event_id):
+        return None
+    identifier = str(signal.event_id)
+    if repair.event_type == "workflow_run":
+        identifier += f":{signal.attempt}"
+    result = CIFailure(
+        repo_owner=task.repo_owner,
+        repo_name=task.repo_name,
+        repo_full_name=task.repo_full_name,
+        pr_number=repair.pr_number,
+        head_sha=signal.sha,
+        source=repair.event_type,
+        name=signal.name,
+        conclusion=signal.conclusion,
+        external_id=identifier,
+    )
+    # Reuse the normal GitHub verifier, including a fresh PR-head check after
+    # listing. A name shared by multiple producers never establishes identity.
+    verified = _verify_failure(result, rule, successful=signal.conclusion == "success")
+    if (
+        verified is None
+        or verified.producer_key != repair.producer_key
+        or verified.head_branch != repair.head_branch
+        or verified.base_branch != task.base_branch
+        or (signal.attempt is not None and verified.run_attempt != signal.attempt)
+    ):
+        return None
+    return signal
 
 
 async def _claim_failure(row: CIFailure, now):
@@ -687,110 +865,195 @@ async def record_cloud_ci_outcome(event: str, payload: dict) -> None:
         await db.commit()
 
 
+def _followup_publication_matches(
+    proof: AgentCloudPublication | None, task: AgentTeamTask, pr_number: int
+) -> bool:
+    return (
+        proof is not None
+        and task.pr_number == pr_number == proof.candidate_pr_number
+        and proof.commit_sha == task.pr_head_sha
+        and proof.generation == task.resume_count
+        and proof.operation_id == task.billing_operation_id
+    )
+
+
+async def _lock_followup(db, task_id, repository, pr_number):
+    task = await db.get(
+        AgentTeamTask, task_id, with_for_update=True, populate_existing=True
+    )
+    if task is None or task.status != "waiting_ci":
+        return None
+    repair = await db.get(
+        AgentCloudCIRepair,
+        (repository, pr_number),
+        with_for_update=True,
+        populate_existing=True,
+    )
+    if (
+        repair is None
+        or repair.status != "admitted"
+        or repair.task_id != task_id
+        or task.repo_full_name.casefold() != repository
+        or not _followup_publication_matches(
+            await db.get(AgentCloudPublication, task_id), task, pr_number
+        )
+    ):
+        return None
+    return task, repair
+
+
+def _followup_identity(task: AgentTeamTask, repair: AgentCloudCIRepair) -> tuple:
+    return (
+        task.pr_head_sha,
+        task.pr_head_branch,
+        task.base_branch,
+        task.billing_operation_id,
+        task.resume_count,
+        repair.policy_digest,
+        repair.producer_key,
+        repair.event_type,
+        repair.check_name,
+        repair.observed_event_id,
+        repair.observed_run_attempt,
+        repair.observed_conclusion,
+        repair.outcome_check_after,
+        repair.outcome_check_attempts,
+    )
+
+
+async def _claim_followup(task_id: int, repository: str, pr_number: int):
+    async with database.async_session() as db:
+        locked = await _lock_followup(db, task_id, repository, pr_number)
+        if locked is None:
+            return None
+        task, repair = locked
+        now = now_utc()
+        due = repair.outcome_check_after or task.updated_at + _FOLLOWUP_GRACE
+        if due > now:
+            return None
+        # Reuse the durable due-at value as a short read lease. A signed
+        # observation can invalidate it while GitHub I/O runs outside the lock.
+        repair.outcome_check_after = (now + _FOLLOWUP_LEASE).replace(microsecond=0)
+        repair.outcome_check_attempts += 1
+        await db.commit()
+        return task, repair
+
+
 async def reconcile_cloud_ci_outcomes() -> None:
-    """Verify the original provider's next result on the exact published head."""
+    """Check signed observations promptly and recover missing ones on a bounded schedule."""
     now = now_utc()
     async with database.async_session() as db:
         rows = (
             await db.execute(
-                select(AgentCloudCIRepair, AgentTeamTask)
+                select(
+                    AgentTeamTask.id,
+                    AgentCloudCIRepair.repository_key,
+                    AgentCloudCIRepair.pr_number,
+                )
                 .join(AgentTeamTask, AgentTeamTask.id == AgentCloudCIRepair.task_id)
+                .join(
+                    AgentCloudPublication,
+                    AgentCloudPublication.task_id == AgentTeamTask.id,
+                )
                 .where(
                     AgentTeamTask.status == "waiting_ci",
+                    AgentCloudCIRepair.status == "admitted",
+                    AgentCloudPublication.candidate_pr_number
+                    == AgentTeamTask.pr_number,
+                    AgentCloudPublication.commit_sha == AgentTeamTask.pr_head_sha,
+                    AgentCloudPublication.generation == AgentTeamTask.resume_count,
+                    AgentCloudPublication.operation_id
+                    == AgentTeamTask.billing_operation_id,
                     or_(
                         AgentCloudCIRepair.outcome_check_after <= now,
-                        AgentTeamTask.updated_at < now - timedelta(hours=24),
+                        and_(
+                            AgentCloudCIRepair.outcome_check_after.is_(None),
+                            AgentTeamTask.updated_at <= now - _FOLLOWUP_GRACE,
+                        ),
                     ),
                 )
-                .order_by(AgentTeamTask.updated_at)
+                .order_by(AgentTeamTask.updated_at, AgentTeamTask.id)
                 .limit(6)
             )
         ).all()
     if not rows:
         return
     policies = await _load_policy()
-    for repair, task in rows:
-        repository_key = repair.repository_key
-        observation = repair.observed_event_id, repair.observed_run_attempt
-        conclusion = repair.observed_conclusion
-        rule = policies.get(repository_key)
+    for task_id, repository, pr_number in rows:
+        claimed = await _claim_followup(task_id, repository, pr_number)
+        if claimed is None:
+            continue
+        task, repair = claimed
+        rule = policies.get(repository)
+        has_observation = repair.observed_conclusion is not None
+        eligible = rule is not None and rule.matches_digest(repair.policy_digest)
         transient = False
-        phase = "ci_followup_unconfirmed"
-        if (
-            rule is not None
-            and rule.matches_digest(repair.policy_digest)
-            and conclusion
-        ):
-            identifier = str(repair.observed_event_id)
-            if repair.event_type == "workflow_run":
-                identifier += f":{repair.observed_run_attempt}"
-            result = CIFailure(
-                repo_owner=task.repo_owner,
-                repo_name=task.repo_name,
-                repo_full_name=task.repo_full_name,
-                pr_number=task.pr_number,
-                head_sha=task.pr_head_sha,
-                source=repair.event_type,
-                name=repair.check_name,
-                conclusion=conclusion,
-                external_id=identifier,
-            )
+        verified = None
+        if eligible:
             try:
                 await _authorized_administrator(rule, task.repo_full_name)
-                checked = await asyncio.to_thread(
-                    _verify_failure, result, rule, successful=conclusion == "success"
-                )
-                if checked and checked.producer_key == repair.producer_key:
-                    phase = (
-                        "completed"
-                        if conclusion == "success"
-                        else "ci_failed_after_repair"
-                    )
+                verified = await asyncio.to_thread(_verify_followup, task, repair, rule)
             except PendingGitHubFailure, GithubException:
                 transient = True
             except CloudTaskError as exc:
                 transient = exc.status >= 500
+                eligible = transient
             except Exception:
                 transient = True
                 logger.exception(
                     "Cloud CI outcome verification failed", task_id=task.id
                 )
+
         async with database.async_session() as db:
-            current = await db.get(
-                AgentTeamTask, task.id, with_for_update=True, populate_existing=True
-            )
-            receipt = await db.get(
-                AgentCloudCIRepair,
-                (repository_key, repair.pr_number),
-                with_for_update=True,
-                populate_existing=True,
-            )
-            if (
-                current is None
-                or receipt is None
-                or current.status != "waiting_ci"
-                or current.pr_head_sha != task.pr_head_sha
-                or (receipt.observed_event_id, receipt.observed_run_attempt)
-                != observation
-            ):
+            locked = await _lock_followup(db, task_id, repository, pr_number)
+            if locked is None:
                 continue
-            if transient and receipt.outcome_check_attempts < 4:
-                receipt.outcome_check_attempts += 1
-                receipt.outcome_check_after = now + timedelta(minutes=2)
-            else:
-                current.current_phase = phase
-                if phase == "completed":
+            current, receipt = locked
+            if _followup_identity(current, receipt) != _followup_identity(task, repair):
+                continue
+
+            checked_at = now_utc()
+            deadline = current.updated_at + _FOLLOWUP_DEADLINE
+            if verified is not None:
+                receipt.observed_event_id = verified.event_id
+                receipt.observed_run_attempt = verified.attempt
+                receipt.observed_conclusion = verified.conclusion
+                receipt.outcome_check_after = None
+                if verified.conclusion == "success":
+                    current.current_phase = "completed"
                     current.status = "completed"
-                    current.completed_at = now
+                    current.completed_at = checked_at
+                    current.error_message = current.failed_phase = None
                 else:
                     current.status = "waiting_human"
-                    current.failed_phase = phase
+                    current.current_phase = current.failed_phase = (
+                        "ci_failed_after_repair"
+                    )
                     current.error_message = (
                         "The configured GitHub check failed on the repair commit."
-                        if phase == "ci_failed_after_repair"
-                        else "The repair commit was published, but the configured GitHub check could not be confirmed."
                     )
+            elif eligible and not has_observation and checked_at < deadline:
+                # Signed webhooks bypass this delay. This is a sparse fallback
+                # for published repairs, limited to their original producer.
+                minutes = 15 * 2 ** min(receipt.outcome_check_attempts - 1, 5)
+                receipt.outcome_check_after = min(
+                    checked_at + timedelta(minutes=minutes), deadline
+                )
+            elif has_observation and transient and receipt.outcome_check_attempts <= 4:
+                receipt.outcome_check_after = checked_at + timedelta(minutes=2)
+            else:
+                receipt.outcome_check_after = None
+                current.status = "waiting_human"
+                current.current_phase = current.failed_phase = "ci_followup_unconfirmed"
+                current.error_message = "The repair commit was published, but the configured GitHub check could not be confirmed."
             await db.commit()
+            if verified is not None and not has_observation:
+                logger.info(
+                    "Recovered missing Cloud CI outcome from GitHub",
+                    task_id=task_id,
+                    event_id=verified.event_id,
+                    conclusion=verified.conclusion,
+                )
 
 
 async def load_ci_repair_rule(task: AgentTeamTask) -> CIRepairRule:
