@@ -62,10 +62,10 @@ def test_provider_catalog_and_role_binding_translation_surface_remains(filename)
     assert config["ai_api_base"]
     assert config["ai_api_key"]
     assert config["option"]["ai_provider_openai"]
-    assert config["label"]["embedding_provider"]
-    assert config["label"]["embedding_api_key"]
-    assert config["label"]["rerank_provider"]
-    assert config["label"]["rerank_api_key"]
+    from backend.core.config import RETIRED_RETRIEVAL_CONFIG_KEYS
+
+    assert RETIRED_RETRIEVAL_CONFIG_KEYS.isdisjoint(config["label"])
+    assert RETIRED_RETRIEVAL_CONFIG_KEYS.isdisjoint(config["desc"])
     assert "role binding" in config["ai_role_bindings_desc"].lower()
     assert "summary" in config["ai_account_editor_desc"].lower()
 

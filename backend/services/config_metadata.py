@@ -56,16 +56,10 @@ AI_STRATEGY_RANGES = {
     "context_compression_threshold": (0.1, 1.0),
     "activity_artifact_retention_days": (1, 3650),
 }
-SENSITIVE_KEYS = (
-    DYNAMIC_CONFIG_SENSITIVE_KEYS
-    | SYSTEM_SENSITIVE_KEYS
-    | {
-        "database_url",
-        "redis_url",
-        "embedding_base_url",
-        "rerank_base_url",
-    }
-)
+SENSITIVE_KEYS = DYNAMIC_CONFIG_SENSITIVE_KEYS | SYSTEM_SENSITIVE_KEYS | {
+    "database_url",
+    "redis_url",
+}
 # These objects have a domain-specific editor and must never enter generic writes.
 DEDICATED_KEYS = {
     "agent_team_harness_plugins",
@@ -110,8 +104,6 @@ SEARCH_ALIASES: dict[str, str] = {
     "enable_context_compression": "上下文压缩 Token 压缩 compression",
     "enable_rag": "知识库 向量检索 代码检索 vector search rag",
     "chroma_persist_dir": "向量数据库目录 chromadb vector directory",
-    "embedding_model": "向量模型 embedding vector",
-    "rerank_model": "重排模型 reranker",
     "service_execution_lease_seconds": "工作进程 心跳 恢复 worker heartbeat recovery",
     "enable_check_runs": "GitHub Check Checks 状态检查",
     "enable_inline_comments": "行内评论 代码行评论 diff inline comment",

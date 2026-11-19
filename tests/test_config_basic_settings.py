@@ -132,15 +132,16 @@ def test_retired_model_wall_clock_settings_are_not_loaded():
     assert retired.isdisjoint(get_all_db_config_keys())
 
 
-def test_embedding_provider_options_exclude_local_huggingface():
-    from backend.core.config import DYNAMIC_CONFIG_SELECT_OPTIONS
+def test_retrieval_routes_are_configured_only_through_model_bindings():
+    from backend.core.config import RETIRED_RETRIEVAL_CONFIG_KEYS
 
-    provider_values = {
-        option["value"]
-        for option in DYNAMIC_CONFIG_SELECT_OPTIONS["embedding_provider"]
-    }
-
-    assert provider_values == {"siliconflow", "openai", "ollama"}
+    assert RETIRED_RETRIEVAL_CONFIG_KEYS.isdisjoint(Settings.model_fields)
+    assert RETIRED_RETRIEVAL_CONFIG_KEYS.isdisjoint(get_all_db_config_keys())
+    assert {
+        "embedding_batch_size",
+        "rerank_top_k",
+        "rerank_score_threshold",
+    } <= Settings.model_fields.keys()
 
 
 def test_fetch_url_dynamic_config_fields_support_live_update():

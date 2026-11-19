@@ -789,11 +789,7 @@ Setup 阶段按 AI 厂商获取模型列表，并尽可能提取上下文窗口�
 | `GITHUB_APP_ID` | string | GitHub App ID |
 | `GITHUB_PRIVATE_KEY` | string | GitHub App 私钥 |
 | `GITHUB_WEBHOOK_SECRET` | string | GitHub Webhook 密钥 |
-| `AI_PROVIDER` | string | AI 厂商 ID |
-| `OPENAI_API_KEY` | string | OpenAI 兼容 API Key |
-| `OPENAI_API_BASE` | string | OpenAI 兼容 API Base URL |
-| `OPENAI_MODEL` | string | OpenAI 兼容模型名 |
-| `SUMMARY_PROVIDER` | string | Summary 使用的 AI 厂商 ID |
+| `AI_ACCOUNT` | object | 通过 Setup 验证的主模型账号与模型选择 |
 | `TELEGRAM_BOT_TOKEN` | string | Telegram Bot Token |
 | `APP_DOMAIN` | string | 应用域名 |
 | `APP_HOST` | string | HTTP 服务监听地址（默认 127.0.0.1） |
@@ -804,17 +800,10 @@ Setup 阶段按 AI 厂商获取模型列表，并尽可能提取上下文窗口�
 | `GITHUB_OAUTH_CLIENT_ID` | string | GitHub OAuth Client ID |
 | `GITHUB_OAUTH_CLIENT_SECRET` | string | GitHub OAuth Client Secret |
 | `GITHUB_OAUTH_REDIRECT_URI` | string | GitHub OAuth 回调地址 |
-| `EMBEDDING_API_KEY` | string | Embedding API Key |
-| `EMBEDDING_BASE_URL` | string | Embedding Base URL |
-| `EMBEDDING_MODEL` | string | Embedding 模型名 |
-| `EMBEDDING_PROVIDER` | string | Embedding 提供商 |
-| `EMBEDDING_DIMENSION` | string | Embedding 维度 |
-| `RERANK_API_KEY` | string | Rerank API Key |
-| `RERANK_BASE_URL` | string | Rerank Base URL |
-| `RERANK_MODEL` | string | Rerank 模型名 |
-| `RERANK_PROVIDER` | string | Rerank 提供商 |
 
 > **说明**：当前 Setup 状态步骤按 `database`、`github`、`ai`、`rag`、`admin` 分组展示，服务端实际必填检查来自 `field_groups` 返回值。
+
+完成 Setup 后，在 AI 模型中心为 Embedding 或 Rerank 指定账号和模型。
 
 **响应示例**：
 

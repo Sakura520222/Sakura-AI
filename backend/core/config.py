@@ -608,19 +608,7 @@ class Settings(BaseSettings):
     enable_rag: bool = True
     chroma_persist_dir: str = "./data/chroma"
 
-    # Import-only inputs from configurations created before the model center.
-    embedding_model: str = "BAAI/bge-m3"
-    embedding_provider: str = "siliconflow"  # openai|ollama|siliconflow
-    embedding_base_url: str = "https://api.siliconflow.cn/v1"
-    embedding_api_key: str = ""
-    embedding_dimension: int = 1024
-    embedding_batch_size: int = 64  # 每批处理的文本数量（SiliconFlow 限制为 64）
-
-    # Import-only inputs, with retrieval ranking settings below.
-    rerank_model: str = "BAAI/bge-reranker-v2-m3"
-    rerank_provider: str = "siliconflow"  # huggingface|ollama|siliconflow|none
-    rerank_base_url: str = "https://api.siliconflow.cn/v1/rerank"
-    rerank_api_key: str = ""
+    embedding_batch_size: int = 64  # 每批处理的文本数量
     rerank_top_k: int = 10
     rerank_score_threshold: float = Field(0.6, ge=0.0, le=1.0, allow_inf_nan=False)
 
@@ -1165,6 +1153,21 @@ RETIRED_CORE_TASK_CONFIG_KEYS = frozenset(
 )
 
 
+RETIRED_RETRIEVAL_CONFIG_KEYS = frozenset(
+    {
+        "embedding_api_key",
+        "embedding_base_url",
+        "embedding_dimension",
+        "embedding_model",
+        "embedding_provider",
+        "rerank_api_key",
+        "rerank_base_url",
+        "rerank_model",
+        "rerank_provider",
+    }
+)
+
+
 # 可通过 WebUI 动态管理的配置键及其分组信息
 DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
     [
@@ -1598,8 +1601,6 @@ DYNAMIC_CONFIG_GROUPS: OrderedDict[str, dict] = OrderedDict(
 # 敏感字段（API Key 等）
 DYNAMIC_CONFIG_SENSITIVE_KEYS = frozenset(
     {
-        "embedding_api_key",
-        "rerank_api_key",
         "web_search_api_key",
         "github_webhook_secret",
         "webui_secret_key",
@@ -1643,15 +1644,6 @@ DYNAMIC_CONFIG_SELECT_OPTIONS: dict[str, list[dict]] = {
             "value": "proportional_unused_credits",
             "label": "仅退未消费 Credits 的对应付款",
         },
-    ],
-    "embedding_provider": [
-        {"value": "siliconflow", "label": "SiliconFlow"},
-        {"value": "openai", "label": "OpenAI"},
-        {"value": "ollama", "label": "Ollama"},
-    ],
-    "rerank_provider": [
-        {"value": "siliconflow", "label": "SiliconFlow"},
-        {"value": "none", "label": "禁用"},
     ],
     "default_language": [
         {"value": "zh-CN", "label": "简体中文"},
@@ -1699,7 +1691,6 @@ DYNAMIC_CONFIG_RANGES: dict[str, tuple[float, float | None]] = {
     "web_search_max_results": (1, 100),
     "web_search_max_content_length": (100, 50000),
     "web_search_timeout": (5, 600),
-    "embedding_dimension": (128, 8192),
     "rerank_score_threshold": (0.0, 1.0),
     "code_chunk_size": (100, 5000),
     "code_chunk_overlap": (0, 1000),
@@ -1770,15 +1761,6 @@ DYNAMIC_CONFIG_LABELS: dict[str, str] = {
     "web_search_timeout": "搜索超时（秒）",
     "enable_rag": "启用 RAG",
     "chroma_persist_dir": "ChromaDB 存储路径",
-    "embedding_model": "嵌入模型",
-    "embedding_provider": "嵌入提供商",
-    "embedding_base_url": "嵌入 API 地址",
-    "embedding_api_key": "嵌入 API Key",
-    "embedding_dimension": "嵌入维度",
-    "rerank_model": "重排序模型",
-    "rerank_provider": "重排序提供商",
-    "rerank_base_url": "重排序 API 地址",
-    "rerank_api_key": "重排序 API Key",
     "rerank_score_threshold": "重排序分数阈值",
     "enable_code_index": "启用代码索引",
     "code_chunk_size": "代码块大小",

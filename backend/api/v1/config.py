@@ -718,18 +718,21 @@ async def get_general_config(
     user: dict = Depends(require_api_super_admin),
 ):
     """获取全局配置，兼容未物化默认行的新数据库。"""
-    from backend.core.config import RETIRED_CORE_TASK_CONFIG_KEYS
+    from backend.core.config import (
+        RETIRED_CORE_TASK_CONFIG_KEYS,
+        RETIRED_RETRIEVAL_CONFIG_KEYS,
+    )
     from backend.services.config_center_service import serialize_value
-    from backend.services.retrieval_model_migration import LEGACY_RETRIEVAL_KEYS
 
     deployment = Settings()
     configs = {
         key: serialize_value(getattr(deployment, key))
         for key in get_all_dynamic_config_keys()
     }
+    retired_keys = RETIRED_CORE_TASK_CONFIG_KEYS | RETIRED_RETRIEVAL_CONFIG_KEYS
     result = await db.execute(select(AppConfig).order_by(AppConfig.key_name))
     for row in result.scalars().all():
-        if row.key_name not in RETIRED_CORE_TASK_CONFIG_KEYS | LEGACY_RETRIEVAL_KEYS:
+        if row.key_name not in retired_keys:
             configs[row.key_name] = row.key_value
     configs = {key: _mask_sensitive(value, key) for key, value in configs.items()}
 

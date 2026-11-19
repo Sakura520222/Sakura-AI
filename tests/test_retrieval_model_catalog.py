@@ -1,4 +1,4 @@
-"""The model catalog supersedes legacy retrieval settings and price selection."""
+"""Retrieval uses explicit model bindings, encrypted accounts and exact prices."""
 
 import json
 
@@ -7,15 +7,17 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from backend.core.ai_protocol.account_store import (
+    ProviderAccount,
+    save_account,
+    save_role_bindings_raw,
+)
 from backend.core.ai_protocol.role_config import resolve_auxiliary_model
+from backend.core.config import RETIRED_RETRIEVAL_CONFIG_KEYS
 from backend.models import database
 from backend.models.billing_models import BillingPriceProfile
 from backend.services.billing_service import BillingError, BillingService
 from backend.services.config_backup_service import export_config_backup
-from backend.services.retrieval_model_migration import (
-    LEGACY_RETRIEVAL_KEYS,
-    migrate_retrieval_model_config,
-)
 from tests.test_billing_settlement import PRICE
 
 
@@ -40,47 +42,49 @@ async def catalog_db(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_legacy_models_share_one_encrypted_account_and_keep_original_prices(
+async def test_catalog_roles_share_one_encrypted_account_and_require_exact_prices(
     catalog_db,
 ):
-    old = {
-        "embedding_provider": "siliconflow",
-        "embedding_model": "BAAI/bge-m3",
-        "embedding_base_url": "https://api.siliconflow.cn/v1",
-        "embedding_api_key": "same-opaque-key",
-        "rerank_provider": "siliconflow",
-        "rerank_model": "BAAI/bge-reranker-v2-m3",
-        "rerank_base_url": "https://api.siliconflow.cn/v1/rerank",
-        "rerank_api_key": "same-opaque-key",
+    models = {
+        "embedding": "BAAI/bge-m3",
+        "rerank": "BAAI/bge-reranker-v2-m3",
     }
+    account = await save_account(
+        ProviderAccount(
+            id="retrieval-account",
+            name="Fixture retrieval",
+            provider_id="siliconflow",
+            api_base="https://api.siliconflow.cn/v1",
+            api_key="same-opaque-key",
+            models=list(models.values()),
+            default_model=models["embedding"],
+        )
+    )
+    await save_role_bindings_raw(
+        {
+            role: {"primary": {"account": account.id, "model": model}}
+            for role, model in models.items()
+        }
+    )
     async with catalog_db() as session:
-        session.add_all(
-            database.AppConfig(key_name=key, key_value=value)
-            for key, value in old.items()
-        )
         service = BillingService(session)
-        original = await service.publish_price(
-            "siliconflow", old["embedding_model"], "embedding", PRICE, actor_id=1
+        unbound = await service.publish_price(
+            "siliconflow", models["embedding"], "embedding", PRICE, actor_id=1
         )
         await session.commit()
-        changes = await migrate_retrieval_model_config(session)
-        await session.commit()
-        assert changes["embedding"]["state"] == "migrated"
-        assert changes["rerank"]["account_id"] == changes["embedding"]["account_id"]
-        assert await migrate_retrieval_model_config(session) == {}
-        assert (await session.get(BillingPriceProfile, original.id)).account_id is None
+        assert (await session.get(BillingPriceProfile, unbound.id)).account_id is None
         price = await service._price(
             "siliconflow",
-            old["embedding_model"],
+            models["embedding"],
             "embedding",
-            account_id=changes["embedding"]["account_id"],
+            account_id=account.id,
         )
         assert price is None
         configs = {
             row.key_name: row.key_value
             for row in (await session.scalars(select(database.AppConfig))).all()
         }
-        assert set(configs).isdisjoint(LEGACY_RETRIEVAL_KEYS)
+        assert set(configs).isdisjoint(RETIRED_RETRIEVAL_CONFIG_KEYS)
         assert sum(key.startswith("ai_account.") for key in configs) == 1
         assert "same-opaque-key" not in str(configs)
         assert "same-opaque-key" not in json.dumps(
@@ -89,7 +93,7 @@ async def test_legacy_models_share_one_encrypted_account_and_keep_original_price
 
     embedding = await resolve_auxiliary_model("embedding")
     rerank = await resolve_auxiliary_model("rerank")
-    assert embedding.account_id == rerank.account_id
+    assert embedding.account_id == rerank.account_id == account.id
     assert embedding.credential == rerank.credential == "same-opaque-key"
     assert embedding.model.embedding_dimensions == 1024
     assert rerank.model.rerank_path == "rerank"
@@ -104,7 +108,7 @@ async def test_invalid_non_token_row_cannot_admit_a_model_call(
         row = BillingPriceProfile(
             provider_id="siliconflow",
             account_id=None,
-            model_id="historical-model",
+            model_id="fixture-model",
             call_kind="rerank",
             config=config,
             actor_id=1,
@@ -112,11 +116,11 @@ async def test_invalid_non_token_row_cannot_admit_a_model_call(
         session.add(row)
         await session.flush()
         service = BillingService(session)
-        assert await service._price("siliconflow", "historical-model", "rerank") is None
+        assert await service._price("siliconflow", "fixture-model", "rerank") is None
         assert (await session.get(BillingPriceProfile, row.id)).config[
             "unit_price"
         ] == "0.25"
         with pytest.raises(BillingError, match="must use provider-reported tokens"):
             await service.publish_price(
-                "siliconflow", "historical-model", "rerank", config, actor_id=1
+                "siliconflow", "fixture-model", "rerank", config, actor_id=1
             )
