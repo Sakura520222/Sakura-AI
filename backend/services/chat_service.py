@@ -16,7 +16,7 @@ import httpx
 from anyio import CancelScope
 from loguru import logger
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import case, false, func, literal_column, or_, select, update
+from sqlalchemy import case, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.ai_protocol.gemini_continuation import gemini_chat_turn
@@ -32,13 +32,13 @@ from backend.models.chat_models import (
     ChatFollowup,
     ChatTurn,
 )
-from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.models.telegram_models import TelegramUser
 from backend.services import chat_followups, chat_tools
 from backend.services.agent_team.cloud_tasks import read_owned_cloud_task
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import BillingContext, bind_billing_context
+from backend.services.chat_execution_scope import ChatExecutionScope, active_chat_turn
 from backend.services.chat_mcp import ChatMCP
 from backend.services.chat_memory_suggestions import (
     enqueue_completed_turn,
@@ -121,6 +121,18 @@ class TurnAdmission:
     model_candidate: ResolvedModel | None = field(default=None, repr=False)
     reasoning_effort: ReasoningEffort | None = None
     approval_mode: ApprovalMode = "ask"
+
+    @property
+    def execution_scope(self) -> ChatExecutionScope:
+        return ChatExecutionScope(
+            self.conversation_id,
+            self.id,
+            self.user_id,
+            self.username,
+            self.repository,
+            self.repository_id,
+            self.approval_mode,
+        )
 
 
 def validate_image(image: str, media_type: str) -> None:
@@ -661,37 +673,8 @@ def _automatic_approval(mode: ApprovalMode, name: str, arguments: dict) -> bool:
 
 
 def _active_approval_scope(admission: TurnAdmission):
-    ownership = current_service_execution_ownership("chat")
-    if ownership is None or ownership.operation_id != admission.id:
-        return select(ChatTurn.id).where(false())
-    return (
-        select(ChatTurn.id)
-        .join(ChatConversation, ChatConversation.id == ChatTurn.conversation_id)
-        .join(TelegramUser, TelegramUser.id == ChatConversation.owner_id)
-        .join(
-            ServiceExecutionOwnership,
-            ServiceExecutionOwnership.operation_id == ChatTurn.id,
-        )
-        .where(
-            ChatTurn.id == admission.id,
-            ChatTurn.status == "running",
-            ChatTurn.approval_mode == admission.approval_mode,
-            ChatConversation.id == admission.conversation_id,
-            ChatConversation.owner_id == admission.user_id,
-            ChatConversation.active_turn_id == admission.id,
-            ChatConversation.active_until > now_utc(),
-            ChatConversation.repository == admission.repository,
-            ChatConversation.repository_id == admission.repository_id,
-            ChatConversation.archived_at.is_(None),
-            ChatConversation.deleted_at.is_(None),
-            TelegramUser.is_active.is_(True),
-            func.lower(TelegramUser.github_username) == admission.username.casefold(),
-            ServiceExecutionOwnership.token == ownership.token,
-            ServiceExecutionOwnership.owner_id == ownership.owner_id,
-            ServiceExecutionOwnership.user_id == admission.user_id,
-            ServiceExecutionOwnership.state == "running",
-            ServiceExecutionOwnership.expires_at > now_utc(),
-        )
+    return active_chat_turn(
+        admission.execution_scope, current_service_execution_ownership("chat")
     )
 
 

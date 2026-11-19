@@ -11,8 +11,9 @@ from typing import Literal
 
 from pydantic import Field, StrictFloat, StrictInt, StrictStr, model_validator
 
-from .codex_enrollment import codex_provider_call_id
+from .codex_enrollment import codex_chat_provider_call_id, codex_provider_call_id
 from .codex_tool_policy import (
+    CodexChatScope,
     CodexReadToolSpec,
     CodexToolExchange,
     ToolWireRejected,
@@ -112,13 +113,42 @@ def _text_output_item(item: object) -> bool:
 
 
 class RegisteredProviderStart(ManagedBackendStart):
-    task_id: StrictInt = Field(gt=0)
-    execution_round: StrictInt = Field(ge=0)
+    task_id: StrictInt | None = Field(default=None, gt=0)
+    execution_round: StrictInt | None = Field(default=None, ge=0)
     lease_fingerprint: StrictStr = Field(pattern=r"^[a-f0-9]{64}$")
     image_digest: StrictStr = Field(min_length=71, max_length=326)
     model_id: StrictStr = Field(min_length=1, max_length=255)
     read_idle_seconds: StrictFloat = Field(gt=0.0, allow_inf_nan=False)
     read_tool: CodexReadToolSpec | None = None
+    chat: CodexChatScope | None = None
+
+    @model_validator(mode="after")
+    def one_execution_carrier(self):
+        if self.chat is not None:
+            valid = (
+                self.backend == "codex_app_server"
+                and self.task_id is None
+                and self.execution_round is None
+                and self.read_tool is not None
+            )
+        else:
+            valid = self.task_id is not None and self.execution_round is not None
+        if not valid:
+            raise ValueError("managed provider requires one authorized execution carrier")
+        return self
+
+    def provider_call_id(self, *, continuation: bool = False) -> str:
+        if self.chat is not None:
+            return codex_chat_provider_call_id(
+                self.chat.conversation_id,
+                self.chat.turn_id,
+                self.request_id,
+                continuation=continuation,
+            )
+        assert self.task_id is not None and self.execution_round is not None
+        return codex_provider_call_id(
+            self.task_id, self.execution_round, self.request_id, continuation=continuation
+        )
 
 
 class ProviderFrame(StrictModel):
@@ -146,12 +176,7 @@ class _ProviderCall:
         continuation: bool = False,
     ) -> None:
         self.registration = registration
-        self.call_id = codex_provider_call_id(
-            registration.task_id,
-            registration.execution_round,
-            registration.request_id,
-            continuation=continuation,
-        )
+        self.call_id = registration.provider_call_id(continuation=continuation)
         self._maximum_request_bytes = maximum_request_bytes
         self._progress = on_progress
         self._wake = asyncio.Event()

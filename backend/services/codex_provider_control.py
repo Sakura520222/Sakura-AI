@@ -22,11 +22,13 @@ from backend.core.log_sanitizer import sensitive_log_scope
 from backend.core.time_service import now_utc
 from backend.models import database
 from backend.models.agent_team_models import AgentTeamTask, AgentTeamTaskStatus
+from backend.models.chat_models import ChatTurn
 from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.services.agent_team.execution import execution_workspace_key
 from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
 from backend.services.billing_context import get_billing_context
 from backend.services.billing_service import BillingError
+from backend.services.chat_execution_scope import ChatExecutionScope, active_chat_turn
 from backend.services.codex_app_server import (
     CodexAppServerSession,
     CodexReadOnlyCall,
@@ -40,8 +42,12 @@ from backend.services.codex_responses_meter import (
     CodexResponsesRejected,
 )
 from backend.services.service_execution_capacity import ExecutionOwnership
-from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import codex_provider_call_id
+from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import (
+    codex_chat_provider_call_id,
+    codex_provider_call_id,
+)
 from sandboxer.src.sakura_ai_sandboxer.codex_tool_policy import (
+    CodexChatScope,
     CodexReadToolSpec,
     canonical,
     tool_arguments,
@@ -126,10 +132,11 @@ class CodexProviderControl:
         self,
         runner: SandboxExecutionRunner,
         *,
-        task_id: int,
-        execution_round: int,
+        task_id: int | None = None,
+        execution_round: int | None = None,
         owner: ExecutionOwnership,
         candidate: ResolvedModel,
+        chat: ChatExecutionScope | None = None,
         read_idle: float | None = None,
         session_factory=None,
         poll_seconds: float = 0.2,
@@ -140,15 +147,36 @@ class CodexProviderControl:
         image = runner.config.expected_runner_image_digest
         if read_idle is None:
             read_idle = get_settings().ai_api_timeout_seconds
+        if chat is None:
+            admitted_carrier = (
+                type(task_id) is int
+                and task_id > 0
+                and type(execution_round) is int
+                and execution_round >= 0
+                and owner.feature == "agent"
+                and billing is not None
+                and billing.feature == "agent"
+                and billing.source.get("agent_task_id") == task_id
+            )
+        else:
+            admitted_carrier = (
+                isinstance(chat, ChatExecutionScope)
+                and task_id is None
+                and execution_round is None
+                and owner.feature == "chat"
+                and billing is not None
+                and billing.feature == "chat"
+                and billing.user_id == chat.user_id
+                and billing.operation_id == chat.turn_id
+                and billing.source.get("chat_turn_id") == chat.turn_id
+                and billing.source.get("chat_conversation_id") == chat.conversation_id
+                and bool(chat.repository and chat.repository_id and chat.username)
+                and chat.approval_mode == "ask"
+                and read_tool is not None
+            )
         if (
-            type(task_id) is not int
-            or task_id <= 0
-            or type(execution_round) is not int
-            or execution_round < 0
-            or owner.feature != "agent"
+            not admitted_carrier
             or billing is None
-            or billing.feature != "agent"
-            or billing.source.get("agent_task_id") != task_id
             or billing.operation_id != owner.operation_id
             or candidate.effective_protocol is not ProtocolFamily.OPENAI_RESPONSES
             or not candidate.account_id
@@ -170,6 +198,12 @@ class CodexProviderControl:
         self._runner = runner
         self._task_id = task_id
         self._round = execution_round
+        self._chat = chat
+        self._chat_wire = (
+            CodexChatScope(conversation_id=chat.conversation_id, turn_id=chat.turn_id)
+            if chat is not None
+            else None
+        )
         self._owner = owner
         self._fingerprint = hashlib.sha256(owner.token.encode()).hexdigest()
         self._candidate = copy.deepcopy(candidate)
@@ -177,9 +211,13 @@ class CodexProviderControl:
         self._image = image
         # A replacement owner of the same execution cannot create a new
         # billable call because a previous controller's open ACK was lost.
+        carrier = (
+            f"chat:{chat.conversation_id}:{chat.turn_id}"
+            if chat is not None
+            else f"{task_id}:{execution_round}"
+        )
         self._request_id = uuid5(
-            NAMESPACE_URL,
-            f"sakura:codex-session:{billing.operation_id}:{task_id}:{execution_round}",
+            NAMESPACE_URL, f"sakura:codex-session:{billing.operation_id}:{carrier}"
         ).hex
         self._read_idle = float(read_idle)
         self._authority = authority
@@ -197,6 +235,16 @@ class CodexProviderControl:
         if self._factory is None:
             return False
         async with self._factory() as db:
+            if self._chat is not None:
+                return (
+                    await db.scalar(
+                        active_chat_turn(self._chat, self._owner).where(
+                            ChatTurn.codex_image_digest == self._image,
+                            ChatTurn.codex_workspace_key == self._runner.workspace_key,
+                        )
+                    )
+                    == self._chat.turn_id
+                )
             workspace = await db.scalar(
                 select(AgentTeamTask.workspace_path)
                 .join(
@@ -283,13 +331,15 @@ class CodexProviderControl:
             "backend": "codex_app_server",
             "request_id": request_id,
             "workspace_key": self._runner.workspace_key,
-            "task_id": self._task_id,
-            "execution_round": self._round,
             "lease_fingerprint": self._fingerprint,
             "image_digest": self._image,
             "model_id": self._candidate.model.model_id,
             "read_idle_seconds": self._read_idle,
         }
+        if self._chat_wire is not None:
+            scope["chat"] = self._chat_wire.model_dump(mode="json")
+        else:
+            scope.update(task_id=self._task_id, execution_round=self._round)
         if self._read_tool is not None:
             scope["read_tool"] = self._read_tool.model_dump(mode="json")
         if self._authority is not None:
@@ -357,12 +407,21 @@ class CodexProviderControl:
             if data.get("state") != "pending":
                 break
             await asyncio.sleep(self._poll)
-        call_id = codex_provider_call_id(
-            self._task_id,
-            self._round,
-            session.request_id,
-            continuation=continuation,
-        )
+        if self._chat_wire is not None:
+            call_id = codex_chat_provider_call_id(
+                self._chat_wire.conversation_id,
+                self._chat_wire.turn_id,
+                session.request_id,
+                continuation=continuation,
+            )
+        else:
+            assert self._task_id is not None and self._round is not None
+            call_id = codex_provider_call_id(
+                self._task_id,
+                self._round,
+                session.request_id,
+                continuation=continuation,
+            )
         payload = data.get("payload")
         if (
             data.get("state") != "ready"
@@ -381,7 +440,11 @@ class CodexProviderControl:
         elif self._read_tool is not None:
             self._first_payload = copy.deepcopy(payload)
         identity = CodexResponsesIdentity(
-            self._task_id, session.request_id, call_id, self._candidate.model.model_id
+            self._task_id,
+            session.request_id,
+            call_id,
+            self._candidate.model.model_id,
+            chat=self._chat_wire,
         )
         cancel = asyncio.Event()
         meter = CodexResponsesCall(

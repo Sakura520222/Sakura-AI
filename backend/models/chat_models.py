@@ -71,6 +71,8 @@ class ChatTurn(Base):
     approval_mode = Column(
         String(8), nullable=False, default="ask", server_default="ask"
     )
+    codex_image_digest = Column(String(326), nullable=True)
+    codex_workspace_key = Column(String(128), nullable=True)
     message = Column(Text, nullable=False)
     image = Column(Text().with_variant(MEDIUMTEXT, "mysql"), nullable=True)
     image_mime_type = Column(String(40), nullable=True)

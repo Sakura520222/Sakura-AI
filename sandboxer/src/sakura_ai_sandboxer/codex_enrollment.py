@@ -45,6 +45,15 @@ def codex_provider_call_id(
     return uuid5(NAMESPACE_URL, scope).hex
 
 
+def codex_chat_provider_call_id(
+    conversation_id: str, turn_id: str, session_id: str, *, continuation: bool = False
+) -> str:
+    scope = f"sakura:codex-chat-call:{conversation_id}:{turn_id}:{session_id}"
+    if continuation:
+        scope += ":tool-continuation"
+    return uuid5(NAMESPACE_URL, scope).hex
+
+
 class EnrollmentUnavailable(RuntimeError):
     """The optional text lane has no valid deployment authorization."""
 
@@ -62,6 +71,7 @@ class CodexEnrollment:
     identity: tuple[int, int, int, int]
     content_digest: bytes
     read_tools: bool = False
+    chat_read_tools: bool = False
 
     @property
     def authority_root(self) -> Path:
@@ -79,11 +89,13 @@ class CodexEnrollment:
         image_digest: object,
         model_id: object,
         read_tool_requested: bool = False,
+        chat_requested: bool = False,
     ) -> bool:
         return (
             image_digest == self.image_digest
             and model_id == self.model_id
             and (not read_tool_requested or self.read_tools)
+            and (not chat_requested or (read_tool_requested and self.chat_read_tools))
             and self.current()
         )
 
@@ -97,7 +109,7 @@ def _strict_object(pairs):
 
 def _enrollment_fields(raw: bytes) -> dict:
     values = json.loads(raw, object_pairs_hook=_strict_object)
-    if not isinstance(values, dict) or set(values) - {"read_tools"} != _FIELDS:
+    if not isinstance(values, dict) or set(values) - {"read_tools", "chat_read_tools"} != _FIELDS:
         raise ValueError("Enrollment schema does not match")
     if (
         values["schema"] != ENROLLMENT_SCHEMA
@@ -107,6 +119,8 @@ def _enrollment_fields(raw: bytes) -> dict:
         or not isinstance(values["model_id"], str)
         or not _MODEL_ID.fullmatch(values["model_id"])
         or type(values.get("read_tools", False)) is not bool
+        or type(values.get("chat_read_tools", False)) is not bool
+        or (values.get("chat_read_tools", False) and not values.get("read_tools", False))
     ):
         raise ValueError("Enrollment runtime identity is invalid")
     _validate_process_identities(values)
@@ -206,6 +220,7 @@ def load_codex_enrollment(root: Path) -> CodexEnrollment | None:
             identity,
             hashlib.sha256(raw).digest(),
             read_tools=values.get("read_tools", False),
+            chat_read_tools=values.get("chat_read_tools", False),
         )
     except OSError, ValueError, TypeError, RecursionError:
         raise EnrollmentUnavailable("Codex enrollment is unavailable") from None

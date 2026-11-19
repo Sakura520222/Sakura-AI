@@ -26,6 +26,7 @@ from backend.core.config import get_settings
 from backend.services.ai_reviewer.unified_client import UnifiedAIClient
 from backend.services.ai_usage_service import ProviderUsageMeter
 from backend.services.billing_context import BillingContext, get_billing_context
+from sandboxer.src.sakura_ai_sandboxer.codex_tool_policy import CodexChatScope
 
 if TYPE_CHECKING:
     import httpx
@@ -44,10 +45,28 @@ class CodexResponsesRejected(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class CodexResponsesIdentity:
-    task_id: int
+    task_id: int | None
     session_id: str
     request_id: str
     model_id: str
+    chat: CodexChatScope | None = None
+
+    def matches_billing(self, billing: BillingContext) -> bool:
+        if self.chat is None:
+            return (
+                type(self.task_id) is int
+                and self.task_id > 0
+                and billing.feature == "agent"
+                and billing.source.get("agent_task_id") == self.task_id
+            )
+        return (
+            isinstance(self.chat, CodexChatScope)
+            and self.task_id is None
+            and billing.feature == "chat"
+            and billing.operation_id == self.chat.turn_id
+            and billing.source.get("chat_turn_id") == self.chat.turn_id
+            and billing.source.get("chat_conversation_id") == self.chat.conversation_id
+        )
 
 
 class CodexResponsesCall:
@@ -65,15 +84,12 @@ class CodexResponsesCall:
         read_timeout: float | None = None,
     ) -> None:
         if (
-            type(identity.task_id) is not int
-            or identity.task_id <= 0
-            or not _SCOPE_ID.fullmatch(identity.session_id)
+            not _SCOPE_ID.fullmatch(identity.session_id)
             or not _SCOPE_ID.fullmatch(identity.request_id)
             or not identity.model_id
             or not provider_id
             or not account_id
-            or billing.feature != "agent"
-            or billing.source.get("agent_task_id") != identity.task_id
+            or not identity.matches_billing(billing)
         ):
             raise ValueError("Invalid Codex Responses scope")
         if read_timeout is None:
@@ -89,10 +105,15 @@ class CodexResponsesCall:
         self._read_timeout = read_timeout
         # The worker assigns IDs; an untrusted request cannot create a new
         # allowed attempt by inventing a new request key or choosing a model.
+        carrier = (
+            f"chat:{identity.chat.conversation_id}:{identity.chat.turn_id}"
+            if identity.chat is not None
+            else str(identity.task_id)
+        )
         self._call_id = str(
             uuid5(
                 NAMESPACE_URL,
-                f"sakura:codex-responses:{billing.operation_id}:{identity.task_id}"
+                f"sakura:codex-responses:{billing.operation_id}:{carrier}"
                 f":{identity.session_id}:{identity.request_id}",
             )
         )
@@ -165,7 +186,7 @@ class CodexResponsesCall:
                 model_id=identity.model_id,
                 protocol_family=ProtocolFamily.OPENAI_RESPONSES.value,
                 call_kind="chat_stream",
-                role="agent_team",
+                role="main" if identity.chat is not None else "agent_team",
                 logical_call_id=self._call_id,
             ) as meter:
                 meter.usage_complete = False

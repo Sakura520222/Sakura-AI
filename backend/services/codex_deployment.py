@@ -28,10 +28,11 @@ class AppCodexEnrollment:
         self,
         runner,
         *,
-        task_id,
-        execution_round,
+        task_id=None,
+        execution_round=None,
         owner,
         candidate,
+        chat=None,
         read_idle=None,
         session_factory=None,
         read_tool=None,
@@ -42,6 +43,7 @@ class AppCodexEnrollment:
             image_digest=runner.config.expected_runner_image_digest,
             model_id=candidate.model.model_id,
             read_tool_requested=read_tool is not None,
+            chat_requested=chat is not None,
         ):
             raise EnrollmentUnavailable(
                 "Codex control is outside the deployment enrollment"
@@ -52,6 +54,7 @@ class AppCodexEnrollment:
             execution_round=execution_round,
             owner=owner,
             candidate=candidate,
+            chat=chat,
             read_idle=read_idle,
             session_factory=session_factory,
             authority=self.authority,
@@ -79,6 +82,7 @@ async def app_codex_enrollment(socket_path: str | None):
                             image_digest=scope.get("image_digest"),
                             model_id=scope.get("model_id"),
                             read_tool_requested=scope.get("read_tool") is not None,
+                            chat_requested=scope.get("chat") is not None,
                         )
 
                     authority = CodexRegistrationAuthority(admit_scope=admit_scope)

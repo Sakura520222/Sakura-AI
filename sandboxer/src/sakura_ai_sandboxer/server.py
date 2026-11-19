@@ -136,6 +136,7 @@ def create_deployment_app(config: SandboxdConfig):
         if not enrollment.admits(
             image_digest=scope.image_digest, model_id=scope.model_id,
             read_tool_requested=scope.read_tool is not None,
+            chat_requested=scope.chat is not None,
         ):
             return False
         if authority is None:

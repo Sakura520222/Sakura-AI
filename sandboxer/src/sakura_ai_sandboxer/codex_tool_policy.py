@@ -17,6 +17,19 @@ class ToolWireRejected(ValueError):
     """Tool evidence failed the managed wire contract."""
 
 
+class CodexChatScope(BaseModel):
+    """An App-owned Chat turn, with no repository or user data on the wire."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    conversation_id: StrictStr = Field(
+        pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+    )
+    turn_id: StrictStr = Field(
+        pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+    )
+
+
 class CodexReadToolSpec(BaseModel):
     """App-supplied declaration covered by the deployment registration grant."""
 
