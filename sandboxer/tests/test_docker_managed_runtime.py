@@ -339,3 +339,89 @@ async def test_managed_attachment_rejects_oversized_and_incomplete_stdio(
     with pytest.raises(RuntimeUnavailableError, match=message):
         await channel.receive_line(8, on_progress=lambda: None)
     await docker.cancel()
+
+
+@pytest.mark.asyncio
+async def test_provider_socket_is_opt_in_mounted_readonly_and_revoked_by_docker(
+    docker, monkeypatch
+):
+    from sakura_ai_sandboxer.provider_socket import (
+        ProviderSocket,
+        ProviderSocketBinding,
+    )
+
+    order = []
+    owner_checks = []
+    directory = docker.launch.workspace.path.with_name("provider-fixture")
+
+    class FixtureSocket:
+        def __init__(self):
+            self.directory = directory
+
+        def verify(self):
+            order.append("verify")
+
+        def revoke(self):
+            order.append("revoke")
+
+        async def close(self, deadline):
+            assert deadline > asyncio.get_running_loop().time()
+            order.append("close")
+
+    async def provider(body):
+        pytest.fail("The mock Docker invocation must not open a provider stream")
+        yield b""
+
+    attachment = FixtureSocket()
+
+    async def open_socket(
+        root, binding, *, uid, gid, read_idle, max_response_bytes, verify_owner
+    ):
+        assert binding.runtime_id == _RUNTIME_ID and binding.model_id == "fixture"
+        assert (
+            uid == 65532 and gid == 65532 and read_idle == 12 and max_response_bytes > 0
+        )
+        owner_checks.append(verify_owner)
+        verify_owner()
+        order.append("open")
+        return attachment
+
+    monkeypatch.setattr(ProviderSocket, "open", open_socket)
+    docker.launch = replace(
+        docker.launch,
+        provider_binding=ProviderSocketBinding(_RUNTIME_ID, "fixture", provider, 12),
+    )
+    await docker.open()
+    create = next(call for call in docker.calls if call[1] == "create")
+    assert create[create.index("--network") + 1] == "none"
+    assert create.count("--mount") == 2
+    assert (
+        f"type=bind,src={directory},dst=/run/sakura-provider,"
+        "readonly,bind-recursive=disabled,bind-propagation=rprivate"
+    ) in create
+    workspace = docker.launch.workspace.path
+    workspace.rename(workspace.with_name("replaced"))
+    workspace.mkdir()
+    with pytest.raises(RuntimeUnavailableError, match="no longer authorized"):
+        owner_checks[0]()
+    await docker.cancel()
+    assert order[0] == "open" and order.count("verify") >= 3
+    assert order[-2:] == ["revoke", "close"] and not docker.adapter._workspace_leases
+
+
+@pytest.mark.asyncio
+async def test_provider_binding_cannot_move_to_another_managed_runtime(docker):
+    from sakura_ai_sandboxer.provider_socket import ProviderSocketBinding
+
+    async def provider(body):
+        yield b""
+
+    docker.launch = replace(
+        docker.launch,
+        provider_binding=ProviderSocketBinding(
+            "managed-" + "d" * 32, "fixture", provider, 12
+        ),
+    )
+    with pytest.raises(InvalidRequestError, match="binding does not match"):
+        await docker.open()
+    assert not docker.calls and not docker.spawn_calls

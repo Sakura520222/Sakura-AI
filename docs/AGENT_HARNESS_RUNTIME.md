@@ -120,13 +120,13 @@ Docker 适配器核对本地 Linux 镜像摘要后，使用固定参数启动无
 
 ### Responses 计量契约
 
-Codex App Server 的模型请求走独立的 Responses SSE 接口。JSON-RPC 通道的 `thread/tokenUsage/updated` 只用于诊断。现有断网容器与平台之间只有受管 JSONL 通道，独立模型请求仍需单任务授权的隔离传输。 [Codex Gateway 兼容要求](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+Codex App Server 的模型请求走独立的 Responses SSE 接口。JSON-RPC 通道的 `thread/tokenUsage/updated` 只用于诊断。受管 Docker 运行时可以通过显式的内部绑定，为当前容器附加一个独占且只读的 Unix socket 目录。只允许固定的本地 `POST /v1/responses`，由 Linux peer UID/GID、私有父目录和 socket 文件身份约束访问。容器继续断网，socket 不包含任何上游凭据。实例取消时关闭该 socket 和活动流。此阶段的单请求文本夹具无模型网络调用。 [Codex Gateway 兼容要求](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
 内部计量契约绑定 Agent 任务、会话、服务端分配的调用身份及已选账号和模型，先持久化实际调用记录，再开始读取提供商事件。同一调用不可重发。读空闲窗口随事件推进，撤销权限或取消会停止事件转发。仅使用 `response.created` 和 `response.completed` 相互对应的提供商响应计量，缺失或不完整用量进入待对账。此契约目前通过 SQLite 和进程内提供商夹具验证。 [Responses 流式事件](https://developers.openai.com/api/reference/resources/responses/streaming-events)
 
 ## English summary
 
-The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. The offline sandbox still requires a session-scoped transport to carry provider requests. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The production launcher still needs a fixed Codex-to-socket helper and a trusted enrollment path to the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 

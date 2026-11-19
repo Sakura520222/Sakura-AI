@@ -37,6 +37,7 @@ from .models import (
     ExecutionRequest,
     NetworkMode,
 )
+from .provider_socket import CONTAINER_PROVIDER_ROOT, ProviderSocket
 from .runtime import RuntimeAdapter, RuntimeResult
 
 if TYPE_CHECKING:
@@ -353,6 +354,7 @@ class _ContainerState:
     logs_task: asyncio.Task[tuple[str, str, bool]] | None = None
     wait_task: asyncio.Task[_CommandResult] | None = None
     attach_task: asyncio.Task[_DockerBackendChannel] | None = None
+    provider_socket: ProviderSocket | None = None
     cleaned: bool = False
     cleaning: bool = False
     cleanup_future: asyncio.Future[bool] | None = None
@@ -569,6 +571,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         image: str,
         command: tuple[str, ...],
         managed: bool = False,
+        provider_socket: ProviderSocket | None = None,
     ) -> tuple[str, ...]:
         labels = (
             SERVICE_LABEL,
@@ -661,6 +664,18 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 "",
             )
         )
+        if provider_socket is not None:
+            provider_socket.verify()
+            source_path = str(provider_socket.directory)
+            if not managed or any(char in source_path for char in ("\n", "\r", ",")):
+                raise InvalidRequestError("managed provider socket mount is invalid")
+            argv.extend(
+                (
+                    "--mount",
+                    f"type=bind,src={source_path},dst={CONTAINER_PROVIDER_ROOT},"
+                    "readonly,bind-recursive=disabled,bind-propagation=rprivate",
+                )
+            )
         environment = FIXED_ENVIRONMENT
         if read_only:
             environment = tuple(
@@ -865,6 +880,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         snapshot: WorkspaceSnapshot,
         create_argv: tuple[str, ...],
         deadline: float,
+        *,
+        provider_socket: ProviderSocket | None = None,
     ) -> _ContainerState:
         try:
             self.workspace_resolver.verify_snapshot(snapshot)
@@ -928,6 +945,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             container_id,
             workspace_key=workspace_key,
             workspace_snapshot=snapshot,
+            provider_socket=provider_socket,
         )
         try:
             async with self._lock:
@@ -977,7 +995,13 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             or not _MANAGED_ID_RE.fullmatch(request_id)
         ):
             raise InvalidRequestError("managed backend workspace or request is invalid")
+        binding = launch.provider_binding
+        if binding is not None and (
+            binding.runtime_id != request_id or not binding.model_id
+        ):
+            raise InvalidRequestError("managed provider binding does not match the session")
         workspace_key = _workspace_key_for_relative_identity(snapshot.relative_identity)
+        provider_socket = None
         await self._acquire_workspace_lease(request_id, snapshot, exclusive=True)
         try:
             self._verify_managed_snapshot(snapshot, cancel_event)
@@ -989,6 +1013,25 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                     raise RuntimeUnavailableError(
                         "sandboxd could not establish runner workspace ownership"
                     ) from exc
+            if binding is not None:
+                assert self.config.socket_root is not None
+                def verify_provider_owner() -> None:
+                    try:
+                        self._verify_managed_snapshot(snapshot, cancel_event)
+                    except (asyncio.CancelledError, InvalidRequestError):
+                        raise RuntimeUnavailableError(
+                            "managed provider workspace is no longer authorized"
+                        ) from None
+
+                provider_socket = await ProviderSocket.open(
+                    Path(self.config.socket_root),
+                    binding,
+                    uid=RUNNER_UID,
+                    gid=RUNNER_GID,
+                    read_idle=binding.read_idle_seconds,
+                    max_response_bytes=self.config.max_output_bytes,
+                    verify_owner=verify_provider_owner,
+                )
             create_argv = self._build_container_argv(
                 request_id=request_id,
                 workspace_key=workspace_key,
@@ -1001,16 +1044,27 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 image=image,
                 command=BACKEND_ARGV,
                 managed=True,
+                provider_socket=provider_socket,
             )
             self._verify_managed_snapshot(snapshot, cancel_event)
         except BaseException:
+            if provider_socket is not None:
+                await provider_socket.close(self._cleanup_deadline_from_now())
             await self._release_workspace_lease(request_id, snapshot)
             raise
-        state = await self._create_container(
-            request_id, workspace_key, snapshot, create_argv, deadline
-        )
+        try:
+            state = await self._create_container(
+                request_id, workspace_key, snapshot, create_argv, deadline,
+                provider_socket=provider_socket,
+            )
+        except BaseException:
+            if provider_socket is not None:
+                await provider_socket.close(self._cleanup_deadline_from_now())
+            raise
         try:
             self._verify_managed_snapshot(snapshot, cancel_event)
+            if provider_socket is not None:
+                provider_socket.verify()
             async with self._lock:
                 if state.cleaning or state.cleaned or cancel_event.is_set():
                     raise asyncio.CancelledError
@@ -1022,6 +1076,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             channel = state.attach_task.result()
             await self._wait_managed_start(state, deadline)
             self._verify_managed_snapshot(snapshot, cancel_event)
+            if provider_socket is not None:
+                provider_socket.verify()
             return channel
         except BaseException:
             await self._cleanup_state(state, self._cleanup_deadline_from_now())
@@ -1911,6 +1967,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
 
         failure = False
         try:
+            if state.provider_socket is not None:
+                state.provider_socket.revoke()
             self._cancel_child_tasks(state)
             if state.attach_task is not None:
                 try:
@@ -1959,6 +2017,11 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                         remove_result.stderr
                     ):
                         failure = True
+                except BaseException:
+                    failure = True
+            if state.provider_socket is not None:
+                try:
+                    await state.provider_socket.close(deadline)
                 except BaseException:
                     failure = True
         except BaseException:

@@ -30,6 +30,7 @@ from .managed_protocol import (
     parse_line,
     validate_input,
 )
+from .provider_socket import ProviderSocketBinding
 from .runtime import RuntimeAdapter
 from .service import _DeadlineExceeded, _detach_task, wait_task_until
 
@@ -39,6 +40,9 @@ class ManagedBackendLaunch:
     request_id: str
     workspace: WorkspaceSnapshot
     image_digest: str
+    provider_binding: ProviderSocketBinding | None = field(
+        default=None, repr=False, kw_only=True
+    )
     argv: tuple[str, ...] = field(init=False, default=BACKEND_ARGV)
     read_only: bool = field(init=False, default=True)
     network_mode: str = field(init=False, default="none")

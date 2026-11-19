@@ -1,0 +1,386 @@
+"""Task-local HTTP over an exclusively mounted AF_UNIX socket."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import os
+import socket
+import stat
+import struct
+import sys
+import tempfile
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing, suppress
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .errors import CleanupFailedError, InvalidRequestError, RuntimeUnavailableError
+from .managed_protocol import parse_line
+
+CONTAINER_PROVIDER_ROOT = "/run/sakura-provider"
+SOCKET_NAME = "responses.sock"
+_HEADER_LIMIT = 8192
+_BODY_LIMIT = 1024 * 1024
+_FRAME_LIMIT = 256 * 1024
+_RESPONSE_HEADERS = (
+    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+    b"Cache-Control: no-store\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+)
+_REQUEST_HEADERS = {
+    b"host",
+    b"content-length",
+    b"content-type",
+    b"accept",
+    b"connection",
+    b"user-agent",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderSocketBinding:
+    """Trusted enrollment owned by the task launcher, never an HTTP input."""
+
+    runtime_id: str
+    model_id: str
+    open_metered_stream: Callable[[dict], AsyncGenerator[bytes]] = field(repr=False)
+    read_idle_seconds: float
+
+
+def _identity(metadata: os.stat_result) -> tuple[int, int]:
+    return metadata.st_dev, metadata.st_ino
+
+
+class ProviderSocket:
+    """One approved Responses call over a Linux peer-checked private socket."""
+
+    def __init__(
+        self,
+        directory: Path,
+        binding: ProviderSocketBinding,
+        *,
+        uid: int,
+        gid: int,
+        read_idle: float,
+        max_response_bytes: int,
+        verify_owner: Callable[[], None] | None = None,
+    ) -> None:
+        self.directory = directory
+        self.path = directory / SOCKET_NAME
+        self._binding = binding
+        self._uid = uid
+        self._gid = gid
+        self._read_idle = read_idle
+        self._response_limit = max_response_bytes
+        self._verify_owner = verify_owner
+        self._directory_identity = _identity(directory.lstat())
+        self._socket_identity: tuple[int, int] | None = None
+        self._server: asyncio.Server | None = None
+        self._close_lock = asyncio.Lock()
+        self._connections: dict[asyncio.Task, asyncio.StreamWriter] = {}
+        self._claimed = False
+        self._revoked = False
+        self._cleaned = False
+
+    @classmethod
+    async def open(
+        cls,
+        socket_root: Path,
+        binding: ProviderSocketBinding,
+        *,
+        uid: int,
+        gid: int,
+        read_idle: float,
+        max_response_bytes: int,
+        verify_owner: Callable[[], None] | None = None,
+    ) -> ProviderSocket:
+        if (
+            sys.platform != "linux"
+            or not hasattr(socket, "SO_PEERCRED")
+            or os.geteuid() != 0
+        ):
+            raise RuntimeUnavailableError(
+                "managed provider socket requires root-owned Linux IPC"
+            )
+        if not math.isfinite(read_idle) or read_idle <= 0 or max_response_bytes <= 0:
+            raise InvalidRequestError("managed provider transport limits are invalid")
+        # sandboxd owns the root. No group or other user, symlinked parent,
+        # or request-supplied path can replace the listener's name.
+        root = socket_root.lstat()
+        if (
+            socket_root.resolve(strict=True) != socket_root
+            or not stat.S_ISDIR(root.st_mode)
+            or root.st_uid != 0
+            or root.st_mode & 0o022
+        ):
+            raise RuntimeUnavailableError("managed provider socket root is unsafe")
+        for ancestor in socket_root.parents:
+            metadata = ancestor.lstat()
+            if (
+                not stat.S_ISDIR(metadata.st_mode)
+                or metadata.st_uid != 0
+                or (metadata.st_mode & 0o022 and not metadata.st_mode & stat.S_ISVTX)
+            ):
+                raise RuntimeUnavailableError(
+                    "managed provider socket ancestor is unsafe"
+                )
+        parent = socket_root / "provider"
+        parent.mkdir(mode=0o700, exist_ok=True)
+        parent_metadata = parent.lstat()
+        if (
+            not stat.S_ISDIR(parent_metadata.st_mode)
+            or parent_metadata.st_uid != 0
+            or stat.S_IMODE(parent_metadata.st_mode) != 0o700
+        ):
+            raise RuntimeUnavailableError("managed provider socket root is unsafe")
+        directory = Path(tempfile.mkdtemp(prefix="s-", dir=parent))
+        relay = cls(
+            directory,
+            binding,
+            uid=uid,
+            gid=gid,
+            read_idle=read_idle,
+            max_response_bytes=max_response_bytes,
+            verify_owner=verify_owner,
+        )
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            # 0700 parent hides the socket while it is being assigned to the
+            # fixed runner group. Only this session directory becomes a mount.
+            os.chown(directory, 0, gid)
+            os.chmod(directory, 0o710)
+            listener.bind(str(relay.path))
+            relay._socket_identity = _identity(relay.path.lstat())
+            os.chown(relay.path, 0, gid)
+            os.chmod(relay.path, 0o660)
+            relay.verify()
+            relay._server = await asyncio.start_unix_server(
+                relay._accept,
+                sock=listener,
+                limit=_HEADER_LIMIT,
+                backlog=2,
+            )
+            return relay
+        except BaseException:
+            listener.close()
+            relay.revoke()
+            relay._remove_files()
+            raise
+
+    def verify(self) -> None:
+        if self._verify_owner is not None:
+            self._verify_owner()
+        directory = self.directory.lstat()
+        endpoint = self.path.lstat()
+        if (
+            not stat.S_ISDIR(directory.st_mode)
+            or directory.st_uid != 0
+            or directory.st_gid != self._gid
+            or stat.S_IMODE(directory.st_mode) != 0o710
+            or _identity(directory) != self._directory_identity
+            or not stat.S_ISSOCK(endpoint.st_mode)
+            or endpoint.st_uid != 0
+            or endpoint.st_gid != self._gid
+            or stat.S_IMODE(endpoint.st_mode) != 0o660
+            or _identity(endpoint) != self._socket_identity
+        ):
+            raise RuntimeUnavailableError("managed provider socket identity changed")
+
+    def _accept(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        peer = writer.get_extra_info("socket")
+        try:
+            size = struct.calcsize("3i")
+            _, uid, gid = struct.unpack(
+                "3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, size)
+            )
+            self.verify()
+        except OSError, AttributeError, RuntimeUnavailableError:
+            writer.close()
+            return
+        if self._revoked or uid != self._uid or gid != self._gid or self._connections:
+            writer.close()
+            return
+        task = asyncio.create_task(self._serve(reader, writer))
+        self._connections[task] = writer
+        task.add_done_callback(self._discard_connection)
+
+    def _discard_connection(self, task: asyncio.Task) -> None:
+        self._connections.pop(task, None)
+        with suppress(asyncio.CancelledError):
+            task.exception()
+
+    async def _serve(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            try:
+                request = await self._read_request(reader)
+            except InvalidRequestError, ValueError, TimeoutError:
+                await self._write(
+                    writer,
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                return
+            if self._revoked or self._claimed:
+                await self._write(
+                    writer,
+                    b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                return
+            self.verify()
+            self._claimed = True
+            stream = asyncio.create_task(self._send_stream(request, writer))
+            peer = asyncio.create_task(reader.read(1))
+            try:
+                await asyncio.wait((stream, peer), return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for task in (peer, stream):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(peer, stream, return_exceptions=True)
+        except OSError, TimeoutError, RuntimeUnavailableError:
+            pass
+        finally:
+            writer.close()
+
+    async def _read(self, reader: asyncio.StreamReader, maximum: int) -> bytes:
+        async with asyncio.timeout(self._read_idle):
+            return await reader.read(maximum)
+
+    async def _read_request(self, reader: asyncio.StreamReader) -> dict:
+        pending = bytearray()
+        while (end := pending.find(b"\r\n\r\n")) < 0:
+            if len(pending) >= _HEADER_LIMIT:
+                raise InvalidRequestError("managed provider headers are too large")
+            chunk = await self._read(reader, min(4096, _HEADER_LIMIT - len(pending)))
+            if not chunk:
+                raise InvalidRequestError("managed provider request is incomplete")
+            pending.extend(chunk)
+        head = bytes(pending[:end]).split(b"\r\n")
+        if head[0] != b"POST /v1/responses HTTP/1.1":
+            raise InvalidRequestError("managed provider endpoint is not allowed")
+        headers = {}
+        for line in head[1:]:
+            name, separator, value = line.partition(b":")
+            name = name.lower()
+            if (
+                not separator
+                or name not in _REQUEST_HEADERS
+                or name in headers
+                or any(char < 32 or char > 126 for char in value)
+            ):
+                raise InvalidRequestError("managed provider header is not allowed")
+            headers[name] = value.strip()
+        length = headers.get(b"content-length", b"")
+        if (
+            headers.get(b"host") != b"localhost"
+            or headers.get(b"content-type") != b"application/json"
+            or not length.isdigit()
+            or len(length) > 7
+            or not 1 <= int(length) <= _BODY_LIMIT
+        ):
+            raise InvalidRequestError("managed provider request headers are invalid")
+        expected = int(length)
+        body = pending[end + 4 :]
+        if len(body) > expected:
+            raise InvalidRequestError("managed provider pipelining is disabled")
+        while len(body) < expected:
+            chunk = await self._read(reader, min(65536, expected - len(body)))
+            if not chunk:
+                raise InvalidRequestError("managed provider body is incomplete")
+            body.extend(chunk)
+        request = parse_line(bytes(body) + b"\n", _BODY_LIMIT + 1)
+        if (
+            set(request) - {"model", "input", "stream", "store"}
+            or request.get("model") != self._binding.model_id
+            or request.get("stream") is not True
+            or request.get("store") is not False
+            or not isinstance(request.get("input"), str)
+        ):
+            raise InvalidRequestError(
+                "managed provider model or request fields are not admitted"
+            )
+        return request
+
+    async def _write(self, writer: asyncio.StreamWriter, payload: bytes) -> None:
+        writer.write(payload)
+        async with asyncio.timeout(self._read_idle):
+            await writer.drain()
+
+    async def _send_stream(self, request: dict, writer: asyncio.StreamWriter) -> None:
+        sent = 0
+        async with aclosing(self._binding.open_metered_stream(request)) as events:
+            # Do not announce streaming until the backend has actually opened
+            # the scoped, metered response and supplied one bounded event.
+            while not self._revoked:
+                try:
+                    async with asyncio.timeout(self._read_idle):
+                        frame = await anext(events)
+                except StopAsyncIteration:
+                    if sent and not self._revoked:
+                        await self._write(writer, b"0\r\n\r\n")
+                    return
+                if self._revoked:
+                    return
+                if (
+                    not isinstance(frame, bytes)
+                    or not 1 <= len(frame) <= _FRAME_LIMIT
+                    or not frame.startswith(b"data: ")
+                    or not frame.endswith(b"\n\n")
+                    or b"\n" in frame[:-2]
+                    or sent + len(frame) > self._response_limit
+                ):
+                    return
+                self.verify()
+                if not sent:
+                    await self._write(writer, _RESPONSE_HEADERS)
+                await self._write(
+                    writer, f"{len(frame):x}\r\n".encode() + frame + b"\r\n"
+                )
+                sent += len(frame)
+
+    def revoke(self) -> None:
+        if self._revoked:
+            return
+        self._revoked = True
+        if self._server is not None:
+            self._server.close()
+        for task, writer in tuple(self._connections.items()):
+            writer.close()
+            task.cancel()
+
+    async def close(self, deadline: float) -> None:
+        self.revoke()
+        try:
+            async with asyncio.timeout_at(deadline):
+                async with self._close_lock:
+                    if self._cleaned:
+                        return
+                    if self._server is not None:
+                        await self._server.wait_closed()
+                    tasks = tuple(self._connections)
+                    if tasks:
+                        await asyncio.wait(tasks)
+                    self._remove_files()
+                    self._cleaned = True
+        except TimeoutError as exc:
+            raise CleanupFailedError("managed provider socket did not drain") from exc
+
+    def _remove_files(self) -> None:
+        try:
+            if _identity(self.directory.lstat()) != self._directory_identity:
+                raise CleanupFailedError("managed provider socket directory changed")
+            if self._socket_identity is not None:
+                with suppress(FileNotFoundError):
+                    if _identity(self.path.lstat()) != self._socket_identity:
+                        raise CleanupFailedError(
+                            "managed provider socket identity changed"
+                        )
+                    self.path.unlink()
+            self.directory.rmdir()
+        except OSError as exc:
+            raise CleanupFailedError(
+                "managed provider socket files were not removed"
+            ) from exc
