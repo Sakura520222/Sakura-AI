@@ -23,7 +23,8 @@ from backend.core.log_sanitizer import sensitive_log_scope
 from backend.services.ai_reviewer.unified_client import UnifiedAIClient
 from backend.services.ai_usage_service import ProviderUsageMeter
 from backend.services.billing_context import BillingContext, get_billing_context
-from backend.services.opencode_acp_contract import OPENCODE_RELAY_MODEL, OpenCodeError
+from backend.services.opencode_acp_contract import OpenCodeError
+from sandboxer.src.sakura_ai_sandboxer.opencode_profile import OPENCODE_RELAY_MODEL
 
 _ALIAS = OPENCODE_RELAY_MODEL.split("/", 1)[1]
 _TOKEN_FIELDS = frozenset({"input_tokens", "output_tokens"})

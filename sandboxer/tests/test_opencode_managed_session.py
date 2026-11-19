@@ -8,7 +8,12 @@ from uuid import uuid4
 import httpx
 import pytest
 from sakura_ai_sandboxer.app import create_app
-from sakura_ai_sandboxer.managed_protocol import OPENCODE_BACKEND_ARGV
+from sakura_ai_sandboxer.errors import InvalidRequestError, PolicyDeniedError
+from sakura_ai_sandboxer.managed_protocol import (
+    MAX_LINE_BYTES,
+    OPENCODE_BACKEND_ARGV,
+    MeteredOpenCodeFrames,
+)
 
 from backend.services.opencode_acp_contract import (
     OpenCodeError,
@@ -45,6 +50,56 @@ _REPLY = {
         "agentCapabilities": {"loadSession": True, "other": "unexposed"},
     },
 }
+
+
+def test_metered_wire_allows_one_scoped_prompt_and_history_read():
+    wire = MeteredOpenCodeFrames()
+    session = "ses_owned_fixture"
+
+    def send(ident, method, params, sequence):
+        wire.admit_input(
+            line({"jsonrpc": "2.0", "id": ident, "method": method, "params": params}),
+            MAX_LINE_BYTES,
+            sequence,
+        )
+
+    def receive(data):
+        return wire.admit_output(data, line(data))
+
+    filesystem = {"cwd": "/workspace", "mcpServers": []}
+    wire.admit_input(line(_INITIALIZE), MAX_LINE_BYTES, 0)
+    with pytest.raises(PolicyDeniedError):
+        send(2, "session/new", filesystem, 1)
+    assert '"loadSession": true' in receive(_REPLY)
+    with pytest.raises(PolicyDeniedError):
+        send(2, "session/new", {**filesystem, "mcpServers": [{}]}, 1)
+    send(2, "session/new", filesystem, 1)
+    receive({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": session}})
+    prompt = {
+        "sessionId": session,
+        "prompt": [{"type": "text", "text": "Summarize this."}],
+    }
+    with pytest.raises(PolicyDeniedError):
+        send(3, "session/prompt", {**prompt, "sessionId": "ses_other"}, 2)
+    with pytest.raises(PolicyDeniedError):
+        send(
+            3,
+            "session/prompt",
+            {**prompt, "prompt": [{"type": "text", "text": " /review"}]},
+            2,
+        )
+    send(3, "session/prompt", prompt, 2)
+    with pytest.raises(InvalidRequestError):
+        receive(
+            {"jsonrpc": "2.0", "id": 9, "method": "fs/read_text_file", "params": {}}
+        )
+    receive({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn"}})
+    with pytest.raises(PolicyDeniedError):
+        send(4, "session/load", {**filesystem, "sessionId": "ses_other"}, 3)
+    send(4, "session/load", {**filesystem, "sessionId": session}, 3)
+    receive({"jsonrpc": "2.0", "id": 4, "result": {}})
+    with pytest.raises(PolicyDeniedError):
+        send(5, "session/prompt", prompt, 4)
 
 
 @asynccontextmanager

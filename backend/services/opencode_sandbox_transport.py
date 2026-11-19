@@ -8,7 +8,7 @@ from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
 from backend.services.opencode_acp_contract import OpenCodeError, OpenCodeLaunch
 from backend.services.sandbox_initialization import (
     IMMUTABLE_IMAGE,
-    SandboxInitializationConnection,
+    SandboxBackendConnection,
 )
 
 
@@ -30,10 +30,10 @@ class SandboxOpenCodeTransport:
         self._isolation_id = isolation_id
         self._image_digest = image_digest
 
-    def open(self, launch: OpenCodeLaunch) -> SandboxInitializationConnection:
+    def open(self, launch: OpenCodeLaunch) -> SandboxBackendConnection:
         if launch.isolation_id != self._isolation_id or launch.model is not None:
             raise OpenCodeError("opencode_probe_scope_required")
-        return SandboxInitializationConnection(
+        return SandboxBackendConnection(
             self._runner,
             backend="opencode_acp",
             isolation_id=self._isolation_id,

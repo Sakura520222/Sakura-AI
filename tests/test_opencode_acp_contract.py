@@ -5,10 +5,12 @@ from uuid import uuid4
 import pytest
 
 from backend.services.opencode_acp_contract import (
-    OPENCODE_RELAY_MODEL,
     OpenCodeAdapter,
     OpenCodeError,
     OpenCodeLaunch,
+)
+from sandboxer.src.sakura_ai_sandboxer.opencode_profile import (
+    OPENCODE_RELAY_MODEL,
     OpenCodeProviderRelay,
 )
 

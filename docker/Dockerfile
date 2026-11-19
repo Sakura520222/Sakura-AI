@@ -105,7 +105,8 @@ COPY sandboxer/src/sakura_ai_sandboxer/claude_enrollment.py \
      sandboxer/src/sakura_ai_sandboxer/codex_approvals.py \
      sandboxer/src/sakura_ai_sandboxer/codex_enrollment.py \
      sandboxer/src/sakura_ai_sandboxer/codex_tool_policy.py \
-     sandboxer/src/sakura_ai_sandboxer/opencode_enrollment.py ./sandboxer/src/sakura_ai_sandboxer/
+     sandboxer/src/sakura_ai_sandboxer/opencode_enrollment.py \
+     sandboxer/src/sakura_ai_sandboxer/opencode_profile.py ./sandboxer/src/sakura_ai_sandboxer/
 COPY --from=platform-runtime-builder /pi/node_modules ./backend/runtime/pi/node_modules
 COPY --from=web-builder /web/dist ./web/dist
 COPY scripts ./scripts

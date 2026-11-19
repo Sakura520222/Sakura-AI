@@ -14,11 +14,15 @@ from .codex_tool_policy import CodexReadToolSpec
 from .errors import InvalidRequestError, PolicyDeniedError
 from .models import REQUEST_ID_PATTERN, WORKSPACE_KEY_PATTERN, StrictModel
 from .opencode_enrollment import OPENCODE_VERSION
+from .opencode_profile import (
+    OPENCODE_EMPTY_OR_SLASH_PROMPT,
+    OPENCODE_PROTOCOL,
+    OPENCODE_SESSION_ID,
+)
 
 BACKEND = "codex_app_server"
 BACKEND_ARGV = ("/usr/local/bin/codex", "app-server", "--listen", "stdio://")
 OPENCODE_BACKEND = "opencode_acp"
-OPENCODE_PROTOCOL = 1
 OPENCODE_BACKEND_ARGV = (
     "/usr/local/bin/opencode",
     "acp",
@@ -139,7 +143,7 @@ def validate_opencode_initialize(
         )
 
 
-def opencode_initialize_response(frame: dict) -> str:
+def opencode_initialize_response(frame: dict, *, metered: bool = False) -> str:
     result = frame.get("result")
     agent = result.get("agentInfo") if isinstance(result, dict) else None
     if (
@@ -154,20 +158,145 @@ def opencode_initialize_response(frame: dict) -> str:
         or result["protocolVersion"] != OPENCODE_PROTOCOL
     ):
         raise InvalidRequestError("OpenCode did not return the pinned ACP identity")
-    # Initialization-only mode publishes no peer messages or advertised capabilities.
-    return (
-        json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "result": {
-                    "protocolVersion": OPENCODE_PROTOCOL,
-                    "agentInfo": {"name": "OpenCode", "version": OPENCODE_VERSION},
-                },
+    projected = {
+        "protocolVersion": OPENCODE_PROTOCOL,
+        "agentInfo": {"name": "OpenCode", "version": OPENCODE_VERSION},
+    }
+    if metered:
+        capabilities = result.get("agentCapabilities")
+        projected["agentCapabilities"] = {
+            "loadSession": isinstance(capabilities, dict)
+            and capabilities.get("loadSession") is True
+        }
+    return json.dumps({"jsonrpc": "2.0", "id": 1, "result": projected}) + "\n"
+
+
+class MeteredOpenCodeFrames:
+    """One text prompt, optional native cancellation and one owned history read."""
+
+    _METHODS = ("initialize", "session/new", "session/prompt", "session/load")
+
+    def __init__(self) -> None:
+        self._next_id = 1
+        self._pending: int | None = None
+        self._session: str | None = None
+        self._cancelled = False
+
+    @staticmethod
+    def _session_id(value: object) -> str:
+        if not isinstance(value, str) or not OPENCODE_SESSION_ID.fullmatch(value):
+            raise PolicyDeniedError("managed OpenCode session identity is invalid")
+        return value
+
+    def admit_input(self, line: bytes, maximum: int, sequence: int) -> None:
+        if self._next_id == 1:
+            validate_opencode_initialize(line, maximum, sequence)
+            self._pending = 1
+            self._next_id = 2
+            return
+        data = parse_line(line, maximum)
+        if data == {
+            "jsonrpc": "2.0",
+            "method": "session/cancel",
+            "params": {"sessionId": self._session},
+        }:
+            if self._pending != 3 or self._cancelled:
+                raise PolicyDeniedError("managed OpenCode cancellation is not pending")
+            self._cancelled = True
+            return
+        if (
+            self._pending is not None
+            or self._next_id > len(self._METHODS)
+            or data.keys() != {"jsonrpc", "id", "method", "params"}
+            or data["jsonrpc"] != "2.0"
+            or type(data["id"]) is not int
+            or data["id"] != self._next_id
+            or data["method"] != self._METHODS[self._next_id - 1]
+            or not isinstance(params := data["params"], dict)
+        ):
+            raise PolicyDeniedError(
+                "managed OpenCode input is outside the text profile"
+            )
+        filesystem = {"cwd": "/workspace", "mcpServers": []}
+        if self._next_id == 2:
+            valid = params == filesystem
+        elif self._next_id == 4:
+            valid = self._session is not None and params == filesystem | {
+                "sessionId": self._session
             }
-        )
-        + "\n"
-    )
+        else:
+            parts = params.get("prompt")
+            valid = (
+                self._session is not None
+                and params.keys() == {"sessionId", "prompt"}
+                and params["sessionId"] == self._session
+                and isinstance(parts, list)
+                and len(parts) == 1
+                and isinstance(part := parts[0], dict)
+                and part.keys() == {"type", "text"}
+                and part["type"] == "text"
+                and isinstance(part["text"], str)
+                and not OPENCODE_EMPTY_OR_SLASH_PROMPT.match(part["text"])
+            )
+        if not valid:
+            raise PolicyDeniedError(
+                "managed OpenCode input is outside the text profile"
+            )
+        self._pending = self._next_id
+        self._next_id += 1
+
+    def admit_output(self, frame: dict, line: bytes) -> str:
+        pending = self._pending
+        if pending is None or frame.get("jsonrpc") != "2.0":
+            raise InvalidRequestError("managed OpenCode output has no current request")
+        if pending == 1:
+            output = opencode_initialize_response(frame, metered=True)
+            self._pending = None
+            return output
+        if frame.get("method") == "session/update" and frame.keys() == {
+            "jsonrpc",
+            "method",
+            "params",
+        }:
+            params = frame["params"]
+            if not isinstance(params, dict) or not isinstance(
+                params.get("update"), dict
+            ):
+                raise InvalidRequestError("managed OpenCode update is invalid")
+            session = self._session_id(params.get("sessionId"))
+            if self._session is not None and session != self._session:
+                raise InvalidRequestError("managed OpenCode update crossed sessions")
+            self._session = session
+            return line.decode()
+        if type(frame.get("id")) is not int or frame["id"] != pending:
+            raise InvalidRequestError(
+                "managed OpenCode output does not match its request"
+            )
+        if frame.keys() == {"id", "jsonrpc", "error"}:
+            error = frame["error"]
+            if not isinstance(error, dict) or type(error.get("code")) is not int:
+                raise InvalidRequestError("managed OpenCode error is invalid")
+            self._pending = None
+            self._next_id = len(self._METHODS) + 1
+            return (
+                json.dumps(
+                    {"id": pending, "jsonrpc": "2.0", "error": {"code": error["code"]}}
+                )
+                + "\n"
+            )
+        if frame.keys() != {"id", "jsonrpc", "result"} or not isinstance(
+            result := frame["result"], dict
+        ):
+            raise InvalidRequestError("managed OpenCode result is invalid")
+        if pending == 2:
+            session = self._session_id(result.get("sessionId"))
+            if self._session is not None and session != self._session:
+                raise InvalidRequestError("managed OpenCode result crossed sessions")
+            self._session = session
+        elif "sessionId" in result and result["sessionId"] != self._session:
+            raise InvalidRequestError("managed OpenCode result crossed sessions")
+        self._pending = None
+        return line.decode()
 
 
 def validate_claude_initialize(data: bytes, maximum_bytes: int, sequence: int) -> None:

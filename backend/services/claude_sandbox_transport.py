@@ -8,7 +8,7 @@ from uuid import UUID
 from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
 from backend.services.agent_team.subagents import drain_cleanup
 from backend.services.claude_code_contract import ClaudeCodeError
-from backend.services.sandbox_initialization import SandboxInitializationConnection
+from backend.services.sandbox_initialization import SandboxBackendConnection
 from sandboxer.src.sakura_ai_sandboxer.claude_enrollment import (
     CLAUDE_BACKEND,
     CLAUDE_CLI_VERSION,
@@ -38,7 +38,7 @@ async def probe_claude_code(
         raise ValueError("A finite positive read-inactivity interval is required")
     if cancel_event is not None and cancel_event.is_set():
         raise asyncio.CancelledError
-    connection = SandboxInitializationConnection(
+    connection = SandboxBackendConnection(
         runner,
         backend=CLAUDE_BACKEND,
         isolation_id=isolation_id,

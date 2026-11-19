@@ -1,4 +1,4 @@
-"""One initialization exchange over an admitted sandboxd workspace lease."""
+"""Fenced JSONL connections over an admitted sandboxd workspace lease."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ IMMUTABLE_IMAGE = re.compile(r"(?:[a-z0-9_.:/-]+@)?sha256:[0-9a-f]{64}")
 _MAX_LINE_BYTES = 64 * 1024
 
 
-class SandboxInitializationConnection:
+class SandboxBackendConnection:
     def __init__(
         self,
         runner: SandboxExecutionRunner,
@@ -29,6 +29,7 @@ class SandboxInitializationConnection:
         backend: InitializationBackend,
         isolation_id: UUID,
         image_digest: str,
+        registration: dict | None = None,
     ):
         if (
             backend not in ("opencode_acp", "claude_code_init")
@@ -43,12 +44,24 @@ class SandboxInitializationConnection:
         self._backend = backend
         self._isolation_id = isolation_id
         self._image_digest = image_digest
-        self._request_id = f"{backend}-{uuid4().hex}"
+        self._registration = registration
+        if registration is not None and (
+            backend != "opencode_acp"
+            or registration.get("backend") != backend
+            or registration.get("image_digest") != image_digest
+            or registration.get("workspace_key") != runner.workspace_key
+        ):
+            raise ValueError("Managed registration is outside this connection")
+        self._request_id = (
+            registration["request_id"]
+            if registration is not None
+            else f"{backend}-{uuid4().hex}"
+        )
         self._init_task: asyncio.Task | None = None
         self._token: str | None = None
         self._max_line_bytes = 0
-        self._sent = False
-        self._read = False
+        self._sent = self._received = 0
+        self._send_lock = asyncio.Lock()
         self._closed = False
 
     @property
@@ -57,15 +70,17 @@ class SandboxInitializationConnection:
 
     async def _open(self) -> None:
         await self._runner.ensure_ready(expected_runtime="docker", require_digest=True)
-        payload = await self._runner._request(
-            "POST",
-            _BASE,
-            {
+        if self._registration is None:
+            target = _BASE
+            scope = {
                 "backend": self._backend,
                 "request_id": self._request_id,
                 "workspace_key": self._runner.workspace_key,
-            },
-        )
+            }
+        else:
+            target = f"{_BASE}/registered"
+            scope = self._registration
+        payload = await self._runner._request("POST", target, scope)
         data = self._data(payload)
         token = data.get("session_token")
         if (
@@ -98,7 +113,12 @@ class SandboxInitializationConnection:
         return data
 
     async def _request(
-        self, method: str, path: str, *, line: bytes | None = None
+        self,
+        method: str,
+        path: str,
+        payload: dict | None = None,
+        *,
+        line: bytes | None = None,
     ) -> dict:
         token = self._token
         if token is None:
@@ -109,43 +129,79 @@ class SandboxInitializationConnection:
             payload = await self._runner._request(
                 method,
                 f"{_BASE}/{self._request_id}/{path}",
+                payload,
                 managed_session_token=token,
                 raw_body=line,
             )
         return self._data(payload)
 
-    async def send(self, frame: dict) -> None:
-        if self._closed or self._init_task is not None:
-            raise SandboxProtocolError("managed_initialization_probe_scope_required")
+    async def _connect(self) -> None:
+        if self._closed:
+            raise SandboxProtocolError("managed_backend_closed")
         # Cancellation can interrupt the sender without discarding an admitted
         # token. aclose joins the opening task before requesting daemon cleanup.
-        self._init_task = asyncio.create_task(self._open())
+        if self._init_task is None:
+            self._init_task = asyncio.create_task(self._open())
         await asyncio.shield(self._init_task)
-        line = json.dumps(frame, ensure_ascii=False, allow_nan=False).encode() + b"\n"
-        if len(line) > self._max_line_bytes:
-            raise SandboxProtocolError("managed_initialization_managed_frame_invalid")
-        acknowledgement = await self._request("POST", "stdin/0", line=line)
-        if (
-            type(acknowledgement.get("sequence")) is not int
-            or acknowledgement != {"sequence": 0, "delivered": True}
-            or acknowledgement["delivered"] is not True
-        ):
-            raise SandboxProtocolError("managed_initialization_managed_frame_invalid")
-        self._sent = True
 
-    async def receive(self) -> dict | None:
-        if not self._sent or self._read or self._closed:
-            return None
-        while True:
-            data = await self._request("GET", "stdout/0")
-            if type(data.get("sequence")) is not int or data["sequence"] != 0:
+    async def send(self, frame: dict) -> None:
+        async with self._send_lock:
+            if self._registration is None and self._init_task is not None:
+                raise SandboxProtocolError(
+                    "managed_initialization_probe_scope_required"
+                )
+            await self._connect()
+            line = (
+                json.dumps(frame, ensure_ascii=False, allow_nan=False).encode() + b"\n"
+            )
+            if len(line) > self._max_line_bytes:
                 raise SandboxProtocolError(
                     "managed_initialization_managed_frame_invalid"
                 )
-            if data == {"sequence": 0, "state": "pending"}:
+            acknowledgement = await self._request(
+                "POST", f"stdin/{self._sent}", line=line
+            )
+            if (
+                type(acknowledgement.get("sequence")) is not int
+                or acknowledgement != {"sequence": self._sent, "delivered": True}
+                or acknowledgement["delivered"] is not True
+            ):
+                raise SandboxProtocolError(
+                    "managed_initialization_managed_frame_invalid"
+                )
+            self._sent += 1
+
+    async def pending_provider_call(self) -> dict:
+        if self._registration is None:
+            raise SandboxProtocolError("managed_backend_registration_required")
+        await self._connect()
+        return await self._request("GET", "provider/request")
+
+    async def publish_provider_frame(self, frame: dict) -> dict:
+        if self._registration is None:
+            raise SandboxProtocolError("managed_backend_registration_required")
+        return await self._request("POST", "provider/frame", frame)
+
+    async def receive(self) -> dict | None:
+        if (
+            not self._sent
+            or self._closed
+            or (self._registration is None and self._received)
+        ):
+            return None
+        while True:
+            data = await self._request("GET", f"stdout/{self._received}")
+            if (
+                type(data.get("sequence")) is not int
+                or data["sequence"] != self._received
+            ):
+                raise SandboxProtocolError(
+                    "managed_initialization_managed_frame_invalid"
+                )
+            if data == {"sequence": self._received, "state": "pending"}:
                 continue
-            self._read = True
-            if data == {"sequence": 0, "state": "closed"}:
+            if data == {"sequence": self._received, "state": "closed"}:
+                self._received += 1
                 return None
             line = data.get("line")
             if (
@@ -164,6 +220,7 @@ class SandboxInitializationConnection:
                 raise SandboxProtocolError(
                     "managed_initialization_managed_frame_invalid"
                 )
+            self._received += 1
             return frame
 
     async def aclose(self) -> None:

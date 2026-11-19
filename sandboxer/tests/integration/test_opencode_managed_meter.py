@@ -8,31 +8,45 @@ import shutil
 import subprocess
 import sys
 from contextlib import suppress
+from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import httpx
 import pytest
+import uvicorn
+from sakura_ai_sandboxer.config import SandboxdConfig
 from sakura_ai_sandboxer.provider_socket import (
     PROVIDER_READ_PROGRESS_FRAME,
     ProviderSocket,
     ProviderSocketBinding,
 )
+from sakura_ai_sandboxer.server import _bind_secure_socket, create_deployment_app
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.core.time_service import now_utc
+from backend.models.agent_team_models import AgentTeamTask
 from backend.models.ai_usage_models import AIUsageRecord
 from backend.models.billing_models import BillingCallAttempt, BillingTransaction
+from backend.models.service_execution_models import ServiceExecutionOwnership
+from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
+from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.billing_context import bind_billing_context
 from backend.services.billing_service import BillingService
 from backend.services.opencode_acp_contract import (
-    OPENCODE_RELAY_MODEL,
     OpenCodeAdapter,
+    OpenCodeError,
     OpenCodeLaunch,
+)
+from backend.services.opencode_deployment import app_opencode_enrollment
+from backend.services.opencode_provider_relay import OpenCodeProviderCall
+from backend.services.service_execution_capacity import ExecutionOwnership
+from sandboxer.src.sakura_ai_sandboxer.opencode_profile import (
+    OPENCODE_RELAY_MODEL,
     OpenCodeProviderRelay,
 )
-from backend.services.opencode_provider_relay import OpenCodeProviderCall
 from tests.test_opencode_provider_relay import _CONTEXT, _price, _route, _Stream
 from tests.test_opencode_provider_relay import sql_runtime as runtime_fixture
 
@@ -276,6 +290,194 @@ async def test_managed_opencode_launcher_streams_through_durable_app_meter(sql_r
             )
         ).one()
         assert attempt.call_id == usage.actual_call_id == call.call_id
+        assert attempt.state == "usage_known"
+        assert usage.usage_complete and (usage.input_tokens, usage.output_tokens) == (
+            19,
+            5,
+        )
+        assert debit.delta_units == -8_800
+
+
+@pytest.mark.skipif(
+    not _IMAGE
+    or sys.platform != "linux"
+    or getattr(os, "geteuid", lambda: -1)() != 0
+    or not shutil.which("docker"),
+    reason="Set a pinned local OpenCode managed image ID and run on Linux as root",
+)
+@pytest.mark.asyncio
+async def test_enrolled_opencode_turn_uses_the_deployment_factories(sql_runtime):
+    assert re.fullmatch(r"sha256:[a-f0-9]{64}", _IMAGE)
+    factory, engine, _ = sql_runtime
+    candidate = _route()
+    await _price(factory, candidate)
+    sent = []
+
+    def upstream(request):
+        sent.append(json.loads(request.content))
+        with Session(engine) as db:
+            assert db.scalars(select(BillingCallAttempt)).one().state == "started"
+        return httpx.Response(
+            200,
+            stream=_Stream(True),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    owner = ExecutionOwnership(
+        uuid4().hex,
+        _CONTEXT.operation_id,
+        "agent",
+        uuid4().hex,
+        60,
+    )
+    with TemporaryDirectory(prefix="s745-oc-reg-", dir="/tmp") as directory:
+        root = Path(directory)
+        workspaces = root / "workspaces"
+        workspace = workspaces / "owner" / "repo" / "task"
+        workspace.mkdir(parents=True)
+        runtime = root / "daemon"
+        runtime.mkdir(mode=0o750)
+        authority = runtime / "opencode-authority"
+        authority.mkdir(mode=0o750)
+        os.chown(runtime, 0, 9473)
+        os.chown(authority, 0, 9473)
+        manifest = runtime / "opencode-enrollment.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "schema": "sakura-opencode-acp-v1",
+                    "release": "1.19.6",
+                    "image_digest": _IMAGE,
+                    "app_uid": 0,
+                    "app_gid": os.getegid(),
+                    "daemon_uid": 0,
+                    "daemon_gid": os.getegid(),
+                    "socket_group": 9473,
+                    "model_id": candidate.model.model_id,
+                }
+            )
+        )
+        os.chown(manifest, 0, 9473)
+        manifest.chmod(0o640)
+        socket = runtime / "control.sock"
+        config = SandboxdConfig(
+            socket_path=str(socket),
+            socket_owner=0,
+            socket_group=9473,
+            workspace_root=str(workspaces),
+            runtime_name="docker",
+            runner_image_digest="sha256:" + "d" * 64,
+            instance_id=f"opencode-fixture-{uuid4().hex[:12]}",
+        )
+        runner = SandboxExecutionRunner(
+            str(workspace),
+            AgentTeamWorkspaceService(workspaces),
+            socket_path=str(socket),
+            socket_root=str(runtime),
+            deploy_mode="source",
+            expected_runtime="docker",
+            expected_instance_id=config.instance_id,
+            expected_workspace_root=str(workspaces),
+            expected_runner_image_digest=config.runner_image_digest,
+            timeout_seconds=8,
+            cleanup_margin_seconds=10,
+            request_timeout_seconds=22,
+        )
+        async with factory() as db:
+            db.add(
+                AgentTeamTask(
+                    id=_CONTEXT.source["agent_task_id"],
+                    source_type="manual",
+                    title="Isolated OpenCode integration",
+                    repo_full_name="owner/repo",
+                    repo_owner="owner",
+                    repo_name="repo",
+                    workspace_path=str(workspace),
+                    status="iterating",
+                    execution_round=1,
+                    billing_operation_id=owner.operation_id,
+                )
+            )
+            db.add(
+                ServiceExecutionOwnership(
+                    token=owner.token,
+                    owner_id=owner.owner_id,
+                    operation_id=owner.operation_id,
+                    user_id=_CONTEXT.user_id,
+                    state="running",
+                    feature="agent",
+                    expires_at=now_utc() + timedelta(minutes=3),
+                )
+            )
+            await db.commit()
+        listener = _bind_secure_socket(config, socket)
+        daemon = uvicorn.Server(
+            uvicorn.Config(
+                create_deployment_app(config),
+                log_level="error",
+                timeout_graceful_shutdown=12,
+                access_log=False,
+            )
+        )
+        server = asyncio.create_task(daemon.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(15):
+                while not daemon.started:
+                    if server.done():
+                        await server
+                        pytest.fail("OpenCode sandboxd exited before it was ready")
+                    await asyncio.sleep(0.025)
+            async with (
+                app_opencode_enrollment(str(socket)) as enrollment,
+                httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client,
+            ):
+                assert enrollment is not None
+                with bind_billing_context(_CONTEXT):
+                    control = enrollment.create_control(
+                        runner,
+                        task_id=_CONTEXT.source["agent_task_id"],
+                        execution_round=1,
+                        owner=owner,
+                        candidate=candidate,
+                        read_idle=_IDLE,
+                        session_factory=factory,
+                    )
+                    output = []
+                    async with asyncio.timeout(45):
+                        result = await control.run(
+                            _PROMPT,
+                            provider_client=client,
+                            cancel_event=asyncio.Event(),
+                            on_text=output.append,
+                        )
+                    with pytest.raises(
+                        OpenCodeError, match="opencode_managed_turn_already_started"
+                    ):
+                        await control.run(
+                            _PROMPT,
+                            provider_client=client,
+                            cancel_event=asyncio.Event(),
+                        )
+                assert result.text == "".join(output) == "Symbol found"
+                assert result.stop_reason == "end_turn"
+            assert not list((runtime / "provider").iterdir())
+        finally:
+            daemon.should_exit = True
+            await asyncio.wait_for(server, 15)
+            listener.close()
+    assert len(sent) == 1 and sent[0]["model"] == candidate.model.model_id
+    async with factory() as db:
+        await BillingService(db).finish_operation(_CONTEXT.operation_id, "completed")
+        await db.commit()
+    with Session(engine) as db:
+        attempt = db.scalars(select(BillingCallAttempt)).one()
+        usage = db.scalars(select(AIUsageRecord)).one()
+        debit = db.scalars(
+            select(BillingTransaction).where(
+                BillingTransaction.operation_id == _CONTEXT.operation_id,
+                BillingTransaction.kind == "consumption",
+            )
+        ).one()
         assert attempt.state == "usage_known"
         assert usage.usage_complete and (usage.input_tokens, usage.output_tokens) == (
             19,

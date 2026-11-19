@@ -12,6 +12,7 @@ from .app import create_app
 from .claude_enrollment import load_claude_enrollment
 from .codex_enrollment import EnrollmentUnavailable, load_codex_enrollment
 from .config import SandboxdConfig, canonicalize_socket_path
+from .managed_protocol import BACKEND, OPENCODE_BACKEND
 from .opencode_enrollment import load_opencode_enrollment
 from .provider_registration_ipc import UnixProviderAuthorizer
 from .runtime_factory import create_runtime
@@ -127,37 +128,48 @@ def create_deployment_app(config: SandboxdConfig):
         config, managed_enrollment=enrollment, managed_opencode_enrollment=opencode,
         managed_claude_enrollment=claude,
     )
-    if enrollment is None:
+    if enrollment is None and (opencode is None or opencode.model_id is None):
         return create_app(config, runtime=runtime)
-    authority = None
+    authorities = {}
 
     async def authorize(scope):
-        nonlocal authority
-        if not enrollment.admits(
-            image_digest=scope.image_digest, model_id=scope.model_id,
-            read_tool_requested=scope.read_tool is not None,
-            chat_requested=scope.chat is not None,
-        ):
+        if scope.backend == OPENCODE_BACKEND:
+            policy = opencode
+            admitted = policy is not None and policy.admits(
+                image_digest=scope.image_digest, model_id=scope.model_id
+            )
+        elif scope.backend == BACKEND:
+            policy = enrollment
+            admitted = policy is not None and policy.admits(
+                image_digest=scope.image_digest, model_id=scope.model_id,
+                read_tool_requested=scope.read_tool is not None,
+                chat_requested=scope.chat is not None,
+            )
+        else:
             return False
+        if not admitted:
+            return False
+        authority = authorities.get(scope.backend)
         if authority is None:
             try:
                 authority = UnixProviderAuthorizer(
-                    enrollment.authority_root,
-                    app_uid=enrollment.app_uid,
-                    app_gid=enrollment.app_gid,
-                    socket_group=enrollment.socket_group,
+                    policy.authority_root,
+                    app_uid=policy.app_uid,
+                    app_gid=policy.app_gid,
+                    socket_group=policy.socket_group,
                 )
             except OSError, RuntimeError:
                 # A daemon can start before the App. No scope is admitted
                 # until it sees the protected listener and its real peer.
                 return False
-        return await authority(scope) and enrollment.current()
+            authorities[scope.backend] = authority
+        return await authority(scope) and policy.current()
 
     return create_app(
         config,
         runtime=runtime,
-        managed_models=frozenset({enrollment.model_id}),
-        enrollment_image_digest=enrollment.image_digest,
+        managed_models=frozenset({enrollment.model_id}) if enrollment else frozenset(),
+        enrollment_image_digest=enrollment.image_digest if enrollment else None,
         authorize_provider_registration=authorize,
     )
 

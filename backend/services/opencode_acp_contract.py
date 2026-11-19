@@ -11,16 +11,29 @@ from typing import Protocol
 from uuid import UUID
 
 from backend.services.platform_runtime import PlatformRuntimeError
+from sandboxer.src.sakura_ai_sandboxer.opencode_enrollment import (
+    OPENCODE_VERSION as _VERSION,
+)
+from sandboxer.src.sakura_ai_sandboxer.opencode_profile import (
+    OPENCODE_EMPTY_OR_SLASH_PROMPT as _EMPTY_OR_SLASH_PROMPT,
+)
+from sandboxer.src.sakura_ai_sandboxer.opencode_profile import (
+    OPENCODE_PROTOCOL as _PROTOCOL,
+)
+from sandboxer.src.sakura_ai_sandboxer.opencode_profile import (
+    OPENCODE_SESSION_ID as _SESSION_ID,
+)
+from sandboxer.src.sakura_ai_sandboxer.opencode_profile import (
+    OPENCODE_TEXT_MODE as _MODE,
+)
+from sandboxer.src.sakura_ai_sandboxer.opencode_profile import (
+    OpenCodeProviderRelay,
+    text_profile,
+)
 
-_VERSION = "1.19.6"
-_PROTOCOL = 1
-_MODE = "sakura-text"
 _CWD = "/workspace"
-OPENCODE_RELAY_MODEL = "sakura/selected"
-_SESSION_ID = re.compile(r"ses_[A-Za-z0-9_-]{1,124}")
 _MESSAGE_ID = re.compile(r"msg_[A-Za-z0-9_-]{1,124}")
 _MODEL_ID = re.compile(r"[A-Za-z0-9_.-]{1,50}/[A-Za-z0-9_./:@-]{1,160}")
-_EMPTY_OR_SLASH_PROMPT = re.compile(r"^[\s\ufeff]*(?:/|$)")
 _MAX_PROMPT_BYTES = 64 * 1024
 _MAX_TRANSCRIPT_BYTES = 512 * 1024
 _STOP_REASONS = ("end_turn", "cancelled", "max_tokens", "refusal")
@@ -31,25 +44,6 @@ _BUILTIN_COMMANDS = ("init", "review", "compact", "customize-opencode")
 
 class OpenCodeError(PlatformRuntimeError):
     """Fixed diagnostics only. Peer error messages may contain private data."""
-
-
-@dataclass(frozen=True, slots=True)
-class OpenCodeProviderRelay:
-    """Model limits and the loopback listener owned by the isolated launcher."""
-
-    port: int
-    context_tokens: int
-    output_tokens: int
-
-    def __post_init__(self) -> None:
-        if (
-            type(self.port) is not int
-            or not 1 <= self.port <= 65535
-            or type(self.context_tokens) is not int
-            or type(self.output_tokens) is not int
-            or not 0 < self.output_tokens <= self.context_tokens
-        ):
-            raise ValueError("Invalid OpenCode provider relay")
 
 
 @dataclass(frozen=True)
@@ -76,50 +70,10 @@ class OpenCodeLaunch:
         """Fixed settings overlay. The isolated host must supply a clean environment."""
         if self.model is None:
             raise OpenCodeError("opencode_model_unavailable")
-        configuration = {
-            "model": self.model,
-            "small_model": self.model,
-            "enabled_providers": [self.model.split("/", 1)[0]],
-            "default_agent": _MODE,
-            "agent": {
-                _MODE: {"mode": "primary", "permission": {"*": "deny"}},
-                "title": {"disable": True},
-                "summary": {"disable": True},
-            },
-            "permission": {"*": "deny"},
-            "share": "disabled",
-            "snapshot": False,
-            "plugin": [],
-            "mcp": {},
-        }
-        if (relay := self.provider_relay) is not None:
-            if self.model != OPENCODE_RELAY_MODEL:
-                raise OpenCodeError("opencode_model_mismatch")
-            configuration["provider"] = {
-                "sakura": {
-                    "name": "Sakura AI",
-                    "npm": "@ai-sdk/openai-compatible",
-                    "options": {
-                        "apiKey": "sakura-loopback",
-                        "baseURL": f"http://127.0.0.1:{relay.port}/v1",
-                        "timeout": False,
-                        "headerTimeout": False,
-                        "chunkTimeout": False,
-                    },
-                    "models": {
-                        "selected": {
-                            "name": "Selected model",
-                            "limit": {
-                                "context": relay.context_tokens,
-                                "output": relay.output_tokens,
-                            },
-                            "tool_call": False,
-                            "attachment": False,
-                            "reasoning": False,
-                        },
-                    },
-                }
-            }
+        try:
+            configuration = text_profile(self.model, self.provider_relay)
+        except ValueError:
+            raise OpenCodeError("opencode_model_mismatch") from None
         return {
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
             "OPENCODE_DISABLE_AUTOUPDATE": "1",

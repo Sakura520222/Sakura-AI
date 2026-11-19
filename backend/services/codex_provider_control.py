@@ -13,18 +13,13 @@ from dataclasses import dataclass, field
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
-from sqlalchemy import select
 
 from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.core.ai_protocol.models import ProtocolFamily, ResolvedModel
 from backend.core.config import get_settings
 from backend.core.log_sanitizer import sensitive_log_scope
-from backend.core.time_service import now_utc
 from backend.models import database
-from backend.models.agent_team_models import AgentTeamTask, AgentTeamTaskStatus
 from backend.models.chat_models import ChatTurn
-from backend.models.service_execution_models import ServiceExecutionOwnership
-from backend.services.agent_team.execution import execution_workspace_key
 from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
 from backend.services.billing_context import get_billing_context
 from backend.services.billing_service import BillingError
@@ -41,6 +36,7 @@ from backend.services.codex_responses_meter import (
     CodexResponsesIdentity,
     CodexResponsesRejected,
 )
+from backend.services.managed_agent_scope import managed_agent_task_is_live
 from backend.services.service_execution_capacity import ExecutionOwnership
 from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import (
     codex_chat_provider_call_id,
@@ -240,53 +236,28 @@ class CodexProviderControl:
         self._read_result: str | None = None
 
     async def _live(self) -> bool:
+        if self._chat is None:
+            assert self._task_id is not None and self._round is not None
+            return await managed_agent_task_is_live(
+                self._runner,
+                self._owner,
+                task_id=self._task_id,
+                execution_round=self._round,
+                user_id=self._billing.user_id,
+                session_factory=self._factory,
+            )
         if self._factory is None:
             return False
         async with self._factory() as db:
-            if self._chat is not None:
-                return (
-                    await db.scalar(
-                        active_chat_turn(self._chat, self._owner).where(
-                            ChatTurn.codex_image_digest == self._image,
-                            ChatTurn.codex_workspace_key == self._runner.workspace_key,
-                        )
-                    )
-                    == self._chat.turn_id
-                )
-            workspace = await db.scalar(
-                select(AgentTeamTask.workspace_path)
-                .join(
-                    ServiceExecutionOwnership,
-                    ServiceExecutionOwnership.operation_id
-                    == AgentTeamTask.billing_operation_id,
-                )
-                .where(
-                    AgentTeamTask.id == self._task_id,
-                    AgentTeamTask.execution_round == self._round,
-                    AgentTeamTask.status.in_(
-                        (
-                            AgentTeamTaskStatus.EDITING.value,
-                            AgentTeamTaskStatus.ITERATING.value,
-                        )
-                    ),
-                    ServiceExecutionOwnership.token == self._owner.token,
-                    ServiceExecutionOwnership.operation_id == self._owner.operation_id,
-                    ServiceExecutionOwnership.owner_id == self._owner.owner_id,
-                    ServiceExecutionOwnership.feature == "agent",
-                    ServiceExecutionOwnership.user_id == self._billing.user_id,
-                    ServiceExecutionOwnership.state == "running",
-                    ServiceExecutionOwnership.expires_at > now_utc(),
-                )
-            )
-        if not workspace:
-            return False
-        try:
             return (
-                execution_workspace_key(workspace, self._runner.workspace_service)
-                == self._runner.workspace_key
+                await db.scalar(
+                    active_chat_turn(self._chat, self._owner).where(
+                        ChatTurn.codex_image_digest == self._image,
+                        ChatTurn.codex_workspace_key == self._runner.workspace_key,
+                    )
+                )
+                == self._chat.turn_id
             )
-        except ValueError:
-            return False
 
     async def _require_live(self) -> None:
         if get_billing_context() != self._billing or not await self._live():

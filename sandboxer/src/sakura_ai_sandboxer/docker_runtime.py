@@ -1083,7 +1083,9 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         deadline: float,
     ) -> _DockerBackendChannel:
         backend = launch.backend
-        initialization = backend in _INIT_ENVIRONMENTS
+        binding = launch.provider_binding
+        metered_opencode = backend == OPENCODE_BACKEND and binding is not None
+        initialization = backend in _INIT_ENVIRONMENTS and not metered_opencode
         enrollment = self._managed_enrollment if backend == BACKEND else None
         init_enrollment = None
         if backend == OPENCODE_BACKEND:
@@ -1122,11 +1124,19 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             or not _MANAGED_ID_RE.fullmatch(request_id)
         ):
             raise InvalidRequestError("managed backend workspace or request is invalid")
-        binding = launch.provider_binding
         if binding is not None and (
-            binding.runtime_id != request_id or not binding.model_id
+            binding.runtime_id != request_id
+            or not binding.model_id
+            or (binding.opencode_profile is not None) != metered_opencode
         ):
             raise InvalidRequestError("managed provider binding does not match the session")
+        if metered_opencode and (
+            init_enrollment is None
+            or not init_enrollment.admits(
+                image_digest=launch.image_digest, model_id=binding.model_id
+            )
+        ):
+            raise RuntimeUnavailableError("managed OpenCode enrollment is unavailable")
         if enrollment is not None and (
             binding is None
             or not enrollment.admits(image_digest=launch.image_digest, model_id=binding.model_id)
@@ -1138,7 +1148,9 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         try:
             self._verify_managed_snapshot(snapshot, cancel_event)
             image = await self._inspect_managed_image(reference, deadline, backend=backend)
-            mount_workspace = enrollment is None and backend != CLAUDE_BACKEND
+            mount_workspace = (
+                enrollment is None and backend != CLAUDE_BACKEND and not metered_opencode
+            )
             if mount_workspace and self._command_runner is None:
                 try:
                     await self._ensure_workspace_handoff(snapshot, None)
@@ -1165,6 +1177,12 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                     max_response_bytes=self.config.max_output_bytes,
                     verify_owner=verify_provider_owner,
                 )
+            if initialization:
+                argv = command[1:]
+            elif metered_opencode:
+                argv = (*_MANAGED_PROVIDER_ARGV, "opencode")
+            else:
+                argv = _MANAGED_PROVIDER_ARGV if provider_socket else command
             create_argv = self._build_container_argv(
                 request_id=request_id,
                 workspace_key=workspace_key,
@@ -1175,7 +1193,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 read_only=True,
                 git_mount_plan=None,
                 image=image,
-                command=command[1:] if initialization else (_MANAGED_PROVIDER_ARGV if provider_socket else command),
+                command=argv,
                 managed=True,
                 provider_socket=provider_socket,
                 init_backend=backend if initialization else None,

@@ -29,6 +29,7 @@ from .managed_protocol import (
     MAX_LINE_BYTES,
     OPENCODE_BACKEND,
     ManagedBackendStart,
+    MeteredOpenCodeFrames,
     claude_initialize_response,
     claude_startup_notice,
     is_read_tool_reply,
@@ -113,6 +114,7 @@ class _Session:
     last_line: str | None = None
     expires_at: float | None = None
     provider: ProviderBroker | None = None
+    opencode: MeteredOpenCodeFrames | None = None
     registration_task: asyncio.Task | None = None
 
 
@@ -180,6 +182,9 @@ class ManagedBackendSessions:
         registration: RegisteredProviderStart | None = None,
     ) -> dict:
         diagnostic = request.backend in self._diagnostic_images
+        metered_opencode = (
+            registration is not None and request.backend == OPENCODE_BACKEND
+        )
         image = (
             self._diagnostic_images[request.backend]
             if diagnostic
@@ -204,11 +209,11 @@ class ManagedBackendSessions:
             )
         if registration is not None:
             if (
-                diagnostic
+                (diagnostic and not metered_opencode)
                 or self._authorize_provider is None
                 or registration.image_digest != image
                 or registration.backend != request.backend
-                or registration.model_id not in self._models
+                or (not metered_opencode and registration.model_id not in self._models)
                 or registration.request_id != request.request_id
                 or registration.workspace_key != request.workspace_key
                 or await self._authorize_provider(registration) is not True
@@ -232,6 +237,8 @@ class ManagedBackendSessions:
                 ),
                 on_progress=lambda: self._progress(record),
             )
+        if metered_opencode:
+            record.opencode = MeteredOpenCodeFrames()
         async with self._lock:
             now = _now()
             self._sessions = {
@@ -355,7 +362,8 @@ class ManagedBackendSessions:
             else None
         )
         if record.request.backend == OPENCODE_BACKEND:
-            validate_opencode_initialize(line, self.max_line_bytes, sequence)
+            if record.opencode is None:
+                validate_opencode_initialize(line, self.max_line_bytes, sequence)
         elif record.request.backend == CLAUDE_BACKEND:
             validate_claude_initialize(line, self.max_line_bytes, sequence)
         else:
@@ -375,6 +383,8 @@ class ManagedBackendSessions:
                 return {"sequence": sequence, "delivered": True}
             if sequence != record.write_sequence:
                 raise RequestConflictError("backend input sequence does not match")
+            if record.opencode is not None:
+                record.opencode.admit_input(line, self.max_line_bytes, sequence)
             if read_tool is not None:
                 frame = parse_line(line, self.max_line_bytes)
                 if is_read_tool_reply(frame):
@@ -415,8 +425,10 @@ class ManagedBackendSessions:
                 }
             if sequence != record.read_sequence:
                 raise RequestConflictError("backend output sequence does not match")
-            if record.request.backend in self._diagnostic_images and (
-                sequence != 0 or record.write_sequence != 1
+            if (
+                record.request.backend in self._diagnostic_images
+                and record.opencode is None
+                and (sequence != 0 or record.write_sequence != 1)
             ):
                 raise RequestConflictError("backend initialization is not pending")
             if record.read_task is None:
@@ -437,13 +449,15 @@ class ManagedBackendSessions:
                     await asyncio.shield(self._schedule_close(record))
                     return {"sequence": sequence, "state": "closed"}
                 frame = parse_line(line, self.max_line_bytes)
-                if record.request.backend == OPENCODE_BACKEND:
+                await self._verify_workspace(record)
+                if record.opencode is not None:
+                    decoded = record.opencode.admit_output(frame, line)
+                elif record.request.backend == OPENCODE_BACKEND:
                     decoded = opencode_initialize_response(frame)
                 elif record.request.backend == CLAUDE_BACKEND:
                     decoded = claude_initialize_response(frame)
                 else:
                     decoded = line.decode()
-                await self._verify_workspace(record)
                 if (
                     frame.get("method") == "item/tool/call"
                     and record.provider is not None

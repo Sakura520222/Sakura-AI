@@ -8,6 +8,7 @@ import json
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from typing import Literal
+from uuid import UUID
 
 from pydantic import Field, StrictFloat, StrictInt, StrictStr, model_validator
 
@@ -26,8 +27,17 @@ from .errors import (
     RequestConflictError,
     RuntimeUnavailableError,
 )
-from .managed_protocol import ManagedBackendStart
+from .managed_protocol import BACKEND, OPENCODE_BACKEND, ManagedBackendStart
 from .models import StrictModel
+from .opencode_profile import (
+    OPENCODE_RELAY_MODEL,
+    OPENCODE_RELAY_PORT,
+    OpenCodeProviderRelay,
+    text_profile,
+)
+from .opencode_profile import (
+    provider_call_id as opencode_provider_call_id,
+)
 from .provider_socket import (
     PROVIDER_READ_PROGRESS_FRAME,
     ProviderSocketBinding,
@@ -113,6 +123,23 @@ def _text_output_item(item: object) -> bool:
     )
 
 
+class OpenCodeModelLimits(StrictModel):
+    context_tokens: StrictInt = Field(gt=0)
+    output_tokens: StrictInt = Field(gt=0)
+
+    @model_validator(mode="after")
+    def validate_context(self):
+        if self.output_tokens > self.context_tokens:
+            raise ValueError("OpenCode output limit exceeds model context")
+        return self
+
+    def provider_profile(self) -> bytes:
+        relay = OpenCodeProviderRelay(
+            OPENCODE_RELAY_PORT, self.context_tokens, self.output_tokens
+        )
+        return json.dumps(text_profile(OPENCODE_RELAY_MODEL, relay)).encode()
+
+
 class RegisteredProviderStart(ManagedBackendStart):
     task_id: StrictInt | None = Field(default=None, gt=0)
     execution_round: StrictInt | None = Field(default=None, ge=0)
@@ -122,19 +149,29 @@ class RegisteredProviderStart(ManagedBackendStart):
     read_idle_seconds: StrictFloat = Field(gt=0.0, allow_inf_nan=False)
     read_tool: CodexReadToolSpec | None = None
     chat: CodexChatScope | None = None
+    opencode_limits: OpenCodeModelLimits | None = None
 
     @model_validator(mode="after")
     def one_execution_carrier(self):
-        if self.chat is not None:
+        task = self.task_id is not None and self.execution_round is not None
+        if self.backend == OPENCODE_BACKEND:
             valid = (
-                self.backend == "codex_app_server"
-                and self.task_id is None
+                task
+                and self.chat is None
+                and self.read_tool is None
+                and self.opencode_limits is not None
+            )
+        elif self.backend != BACKEND or self.opencode_limits is not None:
+            valid = False
+        elif self.chat is not None:
+            valid = (
+                self.task_id is None
                 and self.execution_round is None
                 and self.read_tool is not None
                 and self.read_tool.name == CHAT_EVIDENCE_TOOL
             )
         else:
-            valid = self.task_id is not None and self.execution_round is not None
+            valid = task
         if not valid:
             raise ValueError(
                 "managed provider requires one authorized execution carrier"
@@ -150,6 +187,10 @@ class RegisteredProviderStart(ManagedBackendStart):
                 continuation=continuation,
             )
         assert self.task_id is not None and self.execution_round is not None
+        if self.backend == OPENCODE_BACKEND:
+            return opencode_provider_call_id(
+                self.task_id, self.execution_round, self.request_id
+            )
         return codex_provider_call_id(
             self.task_id,
             self.execution_round,
@@ -197,6 +238,7 @@ class _ProviderCall:
         self._last_digest: bytes | None = None
         self._completed_event = False
         self._response_id: str | None = None
+        self._opencode_usage = False
         self.exchange: CodexToolExchange | None = None
 
     @property
@@ -252,7 +294,8 @@ class _ProviderCall:
         ):
             raise RequestConflictError("managed provider sequence does not match")
         completing = (
-            frame.kind == "completed"
+            self.registration.backend == BACKEND
+            and frame.kind == "completed"
             and self._completed_event
             and self._pending is not None
             and self._pending.kind == "event"
@@ -263,7 +306,10 @@ class _ProviderCall:
         if frame.kind == "event":
             assert frame.event is not None
             try:
-                self._accept_event(frame.event)
+                if self.registration.backend == OPENCODE_BACKEND:
+                    self._accept_opencode_event(frame.event)
+                else:
+                    self._accept_event(frame.event)
             except ToolWireRejected as error:
                 raise InvalidRequestError(str(error)) from None
         elif frame.kind == "completed" and not self._completed_event:
@@ -271,12 +317,78 @@ class _ProviderCall:
 
         self._pending = frame
         if not completing:
-            self._encoded = data
+            self._encoded = (
+                b"data: [DONE]\n\n"
+                if frame.kind == "completed"
+                and self.registration.backend == OPENCODE_BACKEND
+                else data
+            )
         self._next_sequence += 1
         self._last_digest = digest
         self._progress()
         self._wake.set()
         return {"state": "accepted", "sequence": frame.sequence}
+
+    def _accept_opencode_event(self, event: dict) -> None:
+        identity = event.get("id")
+        try:
+            valid_id = isinstance(identity, str) and str(UUID(identity)) == identity
+        except ValueError:
+            valid_id = False
+        fields = {"id", "object", "created", "model", "choices"}
+        choices = event.get("choices")
+        if (
+            not valid_id
+            or self._response_id is not None
+            and self._response_id != identity
+            or event.get("object") != "chat.completion.chunk"
+            or type(event.get("created")) is not int
+            or event["created"] != 0
+            or event.get("model") != OPENCODE_RELAY_MODEL.split("/", 1)[1]
+            or not isinstance(choices, list)
+        ):
+            raise InvalidRequestError("managed OpenCode stream identity is invalid")
+        if choices == []:
+            usage = event.get("usage")
+            if (
+                not self._completed_event
+                or self._opencode_usage
+                or event.keys() != fields | {"usage"}
+                or not isinstance(usage, dict)
+                or usage.keys()
+                != {"prompt_tokens", "completion_tokens", "total_tokens"}
+                or any(type(value) is not int or value < 0 for value in usage.values())
+                or usage["prompt_tokens"] + usage["completion_tokens"]
+                != usage["total_tokens"]
+            ):
+                raise InvalidRequestError("managed OpenCode usage is invalid")
+            self._opencode_usage = True
+            return
+        if (
+            self._completed_event
+            or event.keys() != fields
+            or len(choices) != 1
+            or not isinstance(choice := choices[0], dict)
+            or choice.keys() != {"index", "delta", "finish_reason"}
+            or type(choice["index"]) is not int
+            or choice["index"] != 0
+        ):
+            raise InvalidRequestError("managed OpenCode output is invalid")
+        delta, reason = choice["delta"], choice["finish_reason"]
+        if reason is None:
+            if (
+                not isinstance(delta, dict)
+                or delta.keys() != {"role", "content"}
+                or delta["role"] != "assistant"
+                or not isinstance(delta["content"], str)
+                or not delta["content"]
+            ):
+                raise InvalidRequestError("managed OpenCode text is invalid")
+        elif reason in ("stop", "length", "content_filter") and delta == {}:
+            self._completed_event = True
+        else:
+            raise InvalidRequestError("managed OpenCode terminal frame is invalid")
+        self._response_id = identity
 
     def _accept_event(self, event: dict) -> None:
         kind = event.get("type")
@@ -367,7 +479,7 @@ class _ProviderCall:
             )
         if self._used:
             raise RequestConflictError("managed provider request is already used")
-        if not projected_tool:
+        if not projected_tool and self.registration.backend == BACKEND:
             validate_provider_request(request, self.registration.model_id)
         if (
             len(json.dumps(request, ensure_ascii=True).encode())
@@ -383,7 +495,9 @@ class _ProviderCall:
         try:
             while not self._revoked:
                 if self._pending is None or (
-                    self._completed_event and self._pending.kind == "event"
+                    self.registration.backend == BACKEND
+                    and self._completed_event
+                    and self._pending.kind == "event"
                 ):
                     # Native Codex may close HTTP immediately on the last
                     # event. Hold it until the App seals the metered stream.
@@ -443,12 +557,14 @@ class ProviderBroker:
         return self._first.call_id
 
     def binding(self, runtime_id: str) -> ProviderSocketBinding:
+        limits = self.registration.opencode_limits
         return ProviderSocketBinding(
             runtime_id,
             self.registration.model_id,
             self.open_stream,
             self.registration.read_idle_seconds,
             read_tool=self._second is not None,
+            opencode_profile=limits.provider_profile() if limits is not None else None,
         )
 
     def revoke(self) -> None:
