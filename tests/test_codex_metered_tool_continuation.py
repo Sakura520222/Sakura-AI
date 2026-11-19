@@ -51,8 +51,8 @@ from tests.test_codex_responses_meter import (
 evidence = evidence_fixture
 sql_runtime = runtime_fixture
 
-_CONTEXT = BillingContext(1, "codex-tool-fixture", "agent_task", {"task_id": 73})
-_TASK = _CONTEXT.source["task_id"]
+_CONTEXT = BillingContext(1, "codex-tool-fixture", "agent", {"agent_task_id": 73})
+_TASK = _CONTEXT.source["agent_task_id"]
 _ROUND = 4
 _SESSION = uuid5(
     NAMESPACE_URL,

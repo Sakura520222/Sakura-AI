@@ -6,9 +6,12 @@ import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
+
+from jsonschema import Draft202012Validator
+from referencing import Registry
 
 from sandboxer.src.sakura_ai_sandboxer.codex_approvals import (
     NATIVE_APPROVAL_PARAMETERS,
@@ -27,6 +30,9 @@ _TURN_EVENTS = {
     "turn/completed",
 }
 _TEXT_ITEMS = {"userMessage", "agentMessage", "reasoning", "plan", "contextCompaction"}
+_TOOL_REQUEST = "item/tool/call"
+_TOOL_ITEM = "dynamicToolCall"
+_TOOL_VERSION = re.compile(r"(?<![0-9])0\.170\.0(?![0-9])")
 
 
 class CodexAppServerTransport(Protocol):
@@ -51,6 +57,7 @@ class _State(StrEnum):
     IDLE = "idle"
     STARTING = "starting"
     ACTIVE = "active"
+    FINISHED = "finished"
     UNCERTAIN = "uncertain"
     CLOSED = "closed"
 
@@ -61,6 +68,130 @@ class CodexTurnResult:
     turn_id: str
     status: str
     usage_event_observed: bool
+
+
+@dataclass(frozen=True)
+class CodexReadOnlyTool:
+    """One definition selected by a trusted, already authorized host lane."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class CodexReadOnlyCall:
+    thread_id: str
+    turn_id: str
+    call_id: str
+    tool: str
+    arguments: dict[str, Any] = field(repr=False)
+
+
+@dataclass(frozen=True)
+class _ToolDefinition:
+    wire: dict
+    validator: Draft202012Validator
+
+    @classmethod
+    def prepare(cls, tool: CodexReadOnlyTool) -> _ToolDefinition:
+        if (
+            not isinstance(tool, CodexReadOnlyTool)
+            or not isinstance(tool.description, str)
+            or not tool.description.strip()
+        ):
+            raise CodexProtocolError("Invalid authorized Codex tool definition")
+        name = _identifier(tool.name)
+        try:
+            schema = json.loads(json.dumps(tool.input_schema, allow_nan=False))
+            if (
+                not isinstance(schema, dict)
+                or schema.get("type") != "object"
+                or schema.get("additionalProperties") is not False
+            ):
+                raise ValueError
+            Draft202012Validator.check_schema(schema)
+        except Exception:
+            raise CodexProtocolError("Invalid authorized Codex tool schema") from None
+        return cls(
+            {
+                "type": "function",
+                "name": name,
+                "description": tool.description,
+                "inputSchema": schema,
+            },
+            Draft202012Validator(schema, registry=Registry()),
+        )
+
+    def identity(self, payload: dict, id_key: str) -> tuple[str, str]:
+        if (
+            payload.get("tool") != self.wire["name"]
+            or payload.get("namespace") is not None
+        ):
+            raise CodexProtocolError("Unapproved native Codex tool")
+        call_id = _identifier(payload.get(id_key))
+        arguments = _mapping(payload.get("arguments"))
+        try:
+            canonical = json.dumps(
+                arguments, sort_keys=True, separators=(",", ":"), allow_nan=False
+            )
+            valid = self.validator.is_valid(arguments)
+        except Exception:
+            raise CodexProtocolError("Invalid native Codex tool arguments") from None
+        if not valid:
+            raise CodexProtocolError("Invalid native Codex tool arguments")
+        return call_id, canonical
+
+
+@dataclass(repr=False)
+class _ToolTurn:
+    definition: _ToolDefinition
+    execute: Callable[[CodexReadOnlyCall], Awaitable[str]]
+    started: tuple[str, str] | None = None
+    requested: tuple[str, str] | None = None
+    rpc_id: int | str | None = None
+    replied: bool = False
+    finished: bool = False
+
+    def request(self, frame: dict, thread_id: str, turn_id: str) -> None:
+        params = _mapping(frame.get("params"))
+        rpc_id = frame.get("id")
+        if (
+            self.requested is not None
+            or frame.keys() != {"method", "id", "params"}
+            or not (
+                type(rpc_id) is int
+                and 0 <= rpc_id < 2**53
+                or isinstance(rpc_id, str)
+                and _IDENTIFIER.fullmatch(rpc_id)
+            )
+            or params.keys()
+            - {"threadId", "turnId", "callId", "tool", "arguments", "namespace"}
+            or params.get("threadId") != thread_id
+            or params.get("turnId") != turn_id
+        ):
+            raise CodexProtocolError("Unverified native Codex tool request")
+        self.requested = self.definition.identity(params, "callId")
+        self.rpc_id = rpc_id
+
+    def observe(self, method: str, item: dict) -> None:
+        identity = self.definition.identity(item, "id")
+        if method == "item/started":
+            if self.started is not None or item.get("status") != "inProgress":
+                raise CodexProtocolError("Unverified native Codex tool start")
+            self.started = identity
+        else:
+            succeeded = item.get("success")
+            if (
+                self.finished
+                or not self.replied
+                or identity != self.started
+                or item.get("status") != "completed"
+                or succeeded is not None
+                and succeeded is not True
+            ):
+                raise CodexProtocolError("Unverified native Codex tool completion")
+            self.finished = True
 
 
 def codex_runtime_diagnostics() -> dict:
@@ -111,6 +242,7 @@ class CodexAppServerSession:
         self._turn_id: str | None = None
         self._interrupt_id: int | None = None
         self._interrupt_acknowledged = False
+        self._read_only_tool: _ToolDefinition | None = None
 
     def _require(self, expected: _State) -> None:
         if self._state is not expected:
@@ -124,7 +256,7 @@ class CodexAppServerSession:
         self._next_id += 1
         return self._next_id
 
-    async def _send(self, frame: dict) -> None:
+    async def _send(self, frame: dict, *, tool_reply: bool = False) -> None:
         try:
             line = (
                 json.dumps(frame, ensure_ascii=True, allow_nan=False).encode() + b"\n"
@@ -132,6 +264,10 @@ class CodexAppServerSession:
             if len(line) > _MAX_LINE_BYTES:
                 raise CodexProtocolError("Codex request exceeds the line limit")
             async with self._write_lock:
+                if tool_reply and (
+                    self._state is not _State.ACTIVE or self._interrupt_id is not None
+                ):
+                    raise CodexProtocolError("Codex tool turn no longer owns its reply")
                 await self._transport.send_line(line)
         except OSError, ValueError, TypeError:
             raise CodexProtocolError("Codex transport write failed") from None
@@ -179,7 +315,12 @@ class CodexAppServerSession:
         return _mapping(frame.get("result"))
 
     async def _request(
-        self, method: str, params: dict, early: list[dict] | None = None
+        self,
+        method: str,
+        params: dict,
+        early: list[dict] | None = None,
+        *,
+        read_only_tool: bool = False,
     ):
         request_id = self._reserve_id()
         await self._send({"id": request_id, "method": method, "params": params})
@@ -187,20 +328,27 @@ class CodexAppServerSession:
             frame = await self._receive()
             if "method" not in frame:
                 return self._result(frame, request_id)
-            if "id" in frame:
-                await self._decline(frame)
-            elif early is not None and frame["method"] in _TURN_EVENTS:
+            is_tool_request = read_only_tool and frame["method"] == _TOOL_REQUEST
+            if early is not None and (
+                is_tool_request
+                or ("id" not in frame and frame["method"] in _TURN_EVENTS)
+            ):
                 if len(early) >= _MAX_EARLY_EVENTS:
                     raise CodexProtocolError(
                         "Too many Codex events before the turn acknowledgement"
                     )
                 early.append(frame)
+            elif "id" in frame:
+                await self._decline(frame)
 
     async def initialize(self) -> None:
+        await self._initialize(experimental_tools=False)
+
+    async def _initialize(self, *, experimental_tools: bool) -> None:
         self._require(_State.NEW)
         self._state = _State.INITIALIZING
         try:
-            await self._request(
+            result = await self._request(
                 "initialize",
                 {
                     "clientInfo": {
@@ -208,14 +356,35 @@ class CodexAppServerSession:
                         "title": "Sakura AI",
                         "version": "0.1",
                     },
+                    **(
+                        {"capabilities": {"experimentalApi": True}}
+                        if experimental_tools
+                        else {}
+                    ),
                 },
             )
+            if experimental_tools:
+                agent = result.get("userAgent")
+                if not isinstance(agent, str) or not _TOOL_VERSION.search(agent):
+                    raise CodexProtocolError(
+                        "Codex tool protocol is not the pinned version"
+                    )
             await self._send({"method": "initialized", "params": {}})
             self._require(_State.INITIALIZING)
         except BaseException:
             self._mark_uncertain()
             raise
         self._state = _State.INITIALIZED
+
+    async def open_tool_thread(self, *, model: str, tool: CodexReadOnlyTool) -> str:
+        """Open an ephemeral thread using a separately admitted read-only transport."""
+        self._require(_State.NEW)
+        model = _identifier(model)
+        approved = _ToolDefinition.prepare(tool)
+        await self._initialize(experimental_tools=True)
+        thread = await self._open_thread(model=model, read_only_tool=approved)
+        self._read_only_tool = approved
+        return thread
 
     async def open_thread(
         self,
@@ -227,6 +396,16 @@ class CodexAppServerSession:
         """Resume only an explicitly named, verified idle thread. Never replay its input."""
         self._require(_State.INITIALIZED)
         self._reject_tool_mode(approval_mode)
+        return await self._open_thread(model=model, resume_thread_id=resume_thread_id)
+
+    async def _open_thread(
+        self,
+        *,
+        model: str | None,
+        resume_thread_id: str | None = None,
+        read_only_tool: _ToolDefinition | None = None,
+    ) -> str:
+        self._require(_State.INITIALIZED)
         settings = {
             "cwd": "/workspace",
             "sandbox": "read-only",
@@ -241,12 +420,18 @@ class CodexAppServerSession:
         else:
             method = "thread/start"
             settings.update(model=_identifier(model))
+            if read_only_tool is not None:
+                settings.update(ephemeral=True, dynamicTools=[read_only_tool.wire])
         self._state = _State.OPENING
         try:
             result = await self._request(method, settings)
             self._verify_protected_thread(result)
             thread = _mapping(result.get("thread"))
             thread_id = _identifier(thread.get("id"))
+            if read_only_tool is not None and thread.get("ephemeral") is not True:
+                raise CodexProtocolError(
+                    "Codex did not confirm an ephemeral tool thread"
+                )
             if resume_thread_id is not None and (
                 thread_id != resume_thread_id
                 or _mapping(thread.get("status")).get("type") != "idle"
@@ -292,6 +477,32 @@ class CodexAppServerSession:
     ) -> CodexTurnResult:
         self._require(_State.IDLE)
         self._reject_tool_mode(approval_mode)
+        if self._read_only_tool is not None:
+            raise CodexProtocolError("Codex text turn requires a text-only thread")
+        return await self._run_turn(text, on_delta=on_delta)
+
+    async def run_tool_turn(
+        self,
+        text: str,
+        *,
+        execute: Callable[[CodexReadOnlyCall], Awaitable[str]],
+        on_delta: Callable[[str], Awaitable[None]] | None = None,
+    ) -> CodexTurnResult:
+        """Execute one authorized read and verify its native lifecycle and terminal result."""
+        self._require(_State.IDLE)
+        if self._read_only_tool is None or not callable(execute):
+            raise CodexProtocolError("Codex read-only tool lane is unavailable")
+        return await self._run_turn(
+            text, on_delta=on_delta, tool=_ToolTurn(self._read_only_tool, execute)
+        )
+
+    async def _run_turn(
+        self,
+        text: str,
+        *,
+        on_delta: Callable[[str], Awaitable[None]] | None,
+        tool: _ToolTurn | None = None,
+    ) -> CodexTurnResult:
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Codex turn text is required")
         self._state = _State.STARTING
@@ -308,12 +519,13 @@ class CodexAppServerSession:
                     "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
                 },
                 early,
+                read_only_tool=tool is not None,
             )
             turn = _mapping(result.get("turn"))
             self._require(_State.STARTING)
             self._turn_id = _identifier(turn.get("id"))
             self._state = _State.ACTIVE
-            turn_result = await self._read_turn(early, on_delta)
+            turn_result = await self._read_turn(early, on_delta, tool)
             self._require(_State.ACTIVE)
         except BaseException:
             self._mark_uncertain()
@@ -321,10 +533,43 @@ class CodexAppServerSession:
         self._turn_id = None
         self._interrupt_id = None
         self._interrupt_acknowledged = False
-        self._state = _State.IDLE
+        self._state = _State.IDLE if tool is None else _State.FINISHED
         return turn_result
 
-    async def _read_turn(self, early, on_delta) -> CodexTurnResult:
+    async def _answer_tool(self, tool: _ToolTurn) -> None:
+        if tool.started is None or tool.requested is None or tool.replied:
+            return
+        if tool.started != tool.requested or self._interrupt_id is not None:
+            raise CodexProtocolError("Native Codex tool is outside its admitted call")
+        call_id, arguments = tool.requested
+        call = CodexReadOnlyCall(
+            self._thread_id,
+            self._turn_id,
+            call_id,
+            tool.definition.wire["name"],
+            json.loads(arguments),
+        )
+        try:
+            text = await tool.execute(call)
+        except Exception:
+            raise CodexProtocolError("Authorized Codex read did not complete") from None
+        if not isinstance(text, str) or not text.strip():
+            raise CodexProtocolError("Invalid authorized Codex tool result")
+        tool.replied = True
+        await self._send(
+            {
+                "id": tool.rpc_id,
+                "result": {
+                    "success": True,
+                    "contentItems": [{"type": "inputText", "text": text}],
+                },
+            },
+            tool_reply=True,
+        )
+
+    async def _read_turn(
+        self, early, on_delta, tool: _ToolTurn | None = None
+    ) -> CodexTurnResult:
         buffered = iter(early)
         status = None
         usage_observed = False
@@ -335,6 +580,14 @@ class CodexAppServerSession:
             if frame is None:
                 frame = await self._receive()
             method = frame.get("method")
+            if tool is not None and method == _TOOL_REQUEST:
+                if status is not None:
+                    raise CodexProtocolError(
+                        "Native Codex tool request followed the terminal turn"
+                    )
+                tool.request(frame, self._thread_id, self._turn_id)
+                await self._answer_tool(tool)
+                continue
             if "id" in frame:
                 if method is not None:
                     await self._decline(frame)
@@ -351,6 +604,20 @@ class CodexAppServerSession:
             if method not in _TURN_EVENTS:
                 continue
             params = _mapping(frame.get("params"))
+            if tool is not None and method in {"item/started", "item/completed"}:
+                item = _mapping(params.get("item"))
+                if item.get("type") == _TOOL_ITEM:
+                    if (
+                        status is not None
+                        or params.get("threadId") != self._thread_id
+                        or params.get("turnId") != self._turn_id
+                    ):
+                        raise CodexProtocolError(
+                            "Native Codex tool event is outside the active turn"
+                        )
+                    tool.observe(method, item)
+                    await self._answer_tool(tool)
+                    continue
             if _identifier(params.get("threadId")) != self._thread_id:
                 continue
             if method == "turn/completed":
@@ -382,6 +649,8 @@ class CodexAppServerSession:
             elif method in {"item/started", "item/completed"}:
                 if _mapping(params.get("item")).get("type") not in _TEXT_ITEMS:
                     raise CodexProtocolError("Unverified native Codex tool event")
+        if tool is not None and status == "completed" and not tool.finished:
+            raise CodexProtocolError("Native Codex turn lacks verified tool completion")
         return CodexTurnResult(self._thread_id, self._turn_id, status, usage_observed)
 
     async def interrupt(self) -> bool:

@@ -31,6 +31,7 @@ from .managed_protocol import (
     ManagedBackendStart,
     claude_initialize_response,
     claude_startup_notice,
+    is_read_tool_reply,
     opencode_initialize_response,
     parse_line,
     validate_claude_initialize,
@@ -348,6 +349,11 @@ class ManagedBackendSessions:
         self, request_id: str, token: str | None, sequence: int, line: bytes
     ) -> dict:
         record = self._owned(request_id, token)
+        read_tool = (
+            record.provider.registration.read_tool
+            if record.provider is not None
+            else None
+        )
         if record.request.backend == OPENCODE_BACKEND:
             validate_opencode_initialize(line, self.max_line_bytes, sequence)
         elif record.request.backend == CLAUDE_BACKEND:
@@ -358,7 +364,9 @@ class ManagedBackendSessions:
                 if record.provider is not None
                 else self._models
             )
-            validate_input(line, self.max_line_bytes, allowed_models)
+            validate_input(
+                line, self.max_line_bytes, allowed_models, read_tool=read_tool
+            )
         digest = hashlib.sha256(line).digest()
         async with record.write_lock:
             channel = self._channel(record)
@@ -367,6 +375,11 @@ class ManagedBackendSessions:
                 return {"sequence": sequence, "delivered": True}
             if sequence != record.write_sequence:
                 raise RequestConflictError("backend input sequence does not match")
+            if read_tool is not None:
+                frame = parse_line(line, self.max_line_bytes)
+                if is_read_tool_reply(frame):
+                    assert record.provider is not None
+                    record.provider.admit_native_reply(frame)
             record.write_task = asyncio.create_task(channel.send_line(line))
             try:
                 await wait_task_until(
@@ -431,6 +444,13 @@ class ManagedBackendSessions:
                 else:
                     decoded = line.decode()
                 await self._verify_workspace(record)
+                if (
+                    frame.get("method") == "item/tool/call"
+                    and record.provider is not None
+                    and record.provider.registration.read_tool is not None
+                    and not record.provider.observe_native_call(frame)
+                ):
+                    return {"sequence": sequence, "state": "pending"}
             except asyncio.CancelledError:
                 # Leave a completed read cached on the task until the caller retries.
                 raise
@@ -446,7 +466,9 @@ class ManagedBackendSessions:
             return {"sequence": sequence, "state": "ready", "line": decoded}
 
     async def _read_backend_line(
-        self, record: _Session, channel: ManagedBackendChannel,
+        self,
+        record: _Session,
+        channel: ManagedBackendChannel,
     ) -> bytes:
         def progress():
             self._progress(record)

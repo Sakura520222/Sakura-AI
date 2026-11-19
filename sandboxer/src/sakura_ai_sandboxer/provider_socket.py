@@ -16,6 +16,7 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .codex_tool_policy import CodexReadToolSpec, canonical
 from .errors import CleanupFailedError, InvalidRequestError, RuntimeUnavailableError
 from .managed_protocol import parse_line
 
@@ -47,6 +48,7 @@ class ProviderSocketBinding:
     model_id: str
     open_metered_stream: Callable[[dict], AsyncGenerator[bytes]] = field(repr=False)
     read_idle_seconds: float
+    read_tool: bool = False
 
 
 def _text_input(value: object) -> bool:
@@ -174,11 +176,14 @@ def _is_native_declaration(tool: object) -> bool:
     )
 
 
-def _discard_native_fields(request: dict) -> dict:
+def _discard_native_fields(
+    request: dict, *, read_tool: CodexReadToolSpec | None = None
+) -> dict:
     """Project only the observed pinned v0.170.0 envelope onto the text lane."""
     metadata = request.get("client_metadata")
     tools = request.get("tools")
     cache_key = request.get("prompt_cache_key")
+    expected = canonical(read_tool.provider()) if read_tool is not None else None
     if (
         set(request) - _TEXT_FIELDS - _NATIVE_ENVELOPE
         or request.get("tool_choice") != "auto"
@@ -194,7 +199,13 @@ def _discard_native_fields(request: dict) -> dict:
         or request.get("include") not in ([], ["reasoning.encrypted_content"])
         or not isinstance(tools, list)
         or len(tools) > 16
-        or not all(map(_is_native_declaration, tools))
+        or not all(
+            _is_native_declaration(item)
+            or (expected is not None and canonical(item) == expected)
+            for item in tools
+        )
+        or expected is not None
+        and sum(canonical(item) == expected for item in tools) != 1
     ):
         raise InvalidRequestError("managed native Responses envelope is not admitted")
     for key_name, keys in (
@@ -233,7 +244,40 @@ def _discard_native_fields(request: dict) -> dict:
                 {key: value for key, value in item.items() if key != "id"}
             )
         projected["input"] = normalized
-    return {**projected, "tools": []}
+    return {
+        **projected,
+        "tools": [read_tool.provider()] if read_tool is not None else [],
+    }
+
+
+def project_tool_request(
+    request: dict,
+    model_id: str,
+    tool: CodexReadToolSpec,
+    *,
+    continuation: tuple[int, tuple[dict, ...]] | None = None,
+) -> dict:
+    """Project a native request after the broker has admitted its continuation."""
+    if continuation is not None:
+        input_count, suffix = continuation
+        request = {**request, "input": request["input"][:input_count]}
+    projected = _discard_native_fields(request, read_tool=tool)
+    messages = projected.get("input")
+    if (
+        not isinstance(messages, list)
+        or not _text_input(messages)
+        or projected.get("model") != model_id
+        or projected.get("stream") is not True
+        or projected.get("store") is not False
+        or not isinstance(projected.get("instructions", ""), str)
+    ):
+        raise InvalidRequestError("managed tool request fields are not admitted")
+    if continuation is not None:
+        # Reuse the attested provider items rather than the guest's
+        # reserialized reasoning. The final tool result was matched exactly.
+        projected["input"] = [*messages, *suffix]
+        projected["tools"] = []
+    return projected
 
 
 def normalize_provider_request(request: dict, model_id: str) -> dict:
@@ -263,7 +307,7 @@ def _identity(metadata: os.stat_result) -> tuple[int, int]:
 
 
 class ProviderSocket:
-    """One approved Responses call over a Linux peer-checked private socket."""
+    """Scoped Responses calls over a Linux peer-checked private socket."""
 
     def __init__(
         self,
@@ -289,7 +333,8 @@ class ProviderSocket:
         self._server: asyncio.Server | None = None
         self._close_lock = asyncio.Lock()
         self._connections: dict[asyncio.Task, asyncio.StreamWriter] = {}
-        self._claimed = False
+        self._text_claimed = False
+        self._connection_limit = 2 if binding.read_tool else 1
         self._revoked = False
         self._cleaned = False
 
@@ -414,7 +459,12 @@ class ProviderSocket:
         except OSError, AttributeError, RuntimeUnavailableError:
             writer.close()
             return
-        if self._revoked or uid != self._uid or gid != self._gid or self._connections:
+        if (
+            self._revoked
+            or uid != self._uid
+            or gid != self._gid
+            or len(self._connections) >= self._connection_limit
+        ):
             writer.close()
             return
         task = asyncio.create_task(self._serve(reader, writer))
@@ -438,14 +488,17 @@ class ProviderSocket:
                     b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                 )
                 return
-            if self._revoked or self._claimed:
+            if self._revoked or (not self._binding.read_tool and self._text_claimed):
                 await self._write(
                     writer,
                     b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                 )
                 return
             self.verify()
-            self._claimed = True
+            # Only the broker can distinguish the two authorized tool call legs
+            # from duplicate or premature connections.
+            if not self._binding.read_tool:
+                self._text_claimed = True
             stream = asyncio.create_task(self._send_stream(request, writer))
             peer = asyncio.create_task(reader.read(1))
             try:
@@ -507,6 +560,8 @@ class ProviderSocket:
                 raise InvalidRequestError("managed provider body is incomplete")
             body.extend(chunk)
         request = parse_line(bytes(body) + b"\n", _BODY_LIMIT + 1)
+        if self._binding.read_tool:
+            return request  # The broker verifies evidence before projecting or committing egress.
         return normalize_provider_request(request, self._binding.model_id)
 
     async def _write(self, writer: asyncio.StreamWriter, payload: bytes) -> None:

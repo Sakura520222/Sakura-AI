@@ -31,7 +31,7 @@ from tests.test_billing_usage_attribution import sql_runtime as runtime_fixture
 
 sql_runtime = runtime_fixture
 _SCOPE = CodexResponsesIdentity(17, "managed-session", "provider-request", "test-model")
-_CONTEXT = BillingContext(1, "codex-fixture-operation", "agent_task", {"task_id": 17})
+_CONTEXT = BillingContext(1, "codex-fixture-operation", "agent", {"agent_task_id": 17})
 _USAGE = {
     "input_tokens": 1000,
     "input_tokens_details": {"cached_tokens": 200},

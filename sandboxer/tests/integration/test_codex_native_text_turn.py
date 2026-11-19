@@ -18,6 +18,9 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from sandboxer.tests.integration import (
+    test_codex_native_dynamic_tool_contract as tool_fixture,
+)
 from sandboxer.tests.integration.codex_fixture_diagnostics import (
     NativeFixtureDiagnostics,
 )
@@ -32,6 +35,7 @@ _MARKER = "SAKURA_NATIVE_FIXTURE_OK"
 _IMAGE = os.getenv("SAKURA_CODEX_TEXT_FIXTURE_IMAGE")
 _ENROLLED_IMAGE = os.getenv("SAKURA_CODEX_ENROLLED_FIXTURE_IMAGE")
 _LIVE_ROLE = os.getenv("SAKURA_CODEX_TEXT_LIVE_ROLE", "").strip()
+_LIVE_READ_TOOL = os.getenv("SAKURA_CODEX_LIVE_READ_TOOL") == "1"
 _ROOT = Path(__file__).resolve().parents[3]
 _BASE = "/v1/runtime-sessions"
 
@@ -109,12 +113,20 @@ def _upstream_frames(model_id):
 
 
 class SyntheticSSE(httpx.AsyncByteStream):
-    def __init__(self, model_id):
+    def __init__(self, model_id, *, tool_leg=None):
         self.model_id = model_id
+        self.tool_leg = tool_leg
 
     async def __aiter__(self):
-        for frame in _upstream_frames(self.model_id):
-            yield frame
+        if self.tool_leg is None:
+            for frame in _upstream_frames(self.model_id):
+                yield frame
+            return
+        for event in tool_fixture._response_events(self.tool_leg):
+            if self.tool_leg == 2 and event["type"] == "response.completed":
+                usage = event["response"]["usage"]
+                usage.update(input_tokens=23, output_tokens=7, total_tokens=30)
+            yield b"data: " + json.dumps(event).encode() + b"\n\n"
 
 
 class Wire:
@@ -282,16 +294,19 @@ async def _wait_ready(client, daemon):
 
 
 class _SingleSend(httpx.AsyncBaseTransport):
-    def __init__(self, transport, inspect_request, diagnostics=None):
+    def __init__(self, transport, inspect_request, diagnostics=None, *, maximum=1):
         self.transport = transport
         self.inspect_request = inspect_request
         self.diagnostics = diagnostics
+        self.maximum = maximum
         self.sent = 0
 
     async def handle_async_request(self, request):
-        if self.sent:
+        if self.sent >= self.maximum:
             raise NativeFixtureError(
                 "The native fixture admitted more than one provider request"
+                if self.maximum == 1
+                else "The native fixture exceeded its provider request count"
             )
         self.inspect_request(request)
         self.sent += 1
@@ -387,7 +402,49 @@ async def test_enrolled_deployment_factories_keep_container_unmounted_and_revoke
 
 
 @pytest.mark.skipif(
-    _DOCKER_FIXTURE_UNAVAILABLE or not _LIVE_ROLE,
+    not _ENROLLED_IMAGE
+    or sys.platform != "linux"
+    or getattr(os, "geteuid", lambda: -1)() != 0,
+    reason="Set SAKURA_CODEX_ENROLLED_FIXTURE_IMAGE to a verified labeled local image ID",
+)
+@pytest.mark.asyncio
+async def test_enrolled_native_read_tool_turn_meters_both_provider_legs(sql_runtime):
+    from backend.core.ai_protocol.models import ProtocolFamily
+    from tests.test_unified_client_fallback import _candidate
+
+    candidate = _candidate(
+        ProtocolFamily.OPENAI_RESPONSES,
+        _MODEL,
+        account_id="fixture-account",
+        credential="",
+    )
+    candidate = replace(
+        candidate, endpoint=replace(candidate.endpoint, chat_path="responses")
+    )
+    diagnostics = NativeFixtureDiagnostics()
+    try:
+        result = await _run_native_text_turn(
+            sql_runtime,
+            candidate,
+            live=False,
+            enrolled=True,
+            tool_turn=True,
+            diagnostics=diagnostics,
+        )
+    finally:
+        print(json.dumps({"native_diagnostics": diagnostics.report()}))
+    assert result["native_turn"] == "completed" and result["exact_marker"]
+    assert result["provider_calls"] == 2 and result["tool_calls"] == 1
+    assert result["ledger_tokens"] == [(14, 6), (23, 7)]
+    assert result["wallet_debit_units"] == 20_400
+    print(json.dumps(result))
+
+
+@pytest.mark.skipif(
+    _DOCKER_FIXTURE_UNAVAILABLE
+    or not _LIVE_ROLE
+    or _LIVE_READ_TOOL
+    and not _ENROLLED_IMAGE,
     reason="Live smoke requires explicit SAKURA_CODEX_TEXT_LIVE_ROLE and the pinned local Linux image",
 )
 @pytest.mark.asyncio
@@ -422,6 +479,8 @@ async def test_pinned_codex_text_turn_with_configured_provider(sql_runtime):
                 candidate,
                 live=True,
                 read_idle=route.read_idle,
+                enrolled=_LIVE_READ_TOOL,
+                tool_turn=_LIVE_READ_TOOL,
                 diagnostics=diagnostics,
             )
             print(
@@ -433,7 +492,16 @@ async def test_pinned_codex_text_turn_with_configured_provider(sql_runtime):
                 raise NativeFixtureError(
                     "Native text marker or completion could not be verified"
                 )
-            if (
+            if _LIVE_READ_TOOL:
+                if (
+                    evidence["tool_calls"] != 1
+                    or evidence["provider_calls"] != 2
+                    or len(evidence["ledger_tokens"]) != 2
+                ):
+                    raise NativeFixtureError(
+                        "Configured read tool did not produce two metered legs"
+                    )
+            elif (
                 evidence["ledger_state"] != "usage_known"
                 or not evidence["isolated_charge_recorded"]
             ):
@@ -459,6 +527,7 @@ async def _run_native_text_turn(
     diagnostics: NativeFixtureDiagnostics,
     read_idle: float = 8.0,
     enrolled: bool = False,
+    tool_turn: bool = False,
 ):
     from sqlalchemy import select
     from sqlalchemy.orm import Session
@@ -466,7 +535,12 @@ async def _run_native_text_turn(
     from backend.core.time_service import now_utc
     from backend.models.agent_team_models import AgentTeamTask
     from backend.models.ai_usage_models import AIUsageRecord
-    from backend.models.billing_models import BillingCallAttempt, BillingUsageCharge
+    from backend.models.billing_models import (
+        BillingCallAttempt,
+        BillingTransaction,
+        BillingUsageCharge,
+        BillingWallet,
+    )
     from backend.models.service_execution_models import ServiceExecutionOwnership
     from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
     from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
@@ -478,10 +552,21 @@ async def _run_native_text_turn(
     from backend.services.codex_registration_authority import CodexRegistrationAuthority
     from backend.services.execution_lease import run_with_lease
     from backend.services.service_execution_capacity import ExecutionOwnership
+    from sandboxer.src.sakura_ai_sandboxer.codex_tool_policy import CodexReadToolSpec
     from tests.test_billing_usage_attribution import fund_and_price
 
     factory, engine, _ = sql_runtime
     model_id = candidate.model.model_id
+    assert not tool_turn or (enrolled and (live or model_id == tool_fixture._MODEL))
+    read_tool = (
+        CodexReadToolSpec(
+            name=tool_fixture._TOOL_SPEC["name"],
+            description=tool_fixture._TOOL_SPEC["description"],
+            input_schema=tool_fixture._TOOL_SPEC["inputSchema"],
+        )
+        if tool_turn
+        else None
+    )
     image = _ENROLLED_IMAGE if enrolled else _IMAGE
     assert image is not None
     price = await fund_and_price(
@@ -499,7 +584,7 @@ async def _run_native_text_turn(
         await db.commit()
 
     label = "s745-native-" + uuid4().hex[:14]
-    context = BillingContext(1, "native-codex-fixture", "agent_task", {"task_id": 73})
+    context = BillingContext(1, "native-codex-fixture", "agent", {"agent_task_id": 73})
     owner = ExecutionOwnership(
         uuid4().hex, context.operation_id, "agent", "native-smoke", 90
     )
@@ -540,6 +625,7 @@ async def _run_native_text_turn(
                         "daemon_uid": 0,
                         "daemon_gid": os.getegid(),
                         "socket_group": 9473,
+                        **({"read_tools": True} if tool_turn else {}),
                     }
                 ),
                 encoding="ascii",
@@ -557,7 +643,7 @@ async def _run_native_text_turn(
                     repo_owner="fixture",
                     repo_name="plain-text",
                     workspace_path=str(workspace),
-                    status="iterating",
+                    status="editing" if tool_turn else "iterating",
                     execution_round=1,
                     billing_operation_id=context.operation_id,
                 )
@@ -628,14 +714,22 @@ async def _run_native_text_turn(
                         deploy_mode="source",
                     )
                     original_request = runner._request
+                    registration = None
 
                     async def counted_request(method, path, payload=None, **options):
+                        nonlocal registration
                         result = await original_request(
                             method, path, payload, **options
                         )
                         data = result.get("data", {})
                         if path == f"{_BASE}/registered":
                             diagnostics.bump("registration_accepted")
+                            if tool_turn:
+                                registration = (
+                                    f"{_BASE}/{data['request_id']}",
+                                    {"x-sakura-session-token": data["session_token"]},
+                                )
+                                await verify_container()
                         if (
                             path.endswith("/provider/request")
                             and data.get("state") == "ready"
@@ -666,22 +760,33 @@ async def _run_native_text_turn(
                             candidate=candidate,
                             read_idle=read_idle,
                             session_factory=factory,
+                            read_tool=read_tool,
                             **options,
                         )
-                        managed = await control.open()
-                        wire = Wire(control, managed, client, diagnostics)
-                        native = CodexAppServerSession(wire)
+                        managed = None if tool_turn else await control.open()
+                        wire = (
+                            Wire(control, managed, client, diagnostics)
+                            if managed
+                            else None
+                        )
+                        native = CodexAppServerSession(wire) if wire else None
                         expected_url = httpx.URL(
                             candidate.endpoint.base_url + candidate.endpoint.chat_path
                         )
+                        provider_inputs = []
 
                         def inspect_request(request):
                             body = json.loads(request.content)
+                            expected_tools = (
+                                [read_tool.provider()]
+                                if read_tool is not None and transport.sent == 0
+                                else []
+                            )
                             if (
                                 request.method != "POST"
                                 or request.url != expected_url
                                 or body.get("model") != model_id
-                                or body.get("tools") != []
+                                or body.get("tools") != expected_tools
                                 or body.get("store") is not False
                                 or body.get("stream") is not True
                                 or set(body)
@@ -695,13 +800,36 @@ async def _run_native_text_turn(
                                 }
                             ):
                                 raise NativeFixtureError(
-                                    "The upstream request left the frozen text scope"
+                                    "The upstream request left the frozen model and tool scope"
                                 )
+                            if tool_turn:
+                                supplied = body["input"]
+                                assert isinstance(supplied, list) and supplied
+                                if provider_inputs:
+                                    prefix = provider_inputs[0]
+                                    assert supplied[: len(prefix)] == prefix
+                                    if not live:
+                                        assert supplied[len(prefix) : -1] == [
+                                            tool_fixture._PROVIDER_CALL
+                                        ]
+                                        assert (
+                                            supplied[-1]["call_id"]
+                                            == tool_fixture._CALL_ID
+                                        )
+                                    assert (
+                                        supplied[-1]["output"] == tool_fixture._OUTPUT
+                                    )
+                                provider_inputs.append(supplied)
                             with Session(engine) as transaction:
-                                attempts = transaction.scalars(
-                                    select(BillingCallAttempt)
-                                ).all()
-                                if len(attempts) != 1 or attempts[0].state != "started":
+                                states = sorted(
+                                    transaction.scalars(
+                                        select(BillingCallAttempt.state)
+                                    )
+                                )
+                                if states != [
+                                    "started",
+                                    *(["usage_known"] * transport.sent),
+                                ]:
                                     raise NativeFixtureError(
                                         "The native call was not admitted to the isolated ledger"
                                     )
@@ -713,7 +841,10 @@ async def _run_native_text_turn(
                             )
                             return httpx.Response(
                                 200,
-                                stream=SyntheticSSE(model_id),
+                                stream=SyntheticSSE(
+                                    model_id,
+                                    tool_leg=transport.sent if tool_turn else None,
+                                ),
                                 headers={"Content-Type": "text/event-stream"},
                             )
 
@@ -723,6 +854,7 @@ async def _run_native_text_turn(
                             else httpx.MockTransport(mock),
                             inspect_request,
                             diagnostics,
+                            maximum=2 if tool_turn else 1,
                         )
 
                         async def renew_fixture_lease():
@@ -739,7 +871,7 @@ async def _run_native_text_turn(
                                 transaction.commit()
                                 return True
 
-                        try:
+                        async def verify_container():
                             identifiers = (
                                 await asyncio.to_thread(
                                     subprocess.check_output,
@@ -786,15 +918,28 @@ async def _run_native_text_turn(
                                 field.partition("=")[0]
                                 for field in info["Config"]["Env"]
                             } & {"OPENAI_API_KEY", "ANTHROPIC_API_KEY"}
+
+                        try:
+                            if native is not None:
+                                await verify_container()
+                                await asyncio.wait_for(native.initialize(), 10)
+                                await asyncio.wait_for(
+                                    native.open_thread(model=model_id), 10
+                                )
                             text = []
+                            handled = []
 
                             async def append(delta):
                                 text.append(delta)
 
-                            await asyncio.wait_for(native.initialize(), 10)
-                            await asyncio.wait_for(
-                                native.open_thread(model=model_id), 10
-                            )
+                            async def lookup(call):
+                                assert not handled
+                                assert call.tool == tool_fixture._TOOL
+                                if not live:
+                                    assert call.call_id == tool_fixture._CALL_ID
+                                assert call.arguments == tool_fixture._ARGUMENTS
+                                handled.append(call)
+                                return tool_fixture._OUTPUT
 
                             async def run():
                                 async with (
@@ -802,19 +947,32 @@ async def _run_native_text_turn(
                                         transport=transport, trust_env=False
                                     ) as provider,
                                     asyncio.timeout(None if live else 20),
-                                    asyncio.TaskGroup() as group,
                                 ):
-                                    turn = group.create_task(
-                                        native.run_turn(
-                                            f"Return exactly {_MARKER} and nothing else.",
+                                    if tool_turn:
+                                        prompt = tool_fixture._USER_PROMPT
+                                        if live:
+                                            prompt += (
+                                                f" After the lookup, reply with exactly "
+                                                f"{tool_fixture._ANSWER} and no other text."
+                                            )
+                                        return await control.run_read_tool_turn(
+                                            prompt,
+                                            provider_client=provider,
+                                            execute=lookup,
                                             on_delta=append,
                                         )
-                                    )
-                                    group.create_task(
-                                        control.relay_once(
-                                            managed, provider_client=provider
+                                    async with asyncio.TaskGroup() as group:
+                                        turn = group.create_task(
+                                            native.run_turn(
+                                                f"Return exactly {_MARKER} and nothing else.",
+                                                on_delta=append,
+                                            )
                                         )
-                                    )
+                                        group.create_task(
+                                            control.relay_once(
+                                                managed, provider_client=provider
+                                            )
+                                        )
                                 return turn.result()
 
                             result = await run_with_lease(
@@ -822,7 +980,7 @@ async def _run_native_text_turn(
                                 renew_fixture_lease,
                                 lease_seconds=owner.duration_seconds,
                             )
-                            if (
+                            if wire is not None and (
                                 transport.sent != 1
                                 or wire.events.count("turn/completed") != 1
                                 or wire.methods
@@ -838,10 +996,86 @@ async def _run_native_text_turn(
                                 )
                             if enrolled:
                                 await authority_stack.aclose()
+                                path, headers = (
+                                    registration
+                                    if tool_turn
+                                    else (wire.path, wire.headers)
+                                )
                                 status = await client.get(
-                                    f"{wire.path}/provider/status", headers=wire.headers
+                                    f"{path}/provider/status", headers=headers
                                 )
                                 assert status.status_code in {403, 409}
+                            if tool_turn:
+                                async with factory() as db:
+                                    service = BillingService(db)
+                                    await service.finish_operation(
+                                        context.operation_id, "completed"
+                                    )
+                                    await db.commit()
+                                async with factory() as db:
+                                    await BillingService(db).finish_operation(
+                                        context.operation_id, "completed"
+                                    )
+                                    await db.commit()
+                                with Session(engine) as transaction:
+                                    attempts = transaction.scalars(
+                                        select(BillingCallAttempt)
+                                    ).all()
+                                    usages = transaction.scalars(
+                                        select(AIUsageRecord).order_by(AIUsageRecord.id)
+                                    ).all()
+                                    charges = transaction.scalars(
+                                        select(BillingUsageCharge)
+                                    ).all()
+                                    debit = transaction.scalars(
+                                        select(BillingTransaction).where(
+                                            BillingTransaction.operation_id
+                                            == context.operation_id,
+                                            BillingTransaction.kind == "consumption",
+                                        )
+                                    ).one()
+                                    wallet = transaction.get(
+                                        BillingWallet, context.user_id
+                                    )
+                                    assert (
+                                        len(attempts)
+                                        == len(usages)
+                                        == len(charges)
+                                        == 2
+                                    )
+                                    assert {a.call_id for a in attempts} == {
+                                        u.actual_call_id for u in usages
+                                    }
+                                    assert all(
+                                        a.state == "usage_known"
+                                        and a.account_id == candidate.account_id
+                                        and a.price_profile_id == price_id
+                                        and a.price_snapshot == price_snapshot
+                                        for a in attempts
+                                    )
+                                    assert {c.usage_record_key for c in charges} == {
+                                        u.record_key for u in usages if u.usage_complete
+                                    }
+                                    assert {c.id for c in charges} == set(
+                                        debit.snapshot["usage_charges"]
+                                    )
+                                    assert (
+                                        wallet.balance_units
+                                        == 100_000_000 + debit.delta_units
+                                    )
+                                    assert wallet.reserved_units == 0
+                                    return {
+                                        "native_turn": result.status,
+                                        "exact_marker": "".join(text).strip()
+                                        == tool_fixture._ANSWER,
+                                        "tool_calls": len(handled),
+                                        "provider_calls": transport.sent,
+                                        "ledger_tokens": [
+                                            (u.input_tokens, u.output_tokens)
+                                            for u in usages
+                                        ],
+                                        "wallet_debit_units": -debit.delta_units,
+                                    }
                             with Session(engine) as transaction:
                                 attempt = transaction.scalars(
                                     select(BillingCallAttempt)
@@ -887,7 +1121,8 @@ async def _run_native_text_turn(
                                     "deployment_authority_revoked": enrolled,
                                 }
                         finally:
-                            await native.aclose()
+                            if native is not None:
+                                await native.aclose()
             finally:
                 if daemon.returncode is None:
                     daemon.terminate()

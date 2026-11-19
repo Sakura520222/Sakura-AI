@@ -34,12 +34,14 @@ class AppCodexEnrollment:
         candidate,
         read_idle=None,
         session_factory=None,
+        read_tool=None,
     ):
         from backend.services.codex_provider_control import CodexProviderControl
 
         if runner.config.socket_path != self.socket_path or not self.policy.admits(
             image_digest=runner.config.expected_runner_image_digest,
             model_id=candidate.model.model_id,
+            read_tool_requested=read_tool is not None,
         ):
             raise EnrollmentUnavailable(
                 "Codex control is outside the deployment enrollment"
@@ -53,6 +55,7 @@ class AppCodexEnrollment:
             read_idle=read_idle,
             session_factory=session_factory,
             authority=self.authority,
+            read_tool=read_tool,
         )
 
 
@@ -75,6 +78,7 @@ async def app_codex_enrollment(socket_path: str | None):
                         return policy.admits(
                             image_digest=scope.get("image_digest"),
                             model_id=scope.get("model_id"),
+                            read_tool_requested=scope.get("read_tool") is not None,
                         )
 
                     authority = CodexRegistrationAuthority(admit_scope=admit_scope)

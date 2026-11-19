@@ -67,7 +67,7 @@ class UnixProviderAuthorizer:
                 return False
             payload = (
                 json.dumps(
-                    {"v": 1, "scope": scope.model_dump(mode="json")},
+                    {"v": 1, "scope": scope.model_dump(mode="json", exclude_none=True)},
                     separators=(",", ":"),
                     ensure_ascii=True,
                     allow_nan=False,

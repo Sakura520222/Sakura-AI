@@ -12,6 +12,12 @@ from backend.core.ai_protocol.adapters.openai_responses import OpenAIResponsesAd
 from backend.core.ai_protocol.models import ProtocolFamily, ResolvedModel
 from backend.core.log_context import traced_operation
 from backend.services.codex_responses_meter import CodexResponsesRejected
+from sandboxer.src.sakura_ai_sandboxer.codex_tool_policy import (
+    CodexReadToolSpec,
+    ToolWireRejected,
+    canonical,
+    tool_arguments,
+)
 
 _MAX_REQUEST_BYTES = 1024 * 1024
 _MAX_FRAME_BYTES = 256 * 1024
@@ -45,6 +51,9 @@ _TEXT_EVENT_TYPES = frozenset(
         "response.reasoning_text.done",
     }
 )
+_TOOL_ARGUMENT_EVENTS = frozenset(
+    {"response.function_call_arguments.delta", "response.function_call_arguments.done"}
+)
 
 
 def _valid_text_item(item: object) -> bool:
@@ -71,20 +80,37 @@ def _valid_text_item(item: object) -> bool:
     )
 
 
-def _request_body(payload: dict, model_id: str) -> bytes:
+def _request_body(
+    payload: dict,
+    model_id: str,
+    *,
+    read_tool: CodexReadToolSpec | None = None,
+    prefix_count: int | None = None,
+) -> bytes:
+    declarations = (
+        [read_tool.provider()] if read_tool is not None and prefix_count is None else []
+    )
     if (
         not isinstance(payload, dict)
         or set(payload) - _TEXT_REQUEST_FIELDS
         or payload.get("model") != model_id
         or payload.get("stream", True) is not True
         or payload.get("store", False) is not False
-        or payload.get("tools", []) != []
+        or payload.get("tools", []) != declarations
         or not isinstance(payload.get("instructions", ""), str)
     ):
         raise CodexResponsesRejected(
             "Managed Responses request is outside text-only scope"
         )
     source = payload.get("input")
+    if prefix_count is not None:
+        if (
+            read_tool is None
+            or not isinstance(source, list)
+            or not 0 < prefix_count < len(source)
+        ):
+            raise CodexResponsesRejected("Managed continuation input does not match")
+        source = source[:prefix_count]
     if not (
         isinstance(source, str)
         and bool(source)
@@ -158,11 +184,39 @@ def _text_output_item(item: object) -> bool:
     )
 
 
-def _ensure_text_event(event: dict) -> None:
+def _tool_output_item(item: object, tool: CodexReadToolSpec | None) -> bool:
+    if (
+        tool is None
+        or not isinstance(item, dict)
+        or item.keys() != {"type", "id", "call_id", "name", "arguments", "status"}
+        or item["type"] != "function_call"
+        or item["name"] != tool.name
+        or not all(
+            isinstance(item[key], str) and 0 < len(item[key]) <= 128
+            for key in ("id", "call_id")
+        )
+    ):
+        return False
+    if item["status"] == "in_progress":
+        return item["arguments"] == ""
+    if item["status"] != "completed":
+        return False
+    try:
+        tool_arguments(item["arguments"])
+    except ToolWireRejected:
+        return False
+    return True
+
+
+def _ensure_text_event(
+    event: dict, *, read_tool: CodexReadToolSpec | None = None
+) -> None:
     kind = event.get("type")
     if not isinstance(kind, str):
         raise CodexResponsesRejected("Managed Responses event type is missing")
-    if kind not in _TEXT_EVENT_TYPES:
+    if kind not in _TEXT_EVENT_TYPES and (
+        read_tool is None or kind not in _TOOL_ARGUMENT_EVENTS
+    ):
         raise CodexResponsesRejected(
             "Managed Responses text lane rejected an unsupported event"
         )
@@ -174,7 +228,7 @@ def _ensure_text_event(event: dict) -> None:
             )
     if kind in {"response.output_item.added", "response.output_item.done"}:
         item = event.get("item")
-        if not _text_output_item(item):
+        if not _text_output_item(item) and not _tool_output_item(item, read_tool):
             raise CodexResponsesRejected(
                 "Managed Responses text lane rejected a tool item"
             )
@@ -182,18 +236,28 @@ def _ensure_text_event(event: dict) -> None:
         response = event.get("response")
         if isinstance(response, dict):
             output = response.get("output", [])
+            tools = response.get("tools", [])
             if (
-                response.get("tools", []) != []
+                tools != []
+                and (
+                    read_tool is None
+                    or canonical(tools) != canonical([read_tool.provider()])
+                )
                 or not isinstance(output, list)
                 or "attachments" in response
-                or not all(map(_text_output_item, output))
+                or not all(
+                    _text_output_item(item) or _tool_output_item(item, read_tool)
+                    for item in output
+                )
             ):
                 raise CodexResponsesRejected(
                     "Managed Responses text lane rejected tool output"
                 )
 
 
-async def _event_frames(chunks: AsyncIterator[bytes]) -> AsyncGenerator[dict | None]:
+async def _event_frames(
+    chunks: AsyncIterator[bytes], *, read_tool: CodexReadToolSpec | None = None
+) -> AsyncGenerator[dict | None]:
     line = bytearray()
     data = bytearray()
     async for chunk in chunks:
@@ -227,11 +291,17 @@ async def _event_frames(chunks: AsyncIterator[bytes]) -> AsyncGenerator[dict | N
                 data.clear()
                 if not isinstance(event, dict):
                     raise CodexResponsesRejected("Malformed upstream Responses event")
-                _ensure_text_event(event)
+                _ensure_text_event(event, read_tool=read_tool)
                 yield event
 
 
-def prepare_codex_responses_request(candidate: ResolvedModel, payload: dict) -> bytes:
+def prepare_codex_responses_request(
+    candidate: ResolvedModel,
+    payload: dict,
+    *,
+    read_tool: CodexReadToolSpec | None = None,
+    prefix_count: int | None = None,
+) -> bytes:
     """Validate untrusted input before a provider attempt is admitted."""
     endpoint = candidate.endpoint
     source = urlsplit(endpoint.base_url)
@@ -248,7 +318,12 @@ def prepare_codex_responses_request(candidate: ResolvedModel, payload: dict) -> 
     ):
         raise CodexResponsesRejected("Managed Responses model endpoint is unavailable")
 
-    return _request_body(payload, candidate.model.model_id)
+    return _request_body(
+        payload,
+        candidate.model.model_id,
+        read_tool=read_tool,
+        prefix_count=prefix_count,
+    )
 
 
 @traced_operation(events=True)
@@ -258,6 +333,7 @@ async def open_codex_responses(
     body: bytes,
     *,
     read_timeout: float,
+    read_tool: CodexReadToolSpec | None = None,
 ) -> AsyncGenerator[dict | None]:
     """Send one validated request to the worker's already frozen model route."""
     endpoint = candidate.endpoint
@@ -284,5 +360,5 @@ async def open_codex_responses(
             raise CodexResponsesRejected(
                 "Managed Responses upstream did not return plain SSE"
             )
-        async for frame in _event_frames(response.aiter_raw()):
+        async for frame in _event_frames(response.aiter_raw(), read_tool=read_tool):
             yield frame

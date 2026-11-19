@@ -6,17 +6,30 @@ import asyncio
 import hashlib
 import json
 from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from typing import Literal
 
 from pydantic import Field, StrictFloat, StrictInt, StrictStr, model_validator
 
 from .codex_enrollment import codex_provider_call_id
-from .errors import InvalidRequestError, RequestConflictError, RuntimeUnavailableError
+from .codex_tool_policy import (
+    CodexReadToolSpec,
+    CodexToolExchange,
+    ToolWireRejected,
+    canonical,
+)
+from .errors import (
+    InvalidRequestError,
+    PolicyDeniedError,
+    RequestConflictError,
+    RuntimeUnavailableError,
+)
 from .managed_protocol import ManagedBackendStart
 from .models import StrictModel
 from .provider_socket import (
     PROVIDER_READ_PROGRESS_FRAME,
     ProviderSocketBinding,
+    project_tool_request,
     validate_provider_request,
 )
 
@@ -41,6 +54,9 @@ _TEXT_EVENTS = frozenset(
         "response.reasoning_text.delta",
         "response.reasoning_text.done",
     }
+)
+_TOOL_ARGUMENT_EVENTS = frozenset(
+    {"response.function_call_arguments.delta", "response.function_call_arguments.done"}
 )
 
 
@@ -102,6 +118,7 @@ class RegisteredProviderStart(ManagedBackendStart):
     image_digest: StrictStr = Field(min_length=71, max_length=326)
     model_id: StrictStr = Field(min_length=1, max_length=255)
     read_idle_seconds: StrictFloat = Field(gt=0.0, allow_inf_nan=False)
+    read_tool: CodexReadToolSpec | None = None
 
 
 class ProviderFrame(StrictModel):
@@ -117,8 +134,8 @@ class ProviderFrame(StrictModel):
         return self
 
 
-class ProviderBroker:
-    """Retain one request and at most the next output frame for one session."""
+class _ProviderCall:
+    """Retain one request and at most the next output frame for a metered call."""
 
     def __init__(
         self,
@@ -126,10 +143,14 @@ class ProviderBroker:
         *,
         maximum_request_bytes: int,
         on_progress: Callable[[], None],
+        continuation: bool = False,
     ) -> None:
         self.registration = registration
         self.call_id = codex_provider_call_id(
-            registration.task_id, registration.execution_round, registration.request_id
+            registration.task_id,
+            registration.execution_round,
+            registration.request_id,
+            continuation=continuation,
         )
         self._maximum_request_bytes = maximum_request_bytes
         self._progress = on_progress
@@ -144,14 +165,11 @@ class ProviderBroker:
         self._last_digest: bytes | None = None
         self._completed_event = False
         self._response_id: str | None = None
+        self.exchange: CodexToolExchange | None = None
 
-    def binding(self, runtime_id: str) -> ProviderSocketBinding:
-        return ProviderSocketBinding(
-            runtime_id,
-            self.registration.model_id,
-            self.open_stream,
-            self.registration.read_idle_seconds,
-        )
+    @property
+    def finished(self) -> bool:
+        return self._finished
 
     def revoke(self) -> None:
         self._revoked = True
@@ -212,7 +230,10 @@ class ProviderBroker:
 
         if frame.kind == "event":
             assert frame.event is not None
-            self._accept_event(frame.event)
+            try:
+                self._accept_event(frame.event)
+            except ToolWireRejected as error:
+                raise InvalidRequestError(str(error)) from None
         elif frame.kind == "completed" and not self._completed_event:
             raise RequestConflictError("managed provider completion was not observed")
 
@@ -231,14 +252,26 @@ class ProviderBroker:
             self._completed_event
             or not isinstance(kind, str)
             or kind not in _TEXT_EVENTS
+            and (self.exchange is None or kind not in _TOOL_ARGUMENT_EVENTS)
         ):
             raise InvalidRequestError("managed provider event is not admitted")
+        if kind != "response.created" and self._response_id is None:
+            raise InvalidRequestError("managed provider start was not observed")
         if kind in {"response.output_item.added", "response.output_item.done"}:
             item = event.get("item")
-            if not _text_output_item(item):
+            if (
+                self.exchange is not None
+                and isinstance(item, dict)
+                and item.get("type") == "function_call"
+            ):
+                self.exchange.check_provider_item(item, complete=kind.endswith(".done"))
+            elif not _text_output_item(item):
                 raise InvalidRequestError(
                     "managed provider tool output is not admitted"
                 )
+        if kind in _TOOL_ARGUMENT_EVENTS:
+            assert self.exchange is not None
+            self.exchange.check_provider_arguments(event)
         if kind in {"response.content_part.added", "response.content_part.done"}:
             part = event.get("part")
             if not _text_part(part):
@@ -251,17 +284,29 @@ class ProviderBroker:
             ):
                 raise InvalidRequestError("managed provider event model does not match")
             identity, output = response.get("id"), response.get("output", [])
+            tools = response.get("tools", [])
+            tool_output = self.exchange.call if self.exchange is not None else None
             if (
                 not isinstance(identity, str)
                 or not identity
                 or len(identity) > 255
-                or response.get("tools", []) != []
+                or tools != []
+                and (
+                    self.exchange is None
+                    or canonical(tools) != canonical([self.exchange.tool.provider()])
+                )
                 or not isinstance(output, list)
                 or "attachments" in response
-                or not all(map(_text_output_item, output))
+                or not all(
+                    _text_output_item(item)
+                    or (tool_output is not None and item == tool_output)
+                    for item in output
+                )
             ):
                 raise InvalidRequestError("managed provider response is not admitted")
             if kind == "response.created" and self._response_id is None:
+                if self.exchange is not None and output:
+                    raise InvalidRequestError("first provider event already has output")
                 self._response_id = identity
                 return
             if (
@@ -269,21 +314,29 @@ class ProviderBroker:
                 and identity == self._response_id
                 and response.get("status") == "completed"
             ):
+                if self.exchange is not None:
+                    self.exchange.record_completed_output(output)
                 self._completed_event = True
                 return
             raise InvalidRequestError(
                 "managed provider response identity does not match"
             )
-        if self._response_id is None:
-            raise InvalidRequestError("managed provider start was not observed")
 
-    async def open_stream(self, request: dict) -> AsyncGenerator[bytes]:
-        if self._revoked or self._used:
+    async def open_stream(
+        self,
+        request: dict,
+        *,
+        projected_tool: bool = False,
+        exchange: CodexToolExchange | None = None,
+    ) -> AsyncGenerator[bytes]:
+        if self._revoked or (self._used and not projected_tool):
             raise RuntimeUnavailableError(
                 "managed provider request is no longer available"
             )
-        self._used = True
-        validate_provider_request(request, self.registration.model_id)
+        if self._used:
+            raise RequestConflictError("managed provider request is already used")
+        if not projected_tool:
+            validate_provider_request(request, self.registration.model_id)
         if (
             len(json.dumps(request, ensure_ascii=True).encode())
             > self._maximum_request_bytes
@@ -291,6 +344,8 @@ class ProviderBroker:
             raise InvalidRequestError(
                 "managed provider request exceeds its control limit"
             )
+        self._used = True
+        self.exchange = exchange
         self._request = request.copy()
         self._progress()
         try:
@@ -321,3 +376,135 @@ class ProviderBroker:
             self._request = None
             if not self._finished:
                 self.revoke()
+
+
+class ProviderBroker:
+    """Admit a single text request or one tool-backed turn with a fenced second call."""
+
+    def __init__(
+        self,
+        registration: RegisteredProviderStart,
+        *,
+        maximum_request_bytes: int,
+        on_progress: Callable[[], None],
+    ) -> None:
+        self.registration = registration
+        self._first = _ProviderCall(
+            registration,
+            maximum_request_bytes=maximum_request_bytes,
+            on_progress=on_progress,
+        )
+        self._second = (
+            _ProviderCall(
+                registration,
+                maximum_request_bytes=maximum_request_bytes,
+                on_progress=on_progress,
+                continuation=True,
+            )
+            if registration.read_tool is not None
+            else None
+        )
+        self._revoked = False
+
+    @property
+    def call_id(self) -> str:
+        return self._first.call_id
+
+    def binding(self, runtime_id: str) -> ProviderSocketBinding:
+        return ProviderSocketBinding(
+            runtime_id,
+            self.registration.model_id,
+            self.open_stream,
+            self.registration.read_idle_seconds,
+            read_tool=self._second is not None,
+        )
+
+    def revoke(self) -> None:
+        self._revoked = True
+        self._first.revoke()
+        if self._second is not None:
+            self._second.revoke()
+
+    def _current(self) -> _ProviderCall:
+        if self._revoked:
+            raise RequestConflictError("managed provider stream is revoked")
+        exchange = self._first.exchange
+        if (
+            self._second is not None
+            and self._first.finished
+            and exchange is not None
+            and exchange.call is not None
+        ):
+            return self._second
+        return self._first
+
+    def state(self) -> str:
+        return self._current().state()
+
+    def request(self) -> dict:
+        return self._current().request()
+
+    def publish(self, frame: ProviderFrame) -> dict:
+        current = self._current()
+        if current is not self._first and frame.call_id == self._first.call_id:
+            # Still acknowledge an identical retry of the first terminal receipt.
+            return self._first.publish(frame)
+        return current.publish(frame)
+
+    def observe_native_call(self, frame: dict) -> bool:
+        exchange = self._first.exchange
+        if self._revoked or exchange is None:
+            raise PolicyDeniedError("native tool call has no active provider stream")
+        if self._first.state() == "ready":
+            # Codex can request the tool upon receiving output_item.done.
+            return False
+        try:
+            exchange.observe_native_call(frame)
+        except ToolWireRejected as error:
+            raise PolicyDeniedError(str(error)) from None
+        return True
+
+    def admit_native_reply(self, frame: dict) -> None:
+        exchange = self._first.exchange
+        if self._revoked or not self._first.finished or exchange is None:
+            raise PolicyDeniedError(
+                "native tool reply arrived before metered completion"
+            )
+        try:
+            exchange.admit_native_reply(frame)
+        except ToolWireRejected, UnicodeError:
+            raise PolicyDeniedError("native tool reply is not admitted") from None
+
+    async def open_stream(self, request: dict) -> AsyncGenerator[bytes]:
+        current = self._current()
+        tool = self.registration.read_tool
+        first_exchange = None
+        if tool is not None:
+            if current is self._first:
+                if self._first.exchange is not None:
+                    raise RequestConflictError(
+                        "the first managed tool request was already used"
+                    )
+                projected = project_tool_request(
+                    request, self.registration.model_id, tool
+                )
+                first_exchange = CodexToolExchange(tool, request)
+            else:
+                exchange = self._first.exchange
+                assert exchange is not None
+                continuation = exchange.validate_continuation(request)
+                projected = project_tool_request(
+                    request,
+                    self.registration.model_id,
+                    tool,
+                    continuation=continuation,
+                )
+        else:
+            projected = request
+        async with aclosing(
+            current.open_stream(
+                projected, projected_tool=tool is not None, exchange=first_exchange
+            )
+        ) as frames:
+            async for frame in frames:
+                yield frame

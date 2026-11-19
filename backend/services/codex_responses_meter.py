@@ -30,6 +30,8 @@ from backend.services.billing_context import BillingContext, get_billing_context
 if TYPE_CHECKING:
     import httpx
 
+    from sandboxer.src.sakura_ai_sandboxer.codex_tool_policy import CodexReadToolSpec
+
 _SCOPE_ID = re.compile(r"[a-zA-Z0-9_.-]{1,128}")
 # Upstream response IDs are opaque values, never routes or billing IDs.
 _PROVIDER_RESPONSE_ID = re.compile(r"[!-~]{1,256}")
@@ -70,7 +72,8 @@ class CodexResponsesCall:
             or not identity.model_id
             or not provider_id
             or not account_id
-            or billing.source.get("task_id") != identity.task_id
+            or billing.feature != "agent"
+            or billing.source.get("agent_task_id") != identity.task_id
         ):
             raise ValueError("Invalid Codex Responses scope")
         if read_timeout is None:
@@ -104,6 +107,8 @@ class CodexResponsesCall:
         payload: dict,
         emit: Callable[[dict], Awaitable[None]],
         emit_read_progress: Callable[[], Awaitable[None]] | None = None,
+        read_tool: CodexReadToolSpec | None = None,
+        prefix_count: int | None = None,
     ) -> None:
         from backend.services.codex_responses_upstream import (
             open_codex_responses,
@@ -115,15 +120,23 @@ class CodexResponsesCall:
             or candidate.provider.id != self._provider_id
             or candidate.model.model_id != self._identity.model_id
             or not candidate.model.capabilities.token_usage
+            or read_tool is not None
+            and not candidate.model.capabilities.tools
         ):
             raise CodexResponsesRejected(
                 "Managed Responses provider route does not match"
             )
-        body = prepare_codex_responses_request(candidate, payload)
+        body = prepare_codex_responses_request(
+            candidate, payload, read_tool=read_tool, prefix_count=prefix_count
+        )
         await self.run(
             identity,
             open_frames=lambda: open_codex_responses(
-                client, candidate, body, read_timeout=self._read_timeout
+                client,
+                candidate,
+                body,
+                read_timeout=self._read_timeout,
+                read_tool=read_tool if prefix_count is None else None,
             ),
             emit=emit,
             emit_read_progress=emit_read_progress,

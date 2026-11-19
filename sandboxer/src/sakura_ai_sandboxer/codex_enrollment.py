@@ -35,11 +35,14 @@ _FIELDS = {
 _IDENTITY_FIELDS = ("app_uid", "app_gid", "daemon_uid", "daemon_gid", "socket_group")
 
 
-def codex_provider_call_id(task_id: int, execution_round: int, session_id: str) -> str:
-    """Name the App-owned text slot independently of any guest identifier."""
-    return uuid5(
-        NAMESPACE_URL, f"sakura:codex-call:{task_id}:{execution_round}:{session_id}"
-    ).hex
+def codex_provider_call_id(
+    task_id: int, execution_round: int, session_id: str, *, continuation: bool = False
+) -> str:
+    """Name an App-owned slot independently of any guest identifier."""
+    scope = f"sakura:codex-call:{task_id}:{execution_round}:{session_id}"
+    if continuation:
+        scope += ":tool-continuation"
+    return uuid5(NAMESPACE_URL, scope).hex
 
 
 class EnrollmentUnavailable(RuntimeError):
@@ -58,6 +61,7 @@ class CodexEnrollment:
     socket_group: int
     identity: tuple[int, int, int, int]
     content_digest: bytes
+    read_tools: bool = False
 
     @property
     def authority_root(self) -> Path:
@@ -69,10 +73,17 @@ class CodexEnrollment:
         except EnrollmentUnavailable:
             return False
 
-    def admits(self, *, image_digest: object, model_id: object) -> bool:
+    def admits(
+        self,
+        *,
+        image_digest: object,
+        model_id: object,
+        read_tool_requested: bool = False,
+    ) -> bool:
         return (
             image_digest == self.image_digest
             and model_id == self.model_id
+            and (not read_tool_requested or self.read_tools)
             and self.current()
         )
 
@@ -86,7 +97,7 @@ def _strict_object(pairs):
 
 def _enrollment_fields(raw: bytes) -> dict:
     values = json.loads(raw, object_pairs_hook=_strict_object)
-    if not isinstance(values, dict) or set(values) != _FIELDS:
+    if not isinstance(values, dict) or set(values) - {"read_tools"} != _FIELDS:
         raise ValueError("Enrollment schema does not match")
     if (
         values["schema"] != ENROLLMENT_SCHEMA
@@ -95,6 +106,7 @@ def _enrollment_fields(raw: bytes) -> dict:
         or not _DIGEST.fullmatch(values["image_digest"])
         or not isinstance(values["model_id"], str)
         or not _MODEL_ID.fullmatch(values["model_id"])
+        or type(values.get("read_tools", False)) is not bool
     ):
         raise ValueError("Enrollment runtime identity is invalid")
     _validate_process_identities(values)
@@ -113,7 +125,9 @@ def _validate_process_identities(values: dict) -> None:
         raise ValueError("Enrollment control identity is invalid")
 
 
-def _load_protected_manifest(root: Path, filename: str) -> tuple[bytes, int, tuple[int, int, int, int]] | None:
+def _load_protected_manifest(
+    root: Path, filename: str
+) -> tuple[bytes, int, tuple[int, int, int, int]] | None:
     manifest = root / filename
     try:
         manifest.lstat()
@@ -157,12 +171,15 @@ def _load_protected_manifest(root: Path, filename: str) -> tuple[bytes, int, tup
             raw = handle.read(_MAX_BYTES + 1)
         if len(raw) > _MAX_BYTES:
             raise ValueError("Enrollment file is too large")
-        if (
-            not os.path.samestat(metadata, manifest.lstat())
-            or not os.path.samestat(directory, root.lstat())
+        if not os.path.samestat(metadata, manifest.lstat()) or not os.path.samestat(
+            directory, root.lstat()
         ):
             raise ValueError("Enrollment identity changed")
-        return raw, directory.st_gid, (directory.st_dev, directory.st_ino, metadata.st_dev, metadata.st_ino)
+        return (
+            raw,
+            directory.st_gid,
+            (directory.st_dev, directory.st_ino, metadata.st_dev, metadata.st_ino),
+        )
     except OSError, ValueError, TypeError, RecursionError:
         raise EnrollmentUnavailable("Runtime enrollment is unavailable") from None
 
@@ -188,6 +205,7 @@ def load_codex_enrollment(root: Path) -> CodexEnrollment | None:
             values["socket_group"],
             identity,
             hashlib.sha256(raw).digest(),
+            read_tools=values.get("read_tools", False),
         )
     except OSError, ValueError, TypeError, RecursionError:
         raise EnrollmentUnavailable("Codex enrollment is unavailable") from None

@@ -9,7 +9,11 @@ import stat
 import sys
 
 import pytest
-from sakura_ai_sandboxer.errors import InvalidRequestError, RuntimeUnavailableError
+from sakura_ai_sandboxer.errors import (
+    InvalidRequestError,
+    RequestConflictError,
+    RuntimeUnavailableError,
+)
 from sakura_ai_sandboxer.provider_socket import (
     PROVIDER_READ_PROGRESS_FRAME,
     ProviderSocket,
@@ -253,6 +257,66 @@ class _ResponseWriter:
 
     async def drain(self):
         pass
+
+    def close(self):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_tool_socket_rejected_reconnect_does_not_spend_continuation_slot(
+    tmp_path, monkeypatch
+):
+    opened = asyncio.Event()
+    finish_first = asyncio.Event()
+    admitted = []
+
+    async def open_metered_stream(body):
+        leg = body["input"]
+        if leg == "fixture" and not admitted:
+            admitted.append(leg)
+            opened.set()
+            await finish_first.wait()
+        elif (
+            leg == "fixture result"
+            and admitted == ["fixture"]
+            and finish_first.is_set()
+        ):
+            admitted.append(leg)
+        else:
+            raise RequestConflictError("Provider leg is already used or unavailable")
+        async for event in events(body):
+            yield event
+
+    relay = ProviderSocket(
+        tmp_path,
+        ProviderSocketBinding(
+            _RUNTIME_ID, _MODEL, open_metered_stream, 1, read_tool=True
+        ),
+        uid=65532,
+        gid=65532,
+        read_idle=1,
+        max_response_bytes=4096,
+    )
+    monkeypatch.setattr(relay, "verify", lambda: None)
+
+    async def post(body):
+        reader = asyncio.StreamReader()
+        reader.feed_data(request_bytes(body))
+        writer = _ResponseWriter()
+        await relay._serve(reader, writer)
+        return b"".join(writer.writes)
+
+    async with asyncio.TaskGroup() as group:
+        initial = group.create_task(post(_BODY))
+        await asyncio.wait_for(opened.wait(), 1)
+        assert await post(_BODY) == b""
+        finish_first.set()
+        assert (await initial).startswith(b"HTTP/1.1 200")
+
+    continuation = {**_BODY, "input": "fixture result"}
+    assert (await post(continuation)).startswith(b"HTTP/1.1 200")
+    assert await post(continuation) == b""
+    assert admitted == ["fixture", "fixture result"]
 
 
 @pytest.mark.asyncio

@@ -134,7 +134,8 @@ def create_deployment_app(config: SandboxdConfig):
     async def authorize(scope):
         nonlocal authority
         if not enrollment.admits(
-            image_digest=scope.image_digest, model_id=scope.model_id
+            image_digest=scope.image_digest, model_id=scope.model_id,
+            read_tool_requested=scope.read_tool is not None,
         ):
             return False
         if authority is None:

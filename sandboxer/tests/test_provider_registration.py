@@ -149,7 +149,7 @@ class Boundary:
 
         async def authorize(scope):
             return await self.authorizer(scope) and await authority.authorize(
-                scope.model_dump(mode="json")
+                scope.model_dump(mode="json", exclude_none=True)
             )
 
         app = create_app(

@@ -10,6 +10,7 @@ from pydantic import Field, StrictStr
 
 from .claude_enrollment import CLAUDE_BACKEND, CLAUDE_CLI_VERSION, CLAUDE_INIT_ID
 from .codex_approvals import PROTECTED_TEXT_APPROVALS
+from .codex_tool_policy import CodexReadToolSpec
 from .errors import InvalidRequestError, PolicyDeniedError
 from .models import REQUEST_ID_PATTERN, WORKSPACE_KEY_PATTERN, StrictModel
 from .opencode_enrollment import OPENCODE_VERSION
@@ -246,11 +247,29 @@ def _is_denial(frame: dict) -> bool:
     }
 
 
-def validate_input(data: bytes, maximum_bytes: int, models: frozenset[str]) -> None:
+def is_read_tool_reply(frame: dict) -> bool:
+    result = frame.get("result")
+    return (
+        frame.keys() == {"id", "result"}
+        and isinstance(result, dict)
+        and result.keys() == {"success", "contentItems"}
+        and result["success"] is True
+    )
+
+
+def validate_input(
+    data: bytes,
+    maximum_bytes: int,
+    models: frozenset[str],
+    *,
+    read_tool: CodexReadToolSpec | None = None,
+) -> None:
     """Only allow the fixed client handshake, read-only turns and denials."""
     frame = parse_line(data, maximum_bytes)
     if "method" not in frame:
-        if not _is_denial(frame):
+        if not _is_denial(frame) and not (
+            read_tool is not None and is_read_tool_reply(frame)
+        ):
             raise _policy_denied()
         return
     method, params = frame.get("method"), frame.get("params")
@@ -263,13 +282,19 @@ def validate_input(data: bytes, maximum_bytes: int, models: frozenset[str]) -> N
         or not isinstance(params, dict)
     ):
         raise _policy_denied()
-    if method == "initialize" and params == {
+    initialize = {
         "clientInfo": {"name": "sakura_ai", "title": "Sakura AI", "version": "0.1"},
-    }:
+    }
+    if read_tool is not None:
+        initialize["capabilities"] = {"experimentalApi": True}
+    if method == "initialize" and params == initialize:
         return
     model = params.get("model")
     if method == "thread/start" and _identifier(model) and model in models:
-        if params == {**_THREAD_DEFAULTS, "model": model}:
+        expected = {**_THREAD_DEFAULTS, "model": model}
+        if read_tool is not None:
+            expected.update(ephemeral=True, dynamicTools=[read_tool.native()])
+        if params == expected:
             return
     if (
         method == "turn/interrupt"
