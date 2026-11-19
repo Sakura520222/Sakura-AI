@@ -5,12 +5,43 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"syscall"
 	"time"
 )
+
+const openCodeProfilePath = providerDir + "/opencode.json"
+const maxOpenCodeProfileBytes = 16 * 1024
+
+func readOpenCodeProfile() ([]byte, error) {
+	fd, err := syscall.Open(openCodeProfilePath, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), openCodeProfilePath)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() || owner.Uid != 0 || owner.Gid != runnerID ||
+		info.Mode().Perm() != 0440 || info.Size() < 1 || info.Size() > maxOpenCodeProfileBytes {
+		return nil, errors.New("invalid managed OpenCode profile identity")
+	}
+	profile, err := io.ReadAll(io.LimitReader(file, maxOpenCodeProfileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	current, err := os.Lstat(openCodeProfilePath)
+	if err != nil || !os.SameFile(info, current) || int64(len(profile)) != info.Size() {
+		return nil, errors.New("managed OpenCode profile changed")
+	}
+	return profile, nil
+}
 
 func checkRuntime() error {
 	if os.Geteuid() != runnerID || os.Getegid() != runnerID {

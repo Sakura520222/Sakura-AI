@@ -15,6 +15,7 @@ from sakura_ai_sandboxer.errors import (
     RuntimeUnavailableError,
 )
 from sakura_ai_sandboxer.provider_socket import (
+    OPENCODE_PROFILE_NAME,
     PROVIDER_READ_PROGRESS_FRAME,
     ProviderSocket,
     ProviderSocketBinding,
@@ -99,6 +100,60 @@ async def test_provider_only_accepts_one_bounded_fixed_endpoint_and_text_body(
     with pytest.raises(InvalidRequestError):
         await relay._read_request(await reader_for(payload))
     assert await relay._read_request(await reader_for(request_bytes())) == _BODY
+
+
+@pytest.mark.asyncio
+async def test_opencode_profile_selects_only_chat_completions_wire(tmp_path):
+    binding = ProviderSocketBinding(
+        _RUNTIME_ID,
+        "selected",
+        events,
+        1.0,
+        opencode_profile=b'{"model":"sakura/selected"}',
+    )
+    relay = ProviderSocket(
+        tmp_path, binding, uid=65532, gid=65532, read_idle=1.0, max_response_bytes=1024
+    )
+    payload = {"model": "selected", "stream": True, "messages": [], "max_tokens": 64}
+    with pytest.raises(InvalidRequestError):
+        await relay._read_request(await reader_for(request_bytes(payload)))
+    request = request_bytes(payload, target=b"/v1/chat/completions")
+    assert await relay._read_request(await reader_for(request)) == payload
+    with pytest.raises(InvalidRequestError):
+        await relay_for(tmp_path)._read_request(await reader_for(request))
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not _NATIVE, reason="Linux root SO_PEERCRED and chown are required")
+async def test_opencode_profile_mode_is_verified_and_cleaned_with_socket(tmp_path):
+    configuration = b'{"model":"sakura/selected"}'
+    binding = ProviderSocketBinding(
+        _RUNTIME_ID, "selected", events, 1.0, opencode_profile=configuration
+    )
+    relay = await ProviderSocket.open(
+        tmp_path,
+        binding,
+        uid=65532,
+        gid=65532,
+        read_idle=1.0,
+        max_response_bytes=1024,
+    )
+    profile = relay.directory / OPENCODE_PROFILE_NAME
+    try:
+        data = profile.stat()
+        assert (data.st_uid, data.st_gid, stat.S_IMODE(data.st_mode)) == (
+            0,
+            65532,
+            0o440,
+        )
+        assert profile.read_bytes() == configuration
+        relay.verify()
+        profile.chmod(0o640)
+        with pytest.raises(RuntimeUnavailableError, match="profile identity changed"):
+            relay.verify()
+    finally:
+        await relay.close(asyncio.get_running_loop().time() + 2)
+    assert not profile.exists() and not relay.directory.exists()
 
 
 @pytest.mark.asyncio

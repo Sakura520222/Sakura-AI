@@ -2,7 +2,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -64,6 +66,35 @@ func childCommand(ctx context.Context, idle time.Duration) *exec.Cmd {
 	return cmd
 }
 
+func openCodeCommand(ctx context.Context, profile []byte) (*exec.Cmd, error) {
+	configuration := bytes.TrimSpace(profile)
+	if len(configuration) == 0 || configuration[0] != '{' || !json.Valid(configuration) {
+		return nil, errors.New("invalid managed OpenCode profile")
+	}
+	cmd := exec.CommandContext(ctx, "/usr/local/bin/opencode", "acp",
+		"--cwd", "/workspace", "--hostname", "127.0.0.1", "--port", "0", "--no-mdns")
+	setChildIsolation(cmd)
+	cmd.Dir = "/workspace"
+	cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
+	cmd.Env = []string{
+		"HOME=/home/agent",
+		"XDG_CONFIG_HOME=/home/agent/.config",
+		"XDG_DATA_HOME=/home/agent/.local/share",
+		"XDG_STATE_HOME=/home/agent/.local/state",
+		"XDG_CACHE_HOME=/home/agent/.cache",
+		"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "CI=true", "TERM=dumb",
+		"OPENCODE_DISABLE_PROJECT_CONFIG=1",
+		"OPENCODE_DISABLE_DEFAULT_PLUGINS=1",
+		"OPENCODE_DISABLE_AUTOUPDATE=1",
+		"OPENCODE_DISABLE_MODELS_FETCH=1",
+		"OPENCODE_DISABLE_AUTOCOMPACT=1",
+		"OPENCODE_DISABLE_LSP_DOWNLOAD=1",
+		"OPENCODE_PERMISSION={\"*\":\"deny\"}",
+		"OPENCODE_CONFIG_CONTENT=" + string(configuration),
+	}
+	return cmd, nil
+}
+
 func bindPeer(ctx context.Context, conn net.Conn) context.Context {
 	if peer, ok := conn.(*localPeer); ok {
 		return context.WithValue(ctx, clientConnKey{}, peer)
@@ -72,7 +103,8 @@ func bindPeer(ctx context.Context, conn net.Conn) context.Context {
 }
 
 func run() int {
-	if len(os.Args) != 1 || checkRuntime() != nil {
+	runOpenCode := len(os.Args) == 2 && os.Args[1] == "opencode"
+	if (len(os.Args) != 1 && !runOpenCode) || checkRuntime() != nil {
 		return 2
 	}
 	idle, err := parseIdle(os.Getenv(idleEnv))
@@ -87,7 +119,11 @@ func run() int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	handler, closeTransport := providerHandler(idle)
+	route := responsesRoute
+	if runOpenCode {
+		route = chatCompletionsRoute
+	}
+	handler, closeTransport := providerHandler(idle, route)
 	defer closeTransport()
 	server := &http.Server{
 		Handler:        handler,
@@ -104,7 +140,19 @@ func run() int {
 	// On Linux the child death signal is tied to this OS thread.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	cmd := childCommand(ctx, idle)
+	var cmd *exec.Cmd
+	if runOpenCode {
+		profile, profileErr := readOpenCodeProfile()
+		if profileErr != nil {
+			return 2
+		}
+		cmd, err = openCodeCommand(ctx, profile)
+		if err != nil {
+			return 2
+		}
+	} else {
+		cmd = childCommand(ctx, idle)
+	}
 	if err := cmd.Start(); err != nil {
 		return 2
 	}

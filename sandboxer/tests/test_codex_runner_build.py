@@ -93,7 +93,7 @@ def test_build_emits_only_expected_rootfs_content_and_rejects_overwrite(
     monkeypatch.setattr(
         builder,
         "build_launcher",
-        lambda path, release, _private: path.write_bytes(elf(release.elf_machine)),
+        lambda path, _go_arch, _private: path.write_bytes(elf(release.elf_machine)),
     )
     output = tmp_path / "rootfs.tar"
     builder.build_runner(asset, output, release)

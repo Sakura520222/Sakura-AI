@@ -9,20 +9,37 @@ from sandboxer.tests.test_codex_runner_build import elf, fixture_asset
 
 
 @pytest.mark.parametrize("platform", ["linux/amd64", "linux/arm64"])
-def test_stages_only_fixed_build_recipe_and_verified_binary(tmp_path, platform):
+def test_stages_only_fixed_build_recipe_and_verified_binaries(
+    tmp_path, platform, monkeypatch
+):
     source = tmp_path / "release.tar.gz"
     output = tmp_path / "context.tar"
     release = fixture_asset(source, builder.ASSETS[platform])
+
+    def build(output, arch, _private):
+        assert arch == platform.removeprefix("linux/")
+        output.write_bytes(elf(release.elf_machine))
+
+    monkeypatch.setattr(builder, "build_launcher", build)
     builder.stage_runner(source, output, release)
 
     with tarfile.open(output, "r:") as archive:
-        assert archive.getnames() == ["Dockerfile", "opencode"]
+        assert archive.getnames() == [
+            "Dockerfile",
+            "opencode",
+            "sakura-provider-launcher",
+        ]
         assert archive.getmember("opencode").mode == 0o555
         assert archive.extractfile("opencode").read() == elf(release.elf_machine)
+        assert archive.getmember("sakura-provider-launcher").mode == 0o555
+        assert archive.extractfile("sakura-provider-launcher").read() == elf(
+            release.elf_machine
+        )
         recipe = archive.extractfile("Dockerfile").read().decode()
     assert "@sha256:" in recipe.splitlines()[0]
     assert "USER 65532:65532" in recipe
     assert 'ENTRYPOINT ["/usr/local/bin/opencode", "acp"]' in recipe
+    assert "opencode sakura-provider-launcher /usr/local/bin/" in recipe
 
     previous = output.read_bytes()
     with pytest.raises(ValueError, match="existing runner"):

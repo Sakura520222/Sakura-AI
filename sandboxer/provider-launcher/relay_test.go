@@ -47,7 +47,7 @@ func TestRelayOnlyUsesOneFixedRouteAndRebuildsUpstreamHeaders(t *testing.T) {
 			Header:     http.Header{"Content-Type": {"text/event-stream"}},
 			Body:       io.NopCloser(strings.NewReader("data: fixture\n\n")),
 		}, nil
-	})})
+	})}, responsesRoute)
 	cases := []struct {
 		name   string
 		change func(*http.Request)
@@ -99,10 +99,69 @@ func TestRelayReturnsOnlyAdmittedUpstreamStatuses(t *testing.T) {
 			}, nil
 		})}
 		w := httptest.NewRecorder()
-		relay(client).ServeHTTP(w, acceptedRequest())
+		relay(client, responsesRoute).ServeHTTP(w, acceptedRequest())
 		if w.Code != pair[1] || w.Body.Len() != 0 {
 			t.Fatalf("unexpected result for %d", pair[0])
 		}
+	}
+}
+
+func TestOpenCodeRelayUsesOnlyItsChatCompletionsPath(t *testing.T) {
+	calls := 0
+	client := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.String() != "http://localhost/v1/chat/completions" ||
+			req.Header.Get("Authorization") != "" || req.GetBody != nil {
+			t.Fatal("OpenCode request crossed the fixed loopback envelope")
+		}
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
+		}, nil
+	})}
+	handler := relay(client, chatCompletionsRoute)
+	for _, item := range []struct {
+		path string
+		want int
+	}{
+		{responsesRoute, 404}, {chatCompletionsRoute + "?x=y", 404},
+		{chatCompletionsRoute, 200},
+	} {
+		req := acceptedRequest()
+		req.RequestURI = item.path
+		req.Header.Set("Authorization", "Bearer fixture")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != item.want {
+			t.Fatalf("status for %s was %d, want %d", item.path, w.Code, item.want)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("expected one relay, got %d", calls)
+	}
+}
+
+func TestOpenCodeCommandUsesOnlyTrustedProfileAndCleanEnvironment(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "not-for-native-process")
+	profile := []byte(`{"model":"sakura/selected"}`)
+	cmd, err := openCodeCommand(context.Background(), profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cmd.Args, []string{
+		"/usr/local/bin/opencode", "acp", "--cwd", "/workspace",
+		"--hostname", "127.0.0.1", "--port", "0", "--no-mdns",
+	}) || !slices.Contains(cmd.Env, "OPENCODE_CONFIG_CONTENT="+string(profile)) {
+		t.Fatal("OpenCode launch did not use the fixed command and profile")
+	}
+	for _, item := range cmd.Env {
+		if strings.HasPrefix(item, "OPENAI_API_KEY=") {
+			t.Fatal("native child received ambient credentials")
+		}
+	}
+	if _, err := openCodeCommand(context.Background(), []byte("[]")); err == nil {
+		t.Fatal("an untyped profile was accepted")
 	}
 }
 
@@ -128,7 +187,7 @@ func TestStreamDoesNotUseClientReadInactivityAsAnElapsedTimeout(t *testing.T) {
 			Body:       providerR,
 		}, nil
 	})}
-	srv := &http.Server{Handler: relay(client), ConnContext: bindPeer}
+	srv := &http.Server{Handler: relay(client, responsesRoute), ConnContext: bindPeer}
 	srv.SetKeepAlivesEnabled(false)
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(&onePeerListener{Listener: loopback, idle: 100 * time.Millisecond}) }()

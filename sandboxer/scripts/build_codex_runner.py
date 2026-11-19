@@ -84,7 +84,7 @@ def validate_static_elf(path: Path, machine: int) -> None:
                 raise ValueError("Scratch runner requires a static executable")
 
 
-def build_launcher(output: Path, release: ReleaseAsset, private: Path) -> None:
+def build_launcher(output: Path, go_arch: str, private: Path) -> None:
     compiler = shutil.which("go")
     if compiler is None:
         raise ValueError("Go is required to build the fixed provider launcher")
@@ -94,7 +94,7 @@ def build_launcher(output: Path, release: ReleaseAsset, private: Path) -> None:
         "PATH": os.environ.get("PATH", os.defpath),
         "CGO_ENABLED": "0",
         "GOOS": "linux",
-        "GOARCH": release.go_arch,
+        "GOARCH": go_arch,
         "GOTOOLCHAIN": "local",
         "GOENV": "off",
         "GOPROXY": "off",
@@ -107,7 +107,16 @@ def build_launcher(output: Path, release: ReleaseAsset, private: Path) -> None:
     if os.name == "nt":
         env["SystemRoot"] = os.environ["SystemRoot"]
     subprocess.run(
-        [compiler, "build", "-trimpath", "-buildvcs=false", "-o", str(output), "."],
+        [
+            compiler,
+            "build",
+            "-trimpath",
+            "-buildvcs=false",
+            "-ldflags=-s -w",
+            "-o",
+            str(output),
+            ".",
+        ],
         cwd=Path(__file__).resolve().parents[1] / "provider-launcher",
         env=env,
         check=True,
@@ -167,7 +176,7 @@ def build_runner(source: Path, output: Path, release: ReleaseAsset) -> None:
         copy_verified_asset(source, verified, release)
         extract_executable(verified, codex, release)
         validate_static_elf(codex, release.elf_machine)
-        build_launcher(launcher, release, private)
+        build_launcher(launcher, release.go_arch, private)
         validate_static_elf(launcher, release.elf_machine)
         write_rootfs(rootfs, codex, launcher)
         os.link(rootfs, output)

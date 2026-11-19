@@ -22,6 +22,8 @@ from .managed_protocol import parse_line
 
 CONTAINER_PROVIDER_ROOT = "/run/sakura-provider"
 SOCKET_NAME = "responses.sock"
+OPENCODE_PROFILE_NAME = "opencode.json"
+_OPENCODE_PROFILE_LIMIT = 16 * 1024
 _HEADER_LIMIT = 8192
 _BODY_LIMIT = 1024 * 1024
 PROVIDER_READ_PROGRESS_FRAME = b": upstream-progress\n\n"
@@ -49,6 +51,18 @@ class ProviderSocketBinding:
     open_metered_stream: Callable[[dict], AsyncGenerator[bytes]] = field(repr=False)
     read_idle_seconds: float
     read_tool: bool = False
+    opencode_profile: bytes | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        profile = self.opencode_profile
+        if profile is not None:
+            if (
+                self.read_tool
+                or not isinstance(profile, bytes)
+                or not 0 < len(profile) <= _OPENCODE_PROFILE_LIMIT
+            ):
+                raise InvalidRequestError("invalid OpenCode provider binding")
+            parse_line(profile + b"\n", _OPENCODE_PROFILE_LIMIT + 1)
 
 
 def _text_input(value: object) -> bool:
@@ -323,6 +337,11 @@ class ProviderSocket:
         self.directory = directory
         self.path = directory / SOCKET_NAME
         self._binding = binding
+        self._request_line = (
+            b"POST /v1/chat/completions HTTP/1.1"
+            if binding.opencode_profile is not None
+            else b"POST /v1/responses HTTP/1.1"
+        )
         self._uid = uid
         self._gid = gid
         self._read_idle = read_idle
@@ -330,6 +349,7 @@ class ProviderSocket:
         self._verify_owner = verify_owner
         self._directory_identity = _identity(directory.lstat())
         self._socket_identity: tuple[int, int] | None = None
+        self._profile_identity: tuple[int, int] | None = None
         self._server: asyncio.Server | None = None
         self._close_lock = asyncio.Lock()
         self._connections: dict[asyncio.Task, asyncio.StreamWriter] = {}
@@ -405,6 +425,7 @@ class ProviderSocket:
             # fixed runner group. Only this session directory becomes a mount.
             os.chown(directory, 0, gid)
             os.chmod(directory, 0o710)
+            relay._install_opencode_profile()
             listener.bind(str(relay.path))
             relay._socket_identity = _identity(relay.path.lstat())
             os.chown(relay.path, 0, gid)
@@ -427,6 +448,20 @@ class ProviderSocket:
     def read_idle_ms(self) -> int:
         return math.ceil(self._read_idle * 1_000)
 
+    def _install_opencode_profile(self) -> None:
+        profile = self._binding.opencode_profile
+        if profile is not None:
+            descriptor = os.open(
+                self.directory / OPENCODE_PROFILE_NAME,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o400,
+            )
+            with os.fdopen(descriptor, "wb") as target:
+                self._profile_identity = _identity(os.fstat(descriptor))
+                os.fchown(descriptor, 0, self._gid)
+                os.fchmod(descriptor, 0o440)
+                target.write(profile)
+
     def verify(self) -> None:
         if self._verify_owner is not None:
             self._verify_owner()
@@ -445,6 +480,18 @@ class ProviderSocket:
             or _identity(endpoint) != self._socket_identity
         ):
             raise RuntimeUnavailableError("managed provider socket identity changed")
+        if self._profile_identity is not None:
+            profile = (self.directory / OPENCODE_PROFILE_NAME).lstat()
+            if (
+                not stat.S_ISREG(profile.st_mode)
+                or profile.st_uid != 0
+                or profile.st_gid != self._gid
+                or stat.S_IMODE(profile.st_mode) != 0o440
+                or _identity(profile) != self._profile_identity
+            ):
+                raise RuntimeUnavailableError(
+                    "managed OpenCode profile identity changed"
+                )
 
     def _accept(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -527,7 +574,7 @@ class ProviderSocket:
                 raise InvalidRequestError("managed provider request is incomplete")
             pending.extend(chunk)
         head = bytes(pending[:end]).split(b"\r\n")
-        if head[0] != b"POST /v1/responses HTTP/1.1":
+        if head[0] != self._request_line:
             raise InvalidRequestError("managed provider endpoint is not allowed")
         headers = {}
         for line in head[1:]:
@@ -560,8 +607,9 @@ class ProviderSocket:
                 raise InvalidRequestError("managed provider body is incomplete")
             body.extend(chunk)
         request = parse_line(bytes(body) + b"\n", _BODY_LIMIT + 1)
-        if self._binding.read_tool:
-            return request  # The broker verifies evidence before projecting or committing egress.
+        if self._binding.read_tool or self._binding.opencode_profile is not None:
+            # The registered App relay verifies this backend's request before egress.
+            return request
         return normalize_provider_request(request, self._binding.model_id)
 
     async def _write(self, writer: asyncio.StreamWriter, payload: bytes) -> None:
@@ -644,6 +692,12 @@ class ProviderSocket:
                             "managed provider socket identity changed"
                         )
                     self.path.unlink()
+            if self._profile_identity is not None:
+                profile = self.directory / OPENCODE_PROFILE_NAME
+                with suppress(FileNotFoundError):
+                    if _identity(profile.lstat()) != self._profile_identity:
+                        raise CleanupFailedError("managed OpenCode profile changed")
+                    profile.unlink()
             self.directory.rmdir()
         except OSError as exc:
             raise CleanupFailedError(

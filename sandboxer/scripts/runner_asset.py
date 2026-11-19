@@ -82,15 +82,21 @@ def validate_elf_architecture(path: Path, machine: int) -> None:
 
 
 def write_docker_context(
-    output: Path, dockerfile: bytes, executable: Path, executable_name: str
+    output: Path,
+    dockerfile: bytes,
+    executable: Path,
+    executable_name: str,
+    *,
+    additional_executables: tuple[tuple[str, Path], ...] = (),
 ) -> None:
     with tarfile.open(output, "x") as archive:
         recipe = tarfile.TarInfo("Dockerfile")
         recipe.mode = 0o444
         recipe.size = len(dockerfile)
         archive.addfile(recipe, io.BytesIO(dockerfile))
-        binary = tarfile.TarInfo(executable_name)
-        binary.mode = 0o555
-        binary.size = executable.stat().st_size
-        with executable.open("rb") as reader:
-            archive.addfile(binary, reader)
+        for name, source in ((executable_name, executable), *additional_executables):
+            binary = tarfile.TarInfo(name)
+            binary.mode = 0o555
+            binary.size = source.stat().st_size
+            with source.open("rb") as reader:
+                archive.addfile(binary, reader)

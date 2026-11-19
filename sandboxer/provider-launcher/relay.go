@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	responsesRoute = "/v1/responses"
-	requestLimit   = 1 << 20
-	responseLimit  = 8 << 20
+	responsesRoute       = "/v1/responses"
+	chatCompletionsRoute = "/v1/chat/completions"
+	requestLimit         = 1 << 20
+	responseLimit        = 8 << 20
 )
 
 // Read and write deadlines are I/O inactivity deadlines, measured again
@@ -112,7 +113,7 @@ func (l *onePeerListener) Accept() (net.Conn, error) {
 	}
 }
 
-func providerHandler(idle time.Duration) (http.Handler, func()) {
+func providerHandler(idle time.Duration, route string) (http.Handler, func()) {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			if network != "tcp" || address != "localhost:80" {
@@ -134,13 +135,13 @@ func providerHandler(idle time.Duration) (http.Handler, func()) {
 			return http.ErrUseLastResponse
 		},
 	}
-	return relay(client), transport.CloseIdleConnections
+	return relay(client, route), transport.CloseIdleConnections
 }
 
-func relay(client *http.Client) http.Handler {
+func relay(client *http.Client, route string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
-		if r.Method != http.MethodPost || r.RequestURI != responsesRoute || r.Host != listenAddress ||
+		if r.Method != http.MethodPost || r.RequestURI != route || r.Host != listenAddress ||
 			r.ProtoMajor != 1 || r.ProtoMinor != 1 {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -163,7 +164,7 @@ func relay(client *http.Client) http.Handler {
 		// Rebuild the request. No client-supplied routing, auth, hop-by-hop
 		// headers or destination enter the transport.
 		upstream, err := http.NewRequestWithContext(
-			r.Context(), http.MethodPost, "http://localhost"+responsesRoute, bytes.NewReader(body),
+			r.Context(), http.MethodPost, "http://localhost"+route, bytes.NewReader(body),
 		)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
+    from .build_codex_runner import build_launcher, validate_static_elf
     from .runner_asset import (
         RUNNER_BASE_IMAGE,
         copy_verified_asset,
@@ -18,6 +19,7 @@ if __package__:
         write_docker_context,
     )
 else:
+    from build_codex_runner import build_launcher, validate_static_elf
     from runner_asset import (
         RUNNER_BASE_IMAGE,
         copy_verified_asset,
@@ -32,6 +34,7 @@ VERSION = "1.19.6"
 @dataclass(frozen=True)
 class ReleaseAsset:
     arch: str
+    go_arch: str
     elf_machine: int
     size: int
     sha256: str
@@ -49,11 +52,13 @@ class ReleaseAsset:
 ASSETS = {
     "linux/amd64": ReleaseAsset(
         "x64",
+        "amd64",
         62,
         79_862_500,
         "47734e08968b30cc22a0bffb6d9feeed76ad4aa743213a12122040392d09a057",
     ),
     "linux/arm64": ReleaseAsset(
+        "arm64",
         "arm64",
         183,
         78_729_407,
@@ -64,7 +69,7 @@ ASSETS = {
 _DOCKERFILE = f"""FROM {RUNNER_BASE_IMAGE}
 LABEL org.opencontainers.image.version="{VERSION}" \\
       org.opencontainers.image.source="https://github.com/anomalyco/opencode"
-COPY --chmod=0555 opencode /usr/local/bin/opencode
+COPY --chmod=0555 opencode sakura-provider-launcher /usr/local/bin/
 ENV HOME=/home/agent XDG_CONFIG_HOME=/home/agent/.config \\
     XDG_DATA_HOME=/home/agent/.local/share XDG_STATE_HOME=/home/agent/.local/state \\
     XDG_CACHE_HOME=/home/agent/.cache OPENCODE_DISABLE_AUTOUPDATE=1 \\
@@ -85,11 +90,20 @@ def stage_runner(source: Path, output: Path, release: ReleaseAsset) -> None:
         private = Path(temp)
         verified = private / "release.tar.gz"
         executable = private / release.executable
+        launcher = private / "sakura-provider-launcher"
         context = private / "context.tar"
         copy_verified_asset(source, verified, release)
         extract_executable(verified, executable, release)
         validate_elf_architecture(executable, release.elf_machine)
-        write_docker_context(context, _DOCKERFILE, executable, "opencode")
+        build_launcher(launcher, release.go_arch, private)
+        validate_static_elf(launcher, release.elf_machine)
+        write_docker_context(
+            context,
+            _DOCKERFILE,
+            executable,
+            "opencode",
+            additional_executables=(("sakura-provider-launcher", launcher),),
+        )
         os.link(context, output)
 
 
