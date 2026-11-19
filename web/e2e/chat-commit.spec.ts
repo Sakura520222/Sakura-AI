@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
 
+const fixtureConversation = "b25efb6a-d31e-4cdf-93fa-daad5c823249";
+
 test("review the exact branch and files before approving a commit", async ({
   page,
 }) => {
   await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
-  await page.goto("/app/chat?id=b25efb6a-d31e-4cdf-93fa-daad5c823249");
+  await page.goto(`/app/chat?id=${fixtureConversation}`);
   const proposal = page
     .locator("section.chat-approval")
     .filter({ hasText: "Commit file changes" });
@@ -54,4 +56,113 @@ test("review the exact branch and files before approving a commit", async ({
   await expect(
     proposal.getByRole("link", { name: "View result on GitHub" }),
   ).toBeVisible();
+});
+
+test("direct execution receipts show the outcome without approval controls", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
+  const repository = "owner/browser-fixture";
+  const branchUrl = `https://github.com/${repository}/tree/feature/direct-result`;
+  const receipts = [
+    {
+      name: "propose_create_branch",
+      heading: "Create branch",
+      status: "completed",
+      label: "Completed",
+      arguments: { branch: "feature/direct-result" },
+      result: { url: branchUrl },
+    },
+    {
+      name: "propose_create_pull_request",
+      heading: "Create pull request",
+      status: "executing",
+      label: "Submitted, awaiting result",
+      arguments: { head: "feature/direct-result", base: "main", draft: true },
+      result: null,
+    },
+    {
+      name: "propose_update_issue",
+      heading: "Update issue",
+      status: "unknown",
+      label: "Outcome requires verification",
+      arguments: { number: 3, title: "Fixture update" },
+      result: { error: "chat_action_outcome_unknown" },
+    },
+  ];
+  await page.route(
+    (url) =>
+      url.pathname === `/api/v1/chat/conversations/${fixtureConversation}`,
+    async (route) => {
+      const response = await route.fetch();
+      const history = await response.json();
+      const turn = history.turns[0];
+      await route.fulfill({
+        response,
+        json: {
+          ...history,
+          turns: [
+            {
+              ...turn,
+              message: "Run the authorized repository actions.",
+              answer: "The action receipts are available.",
+              tool_events: receipts.map(({ name, status }) => ({
+                name,
+                status,
+              })),
+            },
+          ],
+          actions: receipts.map(
+            ({ name, status, arguments: args, result }, index) => ({
+              id: `receipt-${index}`,
+              turn_id: turn.id,
+              name,
+              repository,
+              arguments: args,
+              status,
+              result,
+            }),
+          ),
+        },
+      });
+    },
+  );
+  await page.goto(`/app/chat?id=${fixtureConversation}`);
+  const approval = page.getByRole("combobox", {
+    name: "Approval",
+    exact: true,
+  });
+  await approval.selectOption("bypass");
+  await expect(
+    page.getByText(
+      "Executes GitHub actions and Cloud Tasks directly within the repository’s permissions.",
+    ),
+  ).toBeVisible();
+
+  const tools = page.getByRole("list", { name: "Tool calls" });
+  for (const receipt of receipts) {
+    const action = page.locator("section.chat-approval").filter({
+      has: page.getByRole("heading", { name: receipt.heading, exact: true }),
+    });
+    await expect(
+      action.getByText(receipt.label, { exact: false }),
+    ).toBeVisible();
+    await expect(action.getByText("View action details")).toBeVisible();
+    await expect(
+      action.getByRole("button", { name: "Approve action" }),
+    ).toHaveCount(0);
+    await expect(
+      action.getByRole("button", { name: "Decline", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      tools
+        .getByRole("listitem")
+        .filter({ hasText: receipt.name })
+        .getByText(receipt.label, { exact: true }),
+    ).toBeVisible();
+  }
+  await expect(page.getByText("View proposed changes")).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "View result on GitHub" }),
+  ).toHaveAttribute("href", branchUrl);
 });

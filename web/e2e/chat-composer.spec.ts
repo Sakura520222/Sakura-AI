@@ -71,7 +71,7 @@ test("composer choices apply to the next turn and fit the mobile layout", async 
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
     page.getByText(
-      "GitHub actions and Cloud Tasks can run within the repository’s permissions without individual approvals.",
+      "Executes GitHub actions and Cloud Tasks directly within the repository’s permissions.",
     ),
   ).toBeVisible();
   await expect(

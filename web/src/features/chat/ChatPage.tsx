@@ -1434,6 +1434,22 @@ export default function ChatPage() {
   );
 }
 
+function useActionStatusText() {
+  const { t } = useLocale();
+  const pending = t("待确认", "Awaiting approval");
+  const labels: Record<string, string> = {
+    pending,
+    approval_required: pending,
+    completed: t("已完成", "Completed"),
+    rejected: t("已拒绝", "Declined"),
+    executing: t("已提交，等待结果", "Submitted, awaiting result"),
+    failed: t("失败", "Failed"),
+    unknown: t("结果待核对", "Outcome requires verification"),
+  };
+  return (status: string) =>
+    Object.hasOwn(labels, status) ? labels[status] : undefined;
+}
+
 function TurnView({
   id,
   message,
@@ -1461,6 +1477,7 @@ function TurnView({
 }) {
   const { t } = useLocale();
   const errorText = useErrorText();
+  const statusText = useActionStatusText();
   return (
     <article
       className="chat-turn"
@@ -1507,13 +1524,7 @@ function TurnView({
             {tools.map((tool, index) => (
               <li key={`${tool.name}:${index}`}>
                 <code>{tool.name}</code>
-                <span>
-                  {tool.status === "approval_required"
-                    ? t("待确认", "Awaiting approval")
-                    : tool.status === "completed"
-                      ? t("已完成", "Completed")
-                      : t("失败", "Failed")}
-                </span>
+                <span>{statusText(tool.status) ?? t("失败", "Failed")}</span>
               </li>
             ))}
           </ul>
@@ -1544,6 +1555,7 @@ function ActionView({
   const { t } = useLocale();
   const confirm = useConfirm();
   const errorText = useErrorText();
+  const statusText = useActionStatusText();
   const labels: Record<string, string> = {
     propose_create_issue: t("创建 Issue", "Create issue"),
     propose_update_issue: t("更新 Issue", "Update issue"),
@@ -1552,31 +1564,28 @@ function ActionView({
     propose_commit: t("提交文件更改", "Commit file changes"),
     propose_cloud_task: t("提交云端任务", "Submit cloud task"),
   };
-  const status: Record<string, string> = {
-    pending: t("待确认", "Awaiting approval"),
-    completed: t("已完成", "Completed"),
-    rejected: t("已拒绝", "Declined"),
-    executing: t("已提交，等待结果", "Submitted, awaiting result"),
-    failed: t("失败", "Failed"),
-    unknown: t("结果待核对", "Outcome requires verification"),
-  };
   const link = action.result?.url && safeExternalUrl(action.result.url);
   const commit = action.name === "propose_commit";
+  const pending = action.status === "pending";
   return (
     <section className="chat-approval">
       <h3>{labels[action.name] ?? action.name}</h3>
       <p className="muted">
-        {action.repository} · {status[action.status] ?? action.status}
+        {action.repository} · {statusText(action.status) ?? action.status}
       </p>
       {commit ? (
         <CommitPreview args={action.arguments} />
       ) : (
-        <details open={action.status === "pending"}>
-          <summary>{t("查看操作内容", "View proposed changes")}</summary>
+        <details open={pending}>
+          <summary>
+            {pending
+              ? t("查看操作内容", "View proposed changes")
+              : t("查看执行详情", "View action details")}
+          </summary>
           <pre>{JSON.stringify(action.arguments, null, 2)}</pre>
         </details>
       )}
-      {action.status === "pending" && (
+      {pending && (
         <div className="chat-actions">
           <button
             className="button primary"

@@ -115,8 +115,8 @@ export function ApprovalHelp({
       "New branches and draft PRs proceed automatically. Other actions wait for your approval.",
     ),
     bypass: t(
-      "可在仓库授权范围内执行 GitHub 操作和云端任务，无需逐次批准。",
-      "GitHub actions and Cloud Tasks can run within the repository’s permissions without individual approvals.",
+      "在仓库授权范围内直接执行 GitHub 操作和云端任务。",
+      "Executes GitHub actions and Cloud Tasks directly within the repository’s permissions.",
     ),
   };
   return (

@@ -1467,6 +1467,10 @@
     "无法访问此页面",
     "Access denied"
   ],
+  "[\"在仓库授权范围内直接执行 GitHub 操作和云端任务。\",\"Executes GitHub actions and Cloud Tasks directly within the repository’s permissions.\"]": [
+    "在仓库授权范围内直接执行 GitHub 操作和云端任务。",
+    "Executes GitHub actions and Cloud Tasks directly within the repository’s permissions."
+  ],
   "[\"字节\",\"bytes\"]": [
     "字节",
     "bytes"
@@ -1762,6 +1766,10 @@
   "[\"无法获取模型列表，请检查已保存的连接信息。\",\"Could not discover models. Check the saved connection settings.\"]": [
     "无法获取模型列表，请检查已保存的连接信息。",
     "Could not discover models. Check the saved connection settings."
+  ],
+  "[\"查看执行详情\",\"View action details\"]": [
+    "查看执行详情",
+    "View action details"
   ],
   "[\"请先配置并验证 AI 模型。\",\"Configure and verify an AI model first.\"]": [
     "请先配置并验证 AI 模型。",
@@ -3270,10 +3278,6 @@
   "[\"尚未添加外部渠道\",\"No external channels yet\"]": [
     "尚未添加外部渠道",
     "No external channels yet"
-  ],
-  "[\"可在仓库授权范围内执行 GitHub 操作和云端任务，无需逐次批准。\",\"GitHub actions and Cloud Tasks can run within the repository’s permissions without individual approvals.\"]": [
-    "可在仓库授权范围内执行 GitHub 操作和云端任务，无需逐次批准。",
-    "GitHub actions and Cloud Tasks can run within the repository’s permissions without individual approvals."
   ],
   "[\"暂时无法加载\",\"Unable to load this page\"]": [
     "暂时无法加载",
