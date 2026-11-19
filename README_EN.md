@@ -30,7 +30,8 @@ Use the [hosted service](https://ai.firefly520.top/) with free trial credits aft
 - Use Cloud tasks to submit a goal and a GitHub repository, with an optional branch or issue. Tasks pin the base commit, support pause, continue, and cancel, and publish changes to a draft PR on a dedicated branch.
 - Scans repositories periodically and publishes code quality and security findings as report Issues.
 - Provides a WebUI for repositories, models and tasks, with AI conversations, tool calls, usage tracking and optional Email, Telegram or Webhook subscriptions.
-- Review file commit proposals from a repository chat. Inspect each path, proposed contents and exact branch head before approving a commit to that non-default branch with your GitHub authorization. Generate a new proposal if the branch moves.
+- Choose the model and reasoning effort for the next turn in Chat. During a response, press Enter to steer the current turn or Ctrl+Enter to queue a new turn.
+- Pi repository chats default to **Ask for approval**. Review the branch, exact head and file changes before approving a commit. **Approve for me** creates new branches and draft PRs automatically, and other writes wait for confirmation. **Full access** runs tools directly within the repository scope and shows an execution receipt.
 - Save excerpts from your own chat messages as private memory candidates. Once verified, relevant memories can inform your future chats in the same repository or general-chat scope. You can search, inspect the source, correct or remove a memory.
   Opt in to automatic suggestions per conversation. The summary model proposes candidates from your own new messages in the background, which may use Chat Credits on installations with billing enabled.
 - Super admins can publish authorized general engineering experience from the repository memory page. Active entries can inform relevant pull request reviews, issue analysis, chats, Agent tasks and repository scans.
