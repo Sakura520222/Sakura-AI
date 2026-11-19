@@ -1,0 +1,341 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import replace
+
+import pytest
+from sakura_ai_sandboxer.docker_runtime import (
+    DOCKER_CLI_ENV,
+    DockerRuntimeAdapter,
+    _CommandResult,
+)
+from sakura_ai_sandboxer.errors import (
+    CleanupFailedError,
+    ImageUnavailableError,
+    InvalidRequestError,
+    RuntimeUnavailableError,
+)
+from sakura_ai_sandboxer.managed_protocol import BACKEND_ARGV, MAX_LINE_BYTES
+from sakura_ai_sandboxer.managed_sessions import ManagedBackendLaunch
+from test_docker_runtime import IMAGE, _config, _request, _workspace
+
+_LOCAL_ID = "sha256:" + "b" * 64
+_RUNTIME_ID = "managed-" + "c" * 32
+_CONTAINER_ID = "managed-container"
+
+
+def _deadline():
+    return asyncio.get_running_loop().time() + 2
+
+
+class _Input:
+    def __init__(self):
+        self.lines = []
+        self.closed = False
+
+    def write(self, line):
+        self.lines.append(line)
+
+    async def drain(self):
+        return None
+
+    def close(self):
+        self.closed = True
+
+
+class _FixtureProcess:
+    def __init__(self):
+        self.stdin = _Input()
+        self.stdout = asyncio.StreamReader()
+        self.returncode = None
+        self.reaped = False
+
+    def kill(self):
+        self.stdout.feed_eof()
+        self.returncode = -9
+
+    async def wait(self):
+        self.reaped = True
+        return self.returncode
+
+
+class _Docker:
+    def __init__(self, root, key, monkeypatch):
+        self.key = key
+        self.calls = []
+        self.spawn_calls = []
+        self.process = None
+        self.image_metadata = [_LOCAL_ID, [IMAGE], "linux", {"Env": ["PATH=/ignored"]}]
+        self.on_create = None
+        self.on_spawn = None
+        self.remove_fails = False
+        self.adapter = DockerRuntimeAdapter(
+            _config(root, egress_network="bridge"),
+            command_runner=self.run,
+            enable_managed_backend=True,
+        )
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", self.spawn)
+        self.launch = ManagedBackendLaunch(
+            _RUNTIME_ID, self.adapter.workspace_resolver.resolve_snapshot(key), IMAGE
+        )
+
+    async def run(self, argv, deadline):
+        self.calls.append(argv)
+        if argv[1:3] == ("image", "inspect"):
+            return _CommandResult(0, json.dumps(self.image_metadata).encode())
+        if argv[1] == "create":
+            if self.on_create:
+                await self.on_create()
+            return _CommandResult(0, _CONTAINER_ID.encode())
+        if argv[1] == "inspect":
+            return _CommandResult(0, b"true\n")
+        if argv[1] == "rm" and self.remove_fails:
+            return _CommandResult(1, stderr=b"is not running")
+        return _CommandResult(0)
+
+    async def spawn(self, *argv, **kwargs):
+        self.spawn_calls.append((argv, kwargs))
+        if self.on_spawn:
+            await self.on_spawn()
+        self.process = _FixtureProcess()
+        return self.process
+
+    async def open(self):
+        return await self.adapter.open_backend(
+            self.launch, cancel_event=asyncio.Event(), deadline=_deadline()
+        )
+
+    async def cancel(self):
+        await self.adapter.cancel(_RUNTIME_ID, deadline=_deadline())
+
+
+@pytest.fixture
+def docker(tmp_path, monkeypatch):
+    return _Docker(*_workspace(tmp_path), monkeypatch)
+
+
+@pytest.mark.asyncio
+async def test_managed_start_uses_verified_image_fixed_offline_argv_and_bounded_duplex(
+    docker,
+):
+    channel = await docker.open()
+    image_inspect, create, running = docker.calls
+    assert image_inspect[-1] == IMAGE
+    assert create[-len(BACKEND_ARGV) - 1 :] == (_LOCAL_ID, *BACKEND_ARGV)
+    assert running[1:] == ("inspect", "--format={{json .State.Running}}", _CONTAINER_ID)
+    assert {
+        "--interactive",
+        "--read-only",
+        "--no-healthcheck",
+        "--pids-limit",
+        "--memory",
+        "--cpus",
+        "--memory-swap",
+        "--ulimit",
+        "--tmpfs",
+        "no-new-privileges:true",
+        "CODEX_HOME=/home/agent/.codex",
+    } <= set(create)
+    assert "--tty" not in create and "--privileged" not in create
+    for flag, value in (
+        ("--pull", "never"),
+        ("--network", "none"),
+        ("--log-driver", "none"),
+        ("--user", "65532:65532"),
+        ("--cap-drop", "ALL"),
+        ("--ipc", "private"),
+        ("--cgroupns", "private"),
+    ):
+        assert create[create.index(flag) + 1] == value
+    tmpfs = [create[i + 1] for i, item in enumerate(create) if item == "--tmpfs"]
+    assert len(tmpfs) == 2
+    assert all(
+        ":rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=" in mount
+        for mount in tmpfs
+    )
+    assert create.count("--mount") == 1
+    assert not any("docker.sock" in item or "VIRTUAL_ENV" in item for item in create)
+    assert create[create.index("--mount") + 1] == (
+        f"type=bind,src={docker.launch.workspace.path},dst=/workspace,"
+        "readonly,bind-recursive=disabled,bind-propagation=rprivate"
+    )
+    assert docker.spawn_calls == [
+        (
+            ("docker", "start", "--attach", "--interactive", _CONTAINER_ID),
+            {
+                "stdin": asyncio.subprocess.PIPE,
+                "stdout": asyncio.subprocess.PIPE,
+                "stderr": asyncio.subprocess.DEVNULL,
+                "env": DOCKER_CLI_ENV,
+                "limit": MAX_LINE_BYTES,
+            },
+        )
+    ]
+    await channel.send_line(b'{"id":1}\n')
+    assert docker.process.stdin.lines == [b'{"id":1}\n']
+    with pytest.raises(RuntimeUnavailableError):
+        await channel.send_line(b"x" * (MAX_LINE_BYTES + 1))
+    progress = []
+    reader = asyncio.create_task(
+        channel.receive_line(20, on_progress=lambda: progress.append(True))
+    )
+    docker.process.stdout.feed_data(b'{"ok"')
+    await asyncio.sleep(0)
+    assert progress == [True] and not reader.done()
+    docker.process.stdout.feed_data(b":1}\n{}\n")
+    assert await reader == b'{"ok":1}\n'
+    assert (
+        await channel.receive_line(20, on_progress=lambda: progress.append(True))
+        == b"{}\n"
+    )
+    assert progress == [True, True]
+    await docker.cancel()
+    assert docker.process.stdin.closed and docker.process.reaped
+    assert [call[1] for call in docker.calls][-2:] == ["kill", "rm"]
+    assert not docker.adapter._workspace_leases
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("index", "value"),
+    [
+        (0, "latest"),
+        (1, []),
+        (2, "windows"),
+        (3, {"Volumes": {"/workspace": {}}}),
+        (3, {"Env": ["OPENAI_API_KEY=synthetic"]}),
+        (3, None),
+    ],
+)
+async def test_managed_disallows_unverified_image_metadata(docker, index, value):
+    docker.image_metadata[index] = value
+    with pytest.raises(ImageUnavailableError):
+        await docker.open()
+    assert len(docker.calls) == 1
+    assert not docker.spawn_calls
+    assert not docker.adapter._workspace_leases
+
+
+@pytest.mark.asyncio
+async def test_managed_launch_is_disabled_without_explicit_internal_admission(docker):
+    adapter = DockerRuntimeAdapter(
+        _config(docker.adapter.workspace_resolver.root), command_runner=docker.run
+    )
+    with pytest.raises(RuntimeUnavailableError):
+        await adapter.open_backend(
+            docker.launch, cancel_event=asyncio.Event(), deadline=_deadline()
+        )
+    assert not docker.calls and not docker.spawn_calls
+
+
+@pytest.mark.asyncio
+async def test_docker_exec_and_duplex_use_same_exclusive_workspace_lease(docker):
+    await docker.adapter._acquire_workspace_lease(
+        "ordinary-exec", docker.launch.workspace
+    )
+    with pytest.raises(InvalidRequestError, match="active execution"):
+        await docker.open()
+    assert not docker.calls
+    await docker.adapter._release_workspace_lease(
+        "ordinary-exec", docker.launch.workspace
+    )
+    await docker.open()
+    with pytest.raises(InvalidRequestError, match="active execution"):
+        await docker.adapter.execute(
+            _request(docker.key),
+            cancel_event=asyncio.Event(),
+            deadline=_deadline(),
+            max_output_bytes=100,
+        )
+    with pytest.raises(InvalidRequestError, match="active execution"):
+        await docker.adapter.open_backend(
+            replace(docker.launch, request_id="managed-" + "d" * 32),
+            cancel_event=asyncio.Event(),
+            deadline=_deadline(),
+        )
+    await docker.cancel()
+    assert not docker.adapter._workspace_leases
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("during_attach", [False, True])
+async def test_replaced_workspace_revokes_managed_channel_before_return(
+    docker, during_attach
+):
+    async def replace_workspace():
+        workspace = docker.launch.workspace.path
+        workspace.rename(workspace.with_name("replaced"))
+        workspace.mkdir()
+
+    if during_attach:
+        docker.on_spawn = replace_workspace
+    else:
+        docker.on_create = replace_workspace
+    with pytest.raises(InvalidRequestError, match="identity changed"):
+        await docker.open()
+    assert bool(docker.spawn_calls) is during_attach
+    assert [call[1] for call in docker.calls][-2:] == ["kill", "rm"]
+    assert not docker.adapter._workspace_leases
+
+
+@pytest.mark.asyncio
+async def test_managed_start_cancellation_reaps_late_cli_before_releasing_lease(docker):
+    attaching = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def blocked_attach():
+        attaching.set()
+        await finish.wait()
+
+    docker.on_spawn = blocked_attach
+    opening = asyncio.create_task(docker.open())
+    await attaching.wait()
+    opening.cancel()
+    cancel = asyncio.create_task(docker.cancel())
+    await asyncio.sleep(0)
+    assert docker.adapter._workspace_leases
+    finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await opening
+    await cancel
+    assert docker.process.reaped
+    assert [call[1] for call in docker.calls][-2:] == ["kill", "rm"]
+    assert not docker.adapter._workspace_leases
+
+
+@pytest.mark.asyncio
+async def test_managed_rm_failure_fences_workspace_until_confirmed_removal(docker):
+    await docker.open()
+    docker.remove_fails = True
+    with pytest.raises(CleanupFailedError):
+        await docker.cancel()
+    assert docker.process.reaped
+    assert [
+        lease.cleanup_pending for lease in docker.adapter._workspace_leases.values()
+    ] == [True]
+    with pytest.raises(InvalidRequestError, match="cleanup"):
+        await docker.adapter.execute(
+            _request(docker.key),
+            cancel_event=asyncio.Event(),
+            deadline=_deadline(),
+            max_output_bytes=100,
+        )
+    docker.remove_fails = False
+    await docker.cancel()
+    assert not docker.adapter._workspace_leases
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("data", "message"), [(b"123456789\n", "frame bound"), (b"abc", "mid-frame")]
+)
+async def test_managed_attachment_rejects_oversized_and_incomplete_stdio(
+    docker, data, message
+):
+    channel = await docker.open()
+    docker.process.stdout.feed_data(data)
+    docker.process.stdout.feed_eof()
+    with pytest.raises(RuntimeUnavailableError, match=message):
+        await channel.receive_line(8, on_progress=lambda: None)
+    await docker.cancel()

@@ -103,11 +103,13 @@ Chat 与云端任务共享分支、Issue、PR、Check Run、Actions run/job 和 
 
 管理员可通过 `GET /api/v1/agent/runtime` 查询 Codex CLI 适配状态。协议客户端目前通过模拟 JSONL 双工通道验证握手、消息流、取消和空闲会话恢复。每次恢复都核对原线程身份及空闲状态，历史输入由线程持有，恢复请求不提交新任务。适配器拒绝提升权限、读取凭据及未接入的平台工具请求。 [Codex App Server](https://learn.chatgpt.com/docs/app-server)
 
-Codex CLI 当前不可路由。受管会话服务已通过内存夹具验证，默认 Docker 适配器仍未启用双工启动。正式接入需要验证 Docker 进程与工作区隔离、持久线程归属、内置工具限制，以及真实供应商调用与计费记录的对应关系。`thread/tokenUsage/updated` 仅用于识别原生用量事件。已编排的任务继续使用已验证的运行时。 [Codex 工具配置](https://learn.chatgpt.com/docs/config-file/config-basic)
+Codex CLI 当前不可路由。Docker 双工适配器需要受信调用方显式准入，生产端点默认返回 503。正式接入仍需验证真实 Codex 的持久线程归属、内置工具限制，以及供应商调用与计费记录的对应关系。已编排的任务继续使用现有运行时。 [Codex 工具配置](https://learn.chatgpt.com/docs/config-file/config-basic)
 
 ### sandboxd 受管双工协议
 
 受管端点与一次性执行端点共享由 daemon 保护的 Unix socket 和受信运行时适配器。启动请求只提供后端标识、请求 ID 与工作区 key。镜像来自已校验的不可变 daemon 配置，Codex argv、只读模式及网络配置由服务端固定。工作区身份变化会撤销会话。
+
+Docker 适配器核对本地 Linux 镜像摘要后，使用固定参数启动无 TTY 的 stdin/stdout 会话。镜像声明额外环境变量或数据卷时启动失败。容器断网、以非 root 运行、工作区只读且不包含嵌套挂载。Docker 不保存受管会话输出。受管会话与一次性执行使用同一工作区锁，确认关闭 CLI 附着进程且销毁容器后才释放锁。 [Docker 启动与附着](https://docs.docker.com/reference/cli/docker/container/start/)
 
 - `POST /v1/runtime-sessions` 返回一次性的会话令牌和帧上限。
 - `POST /v1/runtime-sessions/{id}/stdin/{seq}` 写入一行 JSONL。仅接受获准的握手、只读 turn、interrupt 和拒绝权限的响应。
@@ -118,7 +120,7 @@ Codex CLI 当前不可路由。受管会话服务已通过内存夹具验证，�
 
 ## English summary
 
-The administrator runtime endpoint reports Codex CLI as unavailable for routing. An injected JSONL fixture verifies protocol framing, turn cancellation and idle-thread recovery. A staged sandboxd channel validates scoped tokens, immutable launch settings, workspace snapshots and replay-safe sequences against a simulated runtime. Its idle lease advances only on native I/O progress. Docker integration, persistent thread ownership, native tool isolation and provider billing still require verification.
+The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification.
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 

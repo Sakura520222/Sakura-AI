@@ -387,6 +387,15 @@ class ManagedBackendSessions:
                 )
                 if pending:
                     raise _DeadlineExceeded("managed session I/O did not drain")
+            startup = record.open_task
+            if (
+                startup is not None
+                and not startup.cancelled()
+                and isinstance(startup.exception(), CleanupFailedError)
+            ):
+                # Before Docker returns a container ID, the startup path
+                # owns the cleanup proof. A cancel lookup alone cannot see it.
+                raise CleanupFailedError("managed startup cleanup did not drain")
         except BaseException:
             record.state = "fenced"
             raise CleanupFailedError("cannot confirm managed backend cleanup") from None

@@ -456,3 +456,25 @@ async def test_unknown_cleanup_keeps_workspace_fenced_and_masks_error(workspace)
         assert len(runtime.launches) == 1
         with pytest.raises(CleanupFailedError):
             await app.state.managed_backend_sessions.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_pre_id_runtime_cleanup_failure_cannot_release_managed_session(workspace):
+    _, config = workspace
+
+    class UnknownStartup(FakeBackend):
+        async def open_backend(self, launch, *, cancel_event, deadline):
+            # An engine may create a container before returning its ID.
+            # Runtime.cancel() can have no live lookup for this failure.
+            raise CleanupFailedError("private engine diagnostic")
+
+    runtime = UnknownStartup()
+    async with client_for(config, runtime) as (client, app):
+        result = await client.post(_BASE, json=admission())
+        assert result.json()["error"] == "CLEANUP_FAILED"
+        assert "private engine diagnostic" not in result.text
+        assert (
+            await client.post(_BASE, json=admission("replacement"))
+        ).status_code == 409
+        with pytest.raises(CleanupFailedError):
+            await app.state.managed_backend_sessions.shutdown()
