@@ -125,7 +125,7 @@ $workspaceRoot = (Resolve-Path .deploy/postgres-workplace).Path
 docker compose --env-file .deploy/deployment.env --project-name sakura-ai -f docker/docker-compose.prod.yml up -d
 ```
 
-macOS 和 Windows 的手工 Compose 用于运行 Web 与支持服务，可以在 WebUI 查看版本，并通过手工拉取镜像和重启 Compose 更新。隔离的 Agent 执行需要 Linux 宿主上的 sandboxd。Host Updater 和 sandboxd 的完整部署流程支持 Linux `amd64`/`arm64`，Host Updater 要求 glibc ≥ 2.36（Debian 12+ 或 Ubuntu 24.04+）。
+macOS 和 Windows 的手工 Compose 用于运行 Web 与支持服务，可以在 WebUI 查看版本，并通过手工拉取镜像和重启 Compose 更新。隔离的 Agent 执行需要 Linux 宿主上的 sandboxd。Host Updater 当前仅支持 Linux `amd64`/`arm64` 宿主机，要求 glibc ≥ 2.36（Debian 12+ 或 Ubuntu 24.04+）。
 
 首次启动后访问 `http://localhost:8000/setup`：数据库/Redis 连接串已自动预填，点击"测试连接"通过后即可继续 Setup Wizard（其余步骤与源码部署一致）。
 
