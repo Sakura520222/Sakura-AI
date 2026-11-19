@@ -1,0 +1,234 @@
+"""Host-verified inventory for the installed, probe-only sandbox profiles."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import stat
+from pathlib import Path
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from backend.services.agent_team.sandbox_client import (
+    SandboxExecutionConfig,
+    SandboxExecutionRunner,
+    sandbox_request,
+)
+from backend.services.codex_deployment import AppCodexEnrollment
+from backend.services.opencode_acp_contract import probe_opencode
+from backend.services.opencode_sandbox_transport import SandboxOpenCodeTransport
+from backend.services.runtime_catalog import ArtifactIdentity, Backend, VerifiedArtifact
+from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import (
+    PINNED_RELEASE,
+    CodexEnrollment,
+    EnrollmentUnavailable,
+)
+from sandboxer.src.sakura_ai_sandboxer.managed_protocol import OPENCODE_VERSION
+from sandboxer.src.sakura_ai_sandboxer.opencode_enrollment import (
+    OpenCodeEnrollment,
+    load_opencode_enrollment,
+)
+
+_Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+_ProofHash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+_Policy = CodexEnrollment | OpenCodeEnrollment
+
+
+class _DaemonArtifact(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    backend: Literal["codex_app_server", "opencode"]
+    version: str
+    protocol: Literal["jsonl", "acp-v1"]
+    manifest_digest: _Digest | None
+    local_config_digest: _Digest
+    enrollment_digest: _ProofHash
+
+
+class InstalledRuntimeArtifact(BaseModel):
+    """Safe diagnostics. Local image IDs never become OCI catalog identities."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    backend: Backend
+    version: str
+    protocol: Literal["jsonl", "acp-v1"]
+    manifest_digest: _Digest | None
+    local_config_digest: _Digest
+    protocol_verified: bool = False
+
+
+class SandboxRuntimeHostRegistry:
+    def __init__(
+        self, socket_path: str, *, codex_enrollment: AppCodexEnrollment | None
+    ):
+        self._client = SandboxExecutionConfig(
+            socket_path=socket_path,
+            timeout_seconds=5.0,
+            cleanup_margin_seconds=5.0,
+            request_timeout_seconds=10.0,
+            max_output_bytes=4096,
+            max_response_bytes=8192,
+        )
+        self._socket = Path(self._client.socket_path)
+        self._codex = (
+            codex_enrollment.policy
+            if codex_enrollment is not None
+            and codex_enrollment.socket_path == self._client.socket_path
+            else None
+        )
+        try:
+            self._opencode = load_opencode_enrollment(self._socket.parent)
+        except EnrollmentUnavailable:
+            self._opencode = None
+
+    def _enrollment(self, backend: Backend) -> _Policy | None:
+        if backend == "codex_app_server":
+            return self._codex
+        if backend == "opencode":
+            return self._opencode
+        return None
+
+    def _socket_identity(self, enrollment: _Policy) -> tuple[int, ...]:
+        if (
+            not enrollment.current()
+            or self._socket.parent != enrollment.root
+            or (os.geteuid(), os.getegid()) != (enrollment.app_uid, enrollment.app_gid)
+        ):
+            raise EnrollmentUnavailable("Runtime enrollment does not match the App")
+        directory = enrollment.root.lstat()
+        metadata = self._socket.lstat()
+        if (
+            (directory.st_dev, directory.st_ino) != enrollment.identity[:2]
+            or not stat.S_ISDIR(directory.st_mode)
+            or directory.st_uid != 0
+            or directory.st_gid != enrollment.socket_group
+            or stat.S_IMODE(directory.st_mode) != 0o750
+            or not stat.S_ISSOCK(metadata.st_mode)
+            or metadata.st_uid != enrollment.daemon_uid
+            or metadata.st_gid != enrollment.socket_group
+            or stat.S_IMODE(metadata.st_mode) != 0o660
+        ):
+            raise EnrollmentUnavailable("Sandboxd socket identity is unavailable")
+        return (
+            metadata.st_dev,
+            metadata.st_ino,
+            metadata.st_uid,
+            metadata.st_gid,
+            metadata.st_mode,
+        )
+
+    async def diagnostics(
+        self, backend: Backend
+    ) -> tuple[InstalledRuntimeArtifact, ...]:
+        enrollment = self._enrollment(backend)
+        if enrollment is None:
+            return ()
+        try:
+            endpoint = self._socket_identity(enrollment)
+            response = await sandbox_request(
+                self._client, "GET", f"/v1/runtime-artifacts/{backend}"
+            )
+            if self._socket_identity(enrollment) != endpoint:
+                return ()
+            payload = response.get("data")
+            if not isinstance(payload, dict) or payload.keys() != {"artifact"}:
+                return ()
+            proof = _DaemonArtifact.model_validate(payload["artifact"])
+        except Exception:
+            return ()
+
+        version, protocol = (
+            (PINNED_RELEASE, "jsonl")
+            if backend == "codex_app_server"
+            else (OPENCODE_VERSION, "acp-v1")
+        )
+        _, separator, digest = enrollment.image_digest.partition("@")
+        manifest = digest if separator else None
+        if (
+            proof.backend != backend
+            or proof.version != version
+            or proof.protocol != protocol
+            or proof.enrollment_digest != enrollment.content_digest.hex()
+            or proof.manifest_digest != manifest
+            or (
+                manifest is None
+                and proof.local_config_digest != enrollment.image_digest
+            )
+        ):
+            return ()
+        return (
+            InstalledRuntimeArtifact(
+                backend=backend,
+                version=version,
+                protocol=protocol,
+                manifest_digest=manifest,
+                local_config_digest=proof.local_config_digest,
+            ),
+        )
+
+    async def list_candidates(self, backend: Backend) -> tuple[ArtifactIdentity, ...]:
+        return tuple(
+            ArtifactIdentity(
+                backend=item.backend,
+                version=item.version,
+                protocol=item.protocol,
+                digest=item.manifest_digest,
+            )
+            for item in await self.diagnostics(backend)
+            if item.manifest_digest is not None
+        )
+
+    async def verify(self, identity: ArtifactIdentity) -> VerifiedArtifact | None:
+        if identity in await self.list_candidates(identity.backend):
+            return VerifiedArtifact(identity, "sandboxd")
+        return None
+
+    async def can_route(self, _identity: ArtifactIdentity) -> bool:
+        # Installed images and probe-only or text-only lanes are not task factories.
+        return False
+
+    async def probe_opencode_protocol(
+        self,
+        runner: SandboxExecutionRunner,
+        *,
+        isolation_id: UUID,
+        read_idle_seconds: float,
+        cancel_event: asyncio.Event | None = None,
+    ) -> InstalledRuntimeArtifact | None:
+        """Verify ACP in an already admitted workspace. Listings never run probes."""
+        enrollment = self._opencode
+        if enrollment is None or runner.config.socket_path != self._client.socket_path:
+            return None
+        before = await self.diagnostics("opencode")
+        if not before:
+            return None
+        transport = SandboxOpenCodeTransport(
+            runner,
+            isolation_id=isolation_id,
+            image_digest=enrollment.image_digest,
+        )
+        await probe_opencode(
+            transport,
+            isolation_id=isolation_id,
+            read_idle_seconds=read_idle_seconds,
+            cancel_event=cancel_event,
+        )
+        if await self.diagnostics("opencode") != before:
+            return None
+        return before[0].model_copy(update={"protocol_verified": True})
+
+
+def create_runtime_host_registry(
+    socket_path: str | None, codex_enrollment: AppCodexEnrollment | None
+) -> SandboxRuntimeHostRegistry | None:
+    if socket_path is None:
+        return None
+    try:
+        return SandboxRuntimeHostRegistry(
+            socket_path, codex_enrollment=codex_enrollment
+        )
+    except OSError, ValueError:
+        return None

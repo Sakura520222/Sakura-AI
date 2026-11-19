@@ -318,6 +318,78 @@ class SandboxExecutionConfig:
         )
 
 
+class _SandboxConnectionUnavailable(SandboxUnavailableError):
+    pass
+
+
+async def sandbox_request(
+    config: SandboxExecutionConfig,
+    method: str,
+    path: str,
+    json_body: dict[str, Any] | None = None,
+    *,
+    managed_session_token: str | None = None,
+    raw_body: bytes | None = None,
+) -> dict[str, Any]:
+    if raw_body is not None and json_body is not None:
+        raise ValueError("sandboxd request has multiple body types")
+    _validate_socket_filesystem(
+        config.socket_path,
+        config.socket_root or _socket_parent(config.socket_path),
+    )
+    transport = httpx.AsyncHTTPTransport(uds=config.socket_path)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://sandboxd",
+            timeout=config.http_timeout,
+        ) as client:
+            authorization = (
+                {} if managed_session_token is None else {
+                    "headers": {"x-sakura-session-token": managed_session_token}
+                }
+            )
+            body = {"json": json_body} if raw_body is None else {"content": raw_body}
+            response = await client.request(method, path, **body, **authorization)
+    except (TimeoutError, httpx.HTTPError, OSError, AttributeError) as exc:
+        raise _SandboxConnectionUnavailable(f"sandboxd UDS unavailable: {exc}") from exc
+
+    if len(response.content) > (config.max_response_bytes or 0):
+        raise SandboxProtocolError("sandboxd response exceeds the byte limit")
+
+    try:
+        payload = response.json()
+    except (ValueError, TypeError) as exc:
+        raise SandboxProtocolError("sandboxd returned malformed JSON") from exc
+    if not isinstance(payload, dict):
+        raise SandboxProtocolError("sandboxd returned a non-object response")
+    success_keys = {"protocol_version", "sandboxd_version", "data"}
+    error_keys = {"protocol_version", "sandboxd_version", "error", "detail"}
+    if response.status_code >= 200 and response.status_code < 300:
+        if set(payload).difference(success_keys):
+            raise SandboxProtocolError("sandboxd response contains unknown fields")
+    elif set(payload).difference(error_keys):
+        raise SandboxProtocolError("sandboxd error response contains unknown fields")
+    if payload.get("protocol_version") != PROTOCOL_VERSION:
+        raise SandboxProtocolError("sandboxd protocol version is incompatible")
+    if not isinstance(payload.get("sandboxd_version"), str):
+        raise SandboxProtocolError("sandboxd version is missing")
+    if response.status_code < 200 or response.status_code >= 300:
+        code = payload.get("error")
+        if not isinstance(code, str) or code not in _ERROR_CODES:
+            raise SandboxProtocolError("sandboxd error response is malformed")
+        detail = payload.get("detail")
+        if detail is not None and not isinstance(detail, str):
+            raise SandboxProtocolError("sandboxd error detail is malformed")
+        if code in {"POLICY_DENIED", "INVALID_REQUEST"}:
+            raise SandboxPolicyError(f"sandboxd {code}: {detail or 'request rejected'}")
+        if code in {"RUNTIME_UNAVAILABLE", "DAEMON_SHUTTING_DOWN"}:
+            raise SandboxUnavailableError(
+                f"sandboxd {code}: {detail or 'service unavailable'}"
+            )
+        raise SandboxRemoteError(code, detail, response.status_code)
+    return payload
+
 class _ExecutionData(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -1067,70 +1139,15 @@ class SandboxExecutionRunner:
         managed_session_token: str | None = None,
         raw_body: bytes | None = None,
     ) -> dict[str, Any]:
-        if raw_body is not None and json_body is not None:
-            raise ValueError("sandboxd request has multiple body types")
-        _validate_socket_filesystem(
-            self.config.socket_path,
-            self.config.socket_root or _socket_parent(self.config.socket_path),
-        )
-        transport = httpx.AsyncHTTPTransport(uds=self.config.socket_path)
         try:
-            async with httpx.AsyncClient(
-                transport=transport,
-                base_url="http://sandboxd",
-                timeout=self.config.http_timeout,
-            ) as client:
-                authorization = (
-                    {} if managed_session_token is None else {
-                        "headers": {"x-sakura-session-token": managed_session_token}
-                    }
-                )
-                body = {"json": json_body} if raw_body is None else {"content": raw_body}
-                response = await client.request(method, path, **body, **authorization)
-        except asyncio.CancelledError:
+            return await sandbox_request(
+                self.config, method, path, json_body,
+                managed_session_token=managed_session_token, raw_body=raw_body,
+            )
+        except (asyncio.CancelledError, _SandboxConnectionUnavailable):
             if request_id:
                 await self._best_effort_cancel(request_id)
             raise
-        except (TimeoutError, httpx.HTTPError, OSError, AttributeError) as exc:
-            if request_id:
-                await self._best_effort_cancel(request_id)
-            raise SandboxUnavailableError(f"sandboxd UDS unavailable: {exc}") from exc
-
-        if len(response.content) > (self.config.max_response_bytes or 0):
-            raise SandboxProtocolError("sandboxd response exceeds the byte limit")
-
-        try:
-            payload = response.json()
-        except (ValueError, TypeError) as exc:
-            raise SandboxProtocolError("sandboxd returned malformed JSON") from exc
-        if not isinstance(payload, dict):
-            raise SandboxProtocolError("sandboxd returned a non-object response")
-        success_keys = {"protocol_version", "sandboxd_version", "data"}
-        error_keys = {"protocol_version", "sandboxd_version", "error", "detail"}
-        if response.status_code >= 200 and response.status_code < 300:
-            if set(payload).difference(success_keys):
-                raise SandboxProtocolError("sandboxd response contains unknown fields")
-        elif set(payload).difference(error_keys):
-            raise SandboxProtocolError("sandboxd error response contains unknown fields")
-        if payload.get("protocol_version") != PROTOCOL_VERSION:
-            raise SandboxProtocolError("sandboxd protocol version is incompatible")
-        if not isinstance(payload.get("sandboxd_version"), str):
-            raise SandboxProtocolError("sandboxd version is missing")
-        if response.status_code < 200 or response.status_code >= 300:
-            code = payload.get("error")
-            if not isinstance(code, str) or code not in _ERROR_CODES:
-                raise SandboxProtocolError("sandboxd error response is malformed")
-            detail = payload.get("detail")
-            if detail is not None and not isinstance(detail, str):
-                raise SandboxProtocolError("sandboxd error detail is malformed")
-            if code in {"POLICY_DENIED", "INVALID_REQUEST"}:
-                raise SandboxPolicyError(f"sandboxd {code}: {detail or 'request rejected'}")
-            if code in {"RUNTIME_UNAVAILABLE", "DAEMON_SHUTTING_DOWN"}:
-                raise SandboxUnavailableError(
-                    f"sandboxd {code}: {detail or 'service unavailable'}"
-                )
-            raise SandboxRemoteError(code, detail, response.status_code)
-        return payload
 
     async def _best_effort_cancel(self, request_id: str) -> None:
         """Preserve an original transport/task error while cleaning up boundedly."""

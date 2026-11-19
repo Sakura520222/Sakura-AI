@@ -10,6 +10,7 @@ from __future__ import annotations
 from .codex_enrollment import CodexEnrollment
 from .config import SandboxdConfig, is_immutable_image_reference
 from .docker_runtime import DockerRuntimeAdapter
+from .opencode_enrollment import OpenCodeEnrollment
 from .runtime import RuntimeAdapter
 
 
@@ -17,6 +18,7 @@ def create_runtime(
     config: SandboxdConfig,
     *,
     managed_enrollment: CodexEnrollment | None = None,
+    managed_opencode_enrollment: OpenCodeEnrollment | None = None,
 ) -> RuntimeAdapter:
     """Instantiate the only production runtime supported by sandboxd.
 
@@ -39,7 +41,10 @@ def create_runtime(
         raise ValueError(
             "sandboxd Docker runtime requires an immutable runner image reference"
         )
-    return DockerRuntimeAdapter(config, managed_enrollment=managed_enrollment)
+    return DockerRuntimeAdapter(
+        config, managed_enrollment=managed_enrollment,
+        managed_opencode_enrollment=managed_opencode_enrollment,
+    )
 
 
 # These names make the factory easy to discover for embedding callers while

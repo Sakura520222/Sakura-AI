@@ -242,7 +242,9 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 ## 替代运行时版本目录
 
-管理员可通过 `/api/v1/agent/runtime/catalog/{backend}` 读取已登记制品。登记只接受 `backend`、`version`、`protocol` 和 OCI manifest 的 `sha256` 摘要。受信主机验证器必须核对这四项以及制品来源。激活或回滚还要求当前存在能够启动该精确制品的已接入工厂。现有生产注入器尚未接入这些验证器和工厂，替代后端不可选。Pi 继续作为核心默认运行时。
+管理员可通过 `/api/v1/agent/runtime/catalog/{backend}` 读取已登记制品。登记使用 `backend`、`version`、`protocol` 和 OCI manifest 的 `sha256` 摘要。App 对照受保护的部署 manifest、现有 sandboxd Unix 套接字身份和 daemon 的只读镜像检查验证制品。Docker 本地镜像配置 ID 单独用于诊断。目录枚举读取已安装镜像，不启动容器。
+
+OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollment.json`。目录由 root 和套接字组持有，权限为 `0750`。文件由相同身份持有，权限为 `0640`。文件字段为 `schema`、`release`、`image_digest`、`app_uid`、`app_gid`、`daemon_uid`、`daemon_gid` 和 `socket_group`，当前 schema 为 `sakura-opencode-acp-v1`，版本为 `1.19.6`。隔离工作区的显式探测可确认 ACP v1 握手。激活与回滚需要能够接收完整任务的工厂。现有 Codex 纯文本和 OpenCode 初始化线路未提供该工厂，核心运行时仍为 Pi。
 
 每次更改在事务内校验目录修订并记录管理员审计。停用活动制品会清除新任务的选择指针。回滚仅指向上一次选择且仍可由主机运行的制品。已有会话仍使用原工件。后续工厂应在任务准入事务中调用 `pin_active_runtime`，随任务保存其精确绑定。恢复时调用 `resolve_pinned_runtime` 复核同一制品，失败时保留原绑定和诊断。数据库目录本身不负责启动进程或下载制品。
 

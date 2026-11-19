@@ -42,6 +42,7 @@ from .managed_protocol import (
     MAX_LINE_BYTES,
     OPENCODE_BACKEND,
     OPENCODE_BACKEND_ARGV,
+    OPENCODE_VERSION,
 )
 from .models import (
     REQUEST_ID_PATTERN,
@@ -50,6 +51,7 @@ from .models import (
     ExecutionRequest,
     NetworkMode,
 )
+from .opencode_enrollment import OpenCodeEnrollment
 from .provider_socket import CONTAINER_PROVIDER_ROOT, ProviderSocket
 from .runtime import RuntimeAdapter, RuntimeResult
 
@@ -482,6 +484,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         log_runner: LogRunner | None = None,
         enable_managed_backend: bool = False,
         opencode_image_reference: str | None = None,
+        managed_opencode_enrollment: OpenCodeEnrollment | None = None,
         managed_enrollment: CodexEnrollment | None = None,
     ) -> None:
         if not config.workspace_root:
@@ -490,6 +493,10 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             raise ValueError("Docker production runtime requires a runner image digest")
         if config.instance_id is None:
             raise ValueError("Docker runtime requires an explicit stable instance_id")
+        if managed_opencode_enrollment is not None:
+            if opencode_image_reference not in (None, managed_opencode_enrollment.image_digest):
+                raise ValueError("OpenCode image does not match host enrollment")
+            opencode_image_reference = managed_opencode_enrollment.image_digest
         if opencode_image_reference is not None and not is_immutable_image_reference(opencode_image_reference):
             raise ValueError("OpenCode runtime image must be an immutable digest")
         if managed_enrollment is not None and opencode_image_reference == managed_enrollment.image_digest:
@@ -500,6 +507,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         self._log_runner = log_runner
         self._enable_managed_backend = enable_managed_backend or managed_enrollment is not None
         self._opencode_image_reference = opencode_image_reference
+        self._managed_opencode_enrollment = managed_opencode_enrollment
         self._managed_enrollment = managed_enrollment
         self._active: dict[str, _ContainerState] = {}
         self._workspace_leases: dict[str, _WorkspaceLease] = {}
@@ -1037,6 +1045,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         enrollment = self._managed_enrollment if launch.backend == BACKEND else None
         if opencode:
             reference, command = self.opencode_image_reference, OPENCODE_BACKEND_ARGV
+            if self._managed_opencode_enrollment is not None and not self._managed_opencode_enrollment.current():
+                raise RuntimeUnavailableError("managed OpenCode enrollment is unavailable")
         elif launch.backend == BACKEND and self._enable_managed_backend:
             reference = enrollment.image_digest if enrollment is not None else self.image_reference
             command = BACKEND_ARGV
@@ -1124,6 +1134,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 opencode=opencode,
             )
             self._verify_managed_snapshot(snapshot, cancel_event)
+            if opencode and self._managed_opencode_enrollment is not None and not self._managed_opencode_enrollment.current():
+                raise RuntimeUnavailableError("managed OpenCode enrollment is unavailable")
         except BaseException:
             if provider_socket is not None:
                 await provider_socket.close(self._cleanup_deadline_from_now())
@@ -1153,6 +1165,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             channel = state.attach_task.result()
             await self._wait_managed_start(state, deadline)
             self._verify_managed_snapshot(snapshot, cancel_event)
+            if opencode and self._managed_opencode_enrollment is not None and not self._managed_opencode_enrollment.current():
+                raise RuntimeUnavailableError("managed OpenCode enrollment is unavailable")
             if provider_socket is not None:
                 provider_socket.verify()
             return channel
@@ -1216,7 +1230,43 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 or labels.get(SCHEMA_LABEL) != ENROLLMENT_SCHEMA
             ):
                 raise ImageUnavailableError()
+        elif opencode and self._managed_opencode_enrollment is not None:
+            labels = image_config.get("Labels")
+            if (
+                not isinstance(labels, dict)
+                or labels.get("org.opencontainers.image.version") != OPENCODE_VERSION
+                or labels.get("org.opencontainers.image.source") != "https://github.com/anomalyco/opencode"
+            ):
+                raise ImageUnavailableError()
         return image_id
+
+    async def runtime_artifact_proof(self, backend: str, *, deadline: float) -> dict | None:
+        """Inspect an enrolled local image. This never launches a runtime."""
+        if backend == "opencode":
+            enrollment = self._managed_opencode_enrollment
+            version, protocol = OPENCODE_VERSION, "acp-v1"
+        elif backend == BACKEND:
+            enrollment = self._managed_enrollment
+            version, protocol = PINNED_RELEASE, "jsonl"
+        else:
+            return None
+        if self.config.docker_binary != "docker" or enrollment is None or not enrollment.current():
+            return None
+        try:
+            local_id = await self._inspect_managed_image(
+                enrollment.image_digest, deadline, opencode=backend == "opencode"
+            )
+        except ImageUnavailableError:
+            return None
+        if not enrollment.current():
+            return None
+        _, separator, manifest_digest = enrollment.image_digest.partition("@")
+        return {
+            "backend": backend, "version": version, "protocol": protocol,
+            "manifest_digest": manifest_digest if separator else None,
+            "local_config_digest": local_id,
+            "enrollment_digest": enrollment.content_digest.hex(),
+        }
 
     @staticmethod
     def _managed_image_environment_allowed(environment: object, *, opencode: bool = False) -> bool:

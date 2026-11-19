@@ -246,6 +246,17 @@ def create_app(
             )
         return _success(data, status_code, max_response_bytes=service.config.max_response_bytes)
 
+    @app.get("/v1/runtime-artifacts/{backend}")
+    async def runtime_artifact(backend: str) -> JSONResponse:
+        async def inspect_artifact():
+            inspect_proof = getattr(service.runtime, "runtime_artifact_proof", None)
+            proof = None
+            if callable(inspect_proof) and backend in {"codex_app_server", "opencode"} and service.health().ready:
+                proof = await inspect_proof(backend, deadline=time.monotonic() + service.config.cleanup_margin_seconds)
+            return {"artifact": proof}
+
+        return await session_response(inspect_artifact())
+
     @app.post("/v1/runtime-sessions")
     async def start_session(request: Request) -> JSONResponse:
         async def start():

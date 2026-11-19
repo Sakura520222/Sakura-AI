@@ -605,16 +605,19 @@ async def lifespan(app: FastAPI):
         )
 
         from backend.services.codex_deployment import app_codex_enrollment
+        from backend.services.runtime_host_registry import create_runtime_host_registry
 
         socket_path = (
             None if bootstrap_mode else getattr(settings, "agent_team_sandbox_socket", None)
         )
         async with app_codex_enrollment(socket_path) as codex_enrollment:
             app.state.codex_enrollment = codex_enrollment
+            app.state.runtime_host_registry = create_runtime_host_registry(socket_path, codex_enrollment)
             try:
                 yield
             finally:
                 app.state.codex_enrollment = None
+                app.state.runtime_host_registry = None
 
         # 关闭时
         logger.info("Sakura AI 关闭中...")

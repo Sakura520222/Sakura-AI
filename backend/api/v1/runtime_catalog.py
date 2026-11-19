@@ -1,8 +1,8 @@
-"""Administrator-only version governance; production has no host registrar yet."""
+"""Administrator-only governance for host-verified runtime artifacts."""
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,9 +46,8 @@ Revision = Annotated[int, Field(ge=0, lt=2**31 - 1)]
 ArtifactID = Annotated[int, Field(gt=0, le=2**31 - 1)]
 
 
-def runtime_host_registry() -> catalog.RuntimeHostRegistry | None:
-    """Only a real trusted host registry can replace this dependency."""
-    return None
+def runtime_host_registry(request: Request) -> catalog.RuntimeHostRegistry | None:
+    return getattr(request.app.state, "runtime_host_registry", None)
 
 
 class ArtifactView(catalog.ArtifactIdentity):

@@ -11,6 +11,7 @@ from pathlib import Path
 from .app import create_app
 from .codex_enrollment import EnrollmentUnavailable, load_codex_enrollment
 from .config import SandboxdConfig, canonicalize_socket_path
+from .opencode_enrollment import load_opencode_enrollment
 from .provider_registration_ipc import UnixProviderAuthorizer
 from .runtime_factory import create_runtime
 
@@ -87,13 +88,12 @@ def _bind_secure_socket(config: SandboxdConfig, socket_path: Path) -> socket.soc
         raise
 
 
-def create_deployment_app(config: SandboxdConfig):
-    """Enable enrollment only for the protected, verified deployment profile."""
+def _deployment_enrollment(config, load):
     root = Path(config.socket_root)
     try:
-        enrollment = load_codex_enrollment(root)
+        enrollment = load(root)
     except EnrollmentUnavailable:
-        enrollment = None
+        return None
     if enrollment is not None and (
         Path(config.socket_path).parent != root
         or config.docker_binary != "docker"
@@ -103,11 +103,24 @@ def create_deployment_app(config: SandboxdConfig):
         or (os.geteuid(), os.getegid())
         != (enrollment.daemon_uid, enrollment.daemon_gid)
     ):
-        enrollment = None
-    if enrollment is None:
+        return None
+    return enrollment
+
+
+def create_deployment_app(config: SandboxdConfig):
+    """Enable enrollment only for the protected, verified deployment profiles."""
+    enrollment = _deployment_enrollment(config, load_codex_enrollment)
+    opencode = _deployment_enrollment(config, load_opencode_enrollment)
+    if enrollment is not None and opencode is not None and enrollment.image_digest == opencode.image_digest:
+        opencode = None
+    if enrollment is None and opencode is None:
         return create_app(config, runtime=create_runtime(config))
 
-    runtime = create_runtime(config, managed_enrollment=enrollment)
+    runtime = create_runtime(
+        config, managed_enrollment=enrollment, managed_opencode_enrollment=opencode,
+    )
+    if enrollment is None:
+        return create_app(config, runtime=runtime)
     authority = None
 
     async def authorize(scope):

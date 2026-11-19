@@ -31,6 +31,7 @@ _FIELDS = {
     "daemon_gid",
     "socket_group",
 }
+_IDENTITY_FIELDS = ("app_uid", "app_gid", "daemon_uid", "daemon_gid", "socket_group")
 
 
 class EnrollmentUnavailable(RuntimeError):
@@ -88,7 +89,12 @@ def _enrollment_fields(raw: bytes) -> dict:
         or not _MODEL_ID.fullmatch(values["model_id"])
     ):
         raise ValueError("Enrollment runtime identity is invalid")
-    for key in ("app_uid", "app_gid", "daemon_uid", "daemon_gid", "socket_group"):
+    _validate_process_identities(values)
+    return values
+
+
+def _validate_process_identities(values: dict) -> None:
+    for key in _IDENTITY_FIELDS:
         if (
             type(values[key]) is not int
             or not 0 <= values[key] <= 2**31 - 1
@@ -97,18 +103,16 @@ def _enrollment_fields(raw: bytes) -> dict:
             raise ValueError("Enrollment process identity is invalid")
     if values["daemon_uid"] != 0 or values["socket_group"] in {0, 9472}:
         raise ValueError("Enrollment control identity is invalid")
-    return values
 
 
-def load_codex_enrollment(root: Path) -> CodexEnrollment | None:
-    """Read the one fixed manifest, pin its identity and fail closed on drift."""
-    manifest = root / MANIFEST_NAME
+def _load_protected_manifest(root: Path, filename: str) -> tuple[bytes, int, tuple[int, int, int, int]] | None:
+    manifest = root / filename
     try:
         manifest.lstat()
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise EnrollmentUnavailable("Codex enrollment is unavailable") from exc
+        raise EnrollmentUnavailable("Runtime enrollment is unavailable") from exc
     try:
         if (
             sys.platform != "linux"
@@ -145,13 +149,26 @@ def load_codex_enrollment(root: Path) -> CodexEnrollment | None:
             raw = handle.read(_MAX_BYTES + 1)
         if len(raw) > _MAX_BYTES:
             raise ValueError("Enrollment file is too large")
-        values = _enrollment_fields(raw)
         if (
-            values["socket_group"] != directory.st_gid
-            or not os.path.samestat(metadata, manifest.lstat())
+            not os.path.samestat(metadata, manifest.lstat())
             or not os.path.samestat(directory, root.lstat())
         ):
             raise ValueError("Enrollment identity changed")
+        return raw, directory.st_gid, (directory.st_dev, directory.st_ino, metadata.st_dev, metadata.st_ino)
+    except OSError, ValueError, TypeError, RecursionError:
+        raise EnrollmentUnavailable("Runtime enrollment is unavailable") from None
+
+
+def load_codex_enrollment(root: Path) -> CodexEnrollment | None:
+    """Read the one fixed manifest, pin its identity and fail closed on drift."""
+    try:
+        protected = _load_protected_manifest(root, MANIFEST_NAME)
+        if protected is None:
+            return None
+        raw, group, identity = protected
+        values = _enrollment_fields(raw)
+        if values["socket_group"] != group:
+            raise ValueError("Enrollment socket group is not protected")
         return CodexEnrollment(
             root,
             values["image_digest"],
@@ -161,7 +178,7 @@ def load_codex_enrollment(root: Path) -> CodexEnrollment | None:
             values["daemon_uid"],
             values["daemon_gid"],
             values["socket_group"],
-            (directory.st_dev, directory.st_ino, metadata.st_dev, metadata.st_ino),
+            identity,
             hashlib.sha256(raw).digest(),
         )
     except OSError, ValueError, TypeError, RecursionError:
