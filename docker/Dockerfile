@@ -54,6 +54,10 @@ RUN grep -Ev '^(pytest|ruff)[<>=!~]' requirements.txt > /tmp/runtime-requirement
     && python -m pip --python /opt/venv install --no-compile -r /tmp/runtime-requirements.txt
 COPY updater ./updater
 RUN python -m pip --python /opt/venv install --no-deps --no-compile ./updater
+COPY --from=platform-runtime-builder /usr/local/bin/node /opt/pi-node
+RUN strip --strip-debug /opt/pi-node \
+    && find /opt/venv -type f \( -name '*.so' -o -name '*.so.*' \) -exec sh -ec \
+        'for library do if readelf -h "$library" >/dev/null 2>&1; then strip --strip-debug "$library"; fi; done' sh {} +
 
 # Stage 2: runtime — 只保留运行所需
 FROM python:3.14-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS runtime
@@ -91,7 +95,7 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /opt/venv /opt/venv
-COPY --from=platform-runtime-builder /usr/local/bin/node /usr/local/bin/node
+COPY --from=builder /opt/pi-node /usr/local/bin/node
 RUN node --version
 
 # ── 应用代码（显式 COPY，不用 COPY . .）──
