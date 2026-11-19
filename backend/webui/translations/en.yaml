@@ -4482,6 +4482,7 @@ webui_v2:
   m_fb34d14796aa: Send the next message when this query finishes.
   m_fb3e52a2364e: Discard your draft and load the current server value?
   m_fb6983f38015: Well supported
+  m_fbb9046af911: The saved AI account could not be read. Check the credentials and try again.
   m_fbc31281df67: 'For example: email me when an Agent task needs attention.'
   m_fc6871eeffad: Install from
   m_fc79e515a579: Confidence

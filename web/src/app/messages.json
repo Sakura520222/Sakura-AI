@@ -7987,6 +7987,10 @@
     "依据充分",
     "Well supported"
   ],
+  "[\"无法读取已保存的 AI 账号。请检查凭据后重试。\",\"The saved AI account could not be read. Check the credentials and try again.\"]": [
+    "无法读取已保存的 AI 账号。请检查凭据后重试。",
+    "The saved AI account could not be read. Check the credentials and try again."
+  ],
   "[\"例如：仅在 Agent 需要处理时发送邮件。\",\"For example: email me when an Agent task needs attention.\"]": [
     "例如：仅在 Agent 需要处理时发送邮件。",
     "For example: email me when an Agent task needs attention."

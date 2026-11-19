@@ -578,7 +578,6 @@ class SetupService:
             return 0
 
         saved = 0
-        settings_updates: dict[str, str] = {}
         async with async_session() as session:
             # 批量查询已存在的配置项
             result = await session.execute(
@@ -592,7 +591,6 @@ class SetupService:
                     if existing.key_value != env_value:
                         existing.key_value = env_value
                         saved += 1
-                        settings_updates[settings_key] = env_value
                 else:
                     session.add(
                         AppConfig(
@@ -601,17 +599,15 @@ class SetupService:
                         )
                     )
                     saved += 1
-                    settings_updates[settings_key] = env_value
 
             await session.commit()
 
-        # Apply runtime values only after the transaction succeeds.  A failed
-        # commit must not leave the Settings singleton ahead of the database.
-        if settings_updates:
-            from backend.core.config import update_settings_field
+        # Bootstrap may have skipped hydration. Even unchanged rows must be
+        # active in this process before Setup encrypts model credentials.
+        from backend.core.config import update_settings_field
 
-            for settings_key, env_value in settings_updates.items():
-                update_settings_field(settings_key, env_value)
+        for settings_key, env_value in items.items():
+            update_settings_field(settings_key, env_value)
 
         if saved:
             logger.info(f"已保存 {saved} 项配置到数据库")
@@ -1113,8 +1109,27 @@ class SetupService:
                 from backend.core.ai_protocol.account_store import (
                     initialize_main_account,
                 )
+                from backend.core.ai_protocol.role_config import (
+                    ROLE_MAIN,
+                    resolve_role_from_config,
+                )
 
                 await initialize_main_account(ai_account.to_provider_account())
+                route = await resolve_role_from_config(ROLE_MAIN)
+                candidate = route.primary if route else None
+                if (
+                    candidate is None
+                    or candidate.provider.id != ai_account.provider_id
+                    or candidate.model.model_id != ai_account.model
+                    or candidate.protocol_family.value != ai_account.protocol
+                    or candidate.credential
+                    != ai_account.api_key.get_secret_value().strip()
+                ):
+                    return {
+                        "success": False,
+                        "code": "saved_model_unavailable",
+                        "message": "无法读取已保存的 AI 账号，请检查凭据后重试",
+                    }
 
             # 7. 备份不包含用户，始终由当前部署者创建/确认超级管理员。
             await self.create_admin_user(admin_github, telegram_id_int, database_url)

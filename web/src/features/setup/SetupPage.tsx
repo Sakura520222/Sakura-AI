@@ -324,6 +324,15 @@ function SetupWizard() {
           ? (body.data as Record<string, unknown>)
           : {};
       const code = details.code ?? body.code;
+      if (code === "saved_model_unavailable") {
+        setMessage(
+          t(
+            "无法读取已保存的 AI 账号。请检查凭据后重试。",
+            "The saved AI account could not be read. Check the credentials and try again.",
+          ),
+        );
+        return;
+      }
       setMessage(
         code === "database_requires_empty_schema"
           ? emptyDatabaseMessage
