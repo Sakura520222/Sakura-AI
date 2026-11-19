@@ -27,6 +27,13 @@
 - linux/amd64 的 `docker image inspect` 五镜像 `.Size` 之和从 6,982,965,196 降至 4,800,591,273 字节（31.3%）。分别使用已部署的精简前 Web、sandboxd、runner、MySQL 和 Redis，以及精简后的同角色镜像和 PostgreSQL。用 `docker image save --platform linux/amd64` 导出同一组镜像，以内容摘要去重后，OCI 层压缩数据从 1,799,332,757 降至 1,141,279,555 字节（36.6%）。实测范围为 amd64。
 - 精简 Web 在无网络环境中成功导入应用、探测 Pi、写入并查询临时 ChromaDB 集合。新的 sandboxd 和 runner 通过私有 Unix socket 执行只读命令。另在真实 Linux runner 复验 Go、Java/JLINK、C/C++、Node/npm、Python、Rust/Cargo 和 Git。可选外部 Agent 运行时不属于默认镜像组合。
 - `start.sh` 的 Linux 脚本、伪终端和部署回归通过 198 项。真实 TTY 测试覆盖语言选择、保存、显式覆盖、管道安装、彩色输出和 `NO_COLOR`。CI 和普通重定向不等待语言输入，Setup Token 仍使用私有文件交接。
+- 最新安装器另通过 63 项 Linux 终端与生命周期测试及 41 项独立 Shell 断言，覆盖拒绝退役的网络键且保留原文件。
+- 同一 PostgreSQL 和 Redis 下运行两个 Web 副本。三次同时请求中有两个独立请求 ID 和一个重复提交。实际模型执行了两轮，各有一条计量尝试和一笔扣费。跨实例再重放不收费。`06e48a84` 的 sandboxd 允许六个不同工作区的真实 Docker runner 同时运行，六个都退出 0 并已清理。
+
+### CI 事件补偿
+
+- `8a110fa2` 的 PostgreSQL 生产 Compose 测试实例为 PR #31 的修复提交准备一条尚未收到成功回执的测试任务。两个恢复进程竞争后，依据 GitHub 返回的同来源成功 Status `59311465724` 只写入一次确认结果。没有重推、重新触发 CI 或写入 GitHub。补偿进程使用隔离策略及测试时钟。[测试 PR #31](https://github.com/Sakura520222/sakura-ai-test/pull/31)
+- 初次漏送的补偿支持仓库策略已登记的 Actions Workflow。真实 GitHub API 能按 PR #33 的精确 head 和 workflow 取到对应运行，使用错误基准 SHA 或分支没有结果。此运行已经成功且超出回查窗口，正确生成零候选。失败观察入库、与签名事件去重及一次修复准入由独立夹具覆盖。[测试运行](https://github.com/Sakura520222/sakura-ai-test/actions/runs/44422204104)
 
 ## 存储和执行契约
 
@@ -125,7 +132,8 @@
 - PR、Issue、扫描及各类记忆治理合入后的完整 Windows 后端回归通过 6,665 项，跳过 312 项。前端浏览器回归通过 36 项。
 - 从官方不可变发布获取的 OpenCode 1.19.6 AMD64 制品经 SHA256 校验后，在无网络、只读文件系统、非 root 的容器中通过 ACP v1 初始化。实际模型请求与任务路由仍需接入。[OpenCode 1.19.6 发布](https://github.com/anomalyco/opencode/releases/tag/v1.19.6)
 - `cc217760` 修复了 Codex 使用兼容模型别名时附带的原生声明。实际无网 runner 从已配置的测试账号读取 Responses 流，完成唯一原生轮次，真实供应商返回 4,939 输入和 41 输出 Token，隔离账本记录一次尝试与一次收费。仅运行纯文本验收，任务内的仓库工具接入仍在进行。
-- Claude Agent SDK 0.2.185 的官方 AMD64 wheel 经 SHA256 校验后，在非 root、只读、无网络容器中通过 SDK 获得结构化初始化结果。此次初始化无模型请求。[Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/0.2.185/)
+- 受管 sandboxd 通过独立授权启动固定 Claude Agent SDK 0.2.185 wheel 内的 CLI，实测版本为 2.1.328。容器为非 root、只读、无网络，无宿主工作区挂载或模型凭据，关闭后无残留。管理员版本目录能显示宿主机已验证的镜像。此次初始化无模型请求。[Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/0.2.185/)
+- 固定版本原生 Codex 在无网运行器内完成一次合成只读工具往返。工具请求与第二次 Responses 输入匹配同一个原生调用 ID。真实供应商只验证了已计量的文本通路，原生工具续接还需独立计量身份、结果来源校验和持久恢复。[Codex App Server](https://learn.chatgpt.com/docs/app-server#dynamic-tool-calls-experimental)
 - `698726a4` 部署后，真实云端任务 #7 的详情接口返回 Pi 1.5.2、协议 1、执行轮次 2 及当前状态，没有内部租约或工作区信息。加入任务详情后的浏览器回归通过 37 项。
 - 在两个使用独立本机回环端口的数据库上运行 CI 对应的通知与账单矩阵。PostgreSQL 和 MySQL 分别通过 26 项通知测试。MySQL 账户级定价和受限 Setup 通过 8 项。PostgreSQL 账户级定价通过 5 项，跳过 1 项。
 
