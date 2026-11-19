@@ -135,7 +135,7 @@ test("direct execution receipts show the outcome without approval controls", asy
   await approval.selectOption("bypass");
   await expect(
     page.getByText(
-      "Executes GitHub actions and Cloud Tasks directly within the repository’s permissions.",
+      "Runs GitHub actions and Cloud Tasks within your repository permissions without asking for approval.",
     ),
   ).toBeVisible();
 

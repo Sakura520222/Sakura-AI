@@ -16,7 +16,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.requests import ClientDisconnect
 
-from backend.api.v1.chat import SendTurn, send_turn
+from backend.api.v1.chat import (
+    EditTurnApproval,
+    SendTurn,
+    edit_turn_approval,
+    send_turn,
+)
 from backend.api.v1.chat import chat_options as available_chat_options
 from backend.api.v1.chat import conversation as chat_detail
 from backend.core.ai_protocol.models import (
@@ -74,8 +79,10 @@ _COMMIT_PLAN = {
 
 
 @pytest_asyncio.fixture
-async def chat_db(monkeypatch):
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+async def chat_db(monkeypatch, tmp_path):
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{(tmp_path / 'chat.db').as_posix()}"
+    )
     async with engine.begin() as conn:
         for model in (
             TelegramUser,
@@ -816,7 +823,7 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
             "auto",
             "propose_create_branch",
             {"branch": "docs/update", "sha": _HEAD},
-            "approval_required",
+            "failed",
             True,
         ),
         (
@@ -883,15 +890,14 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
     performer = Mock(return_value={"saved": True})
     monkeypatch.setattr(chat_tools, "open_repository", open_repository)
     monkeypatch.setattr(chat_tools, "perform_github_write", performer)
-    proposals = AsyncMock(wraps=chat_service._proposal)
     decisions = AsyncMock(wraps=chat_service.decide_action)
-    monkeypatch.setattr(chat_service, "_proposal", proposals)
     monkeypatch.setattr(chat_service, "decide_action", decisions)
 
     async def stream(_self, messages, **_kwargs):
         async def chunks():
             if messages[-1]["role"] == "tool":
-                assert json.loads(messages[-1]["content"])["status"] == expected
+                result = json.loads(messages[-1]["content"])
+                assert result.get("status", "failed") == expected
                 yield UnifiedStreamEvent(
                     type="text_delta", text="Tool receipt recorded."
                 )
@@ -926,18 +932,23 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
     assert events[-1]["status"] == "completed"
     tool = next(event for event in events if event["type"] == "tool")
     assert tool["status"] == expected
-    if mode == "bypass":
-        proposals.assert_not_awaited()
-        decisions.assert_not_awaited()
+    decisions.assert_not_awaited()
     async with chat_db() as db:
-        action = await db.get(ChatAction, tool["action_id"])
+        action = await db.scalar(
+            select(ChatAction).where(ChatAction.turn_id == turn.id)
+        )
         row = await db.get(ChatTurn, turn.id)
         assert row.approval_mode == mode
         if expected == "completed":
+            assert action.id == tool["action_id"]
             assert action.status == "completed" and action.approval_source == mode
             performer.assert_called_once_with(repo, name, arguments)
         else:
-            assert action.status == "pending" and action.approval_source is None
+            if expected == "approval_required":
+                assert action.id == tool["action_id"]
+                assert action.status == "pending" and action.approval_source is None
+            else:
+                assert action is None and "action_id" not in tool
             performer.assert_not_called()
         with pytest.raises(chat_service.ChatError, match="chat_request_conflict"):
             await chat_service.admit_turn(
@@ -948,6 +959,139 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
                 message="Apply a scoped operation",
                 approval_mode="ask",
             )
+
+
+@pytest.mark.asyncio
+async def test_pi_switches_approval_during_one_turn_without_releasing_old_proposals(
+    chat_db, monkeypatch
+):
+    if not chat_service.get_platform_runtime().available():
+        pytest.skip("Pinned Pi runtime is unavailable in this source checkout")
+    dialogue = await create(chat_db, repo=True)
+    repo = SimpleNamespace(full_name="owner/project", id=23)
+    monkeypatch.setattr(chat_tools, "open_repository", AsyncMock(return_value=repo))
+    performer = Mock(return_value={"number": 2})
+    monkeypatch.setattr(chat_tools, "perform_github_write", performer)
+    decisions = AsyncMock(side_effect=AssertionError("Unexpected approval decision"))
+    monkeypatch.setattr(chat_service, "decide_action", decisions)
+    resume = [asyncio.Event(), asyncio.Event()]
+    request_id = str(uuid.uuid4())
+
+    async def stream(_self, messages, **_kwargs):
+        async def chunks():
+            counter = sum(item["role"] == "tool" for item in messages)
+            if counter < 3:
+                if counter:
+                    await resume[counter - 1].wait()
+                yield UnifiedStreamEvent(
+                    type="tool_call_start",
+                    tool_index=0,
+                    tool_call=UnifiedToolCall(
+                        f"issue-{counter}", "propose_create_issue", ""
+                    ),
+                )
+                yield UnifiedStreamEvent(
+                    type="tool_call_delta",
+                    tool_index=0,
+                    tool_call=UnifiedToolCall(
+                        "",
+                        "",
+                        json.dumps({"title": f"Issue {counter}", "body": "Test"}),
+                    ),
+                )
+                yield UnifiedStreamEvent(type="done", stop_reason=StopReason.TOOL_USE)
+            else:
+                yield UnifiedStreamEvent(type="text_delta", text="Done.")
+                yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
+
+        return chunks()
+
+    monkeypatch.setattr(chat_service.AIApiClient, "stream_with_retry", stream)
+    async with chat_db() as db:
+        turn = await chat_service.admit_turn(
+            db,
+            conversation_id=dialogue,
+            user=USER,
+            request_id=request_id,
+            message="Help",
+        )
+        queued = await chat_followups.enqueue(
+            db,
+            conversation_id=dialogue,
+            owner_id=USER["user_id"],
+            request_id=str(uuid.uuid4()),
+            message="Later",
+            delivery="queue",
+            approval_mode="auto",
+        )
+
+    async def change_mode(mode, user=USER, turn_id=turn.id):
+        async with chat_db() as db:
+            return await edit_turn_approval(
+                uuid.UUID(dialogue),
+                uuid.UUID(turn_id),
+                EditTurnApproval(approval_mode=mode),
+                db,
+                user,
+            )
+
+    statuses = []
+    async with asyncio.timeout(15):
+        async for event in chat_service.stream_turn(turn):
+            if event["type"] == "admitted":
+                assert event["approval_mode"] == "ask"
+            elif event["type"] == "tool":
+                statuses.append(event["status"])
+                if len(statuses) == 1:
+                    with pytest.raises(HTTPException) as other:
+                        await change_mode("bypass", OTHER)
+                    assert other.value.status_code == 404
+                    with pytest.raises(HTTPException) as stale:
+                        await change_mode("bypass", turn_id=str(uuid.uuid4()))
+                    assert stale.value.status_code == 409
+                    receipt = await change_mode("bypass")
+                    async with chat_db() as db:
+                        detail = await chat_detail(
+                            uuid.UUID(dialogue), offset=0, q="", db=db, user=USER
+                        )
+                    assert detail["active_pi_approval"] == receipt
+                    resume[0].set()
+                elif len(statuses) == 2:
+                    await change_mode("ask")
+                    resume[1].set()
+            elif event["type"] == "done":
+                assert event["status"] == "completed"
+    assert statuses == ["approval_required", "completed", "approval_required"]
+    performer.assert_called_once_with(
+        repo, "propose_create_issue", {"title": "Issue 1", "body": "Test"}
+    )
+    decisions.assert_not_awaited()
+    with pytest.raises(HTTPException) as finished:
+        await change_mode("bypass")
+    assert finished.value.status_code == 409
+    async with chat_db() as db:
+        actions = (
+            await db.scalars(
+                select(ChatAction)
+                .where(ChatAction.turn_id == turn.id)
+                .order_by(ChatAction.tool_call_id)
+            )
+        ).all()
+        assert [(action.status, action.approval_source) for action in actions] == [
+            ("pending", None),
+            ("completed", "bypass"),
+            ("pending", None),
+        ]
+        replay = await chat_service.admit_turn(
+            db,
+            conversation_id=dialogue,
+            user=USER,
+            request_id=request_id,
+            message="Help",
+        )
+        assert replay.replayed
+        followup = await chat_followups.start_queued(db, dialogue, queued.id, USER)
+        assert followup.approval_mode == "auto"
 
 
 @pytest.mark.parametrize(

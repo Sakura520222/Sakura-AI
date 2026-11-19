@@ -92,6 +92,10 @@ class DecideAction(ChatInput):
     approve: bool = Field(strict=True)
 
 
+class EditTurnApproval(ChatInput):
+    approval_mode: chat_service.ApprovalMode
+
+
 class FollowupInput(ChatInput):
     request_id: UUID
     message: str = Field(min_length=1, max_length=20_000)
@@ -170,9 +174,15 @@ class ChatConversationResponse(TypedDict):
     mcp_reads_enabled: bool
 
 
+class ActivePiApproval(TypedDict):
+    turn_id: str
+    approval_mode: chat_service.ApprovalMode
+
+
 class ChatConversationDetailResponse(ChatConversationResponse):
     mcp_reads_granted: bool
     running_runtime: Literal["pi", "codex_read_only"] | None
+    active_pi_approval: ActivePiApproval | None
     turns: list[dict]
     actions: list[dict]
     next: int | None
@@ -361,10 +371,13 @@ async def conversation(
     )
     summary = _conversation(row)
     running_runtime: Literal["pi", "codex_read_only"] | None = None
+    active_pi_approval: ActivePiApproval | None = None
     if summary["running"]:
         running = (
             await db.execute(
-                select(ChatTurn.codex_image_digest).where(
+                select(
+                    ChatTurn.id, ChatTurn.codex_image_digest, ChatTurn.approval_mode
+                ).where(
                     ChatTurn.id == row.active_turn_id,
                     ChatTurn.conversation_id == row.id,
                     ChatTurn.status == "running",
@@ -372,10 +385,19 @@ async def conversation(
             )
         ).one_or_none()
         if running is not None:
-            running_runtime = chat_service.CODEX_READ_ONLY if running[0] else "pi"
+            turn_id, codex_image_digest, approval_mode = running
+            running_runtime = (
+                chat_service.CODEX_READ_ONLY if codex_image_digest else "pi"
+            )
+            if running_runtime == "pi":
+                active_pi_approval = {
+                    "turn_id": turn_id,
+                    "approval_mode": approval_mode,
+                }
     return {
         **summary,
         "running_runtime": running_runtime,
+        "active_pi_approval": active_pi_approval,
         "mcp_reads_granted": not row.archived_at
         and await chat_mcp_reads_granted(
             user_id=row.owner_id,
@@ -458,6 +480,26 @@ async def send_turn(
         raise HTTPException(exc.status, exc.code) from exc
 
     return _ChatTurnStream(admission)
+
+
+@router.patch(
+    "/conversations/{conversation_id}/turns/{turn_id}/approval",
+    dependencies=[Depends(require_csrf_header)],
+)
+async def edit_turn_approval(
+    conversation_id: UUID,
+    turn_id: UUID,
+    body: EditTurnApproval,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+) -> ActivePiApproval:
+    try:
+        await chat_service.set_pi_turn_approval(
+            db, str(conversation_id), str(turn_id), user["user_id"], body.approval_mode
+        )
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    return {"turn_id": str(turn_id), "approval_mode": body.approval_mode}
 
 
 async def _codex_read_only_routes(db, request, conversation_id, user):

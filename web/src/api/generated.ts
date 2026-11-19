@@ -4797,6 +4797,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/conversations/{conversation_id}/turns/{turn_id}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit Turn Approval */
+        patch: operations["edit_turn_approval_api_v1_chat_conversations__conversation_id__turns__turn_id__approval_patch"];
+        trace?: never;
+    };
     "/api/v1/chat/conversations/{conversation_id}/codex-read-only": {
         parameters: {
             query?: never;
@@ -5056,6 +5073,16 @@ export interface components {
             action: "activate";
             /** Artifact Id */
             artifact_id: number;
+        };
+        /** ActivePiApproval */
+        ActivePiApproval: {
+            /** Turn Id */
+            turn_id: string;
+            /**
+             * Approval Mode
+             * @enum {string}
+             */
+            approval_mode: "ask" | "auto" | "bypass";
         };
         /** AgentFeedback */
         AgentFeedback: {
@@ -5639,6 +5666,7 @@ export interface components {
             mcp_reads_granted: boolean;
             /** Running Runtime */
             running_runtime: ("pi" | "codex_read_only") | null;
+            active_pi_approval: components["schemas"]["ActivePiApproval"] | null;
             /** Turns */
             turns: {
                 [key: string]: unknown;
@@ -6011,6 +6039,14 @@ export interface components {
             archived?: boolean | null;
             /** Mcp Reads Enabled */
             mcp_reads_enabled?: boolean | null;
+        };
+        /** EditTurnApproval */
+        EditTurnApproval: {
+            /**
+             * Approval Mode
+             * @enum {string}
+             */
+            approval_mode: "ask" | "auto" | "bypass";
         };
         /** EndpointCreate */
         EndpointCreate: {
@@ -16480,6 +16516,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_turn_approval_api_v1_chat_conversations__conversation_id__turns__turn_id__approval_patch: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                conversation_id: string;
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditTurnApproval"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivePiApproval"];
                 };
             };
             /** @description Validation Error */

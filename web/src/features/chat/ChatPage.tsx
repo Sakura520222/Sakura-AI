@@ -42,6 +42,7 @@ import {
   ModelControl,
   ModelControls,
   resolveComposerSelection,
+  type ApprovalMode,
   type ChatOptions,
   type ComposerSelection,
 } from "./ComposerControls";
@@ -53,8 +54,14 @@ const pathFor = (id: string) =>
 
 type Conversation = Omit<
   components["schemas"]["ChatConversationDetailResponse"],
-  "mcp_reads_granted" | "running_runtime" | "turns" | "actions" | "next"
+  | "mcp_reads_granted"
+  | "running_runtime"
+  | "active_pi_approval"
+  | "turns"
+  | "actions"
+  | "next"
 >;
+type ActivePiApproval = components["schemas"]["ActivePiApproval"];
 type ChatRuntime = "pi" | "codex_read_only";
 interface ToolEvent {
   name: string;
@@ -102,6 +109,7 @@ interface LiveTurn {
   conversation: string;
   runtime: ChatRuntime;
   turnId?: string;
+  approvalMode?: ApprovalMode;
   message: string;
   answer: string;
   tools: ToolEvent[];
@@ -109,7 +117,12 @@ interface LiveTurn {
   guidance: { id: string; message: string }[];
 }
 type StreamEvent =
-  | { type: "admitted"; turn_id: string; replayed: boolean }
+  | {
+      type: "admitted";
+      turn_id: string;
+      replayed: boolean;
+      approval_mode?: ApprovalMode;
+    }
   | { type: "text"; text: string; replace?: boolean }
   | ({ type: "tool" } & ToolEvent)
   | { type: "steering"; id: string; message: string }
@@ -392,6 +405,13 @@ export default function ChatPage() {
   const running = !!live || !!active?.running;
   const readOnlyChoice = readOnlyChoices[selected];
   const runningRuntime = live?.runtime ?? active?.running_runtime;
+  const piApproval = live
+    ? live.conversation === selected && live.turnId && live.approvalMode
+      ? { turn_id: live.turnId, approval_mode: live.approvalMode }
+      : undefined
+    : active?.active_pi_approval;
+  const approvalMode =
+    piApproval?.approval_mode ?? choice.overrides.approval_mode;
   const codexRunning = running && runningRuntime === "codex_read_only";
   const codexSelected = codexRunning || (!running && !!readOnlyChoice);
   const codexOptions = useQuery({
@@ -470,6 +490,43 @@ export default function ChatPage() {
       await refresh();
     },
   });
+  const changeApprovalMode = useMutation({
+    mutationFn: ({
+      conversation,
+      turn_id,
+      approval_mode,
+    }: ActivePiApproval & {
+      conversation: string;
+    }) =>
+      api<ActivePiApproval>(
+        `${pathFor(conversation)}/turns/${encodeURIComponent(turn_id)}/approval`,
+        { method: "PATCH", body: JSON.stringify({ approval_mode }) },
+      ),
+    onSuccess: async (approval, { conversation }) => {
+      setLive((previous) =>
+        previous?.conversation === conversation &&
+        previous.turnId === approval.turn_id
+          ? { ...previous, approvalMode: approval.approval_mode }
+          : previous,
+      );
+      setChoices((previous) => ({
+        ...previous,
+        [conversation]: {
+          ...previous[conversation],
+          approval_mode: approval.approval_mode,
+        },
+      }));
+      const queryKey = ["chat-conversation", conversation];
+      await client.cancelQueries({ queryKey });
+      client.setQueriesData<History>({ queryKey }, (previous) =>
+        previous?.active_pi_approval?.turn_id === approval.turn_id
+          ? { ...previous, active_pi_approval: approval }
+          : previous,
+      );
+      void client.invalidateQueries({ queryKey });
+    },
+    onError: (error) => setNotice(error),
+  });
   const decide = useMutation({
     mutationFn: ({ action, approve }: { action: Action; approve: boolean }) =>
       api(`${pathFor(selected)}/actions/${encodeURIComponent(action.id)}`, {
@@ -531,6 +588,7 @@ export default function ChatPage() {
               ...older,
               admitted: true,
               turnId: message.turn_id,
+              approvalMode: message.approval_mode,
             },
         );
       }
@@ -650,16 +708,21 @@ export default function ChatPage() {
 
   async function sendFollowup(mode: FollowupDelivery) {
     const message = draft.message.trim();
-    if (!canFollow || followupInFlight.current || !message || draft.image)
+    if (
+      !canFollow ||
+      followupInFlight.current ||
+      (mode === "queue" && changeApprovalMode.isPending) ||
+      !message ||
+      draft.image
+    )
       return;
-    const { model_option_id, reasoning_effort, approval_mode } =
-      choice.overrides;
+    const { model_option_id, reasoning_effort } = choice.overrides;
     const body = {
       message,
       delivery: mode,
       model_option_id,
       reasoning_effort,
-      approval_mode: mode === "queue" ? approval_mode : undefined,
+      approval_mode: mode === "queue" ? approvalMode : undefined,
     };
     const key = JSON.stringify([selected, body]);
     if (followupIntent.current?.key !== key)
@@ -718,6 +781,7 @@ export default function ChatPage() {
       controller.current ||
       active?.running ||
       followupInFlight.current ||
+      changeApprovalMode.isPending ||
       (codexSelected &&
         (!selected || !codexAvailable || !codexModelAvailable)) ||
       incompatibleImage ||
@@ -832,6 +896,18 @@ export default function ChatPage() {
       ...previous,
       [selected]: { ...previous[selected], ...changes },
     }));
+  }
+
+  function changeApproval(approval_mode: ApprovalMode) {
+    if (piApproval) {
+      changeApprovalMode.mutate({
+        conversation: selected,
+        turn_id: piApproval.turn_id,
+        approval_mode,
+      });
+    } else if (!running) {
+      changeComposer({ approval_mode });
+    }
   }
 
   function changeRuntime(runtime: string) {
@@ -1419,15 +1495,14 @@ export default function ChatPage() {
                         )}
                         <ApprovalControl
                           options={options.data}
-                          value={choice.overrides.approval_mode}
+                          value={approvalMode}
+                          disabled={
+                            changeApprovalMode.isPending || (running && !piApproval)
+                          }
                           descriptionId={
-                            choice.overrides.approval_mode
-                              ? "chat-approval-help"
-                              : undefined
+                            approvalMode ? "chat-approval-help" : undefined
                           }
-                          onChange={(approval_mode) =>
-                            changeComposer({ approval_mode })
-                          }
+                          onChange={changeApproval}
                         />
                         {canFollow && (
                           <label className="chat-composer-choice">
@@ -1501,6 +1576,8 @@ export default function ChatPage() {
                             className="button primary chat-send"
                             disabled={
                               sendingFollowup ||
+                              (delivery === "queue" &&
+                                changeApprovalMode.isPending) ||
                               !draft.message.trim() ||
                               !!draft.image
                             }
@@ -1521,6 +1598,7 @@ export default function ChatPage() {
                                     capabilities.isPending ||
                                     capabilities.isError) ||
                                 incompatibleImage ||
+                                changeApprovalMode.isPending ||
                                 !!active?.running ||
                                 (!draft.message.trim() && !draft.image)
                               }
@@ -1576,9 +1654,9 @@ export default function ChatPage() {
                       </button>
                     </div>
                   ) : (
-                    choice.overrides.approval_mode && (
+                    approvalMode && (
                       <ApprovalHelp
-                        mode={choice.overrides.approval_mode}
+                        mode={approvalMode}
                         limited={!!limitedApproval}
                         running={running}
                       />

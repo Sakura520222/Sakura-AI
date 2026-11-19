@@ -1,6 +1,6 @@
 import { useLocale } from "../../app/locale";
 
-type ApprovalMode = "ask" | "auto" | "bypass";
+export type ApprovalMode = "ask" | "auto" | "bypass";
 
 interface ModelIdentity {
   id: string;
@@ -59,11 +59,13 @@ export function resolveComposerSelection(
 export function ApprovalControl({
   options,
   value,
+  disabled,
   descriptionId,
   onChange,
 }: {
   options: ChatOptions | undefined;
   value: ApprovalMode | undefined;
+  disabled: boolean;
   descriptionId?: string;
   onChange: (value: ApprovalMode) => void;
 }) {
@@ -78,7 +80,7 @@ export function ApprovalControl({
       <span>{t("审批", "Approval")}</span>
       <select
         value={value ?? ""}
-        disabled={!value}
+        disabled={disabled || !value}
         aria-describedby={descriptionId}
         onChange={(event) => {
           const chosen = options?.approval_modes.find(
@@ -118,8 +120,8 @@ export function ApprovalHelp({
       "New branches and draft PRs proceed automatically. Other actions wait for your approval.",
     ),
     bypass: t(
-      "在仓库授权范围内直接执行 GitHub 操作和云端任务。",
-      "Executes GitHub actions and Cloud Tasks directly within the repository’s permissions.",
+      "在仓库权限范围内直接执行 GitHub 操作和云端任务，无需逐项批准。",
+      "Runs GitHub actions and Cloud Tasks within your repository permissions without asking for approval.",
     ),
   };
   return (
@@ -128,8 +130,8 @@ export function ApprovalHelp({
       {running && (
         <span>
           {t(
-            "适用于后续轮次及新加入队列的消息。",
-            "Applies to later turns and newly queued messages.",
+            "从本轮下一次工具调用生效。已发起的审批仍需处理。",
+            "Takes effect on the next tool call. Existing requests still need a decision.",
           )}
         </span>
       )}

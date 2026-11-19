@@ -2853,7 +2853,6 @@ webui_v2:
   m_2e104e31386b: Send test
   m_2e25a5c275bc: Search tasks or repositories
   m_2e39fdaa62a0: Access denied
-  m_2e9c765062db: Executes GitHub actions and Cloud Tasks directly within the repository’s permissions.
   m_2f0ffc4388dd: bytes
   m_2f444f0e8699: The reply was interrupted.
   m_2f5560045bf7: Findings
@@ -2958,7 +2957,6 @@ webui_v2:
   m_395fc29b0ff8: Messages
   m_39971e843a63: GitHub sign-in did not complete. Please authorize again.
   m_39a70d4ba0c0: Remove user
-  m_39aca9c8a2d8: Applies to later turns and newly queued messages.
   m_39c18788d750: Delete queue record?
   m_39fa27275064: Setup did not complete
   m_3a20d82c2274: Choose a reasoning effort supported by this model.
@@ -3547,6 +3545,7 @@ webui_v2:
   m_86828715f74d: Revision history
   m_86a0d29c5798: Delete task
   m_86a0f15d04a8: View {0} repositories
+  m_86a489bbee52: Takes effect on the next tool call. Existing requests still need a decision.
   m_86b3a2290396: PR, Issue, Agent and Repo Scan share this limit. Queued and running executions count until the task ends. Leave blank for no plan limit.
   m_86b5f2790b9e: The update request outcome is not confirmed. Checking Host Updater; do not submit it again.
   m_86d6cde52e73: Export backup
@@ -4299,6 +4298,7 @@ webui_v2:
   m_e476bcbc3f5b: Call details
   m_e49072a14690: Cannot scan? Enter the setup key manually
   m_e499afaeb3c4: Daily review counts for the last 30 days. Detailed data is available in the table below.
+  m_e4b29e14f18d: Runs GitHub actions and Cloud Tasks within your repository permissions without asking for approval.
   m_e4c169a04955: Verify
   m_e4cdac946be7: Edit, publish and manage announcement delivery.
   m_e4f58a725cdf: Verified memories can be used in your future chats for {0} until they expire.

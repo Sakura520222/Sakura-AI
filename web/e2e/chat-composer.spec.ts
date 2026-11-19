@@ -71,11 +71,13 @@ test("composer choices apply to the next turn and fit the mobile layout", async 
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
     page.getByText(
-      "Executes GitHub actions and Cloud Tasks directly within the repository’s permissions.",
+      "Runs GitHub actions and Cloud Tasks within your repository permissions without asking for approval.",
     ),
   ).toBeVisible();
   await expect(
-    page.getByText("Applies to later turns and newly queued messages."),
+    page.getByText(
+      "Takes effect on the next tool call. Existing requests still need a decision.",
+    ),
   ).toBeVisible();
 
   await model.selectOption({ label: "Fixture Assistant · Fixture provider" });

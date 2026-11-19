@@ -27,7 +27,12 @@ class ChatExecutionScope:
     approval_mode: str
 
 
-def active_chat_turn(scope: ChatExecutionScope, ownership: ExecutionOwnership | None):
+def active_chat_turn(
+    scope: ChatExecutionScope,
+    ownership: ExecutionOwnership | None,
+    *,
+    pi_tools: bool = False,
+):
     if (
         ownership is None
         or ownership.feature != "chat"
@@ -46,7 +51,9 @@ def active_chat_turn(scope: ChatExecutionScope, ownership: ExecutionOwnership | 
         .where(
             ChatTurn.id == scope.turn_id,
             ChatTurn.status == "running",
-            ChatTurn.approval_mode == scope.approval_mode,
+            ChatTurn.codex_image_digest.is_(None)
+            if pi_tools
+            else ChatTurn.approval_mode == scope.approval_mode,
             ChatConversation.id == scope.conversation_id,
             ChatConversation.owner_id == scope.user_id,
             ChatConversation.active_turn_id == scope.turn_id,

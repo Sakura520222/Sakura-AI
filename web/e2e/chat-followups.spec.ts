@@ -7,6 +7,11 @@ const followupPath = /^\/api\/v1\/chat\/conversations\/[^/]+\/followups$/;
 const isFollowup = (request: Request) =>
   request.method() === "POST" &&
   followupPath.test(new URL(request.url()).pathname);
+const isApproval = (request: Request) =>
+  request.method() === "PATCH" &&
+  /^\/api\/v1\/chat\/conversations\/[^/]+\/turns\/[^/]+\/approval$/.test(
+    new URL(request.url()).pathname,
+  );
 const isStart = (request: Request) =>
   request.method() === "POST" &&
   /^\/api\/v1\/chat\/conversations\/[^/]+\/followups\/[^/]+\/start$/.test(
@@ -51,8 +56,19 @@ test("steer and queue with IME, keyboard and touch while preserving a rejected d
   await expect
     .poll(async () => (await model.boundingBox())?.width ?? 0)
     .toBeGreaterThan(100);
+  const approvalResponse = page.waitForResponse((response) =>
+    isApproval(response.request()),
+  );
   await approval.selectOption("bypass");
+  const switched = await approvalResponse;
+  expect(switched.ok()).toBe(true);
+  const active = await switched.json();
+  expect(active).toMatchObject({ approval_mode: "bypass" });
+  expect(switched.url()).toContain(`/turns/${active.turn_id}/approval`);
   await expect(approval).toHaveValue("bypass");
+  await expect(
+    page.getByText("Takes effect on the next tool call.", { exact: false }),
+  ).toBeVisible();
 
   const guide = "Check the GitHub evidence again";
   await message.fill(guide);

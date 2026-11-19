@@ -239,6 +239,13 @@ async def test_owned_codex_chat_turn_pins_identity_and_never_replays(
             assert detail.status_code == 200
             assert detail.json()["turns"] == []
             assert detail.json()["running_runtime"] == "codex_read_only"
+            assert detail.json()["active_pi_approval"] is None
+            switch = await observer.patch(
+                f"{base}/turns/{scope.turn_id}/approval",
+                json={"approval_mode": "bypass"},
+                headers={"X-CSRF-Token": generate_csrf_token()},
+            )
+            assert switch.status_code == 409
         if scenario == "repository_revoked":
             authorize.return_value = SimpleNamespace(
                 id=55, full_name=_REPOSITORY.full_name

@@ -1471,10 +1471,6 @@
     "无法访问此页面",
     "Access denied"
   ],
-  "[\"在仓库授权范围内直接执行 GitHub 操作和云端任务。\",\"Executes GitHub actions and Cloud Tasks directly within the repository’s permissions.\"]": [
-    "在仓库授权范围内直接执行 GitHub 操作和云端任务。",
-    "Executes GitHub actions and Cloud Tasks directly within the repository’s permissions."
-  ],
   "[\"字节\",\"bytes\"]": [
     "字节",
     "bytes"
@@ -1890,10 +1886,6 @@
   "[\"移除用户\",\"Remove user\"]": [
     "移除用户",
     "Remove user"
-  ],
-  "[\"适用于后续轮次及新加入队列的消息。\",\"Applies to later turns and newly queued messages.\"]": [
-    "适用于后续轮次及新加入队列的消息。",
-    "Applies to later turns and newly queued messages."
   ],
   "[\"删除队列记录？\",\"Delete queue record?\"]": [
     "删除队列记录？",
@@ -4246,6 +4238,10 @@
   "[\"查看 {0} 个仓库\",\"View {0} repositories\"]": [
     "查看 {0} 个仓库",
     "View {0} repositories"
+  ],
+  "[\"从本轮下一次工具调用生效。已发起的审批仍需处理。\",\"Takes effect on the next tool call. Existing requests still need a decision.\"]": [
+    "从本轮下一次工具调用生效。已发起的审批仍需处理。",
+    "Takes effect on the next tool call. Existing requests still need a decision."
   ],
   "[\"PR、Issue、Agent 和仓库扫描共享此上限。排队和运行均计入，任务结束后释放。留空表示不限制。\",\"PR, Issue, Agent and Repo Scan share this limit. Queued and running executions count until the task ends. Leave blank for no plan limit.\"]": [
     "PR、Issue、Agent 和仓库扫描共享此上限。排队和运行均计入，任务结束后释放。留空表示不限制。",
@@ -7254,6 +7250,10 @@
   "[\"最近 30 天每日审查量，详细数据见下方表格。\",\"Daily review counts for the last 30 days. Detailed data is available in the table below.\"]": [
     "最近 30 天每日审查量，详细数据见下方表格。",
     "Daily review counts for the last 30 days. Detailed data is available in the table below."
+  ],
+  "[\"在仓库权限范围内直接执行 GitHub 操作和云端任务，无需逐项批准。\",\"Runs GitHub actions and Cloud Tasks within your repository permissions without asking for approval.\"]": [
+    "在仓库权限范围内直接执行 GitHub 操作和云端任务，无需逐项批准。",
+    "Runs GitHub actions and Cloud Tasks within your repository permissions without asking for approval."
   ],
   "[\"验证\",\"Verify\"]": [
     "验证",

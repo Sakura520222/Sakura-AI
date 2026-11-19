@@ -13462,6 +13462,78 @@
         }
       }
     },
+    "/api/v1/chat/conversations/{conversation_id}/turns/{turn_id}/approval": {
+      "patch": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Edit Turn Approval",
+        "operationId": "edit_turn_approval_api_v1_chat_conversations__conversation_id__turns__turn_id__approval_patch",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "turn_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Turn Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditTurnApproval"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivePiApproval"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/chat/conversations/{conversation_id}/codex-read-only": {
       "get": {
         "tags": [
@@ -14272,6 +14344,29 @@
           "artifact_id"
         ],
         "title": "ActivateArtifact"
+      },
+      "ActivePiApproval": {
+        "properties": {
+          "turn_id": {
+            "type": "string",
+            "title": "Turn Id"
+          },
+          "approval_mode": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "auto",
+              "bypass"
+            ],
+            "title": "Approval Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "turn_id",
+          "approval_mode"
+        ],
+        "title": "ActivePiApproval"
       },
       "AgentFeedback": {
         "properties": {
@@ -16095,6 +16190,16 @@
             ],
             "title": "Running Runtime"
           },
+          "active_pi_approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivePiApproval"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "turns": {
             "items": {
               "additionalProperties": true,
@@ -16135,6 +16240,7 @@
           "mcp_reads_enabled",
           "mcp_reads_granted",
           "running_runtime",
+          "active_pi_approval",
           "turns",
           "actions",
           "next"
@@ -17086,6 +17192,25 @@
         "additionalProperties": false,
         "type": "object",
         "title": "EditConversation"
+      },
+      "EditTurnApproval": {
+        "properties": {
+          "approval_mode": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "auto",
+              "bypass"
+            ],
+            "title": "Approval Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "approval_mode"
+        ],
+        "title": "EditTurnApproval"
       },
       "EndpointCreate": {
         "properties": {
