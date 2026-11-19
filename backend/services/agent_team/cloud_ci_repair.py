@@ -14,7 +14,15 @@ from uuid import uuid4
 
 from github import GithubException
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -162,17 +170,53 @@ async def record_cloud_ci_signal(event: str, payload: dict) -> bool:
     except IntegrityError:
         # Another delivery may win the existing CIFailure unique identity.
         async with database.async_session() as db:
-            exists = await db.scalar(
-                select(CIFailure.id).where(
+            existing = await db.scalar(
+                select(CIFailure)
+                .where(
                     CIFailure.repo_full_name == full_name,
                     CIFailure.head_sha == signal.sha,
                     CIFailure.source == event,
                     CIFailure.external_id == external_id,
                 )
+                .with_for_update()
             )
-            if exists is None:
+            if existing is None:
                 raise
+            if (
+                existing.pr_number == pull
+                and existing.name == signal.name
+                and existing.conclusion == signal.conclusion
+            ):
+                existing.webhook_observed = True
+                await db.commit()
     return True
+
+
+class CIRecoveryPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    installation_id: int = Field(gt=0, le=2**63 - 1)
+    workflows: dict[str, int] = Field(min_length=1, max_length=3)
+
+    @field_validator("workflows")
+    @classmethod
+    def validate_workflow_ids(cls, values: dict[str, int]) -> dict[str, int]:
+        if not all(_positive_id(identifier) for identifier in values.values()):
+            raise ValueError("Invalid GitHub workflow ID")
+        if len(set(values.values())) != len(values):
+            raise ValueError("A recovery workflow ID may only be configured once")
+        return values
+
+
+class CIWorkflowObservation(BaseModel):
+    """Provenance for a read from the GitHub App's authenticated REST API."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    installation_id: int = Field(gt=0, le=2**63 - 1)
+    repository_id: int = Field(gt=0, le=2**63 - 1)
+    workflow_id: int = Field(gt=0, le=2**63 - 1)
+    observed_at: AwareDatetime
 
 
 class CIRepairRule(BaseModel):
@@ -185,14 +229,15 @@ class CIRepairRule(BaseModel):
     allowed_paths: list[str] = Field(min_length=1, max_length=40)
     test_argv: list[str] = Field(min_length=1, max_length=24)
     test_timeout_seconds: int = Field(default=300, ge=10, le=900)
+    recovery: CIRecoveryPolicy | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def discard_retired_timeout(cls, value):
-        if isinstance(value, dict) and "model_timeout_seconds" in value:
-            value = value.copy()
-            value.pop("model_timeout_seconds")
-        return value
+    @model_validator(mode="after")
+    def validate_recovery_checks(self):
+        if self.recovery is not None and not self.recovery.workflows.keys() <= set(
+            self.checks
+        ):
+            raise ValueError("Recovery workflows must be recognized repair checks")
+        return self
 
     @field_validator("base_branches")
     @classmethod
@@ -228,23 +273,14 @@ class CIRepairRule(BaseModel):
         return values
 
     def digest(self) -> str:
-        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+        # Discovery configuration authorizes a read source. The existing write
+        # authorization binds the repository's repair policy independently.
+        return hashlib.sha256(
+            self.model_dump_json(exclude={"recovery"}).encode()
+        ).hexdigest()
 
     def matches_digest(self, admitted: str | None) -> bool:
-        if not admitted or len(admitted) != 64:
-            return False
-        value = self.model_dump_json().encode()
-        if hashlib.sha256(value).hexdigest() == admitted:
-            return True
-        # Older receipts included only a nondefault model timeout at the end.
-        # Compare that historical form even if the admin has removed the key.
-        prefix = hashlib.sha256(value[:-1] + b',"model_timeout_seconds":')
-        for seconds in range(30, 1801):
-            candidate = prefix.copy()
-            candidate.update(b"%d}" % seconds)
-            if candidate.hexdigest() == admitted:
-                return True
-        return False
+        return admitted == self.digest()
 
 
 def _safe_change_path(value: str) -> bool:
@@ -298,31 +334,85 @@ class PendingGitHubFailure(RuntimeError):
     """The provider run has not yet reached the required terminal state."""
 
 
-def _current_repair_pr(
-    repo_full_name: str, pr_number: int, head_sha: str, rule: CIRepairRule
-):
+def _repair_repository(repo_full_name: str, *, installation_id: int | None = None):
     owner, name = repo_full_name.split("/", 1)
     github = GitHubAppClient()
-    client = github.get_repo_client(owner, name)
+    client = (
+        github.get_repo_client(owner, name)
+        if installation_id is None
+        else github.get_repo_client(
+            owner, name, expected_installation_id=installation_id
+        )
+    )
     if client is None:
         raise RuntimeError("Repository installation is unavailable")
     repo = client.get_repo(repo_full_name)
+    return (
+        repo
+        if repo.full_name.casefold() == repo_full_name.casefold() and not repo.archived
+        else None
+    )
+
+
+def _repair_pr_matches_policy(repo, pr, rule: CIRepairRule) -> bool:
     canonical = repo.full_name.casefold()
-    if canonical != repo_full_name.casefold() or repo.archived:
+    return bool(
+        pr.state == "open"
+        and pr.head.repo is not None
+        and pr.base.repo.full_name.casefold() == canonical
+        and pr.head.repo.full_name.casefold() == canonical
+        and pr.head.ref not in {repo.default_branch, pr.base.ref}
+        and pr.base.ref in rule.base_branches
+        and pr.head.ref.startswith(tuple(rule.head_prefixes))
+    )
+
+
+def _current_repair_pr(
+    repo_full_name: str,
+    pr_number: int,
+    head_sha: str,
+    rule: CIRepairRule,
+    *,
+    observation: CIWorkflowObservation | None = None,
+):
+    repo = _repair_repository(
+        repo_full_name,
+        installation_id=observation.installation_id if observation else None,
+    )
+    if repo is None or (
+        observation is not None and repo.id != observation.repository_id
+    ):
         return None
     pr = repo.get_pull(pr_number)
-    if (
-        pr.state != "open"
-        or pr.head.repo is None
-        or pr.base.repo.full_name.casefold() != canonical
-        or pr.head.repo.full_name.casefold() != canonical
-        or pr.head.ref in {repo.default_branch, pr.base.ref}
-        or pr.base.ref not in rule.base_branches
-        or not pr.head.ref.startswith(tuple(rule.head_prefixes))
-        or pr.head.sha.lower() != head_sha
+    if not _repair_pr_matches_policy(repo, pr, rule) or pr.head.sha.lower() != head_sha:
+        return None
+    if observation is not None and (
+        pr.head.repo.id != repo.id or pr.base.repo.id != repo.id
     ):
         return None
     return repo, pr
+
+
+def _authorized_workflow_observation(
+    row: CIFailure, rule: CIRepairRule
+) -> CIWorkflowObservation | None:
+    if (
+        row.source != "workflow_run"
+        or rule.recovery is None
+        or not row.api_observation_json
+        or len(row.api_observation_json) > 1024
+    ):
+        return None
+    try:
+        evidence = CIWorkflowObservation.model_validate_json(row.api_observation_json)
+    except ValidationError:
+        return None
+    if (
+        evidence.installation_id != rule.recovery.installation_id
+        or rule.recovery.workflows.get(row.name) != evidence.workflow_id
+    ):
+        return None
+    return evidence
 
 
 def _verify_failure(
@@ -339,7 +429,14 @@ def _verify_failure(
         or (row.source == "workflow_run") != bool(signed_attempt)
     ):
         return None
-    resolved = _current_repair_pr(row.repo_full_name, row.pr_number, row.head_sha, rule)
+    observation = None
+    if row.webhook_observed is False:
+        observation = _authorized_workflow_observation(row, rule)
+        if observation is None:
+            return None
+    resolved = _current_repair_pr(
+        row.repo_full_name, row.pr_number, row.head_sha, rule, observation=observation
+    )
     if resolved is None:
         return None
     repo, pr = resolved
@@ -393,6 +490,19 @@ def _verify_failure(
             or run.run_attempt != int(signed_attempt)
         ):
             return None
+        if observation is not None:
+            latest = _latest_workflow_run(
+                repo, observation.workflow_id, row.head_sha, head_branch=pr.head.ref
+            )
+            if (
+                run.workflow_id != observation.workflow_id
+                or run.head_branch != pr.head.ref
+                or not _workflow_run_is_same_repository(repo, run)
+                or latest is None
+                or latest.id != external_id
+                or latest.run_attempt != run.run_attempt
+            ):
+                return None
         run_id, run_attempt = run.id, run.run_attempt
         producer = f"workflow:{run.workflow_id}"
     elif row.source == "check_suite":
@@ -442,7 +552,16 @@ def _verify_failure(
     )
 
 
-def _latest_workflow_run(repo, workflow_id: int, head_sha: str):
+def _workflow_run_is_same_repository(repo, run) -> bool:
+    return (
+        getattr(run.repository, "id", None) == repo.id
+        and getattr(run.head_repository, "id", None) == repo.id
+    )
+
+
+def _latest_workflow_run(
+    repo, workflow_id: int, head_sha: str, *, head_branch: str | None = None
+):
     runs = repo.get_workflow(workflow_id).get_runs(head_sha=head_sha)
     bounded = list(islice(runs, _FOLLOWUP_SCAN_LIMIT + 1))
     if len(bounded) > _FOLLOWUP_SCAN_LIMIT:
@@ -454,6 +573,13 @@ def _latest_workflow_run(repo, workflow_id: int, head_sha: str):
             if run.workflow_id == workflow_id
             and run.head_sha == head_sha
             and _positive_id(run.id)
+            and (
+                head_branch is None
+                or (
+                    run.head_branch == head_branch
+                    and _workflow_run_is_same_repository(repo, run)
+                )
+            )
         ),
         key=lambda run: run.id,
         default=None,
@@ -678,7 +804,14 @@ async def _resolve_claim(key, token, row, rule, verified, *, retry=False):
     if verified is not None:
         actor = await _authorized_administrator(rule, verified.repo_name)
         current_rule = (await _load_policy()).get(key[0])
-        if current_rule is None or current_rule.digest() != rule.digest():
+        if (
+            current_rule is None
+            or current_rule.digest() != rule.digest()
+            or (
+                row.webhook_observed is False
+                and _authorized_workflow_observation(row, current_rule) is None
+            )
+        ):
             verified = None
     async with database.async_session() as db:
         receipt = await db.get(AgentCloudCIRepair, key, with_for_update=True)
@@ -726,8 +859,13 @@ async def _resolve_claim(key, token, row, rule, verified, *, retry=False):
         db.add(task)
         await db.flush()
         request_key = hashlib.sha256(f"ci:{key[0]}:{key[1]}".encode()).hexdigest()
+        origin = (
+            "GitHub API observation"
+            if row.webhook_observed is False
+            else "GitHub webhook"
+        )
         evidence = sanitize_text(
-            f"{row.source} {row.name} {row.conclusion}\n"
+            f"{origin}: {row.source} {row.name} {row.conclusion}\n"
             f"{row.output_summary or ''}\n{row.output_text or ''}\n"
             f"{row.failed_steps_json or ''}\n{row.annotations_json or ''}"
         )[:16000]
@@ -756,7 +894,7 @@ async def _resolve_claim(key, token, row, rule, verified, *, retry=False):
 
 
 async def admit_pending_ci_repairs():
-    """Use persisted webhook evidence as the recovery source, without GitHub polling."""
+    """Independently verify persisted webhook or API observations before admission."""
     policies = await _load_policy()
     if not policies:
         return
@@ -803,6 +941,8 @@ async def admit_pending_ci_repairs():
             continue
         key, token = claimed
         try:
+            if row.webhook_observed is False:
+                await _authorized_administrator(rule, row.repo_full_name)
             verified = await asyncio.to_thread(_verify_failure, row, rule)
             await _resolve_claim(key, token, row, rule, verified)
         except CloudTaskError as exc:

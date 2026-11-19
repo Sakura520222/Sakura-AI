@@ -6,6 +6,7 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     Column,
     ForeignKey,
     ForeignKeyConstraint,
@@ -332,6 +333,9 @@ class CIFailure(Base):
     details_url = Column(String(1024), nullable=True)
     # GitHub 侧对象 id（去重）/ GitHub-side object id (deduplication)
     external_id = Column(String(64), nullable=True, index=True)
+    # Independently observed GitHub API evidence can predate a signed delivery.
+    webhook_observed = Column(Boolean, nullable=False, default=False)
+    api_observation_json = Column(Text, nullable=True)
 
     created_at = Column(UTCDateTime, default=utc_now, nullable=False, index=True)
 

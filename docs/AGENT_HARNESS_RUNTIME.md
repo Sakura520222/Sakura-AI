@@ -101,6 +101,8 @@ Hook 的独立参数 `{workspace}` 由所选执行后端展开：本地是实际
 
 可以使用 Check Run 名、Actions Job 或 Workflow 名、状态 Context，或 `suite:<app-slug>`。GitHub App 需要订阅对应事件，并能查询该检查及更新获准的 PR 分支。服务会复核失败记录、PR、head SHA、运行尝试与当前策略，执行测试后也会确认待提交文件内容保持一致。
 
+对于漏送的 Actions Workflow Run 事件，可在同一仓库规则中填写 `"recovery": {"installation_id": 12345, "workflows": {"tests": 67890}}`。填写当前 GitHub App 安装 ID，并把 `checks` 中的 Workflow 名映射到其数字 ID。服务每 15 分钟最多扫描该仓库一次，每个允许的 base 分支读取最近更新的 4 个开放 PR，每仓最多核对 6 个符合规则的同仓库 PR。查询限定到各 PR 当前 head SHA 上指定 Workflow 的最新运行。发现一小时内的失败时，单独记录经鉴权的 GitHub API 观察证据并走原有准入流程。已经自动修复过的 PR 仍受单次上限约束。其他检查类型仍由签名 webhook 接入。
+
 模型流有有效响应时，自动修复可持续运行。发布前的沙箱测试由 `test_timeout_seconds` 单独限时。测试超时后，任务保留执行证据和工作区供人工检查。
 
 ### GitHub 只读工具
@@ -259,6 +261,8 @@ Cloud Tasks reuse the Agent record, workspace, activity and billing operation. W
 Chat and Cloud Tasks share read-only GitHub tools scoped to the currently authorized repository. PR results identify the head SHA and validate any requested run or attempt against it. Stored CI diagnostics return bounded Check output, annotations and failed steps. The dedicated job log tool reads up to 64 KiB from the start and returns a redacted preview of at most 16 KiB after rechecking access and PR head. Audit logs record the job identity and read outcome.
 
 The Agent settings field **CI repair policy** accepts the repository map above. It authorizes one automatic repair per matching same-repository pull request. The configured administrator must retain repository access. The repair can continue while the model stream makes progress. `test_timeout_seconds` applies to the sandbox verification command. With the approved paths and verification satisfied, the worker updates the exact PR head without force. The task waits for a result from the same configured check producer on the repair commit. A failed or unconfirmed result returns the task to human review. Configure the GitHub App subscriptions for the check, suite, workflow, job or status event used by the policy.
+
+To recover a missed Actions Workflow Run event, add `"recovery": {"installation_id": 12345, "workflows": {"tests": 67890}}` to the repository rule. Use the current GitHub App installation ID and map a Workflow name already listed in `checks` to its numeric ID. At most once every 15 minutes per repository, the service looks at the four most recently updated open PRs per configured base branch and checks up to six eligible same-repository PRs for the pinned Workflow's latest run on their current head. It records failures from the past hour as authenticated API observations and uses the existing admission process and one-repair limit. Other check types use signed webhooks.
 
 The unattended Agent has no new model-round, cumulative tool-call or task-step budgets. Only an accepted `finish_task` completes normally; required pre-finish hooks can return actionable failures. Repeated identical work prompts autonomous strategy review without terminating the task or changing models.
 

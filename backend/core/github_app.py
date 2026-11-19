@@ -347,7 +347,13 @@ class GitHubAppClient:
             raise RuntimeError("GitHub App returned an empty installation token")
         return token
 
-    def get_repo_client(self, repo_owner: str, repo_name: str) -> Github | None:
+    def get_repo_client(
+        self,
+        repo_owner: str,
+        repo_name: str,
+        *,
+        expected_installation_id: int | None = None,
+    ) -> Github | None:
         """根据仓库信息获取GitHub客户端（带重试机制）"""
         max_retries = 2
         last_error_type = None
@@ -368,6 +374,11 @@ class GitHubAppClient:
                 installation = self.integration.get_installation(
                     owner=repo_owner, repo=repo_name
                 )
+                if (
+                    expected_installation_id is not None
+                    and installation.id != expected_installation_id
+                ):
+                    return None
                 logger.debug(f"获取installation成功，ID: {installation.id}")
 
                 # 获取访问令牌（新版 PyGithub API）

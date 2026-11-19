@@ -218,10 +218,18 @@ class CIFailureService:
                     CIFailure.head_sha == head_sha,
                     CIFailure.source == source,
                     CIFailure.external_id == external_id,
-                )
+                ).with_for_update()
             )
             row = existing.scalar_one_or_none()
             if row is not None:
+                if row.api_observation_json is not None and (
+                    row.pr_number != pr_number
+                    or row.name != name
+                    or row.conclusion != conclusion
+                ):
+                    # A webhook cannot relabel the immutable API observation.
+                    return
+                row.webhook_observed = True
                 row.repo_owner = repo_owner
                 row.repo_name = repo_name
                 row.pr_number = pr_number
@@ -246,6 +254,7 @@ class CIFailureService:
                         name=name,
                         conclusion=conclusion,
                         external_id=external_id,
+                        webhook_observed=True,
                         output_title=output_title,
                         output_summary=output_summary,
                         output_text=output_text,

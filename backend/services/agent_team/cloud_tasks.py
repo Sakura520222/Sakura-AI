@@ -643,6 +643,9 @@ async def resume_interrupted_cloud_tasks() -> None:
 async def run_cloud_task_dispatcher() -> None:
     """Wake after commits and recover safe pending handoffs after restart."""
     from backend.services.agent_team.api_operations import _run_agent_task_background
+    from backend.services.agent_team.cloud_ci_discovery import (
+        discover_missed_cloud_ci_failures,
+    )
     from backend.services.agent_team.cloud_ci_repair import (
         admit_pending_ci_repairs,
         reconcile_cloud_ci_outcomes,
@@ -658,6 +661,10 @@ async def run_cloud_task_dispatcher() -> None:
     create_registered_background_task(
         _run_cloud_maintenance(admit_pending_ci_repairs, 30),
         "agent.cloud_ci_admission",
+    )
+    create_registered_background_task(
+        _run_cloud_maintenance(discover_missed_cloud_ci_failures, 60),
+        "agent.cloud_ci_discovery",
     )
     create_registered_background_task(
         _run_cloud_maintenance(reconcile_cloud_ci_outcomes, 30),
