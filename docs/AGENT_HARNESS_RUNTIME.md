@@ -156,11 +156,14 @@ sudo env "PYTHONPATH=$PWD:$PWD/sandboxer/src" "$VIRTUAL_ENV/bin/python" -m pytes
 ```sh
 python sandboxer/scripts/build_codex_runner.py --platform linux/amd64 \
   --asset codex-x86_64-unknown-linux-musl.tar.gz --output codex-runner.tar
-docker image import --platform linux/amd64 codex-runner.tar sakura-codex-runner:0.170.0
+docker image import --platform linux/amd64 \
+  --change 'LABEL ai.sakura.codex.release=0.170.0' \
+  --change 'LABEL ai.sakura.codex.schema=sakura-codex-text-v1' \
+  codex-runner.tar sakura-codex-runner:0.170.0
 docker image inspect --format '{{.Id}}' sakura-codex-runner:0.170.0
 ```
 
-Linux amd64 隔离容器已用官方二进制和平台协议客户端验证 `initialize`、`initialized` 和关闭退出。握手中 `CODEX_HOME` 指向已存在的空 `/home/agent` tmpfs。容器无网络、以 UID 65532 运行、工作区和根文件系统只读，未挂载宿主文件或传入凭据。在同一 amd64 制品上，真实 App Server 还完成了一个无仓库的纯文本 turn。App 和 sandboxd 经私有 Unix 登记，合成 SSE 上游接收一次无凭据请求并提供测试用量。Codex 返回唯一 `turn/completed`，测试账本依据 SSE 记录 17 输入、5 输出 token 和一条用量收费记录。CLI 的累计用量事件只作为诊断。真实供应商与原生 Codex 的联合请求、仓库工具和 arm64 真机仍待验证。 [App Server 初始化](https://learn.chatgpt.com/docs/app-server#initialization)
+Linux amd64 已验证官方 App Server 的初始化、纯文本轮次和只读工具续接。`CODEX_HOME` 是空 tmpfs。容器无网络、以 UID 65532 运行，根文件系统及工作区只读。App 和 sandboxd 经私有 Unix 连接登记。模型计量使用上游 Responses 流实际用量。CLI 累计用量用于诊断。 [App Server 初始化](https://learn.chatgpt.com/docs/app-server#initialization)
 
 ## OpenCode ACP 协议验证
 
@@ -168,9 +171,9 @@ OpenCode 的测试适配固定官方不可变版本 `1.19.6` 与 ACP v1。它使
 
 取消以匹配的请求结果为准。若流中断且上一轮结果未知，会丢弃旧的续接凭据。已明确结束的轮次可以用 `session/load` 读取历史，逐条核对会话、消息 ID 和文本摘要。校验通过后，调用者才可发送新的请求。ACP v1 的 `session/resume` 不回放历史，此适配使用 `session/load` 完成核验。 [ACP v1 会话恢复](https://agentclientprotocol.com/protocol/v1/session-setup#loading-sessions)
 
-AMD64 真实制品已在断网、只读、非 root 容器通过 ACP v1 初始化。任务传输还在接入现有沙箱，模型路由需要账号及用量证据。OpenCode v1 的 ACP 命令会启动内部 loopback HTTP 服务，应留在隔离容器的网络命名空间。[OpenCode 1.19.6 ACP 实现](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/cli/cmd/acp.ts)
+AMD64 原生验收使用生产启动器和宿主私有 Socket，在断网、只读、非 root 容器完成单次流式请求及 `session/load`。App 以已授权账号调用统一适配器。合成上游报告 19 输入和 5 输出 Token，隔离账本按明确计价结算一次。后台标题与摘要生成由启动配置关闭。OpenCode 的 loopback HTTP 服务留在隔离容器内。管理员目录当前提供 ACP 探测，产品任务调度仍待接入。[OpenCode 1.19.6 ACP 实现](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/cli/cmd/acp.ts)
 
-构建器校验两个架构的固定官方发布文件和 ELF 架构，生成仅含 Dockerfile 与二进制的构建上下文。Dockerfile 固定基础镜像摘要及 `opencode acp` 入口。
+构建器校验两个架构的固定官方发布文件和 ELF 架构，离线构建 Go 启动器。构建上下文包含 Dockerfile、OpenCode 和启动器。Dockerfile 固定基础镜像摘要及 `opencode acp` 探测入口。
 
 ```sh
 python -m sandboxer.scripts.build_opencode_runner --platform linux/amd64 \
@@ -213,11 +216,11 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 ### 受信部署登记
 
-现有 App 与 sandboxd 启动时，只有同一 Unix 控制目录内存在有效的 `codex-enrollment.json` 才登记这条内部纯文本线路。控制目录应为 `root:<socket_group>`、权限 `0750`，manifest 应为同一所有者、权限 `0640`。App 在正常引导后才启动授权服务。实测的进程有效 UID/GID 必须与声明一致。共享文件组独立校验，不能使用 runner 的身份或 updater 组。目录缺失、文件变更、身份失配或授权 socket 失联都会拒绝登记或撤销既有会话。
+App 与 sandboxd 从同一 Unix 控制目录读取受保护的 `codex-enrollment.json`。目录应为 `root:<socket_group>`、权限 `0750`，manifest 应为同一所有者、权限 `0640`。App 在正常引导后启动授权服务。进程有效 UID/GID 必须与声明一致。共享文件组单独核验。目录缺失、文件变更、身份失配或授权 socket 失联都会拒绝登记或撤销既有会话。
 
 授权 socket 位于同一控制目录下的 `codex-authority/`，该子目录应由 `app_uid:<socket_group>` 持有并使用 `0750`。容器部署若需要写入，只给 App 单独挂载该专用子目录为可写，原有 sandboxd 控制目录继续只读。sandboxd 等到 App socket 就绪，再按实际对端身份固定该端点。App 授权 socket 换代后，旧 sandboxd 实例拒绝复用。
 
-登记 manifest 字段如下。镜像字段填写已按前文校验的专用镜像不可变 ID，模型字段填写该部署批准的单个纯文本模型。UID/GID 示例仅适用于两服务实际都以 root 有效身份运行的隔离环境。
+以下 manifest 开启 Chat 只读查询。镜像填写已核验的专用镜像不可变 ID，模型填写此部署允许的精确模型 ID。省略 `read_tools` 或 `chat_read_tools` 时对应能力关闭。UID/GID 示例适用于两服务实际都以 root 有效身份运行的隔离环境。
 
 ```json
 {
@@ -229,11 +232,15 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
   "app_gid": 0,
   "daemon_uid": 0,
   "daemon_gid": 0,
-  "socket_group": 9473
+  "socket_group": 9473,
+  "read_tools": true,
+  "chat_read_tools": true
 }
 ```
 
-专用镜像导入时写入 `ai.sakura.codex.release=0.170.0` 与 `ai.sakura.codex.schema=sakura-codex-text-v1` 两个标签，登记时核对本地镜像 ID、平台、标签、环境与数据卷。普通 `/exec` 继续使用既有镜像。登记过的 Codex 进程只挂载自己的只读 provider socket，使用镜像内空只读 `/workspace`，以固定非 root UID 断网运行。App 没有公共登记路由，也没有默认 Agent/Chat 调用者。 OpenCode 验证仍使用独立的镜像摘要和固定 ACP 启动命令，继续仅接收初始化消息。会话空闲租约按实际 I/O 或 provider 帧更新。
+登记时核对本地镜像 ID、平台、标签、环境与数据卷。普通 `/exec` 使用原有任务镜像。Codex 只挂载自己的只读 provider socket，使用容器内空只读 `/workspace`，以固定非 root UID 断网运行。会话空闲租约按实际 I/O 或 provider 帧更新。
+
+在「设置 → AI」中为主角色配置同一 ID 的 OpenAI Responses 模型。账号可以选择官方 OpenAI 或支持 Responses 的自定义端点，模型需支持 Chat、流式响应、工具和 Token 用量。在关联仓库的对话中，能力检查通过便会显示「运行时」选项。选择「Codex 只读查询」后，可按任务编号查阅本人在当前仓库中的云端任务发布证据。该轮仅收文本，返回已核对的 PR 和提交。对话默认使用 Pi。请求 ID 重放返回已登记的回合，由已有账本去重。
 
 隔离工厂验收从空测试账本生成 manifest 并走实际 App、sandboxd 工厂。使用上述带标签的专用镜像，执行下列 Linux 用例。它检查只挂 provider socket、宿主工作区未被挂载或改权，以及 App 授权服务关闭后登记失效。
 
@@ -260,13 +267,15 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 管理员可通过 `/api/v1/agent/runtime/catalog/{backend}` 读取已登记制品。登记使用 `backend`、`version`、`protocol` 和 OCI manifest 的 `sha256` 摘要。App 对照受保护的部署 manifest、现有 sandboxd Unix 套接字身份和 daemon 的只读镜像检查验证制品。Docker 本地镜像配置 ID 单独用于诊断。目录枚举读取已安装镜像，不启动容器。
 
-OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollment.json`。目录由 root 和套接字组持有，权限为 `0750`。文件由相同身份持有，权限为 `0640`。文件字段为 `schema`、`release`、`image_digest`、`app_uid`、`app_gid`、`daemon_uid`、`daemon_gid` 和 `socket_group`，当前 schema 为 `sakura-opencode-acp-v1`，版本为 `1.19.6`。隔离工作区的显式探测可确认 ACP v1 握手。激活与回滚需要能够接收完整任务的工厂。现有 Codex 纯文本和 OpenCode 初始化线路未提供该工厂，核心运行时仍为 Pi。
+OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollment.json`。目录由 root 和套接字组持有，权限为 `0750`。文件由相同身份持有，权限为 `0640`。文件字段为 `schema`、`release`、`image_digest`、`app_uid`、`app_gid`、`daemon_uid`、`daemon_gid` 和 `socket_group`，当前 schema 为 `sakura-opencode-acp-v1`，版本为 `1.19.6`。隔离工作区的显式探测可确认 ACP v1 握手。通用任务激活与回滚需要相应工厂，核心任务当前由 Pi 执行。
 
 每次更改在事务内校验目录修订并记录管理员审计。停用活动制品会清除新任务的选择指针。回滚仅指向上一次选择且仍可由主机运行的制品。已有会话仍使用原工件。后续工厂应在任务准入事务中调用 `pin_active_runtime`，随任务保存其精确绑定。恢复时调用 `resolve_pinned_runtime` 复核同一制品，失败时保留原绑定和诊断。数据库目录本身不负责启动进程或下载制品。
 
 ## English summary
 
-The administrator runtime endpoint reports Codex CLI as unavailable for task routing. The managed Docker duplex adapter requires explicit trusted admission and an immutable image. It shares workspace leases and cleanup with one-shot execution. The default sandboxd startup leaves managed enrollment disabled. An internal metering contract fences one Responses text stream through the existing billing ledger. The pinned amd64 runner completed this text turn through both Unix IPC boundaries with a synthetic provider. The separate opt-in live smoke uses a configured Responses account and an isolated SQLite audit ledger. A second, offline fixture verifies native dynamic tool RPCs and their correlated Responses continuation using a constant symbol lookup. Registered workspace tools, per-call metering for function continuation, and durable thread recovery remain required for task routing. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+Codex supports a scoped Chat query when the protected deployment manifest enables both `read_tools` and `chat_read_tools`. The main role needs a matching OpenAI Responses model with streaming, tools, and token usage. In a repository conversation, choose **Codex read-only** and ask for the published evidence of one of your Cloud Tasks. The runner uses a private provider socket in a networkless, read-only container. The App verifies the conversation owner and current repository access, and meters the initial request and tool continuation separately. Pi remains the default and handles general coding tasks. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+
+The OpenCode 1.19.6 Linux test uses the packaged launcher, its private Unix socket, and the App's durable usage meter. A synthetic provider verifies one streamed call, a native history reload, and one wallet debit. The administrator catalog currently offers the ACP probe.
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 
