@@ -149,12 +149,22 @@ class BrowserChatRuntime:
 
     async def run(self, *, messages, tools, invoke_model, **_kwargs):
         reply = await invoke_model(messages, tools)
+        if reply.continue_with is not None:
+            reply = await invoke_model(
+                [*messages, reply.message, reply.continue_with], tools
+            )
         return SimpleNamespace(messages=[reply.message], finish_reason="stop")
 
 
 async def browser_chat_completion(_self, _messages, **_kwargs):
     async def chunks():
-        held = _messages[-1]["content"] == _HELD_CHAT_MESSAGE
+        content = _messages[-1]["content"]
+        if isinstance(content, list):
+            content = next(
+                (item.get("text") for item in content if item.get("type") == "text"),
+                None,
+            )
+        held = content == _HELD_CHAT_MESSAGE
         if held:
             _release_chat_reply.clear()
         yield UnifiedStreamEvent(type="text_delta", text="The browser fixture ")

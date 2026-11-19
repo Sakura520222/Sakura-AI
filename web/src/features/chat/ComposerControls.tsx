@@ -61,9 +61,9 @@ export function ApprovalControl({
 }) {
   const { t } = useLocale();
   const labels = {
-    ask: t("询问", "Ask"),
-    auto: t("自动", "Auto"),
-    bypass: t("免确认", "Bypass"),
+    ask: t("请求批准", "Ask for approval"),
+    auto: t("替我批准", "Approve for me"),
+    bypass: t("完全访问", "Full access"),
   };
   return (
     <label className="chat-composer-choice">

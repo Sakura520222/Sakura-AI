@@ -2540,6 +2540,7 @@ webui_v2:
   m_075d87fbb8fa: Your preferences
   m_077c63c2e58e: Image verified
   m_077cdbe3e0a2: Telegram ID (optional)
+  m_07971c273728: Remove
   m_07a25915e57e: Current refund status
   m_07c372a0c509: Resource type
   m_07d867d04c5d: Enable user
@@ -2660,7 +2661,6 @@ webui_v2:
   m_16a886d3a200: All sources
   m_16e00f6c700d: Review strategies
   m_171f81d17d52: Enrollment required
-  m_1720f0f8ee9f: Bypass
   m_17264ab3620e: Notification delivery & Webhook policy
   m_172b4f7ec37d: Actions
   m_1746dfba4a5a: Sort by
@@ -2711,6 +2711,7 @@ webui_v2:
   m_1c80b00b861c: Continue with GitHub
   m_1d1733f7f96f: Version pages
   m_1d38050b5b77: Effective limit
+  m_1d7fa8a78eec: Queue
   m_1d9d43e49daa: Usage completeness
   m_1d9edfd26d89: Archive
   m_1dfd94c411a1: UI language, theme appearance, account security and notifications
@@ -2806,6 +2807,7 @@ webui_v2:
   m_283dbe9caab1: Close MCP settings
   m_28478e383d3a: Code from your email
   m_287f8e1cb999: Searching…
+  m_2889ce7c643c: Steering messages
   m_288d680147c1: Model usage
   m_288f9ea8d0ea: Verify and sign in
   m_28be8b877799: No usage records
@@ -2995,6 +2997,7 @@ webui_v2:
   m_3fd708ab4ba3: Model calls
   m_403b81ea18d1: Repository not found
   m_40509f837be5: Reload to use the new version
+  m_40665fd3d184: Steer
   m_40722432f2fe: Health score
   m_409f05c899aa: Add delivery channel
   m_40e01c1aabec: No models discovered. You can still enter model IDs manually.
@@ -3030,6 +3033,7 @@ webui_v2:
   m_44324e2b540f: Publish
   m_44500e72453d: Could not refresh release history.
   m_4451b4465994: Could not update the skill. Refresh and try again.
+  m_446128bfae5a: Steering pending
   m_446239bbdb4d: General experience text
   m_4465b59489ec: Memory to remove
   m_44a03f816eb9: Could not update read-only MCP access. Try again.
@@ -3050,6 +3054,7 @@ webui_v2:
   m_46d20e8a21a9: Created
   m_470b613b9ef5: Save configuration and start Sakura AI?
   m_4746510edad3: Analyze this issue again?
+  m_47483af05efe: Full access
   m_476838497525: User authorization GitHub App
   m_4768417d4280: Verified memories can be used in your future chats without a repository until they expire.
   m_4782dc2653f1: Terms of service
@@ -3124,7 +3129,6 @@ webui_v2:
   m_4fdcc127f6e6: Processing
   m_4fde234f79ef: Use an app such as Google Authenticator to generate one-time codes.
   m_4fe9d82e91eb: Feedback generated for your code
-  m_5000ee456af8: Ask
   m_5010daf96f94: Session
   m_5044e0c63125: View content
   m_505151db32d7: Customize the system prompt used for full-repository scans.
@@ -3168,6 +3172,7 @@ webui_v2:
   m_55cebc53bc6a: Enable email (true / false)
   m_55e41d0e44aa: Find memories in this repository
   m_55f9292f30c3: Balance
+  m_56524c92157a: Follow-up delivery
   m_56d7e1634873: Orders
   m_573350868f8c: Event
   m_5736c13f2bb1: Checking the runtime…
@@ -3313,6 +3318,7 @@ webui_v2:
   m_696f801f328d: Setup steps
   m_6977b6061875: Retry
   m_69982a93808e: The removed memory will no longer be used in future chats.
+  m_6998f76072b9: Retry message
   m_69aea807aa0d: Ban member?
   m_69df7cb46492: Delete passkey {0}?
   m_6a18c1b7e5a3: Code review
@@ -3563,6 +3569,7 @@ webui_v2:
   m_895edfb232f3: Discard unsaved changes?
   m_8987b3644c19: PR reviews per day
   m_899a6dea9518: Expired
+  m_89b97c1e2aa8: Pending follow-ups
   m_89c004bb6ef7: Skill updated
   m_89ce2bcd52bb: Choose which workflows can use this skill in each GitHub repository.
   m_89f2484d395d: Your GitHub account cannot access this repository.
@@ -3680,6 +3687,7 @@ webui_v2:
   m_989269d3823e: Control automatic Pull Request summary generation.
   m_98b325005736: Load latest version
   m_98d4f497ae0a: Created {0} · Updated {1} · Removed {2} · Unchanged {3}
+  m_98dea217322e: Approve for me
   m_99023d6c6c4a: PR change summary
   m_997a12bf5a9a: Current quota benefits
   m_9989753b65f3: Provider currency
@@ -3810,6 +3818,7 @@ webui_v2:
   m_a7fcc561364b: No matching candidates
   m_a81a63c3a078: Conflict
   m_a81b58b245d5: Compacted history
+  m_a81f33ca85e5: This message has already been delivered.
   m_a82b607f14bd: Model verified.
   m_a82fed991f69: Account name
   m_a83515106e98: Locked
@@ -3874,7 +3883,6 @@ webui_v2:
   m_b0299ce1e0c4: Related issue (optional)
   m_b02e574438ca: Ascending
   m_b03a2481cbc8: Source deployments can check versions. Apply updates using the source deployment workflow.
-  m_b0621f914f7e: Auto
   m_b0945602bd1d: Search all settings
   m_b09513d63a09: Triggered by
   m_b0acd684cf5e: API key needs replacement
@@ -4162,6 +4170,7 @@ webui_v2:
   m_d573d023e310: Resume from checkpoint
   m_d5abd6db3e8c: No credential → Will set new credential (hidden)
   m_d611074485e1: Issue analyses per month
+  m_d673a4860dfe: Ask for approval
   m_d68736a683b6: No matching repositories
   m_d688c42ac4f0: Publish general engineering practices for relevant pull request reviews, issue analysis, chats, Agent tasks and repository scans.
   m_d6e45500970e: No transactions
@@ -4341,6 +4350,7 @@ webui_v2:
   m_ed00e50f61cb: Adjustment
   m_ed0eda77ad62: New Agent task
   m_ed20c96d86c5: Custom
+  m_ed404e22fef4: Enter to submit · Ctrl+Enter to queue
   m_ed5cb81212de: Tool calls · {0}
   m_ed734e0c04b7: 'Off'
   m_ed907a61fb1c: View transfer details
@@ -4420,6 +4430,7 @@ webui_v2:
   m_f728949e790e: Read announcement
   m_f733ce5bcab7: Code index
   m_f759f8a7faf8: Clean inactive worktrees?
+  m_f7782447b73f: Unarchive this conversation to continue.
   m_f799516cc93e: Iteration
   m_f7a559d636f2: Dark
   m_f7c0e74153a9: Version and deployment

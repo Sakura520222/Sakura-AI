@@ -219,6 +219,10 @@
     "Telegram ID（可选）",
     "Telegram ID (optional)"
   ],
+  "[\"移除\",\"Remove\"]": [
+    "移除",
+    "Remove"
+  ],
   "[\"当前退款状态\",\"Current refund status\"]": [
     "当前退款状态",
     "Current refund status"
@@ -699,10 +703,6 @@
     "强制验证",
     "Enrollment required"
   ],
-  "[\"免确认\",\"Bypass\"]": [
-    "免确认",
-    "Bypass"
-  ],
   "[\"通知投递与 Webhook 策略\",\"Notification delivery & Webhook policy\"]": [
     "通知投递与 Webhook 策略",
     "Notification delivery & Webhook policy"
@@ -902,6 +902,10 @@
   "[\"有效配额\",\"Effective limit\"]": [
     "有效配额",
     "Effective limit"
+  ],
+  "[\"排队\",\"Queue\"]": [
+    "排队",
+    "Queue"
   ],
   "[\"用量完整性\",\"Usage completeness\"]": [
     "用量完整性",
@@ -1282,6 +1286,10 @@
   "[\"正在搜索…\",\"Searching…\"]": [
     "正在搜索…",
     "Searching…"
+  ],
+  "[\"中途引导\",\"Steering messages\"]": [
+    "中途引导",
+    "Steering messages"
   ],
   "[\"模型用量\",\"Model usage\"]": [
     "模型用量",
@@ -2039,6 +2047,10 @@
     "刷新以使用新版本",
     "Reload to use the new version"
   ],
+  "[\"引导\",\"Steer\"]": [
+    "引导",
+    "Steer"
+  ],
   "[\"健康评分\",\"Health score\"]": [
     "健康评分",
     "Health score"
@@ -2179,6 +2191,10 @@
     "未能更新技能，请刷新后重试。",
     "Could not update the skill. Refresh and try again."
   ],
+  "[\"等待引导\",\"Steering pending\"]": [
+    "等待引导",
+    "Steering pending"
+  ],
   "[\"通用经验文本\",\"General experience text\"]": [
     "通用经验文本",
     "General experience text"
@@ -2258,6 +2274,10 @@
   "[\"重新分析此 Issue？\",\"Analyze this issue again?\"]": [
     "重新分析此 Issue？",
     "Analyze this issue again?"
+  ],
+  "[\"完全访问\",\"Full access\"]": [
+    "完全访问",
+    "Full access"
   ],
   "[\"用户授权 GitHub App\",\"User authorization GitHub App\"]": [
     "用户授权 GitHub App",
@@ -2555,10 +2575,6 @@
     "已生成的代码反馈",
     "Feedback generated for your code"
   ],
-  "[\"询问\",\"Ask\"]": [
-    "询问",
-    "Ask"
-  ],
   "[\"会话\",\"Session\"]": [
     "会话",
     "Session"
@@ -2730,6 +2746,10 @@
   "[\"余额\",\"Balance\"]": [
     "余额",
     "Balance"
+  ],
+  "[\"后续消息\",\"Follow-up delivery\"]": [
+    "后续消息",
+    "Follow-up delivery"
   ],
   "[\"订单\",\"Orders\"]": [
     "订单",
@@ -3310,6 +3330,10 @@
   "[\"删除的记忆将停止用于后续对话。\",\"The removed memory will no longer be used in future chats.\"]": [
     "删除的记忆将停止用于后续对话。",
     "The removed memory will no longer be used in future chats."
+  ],
+  "[\"重试此消息\",\"Retry message\"]": [
+    "重试此消息",
+    "Retry message"
   ],
   "[\"封禁成员？\",\"Ban member?\"]": [
     "封禁成员？",
@@ -4311,6 +4335,10 @@
     "已过期",
     "Expired"
   ],
+  "[\"待处理的后续消息\",\"Pending follow-ups\"]": [
+    "待处理的后续消息",
+    "Pending follow-ups"
+  ],
   "[\"技能已更新\",\"Skill updated\"]": [
     "技能已更新",
     "Skill updated"
@@ -4778,6 +4806,10 @@
   "[\"新增 {0} · 更新 {1} · 删除 {2} · 未变 {3}\",\"Created {0} · Updated {1} · Removed {2} · Unchanged {3}\"]": [
     "新增 {0} · 更新 {1} · 删除 {2} · 未变 {3}",
     "Created {0} · Updated {1} · Removed {2} · Unchanged {3}"
+  ],
+  "[\"替我批准\",\"Approve for me\"]": [
+    "替我批准",
+    "Approve for me"
   ],
   "[\"PR 变更摘要\",\"PR change summary\"]": [
     "PR 变更摘要",
@@ -5299,6 +5331,10 @@
     "已压缩的历史记录",
     "Compacted history"
   ],
+  "[\"这条消息已经送达。\",\"This message has already been delivered.\"]": [
+    "这条消息已经送达。",
+    "This message has already been delivered."
+  ],
   "[\"模型验证通过。\",\"Model verified.\"]": [
     "模型验证通过。",
     "Model verified."
@@ -5554,10 +5590,6 @@
   "[\"源码部署可检查版本；更新请使用现有源码部署流程。\",\"Source deployments can check versions. Apply updates using the source deployment workflow.\"]": [
     "源码部署可检查版本；更新请使用现有源码部署流程。",
     "Source deployments can check versions. Apply updates using the source deployment workflow."
-  ],
-  "[\"自动\",\"Auto\"]": [
-    "自动",
-    "Auto"
   ],
   "[\"在所有设置中搜索\",\"Search all settings\"]": [
     "在所有设置中搜索",
@@ -6707,6 +6739,10 @@
     "每月 Issue 分析次数",
     "Issue analyses per month"
   ],
+  "[\"请求批准\",\"Ask for approval\"]": [
+    "请求批准",
+    "Ask for approval"
+  ],
   "[\"没有匹配的仓库\",\"No matching repositories\"]": [
     "没有匹配的仓库",
     "No matching repositories"
@@ -7423,6 +7459,10 @@
     "自定义",
     "Custom"
   ],
+  "[\"Enter 提交 · Ctrl+Enter 排队\",\"Enter to submit · Ctrl+Enter to queue\"]": [
+    "Enter 提交 · Ctrl+Enter 排队",
+    "Enter to submit · Ctrl+Enter to queue"
+  ],
   "[\"工具调用 · {0}\",\"Tool calls · {0}\"]": [
     "工具调用 · {0}",
     "Tool calls · {0}"
@@ -7738,6 +7778,10 @@
   "[\"清理不再运行的工作树？\",\"Clean inactive worktrees?\"]": [
     "清理不再运行的工作树？",
     "Clean inactive worktrees?"
+  ],
+  "[\"请取消归档后继续对话。\",\"Unarchive this conversation to continue.\"]": [
+    "请取消归档后继续对话。",
+    "Unarchive this conversation to continue."
   ],
   "[\"迭代\",\"Iteration\"]": [
     "迭代",

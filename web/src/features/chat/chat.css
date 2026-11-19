@@ -319,6 +319,7 @@
 
 .chat-composer {
   display: grid;
+  container-type: inline-size;
   gap: 8px;
   align-self: center;
   width: min(100%, 50rem);
@@ -370,10 +371,21 @@
   gap: 8px 16px;
 }
 
+.chat-composer-toolbar[data-followup="true"] .chat-composer-start {
+  max-width: 14.5rem;
+}
+
 .chat-composer-end {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: end;
+  gap: 8px;
+}
+
+.chat-submit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -411,6 +423,57 @@
   margin: 0;
   color: var(--muted);
   font-size: 0.875rem;
+}
+
+.chat-followups {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  width: min(100%, 50rem);
+  max-height: 10rem;
+  overflow-y: auto;
+  list-style: none;
+  align-self: center;
+  margin: 5px 0 8px;
+  padding: 8px 0;
+  border-block-start: 1px solid var(--border);
+}
+
+.chat-followups li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.chat-followups li > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-followup-status,
+.chat-guidance > span {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.chat-followups li p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+}
+
+.chat-guidance {
+  margin-block-end: 10px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--border);
+}
+
+.chat-guidance ul {
+  list-style: none;
+  padding: 0;
+  margin: 3px 0 0;
+  white-space: pre-wrap;
 }
 
 .chat-attachment {
@@ -482,12 +545,36 @@
     min-height: max(22rem, calc(100dvh - 23rem));
   }
 
+  .chat-invitation h2 {
+    font-size: 1.5rem;
+  }
+}
+
+@container (max-width: 36rem) {
   .chat-composer-toolbar {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .chat-invitation h2 {
-    font-size: 1.5rem;
+  .chat-composer-toolbar[data-followup="true"] .chat-composer-start {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: none;
+  }
+
+  .chat-composer-toolbar[data-followup="true"]
+    .chat-composer-start
+    .chat-composer-choice {
+    display: grid;
+  }
+}
+
+@container (max-width: 29rem) {
+  .chat-composer-end:has(.chat-submit-actions > button + button) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .chat-submit-actions:has(> button + button) {
+    grid-column: 1 / -1;
   }
 }
 

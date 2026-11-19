@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -24,6 +31,11 @@ import {
 } from "../../components/workflow/Workflow";
 import { ChatMemoryPanel } from "./ChatMemoryPanel";
 import { ChatMcpPanel } from "./ChatMcpPanel";
+import {
+  ChatFollowups,
+  type ChatFollowup,
+  type FollowupDelivery,
+} from "./ChatFollowups";
 import {
   ApprovalControl,
   ModelControls,
@@ -55,6 +67,7 @@ interface Turn {
   has_image: boolean;
   created_at: string;
   tool_events: ToolEvent[];
+  guidance?: string[];
 }
 interface Action {
   id: string;
@@ -83,26 +96,32 @@ interface Draft {
 }
 interface LiveTurn {
   conversation: string;
+  turnId?: string;
   message: string;
   answer: string;
   tools: ToolEvent[];
+  admitted: boolean;
+  guidance: { id: string; message: string }[];
 }
 type StreamEvent =
   | { type: "admitted"; turn_id: string; replayed: boolean }
   | { type: "text"; text: string; replace?: boolean }
   | ({ type: "tool" } & ToolEvent)
+  | { type: "steering"; id: string; message: string }
   | { type: "done"; status: string; error: string | null }
   | { type: "heartbeat" };
+
+function chatErrorCode(reason: unknown) {
+  const body = reason instanceof ApiError ? reason.body : null;
+  return body && typeof body === "object" && "detail" in body
+    ? body.detail
+    : reason;
+}
 
 function useErrorText() {
   const { t } = useLocale();
   return (reason: unknown) => {
-    const body = reason instanceof ApiError ? reason.body : null;
-    const code =
-      body && typeof body === "object" && "detail" in body
-        ? body.detail
-        : reason;
-    switch (code) {
+    switch (chatErrorCode(reason)) {
       case "chat_invalid_image":
         return t(
           "请选择有效的 PNG、JPEG 或 WebP 图片（768 KB 以内）。",
@@ -117,6 +136,16 @@ function useErrorText() {
         return t(
           "此会话有一条正在生成的回复。",
           "This conversation already has a reply in progress.",
+        );
+      case "chat_conversation_archived":
+        return t(
+          "请取消归档后继续对话。",
+          "Unarchive this conversation to continue.",
+        );
+      case "chat_followup_delivered":
+        return t(
+          "这条消息已经送达。",
+          "This message has already been delivered.",
         );
       case "chat_runtime_unavailable":
         return t(
@@ -280,6 +309,9 @@ export default function ChatPage() {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [choices, setChoices] = useState<Record<string, ComposerSelection>>({});
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [delivery, setDelivery] = useState<FollowupDelivery>("steer");
+  const [sendingFollowup, setSendingFollowup] = useState(false);
+  const [blockedQueue, setBlockedQueue] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [memoryPanel, setMemoryPanel] = useState<{
     conversation: string;
@@ -290,6 +322,10 @@ export default function ChatPage() {
   const [live, setLive] = useState<LiveTurn | null>(null);
   const controller = useRef<AbortController | null>(null);
   const intent = useRef<{ key: string; id: string } | null>(null);
+  const followupIntent = useRef<{ key: string; id: string } | null>(null);
+  const followupInFlight = useRef(false);
+  const queueRetryAfter = useRef(0);
+  const composing = useRef(false);
   const transcript = useRef<HTMLDivElement | null>(null);
   const mobileHistoryButton = useRef<HTMLButtonElement | null>(null);
   const follow = useRef(true);
@@ -336,10 +372,31 @@ export default function ChatPage() {
     refetchInterval: (entry) =>
       entry.state.data?.running && !live ? 3000 : false,
   });
+  const active = detail.data;
+  const running = !!live || !!active?.running;
+  const followups = useQuery({
+    queryKey: ["chat-followups", selected],
+    queryFn: ({ signal }) =>
+      api<{ items: ChatFollowup[] }>(`${pathFor(selected)}/followups`, {
+        signal,
+      }),
+    enabled: !!selected,
+    retry: false,
+    refetchInterval: (entry) =>
+      running || entry.state.data?.items.length ? 3000 : false,
+  });
+  const pendingFollowups =
+    followups.data?.items.filter((item) => item.state === "pending") ?? [];
+  const queueHead = pendingFollowups.find((item) => item.delivery === "queue");
+  const canFollow =
+    !!selected &&
+    followups.isSuccess &&
+    (live ? live.admitted : !!active?.running);
   const refresh = async () => {
     await Promise.all([
       client.invalidateQueries({ queryKey: ["chat-list"] }),
       client.invalidateQueries({ queryKey: ["chat-conversation"] }),
+      client.invalidateQueries({ queryKey: ["chat-followups"] }),
     ]);
   };
   const change = useMutation({
@@ -373,12 +430,19 @@ export default function ChatPage() {
       }),
     onSuccess: refresh,
   });
+  const cancelFollowup = useMutation({
+    mutationFn: ({ conversation, id }: { conversation: string; id: string }) =>
+      api(`${pathFor(conversation)}/followups/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }),
+    onSettled: () => client.invalidateQueries({ queryKey: ["chat-followups"] }),
+  });
 
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (follow.current && transcript.current)
       transcript.current.scrollTop = transcript.current.scrollHeight;
-  }, [live?.answer, detail.data?.turns]);
+  }, [live?.answer, live?.guidance, detail.data?.turns]);
   useEffect(() => {
     if (!hash.startsWith("#chat-turn-") || !detail.data) return;
     const source = document.getElementById(hash.slice(1));
@@ -389,13 +453,15 @@ export default function ChatPage() {
   }, [hash, detail.data]);
 
   function select(id: string) {
-    if (controller.current) return;
+    if (controller.current || followupInFlight.current) return;
     setTurnOffset(0);
     setNotice(null);
     setEditing(null);
     setMemoryPanel(null);
     setMcpPanel(null);
     setHistoryOpen(false);
+    setDelivery("steer");
+    composing.current = false;
     if (historyOpen && id) {
       requestAnimationFrame(() => mobileHistoryButton.current?.focus());
     }
@@ -403,10 +469,199 @@ export default function ChatPage() {
     setParams(id ? { id } : {});
   }
 
+  async function showReply(
+    response: Response,
+    conversation: string,
+    onAdmitted: () => void,
+  ) {
+    await readReply(response, (message) => {
+      if (message.type === "admitted") {
+        onAdmitted();
+        setLive(
+          (older) =>
+            older && {
+              ...older,
+              admitted: true,
+              turnId: message.turn_id,
+            },
+        );
+      }
+      if (message.type === "text")
+        setLive(
+          (older) =>
+            older && {
+              ...older,
+              answer: message.replace
+                ? message.text
+                : older.answer + message.text,
+            },
+        );
+      if (message.type === "tool")
+        setLive(
+          (older) => older && { ...older, tools: [...older.tools, message] },
+        );
+      if (message.type === "steering") {
+        setLive((older) => {
+          if (!older || older.guidance.some((item) => item.id === message.id))
+            return older;
+          return { ...older, guidance: [...older.guidance, message] };
+        });
+        void client.invalidateQueries({
+          queryKey: ["chat-followups", conversation],
+        });
+      }
+      if (message.type === "done" && message.error) setNotice(message.error);
+    });
+  }
+
+  const startQueued = useEffectEvent(
+    async (conversation: string, item: ChatFollowup) => {
+      if (controller.current || followupInFlight.current) return;
+      const request = new AbortController();
+      controller.current = request;
+      let accepted = false;
+      setNotice(null);
+      setDelivery("steer");
+      setQuery("");
+      setTurnOffset(0);
+      follow.current = true;
+      setLive({
+        conversation,
+        message: item.message,
+        answer: "",
+        tools: [],
+        guidance: [],
+        admitted: false,
+      });
+      try {
+        const response = await apiResponse(
+          `${pathFor(conversation)}/followups/${encodeURIComponent(item.id)}/start`,
+          {
+            method: "POST",
+            headers: { Accept: "text/event-stream" },
+            signal: request.signal,
+          },
+        );
+        await showReply(response, conversation, () => {
+          accepted = true;
+        });
+        if (!accepted) {
+          setBlockedQueue(item.id);
+          setNotice("chat_interrupted");
+        }
+      } catch (error) {
+        const code = chatErrorCode(error);
+        if (
+          code === "chat_turn_in_progress" ||
+          code === "chat_followup_queue_order" ||
+          code === "chat_followup_not_found" ||
+          code === "chat_followup_cancelled"
+        ) {
+          queueRetryAfter.current = Date.now() + 3000;
+        } else {
+          if (!accepted) setBlockedQueue(item.id);
+          if (!request.signal.aborted) setNotice(error);
+        }
+      } finally {
+        try {
+          await refresh();
+        } finally {
+          controller.current = null;
+          setLive(null);
+        }
+      }
+    },
+  );
+
+  useEffect(() => {
+    if (
+      !selected ||
+      !active ||
+      active.archived_at ||
+      running ||
+      sendingFollowup ||
+      !queueHead ||
+      queueHead.id === blockedQueue ||
+      Date.now() < queueRetryAfter.current
+    )
+      return;
+    const timer = window.setTimeout(() => {
+      void startQueued(selected, queueHead);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [
+    selected,
+    active,
+    running,
+    sendingFollowup,
+    queueHead,
+    blockedQueue,
+    followups.dataUpdatedAt,
+  ]);
+
+  async function sendFollowup(mode: FollowupDelivery) {
+    const message = draft.message.trim();
+    if (!canFollow || followupInFlight.current || !message || draft.image)
+      return;
+    const { model_option_id, reasoning_effort } = choice.overrides;
+    const body = { message, delivery: mode, model_option_id, reasoning_effort };
+    const key = JSON.stringify([selected, body]);
+    if (followupIntent.current?.key !== key)
+      followupIntent.current = { key, id: crypto.randomUUID() };
+    followupInFlight.current = true;
+    setSendingFollowup(true);
+    setNotice(null);
+    try {
+      await api<ChatFollowup>(`${pathFor(selected)}/followups`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...body,
+          request_id: followupIntent.current.id,
+        }),
+      });
+      followupIntent.current = null;
+      setDrafts((older) =>
+        older[selected] === draft
+          ? { ...older, [selected]: { message: "" } }
+          : older,
+      );
+      setDelivery("steer");
+      await client.invalidateQueries({
+        queryKey: ["chat-followups", selected],
+      });
+    } catch (error) {
+      setNotice(error);
+    } finally {
+      followupInFlight.current = false;
+      setSendingFollowup(false);
+    }
+  }
+
+  function onMessageKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (
+      !canFollow ||
+      event.key !== "Enter" ||
+      event.shiftKey ||
+      event.altKey ||
+      composing.current ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    )
+      return;
+    event.preventDefault();
+    void sendFollowup(event.ctrlKey || event.metaKey ? "queue" : delivery);
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (canFollow) {
+      await sendFollowup(delivery);
+      return;
+    }
     if (
       controller.current ||
+      active?.running ||
+      followupInFlight.current ||
       incompatibleImage ||
       (!draft.message.trim() && !draft.image)
     )
@@ -415,16 +670,18 @@ export default function ChatPage() {
     const request = new AbortController();
     controller.current = request;
     setNotice(null);
+    setDelivery("steer");
     setQuery("");
     setTurnOffset(0);
     follow.current = true;
     let id = selected;
-    let admitted = false;
     setLive({
       conversation: id,
       message: draft.message,
       answer: "",
       tools: [],
+      guidance: [],
+      admitted: false,
     });
     try {
       if (!id) {
@@ -452,6 +709,8 @@ export default function ChatPage() {
           message: draft.message,
           answer: "",
           tools: [],
+          guidance: [],
+          admitted: false,
         });
       }
       const key = JSON.stringify([
@@ -474,37 +733,25 @@ export default function ChatPage() {
           ...overrides,
         }),
       });
-      await readReply(response, (message) => {
-        if (message.type === "admitted") admitted = true;
-        if (message.type === "text")
-          setLive(
-            (older) =>
-              older && {
-                ...older,
-                answer: message.replace
-                  ? message.text
-                  : older.answer + message.text,
-              },
-          );
-        if (message.type === "tool")
-          setLive(
-            (older) => older && { ...older, tools: [...older.tools, message] },
-          );
-        if (message.type === "done" && message.error) setNotice(message.error);
+      await showReply(response, id, () => {
+        setDrafts((older) => {
+          const next = { ...older };
+          for (const key of [selected, id]) {
+            if (older[key] === draft) next[key] = { message: "" };
+          }
+          return next;
+        });
       });
       intent.current = null;
     } catch (error) {
       if (!request.signal.aborted) setNotice(error);
     } finally {
-      if (admitted)
-        setDrafts((older) => ({
-          ...older,
-          [selected]: { message: "" },
-          [id]: { message: "" },
-        }));
-      controller.current = null;
-      setLive(null);
-      await refresh();
+      try {
+        await refresh();
+      } finally {
+        controller.current = null;
+        setLive(null);
+      }
     }
   }
 
@@ -515,7 +762,6 @@ export default function ChatPage() {
     }));
   }
 
-  const active = detail.data;
   const preview = live?.conversation === selected ? live : null;
   const showMcpSettings =
     active?.repository &&
@@ -831,7 +1077,13 @@ export default function ChatPage() {
                   )}
                 </div>
                 {active?.turns
-                  .filter((turn) => !(preview && turn.status === "running"))
+                  .filter(
+                    (turn) =>
+                      !preview ||
+                      (preview.turnId
+                        ? turn.id !== preview.turnId
+                        : turn.status !== "running"),
+                  )
                   .map((turn) => (
                     <TurnView
                       key={turn.id}
@@ -839,6 +1091,7 @@ export default function ChatPage() {
                       message={turn.message}
                       answer={turn.answer}
                       tools={turn.tool_events}
+                      guidance={turn.guidance}
                       date={turn.created_at}
                       error={turn.error}
                       onRemember={
@@ -882,6 +1135,7 @@ export default function ChatPage() {
                     message={preview.message}
                     answer={preview.answer}
                     tools={preview.tools}
+                    guidance={preview.guidance.map((item) => item.message)}
                     loading
                   />
                 )}
@@ -891,9 +1145,36 @@ export default function ChatPage() {
                   </p>
                 )}
               </div>
-              {(notice ?? change.error ?? decide.error) !== null && (
+              {selected && (
+                <ChatFollowups
+                  items={pendingFollowups}
+                  blocked={blockedQueue}
+                  editable={!active?.archived_at}
+                  cancelling={
+                    cancelFollowup.isPending
+                      ? cancelFollowup.variables?.id
+                      : undefined
+                  }
+                  onCancel={(id) =>
+                    cancelFollowup.mutate({ conversation: selected, id })
+                  }
+                  onRetry={() => {
+                    setBlockedQueue(null);
+                    setNotice(null);
+                  }}
+                />
+              )}
+              {(notice ??
+                change.error ??
+                decide.error ??
+                cancelFollowup.error) !== null && (
                 <p role="alert" className="wf-notice">
-                  {errorText(notice ?? change.error ?? decide.error)}
+                  {errorText(
+                    notice ??
+                      change.error ??
+                      decide.error ??
+                      cancelFollowup.error,
+                  )}
                 </p>
               )}
               {unavailable && (
@@ -927,6 +1208,9 @@ export default function ChatPage() {
                   )}
                   <textarea
                     aria-label={t("消息", "Message")}
+                    aria-describedby={
+                      canFollow ? "chat-followup-keyboard" : undefined
+                    }
                     value={draft.message}
                     onChange={(event) =>
                       setDrafts((older) => ({
@@ -934,10 +1218,17 @@ export default function ChatPage() {
                         [selected]: { ...draft, message: event.target.value },
                       }))
                     }
+                    onKeyDown={onMessageKey}
+                    onCompositionStart={() => {
+                      composing.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composing.current = false;
+                    }}
                     placeholder={t("输入消息", "Write a message")}
                     maxLength={20_000}
                     rows={2}
-                    disabled={!!live || !!active?.running}
+                    disabled={running && !canFollow}
                   />
                   {draft.image && (
                     <div className="chat-composer-attachment">
@@ -965,9 +1256,12 @@ export default function ChatPage() {
                       )}
                     </div>
                   )}
-                  <div className="chat-composer-toolbar">
+                  <div
+                    className="chat-composer-toolbar"
+                    data-followup={canFollow}
+                  >
                     <div className="chat-composer-start">
-                      {acceptsImage && (
+                      {acceptsImage && !running && (
                         <label
                           className="button chat-attachment"
                           title={t("添加图片", "Attach image")}
@@ -1010,6 +1304,24 @@ export default function ChatPage() {
                           changeComposer({ approval_mode })
                         }
                       />
+                      {canFollow && (
+                        <label className="chat-composer-choice">
+                          <span>{t("后续消息", "Follow-up delivery")}</span>
+                          <select
+                            value={delivery}
+                            onChange={(event) =>
+                              setDelivery(
+                                event.target.value === "queue"
+                                  ? "queue"
+                                  : "steer",
+                              )
+                            }
+                          >
+                            <option value="steer">{t("引导", "Steer")}</option>
+                            <option value="queue">{t("排队", "Queue")}</option>
+                          </select>
+                        </label>
+                      )}
                     </div>
                     <div className="chat-composer-end">
                       <ModelControls
@@ -1026,31 +1338,50 @@ export default function ChatPage() {
                           changeComposer({ reasoning_effort })
                         }
                       />
-                      {live ? (
-                        <button
-                          type="button"
-                          className="button chat-send"
-                          onClick={() => controller.current?.abort()}
-                        >
-                          <Square size={15} />
-                          {t("停止", "Stop")}
-                        </button>
-                      ) : (
-                        <button
-                          className="button primary chat-send"
-                          disabled={
-                            !!unavailable ||
-                            capabilities.isPending ||
-                            capabilities.isError ||
-                            incompatibleImage ||
-                            !!active?.running ||
-                            (!draft.message.trim() && !draft.image)
-                          }
-                        >
-                          <Send size={15} />
-                          {t("发送", "Send")}
-                        </button>
-                      )}
+                      <div className="chat-submit-actions">
+                        {live && (
+                          <button
+                            type="button"
+                            className="button chat-send"
+                            onClick={() => controller.current?.abort()}
+                          >
+                            <Square size={15} />
+                            {t("停止", "Stop")}
+                          </button>
+                        )}
+                        {canFollow ? (
+                          <button
+                            className="button primary chat-send"
+                            disabled={
+                              sendingFollowup ||
+                              !draft.message.trim() ||
+                              !!draft.image
+                            }
+                          >
+                            <Send size={15} />
+                            {delivery === "queue"
+                              ? t("排队", "Queue")
+                              : t("引导", "Steer")}
+                          </button>
+                        ) : (
+                          !live && (
+                            <button
+                              className="button primary chat-send"
+                              disabled={
+                                !!unavailable ||
+                                capabilities.isPending ||
+                                capabilities.isError ||
+                                incompatibleImage ||
+                                !!active?.running ||
+                                (!draft.message.trim() && !draft.image)
+                              }
+                            >
+                              <Send size={15} />
+                              {t("发送", "Send")}
+                            </button>
+                          )
+                        )}
+                      </div>
                     </div>
                   </div>
                   {options.isError ? (
@@ -1077,6 +1408,17 @@ export default function ChatPage() {
                       </p>
                     )
                   )}
+                  {canFollow && (
+                    <p
+                      id="chat-followup-keyboard"
+                      className="chat-composer-note"
+                    >
+                      {t(
+                        "Enter 提交 · Ctrl+Enter 排队",
+                        "Enter to submit · Ctrl+Enter to queue",
+                      )}
+                    </p>
+                  )}
                 </form>
               )}
             </>
@@ -1092,6 +1434,7 @@ function TurnView({
   message,
   answer,
   tools,
+  guidance,
   date,
   image,
   error,
@@ -1103,6 +1446,7 @@ function TurnView({
   message: string;
   answer: string;
   tools: ToolEvent[];
+  guidance?: string[];
   date?: string;
   image?: string;
   error?: string | null;
@@ -1143,6 +1487,16 @@ function TurnView({
         )}
       </div>
       <div className="chat-answer">
+        {!!guidance?.length && (
+          <div className="chat-guidance">
+            <span>{t("中途引导", "Steering messages")}</span>
+            <ul aria-label={t("中途引导", "Steering messages")}>
+              {guidance.map((message, index) => (
+                <li key={index}>{message}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {tools.length > 0 && (
           <ul className="chat-tools" aria-label={t("工具调用", "Tool calls")}>
             {tools.map((tool, index) => (
