@@ -521,13 +521,37 @@ class OpenAICompatibleAdapter(ProtocolAdapter):
                     operation="OpenAI 兼容 stream 请求",
                 )
                 ended = False
+                finish_reason = None
+                terminal_usage = False
                 async for line in resp.aiter_lines():
+                    usage = None
                     for event in self._parse_sse_line(line):
-                        ended = ended or event.type == "done"
+                        if event.type == "done":
+                            if event.stop_reason is None:
+                                ended = True
+                            else:
+                                finish_reason = event.stop_reason
+                            continue
+                        if event.usage is not None:
+                            usage = event.usage
                         yield event
-                    if line.startswith("data:") and line[5:].strip() == "[DONE]":
+                    if ended:
                         break
-                self.require_stream_completion(ended, endpoint, request)
+                    # A choice can finish before the requested final Usage frame.
+                    # Some compatible servers omit [DONE] after sending both.
+                    if (
+                        finish_reason is not None
+                        and usage is not None
+                        and {"input_tokens", "output_tokens"} <= usage.reported_fields
+                    ):
+                        terminal_usage = True
+                compatible_eof = finish_reason is not None and (
+                    not request.include_stream_usage or terminal_usage
+                )
+                self.require_stream_completion(
+                    ended or compatible_eof, endpoint, request
+                )
+                yield UnifiedStreamEvent(type="done", stop_reason=finish_reason)
         except httpx.HTTPError as exc:
             raise self.raise_error(
                 AIErrorCategory.NETWORK,

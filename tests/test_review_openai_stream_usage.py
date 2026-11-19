@@ -24,10 +24,16 @@ sql_runtime = runtime_fixture
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "include_usage,native_usage", [(False, False), (False, True), (True, False)]
+    "include_usage,native_usage,trailer_missing",
+    [
+        (False, False, False),
+        (False, True, False),
+        (True, False, False),
+        (True, False, True),
+    ],
 )
 async def test_stream_usage_capability_reaches_wire_and_settlement(
-    sql_runtime, include_usage, native_usage
+    sql_runtime, include_usage, native_usage, trailer_missing
 ):
     factory, engine, _ = sql_runtime
     candidate = _candidate(ProtocolFamily.OPENAI_COMPATIBLE, "usage-model")
@@ -54,7 +60,9 @@ async def test_stream_usage_capability_reaches_wire_and_settlement(
         chunks = ["data: " + json.dumps({"choices": [{"delta": {"content": "ok"}}]})]
         if not include_usage:
             assert "stream_options" not in body
-        if body.get("stream_options", {}).get("include_usage") or native_usage:
+        if not trailer_missing and (
+            body.get("stream_options", {}).get("include_usage") or native_usage
+        ):
             chunks.append(
                 "data: "
                 + json.dumps(
@@ -96,7 +104,7 @@ async def test_stream_usage_capability_reaches_wire_and_settlement(
     assert ("stream_options" in bodies[0]) is include_usage
     with Session(engine) as db:
         usage = db.scalar(select(AIUsageRecord))
-        reported = include_usage or native_usage
+        reported = (include_usage or native_usage) and not trailer_missing
         assert usage.usage_reported is reported
         operation = db.get(BillingOperation, context.operation_id)
         assert operation.settled_units == (300_000 if reported else 0)

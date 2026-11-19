@@ -1,5 +1,7 @@
 """AI 协议层测试 / Tests for the AI protocol layer."""
 
+import json
+
 import httpx
 import pytest
 
@@ -9,6 +11,7 @@ from backend.core.ai_protocol.adapters.openai_compatible import OpenAICompatible
 from backend.core.ai_protocol.adapters.openai_responses import OpenAIResponsesAdapter
 from backend.core.ai_protocol.errors import AIError
 from backend.core.ai_protocol.models import (
+    AIErrorCategory,
     AuthScheme,
     ProtocolFamily,
     ResolvedEndpoint,
@@ -664,6 +667,81 @@ def test_gemini_adapter_uses_native_model_metadata_fields():
     assert results[0].model_id == "gemini-test"
     assert results[0].context_window_tokens == 1048576
     assert results[0].max_output_tokens == 8192
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delivery", ["json", "sse", "buffered"])
+@pytest.mark.parametrize("target", ["prompt", "candidate"])
+async def test_gemini_blocked_completion_is_a_refusal_with_reported_usage(
+    delivery, target
+):
+    payload = {"usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 0}}
+    if target == "prompt":
+        payload["promptFeedback"] = {"blockReason": "SAFETY"}
+    else:
+        payload["candidates"] = [
+            {
+                "content": {"parts": [{"text": "filtered candidate fragment"}]},
+                "finishReason": "PROHIBITED_CONTENT",
+            }
+        ]
+
+    def request_handler(_request):
+        if delivery == "sse":
+            return httpx.Response(
+                200,
+                text=f"data: {json.dumps(payload)}\n\n",
+                headers={
+                    "content-type": "text/event-stream",
+                },
+            )
+        return httpx.Response(200, json=payload)
+
+    adapter = GeminiNativeAdapter()
+    endpoint = _endpoint(ProtocolFamily.GEMINI_NATIVE)
+    request = UnifiedRequest(
+        model="gemini-fixture",
+        messages=[UnifiedMessage("user", "hello")],
+        max_tokens=50,
+        accept_buffered_response=delivery == "buffered",
+    )
+    emitted = []
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(request_handler)
+    ) as http:
+        with pytest.raises(AIError) as failure:
+            if delivery == "json":
+                await adapter.chat(http, endpoint, "fixture", request)
+            else:
+                async for event in adapter.stream(http, endpoint, "fixture", request):
+                    emitted.append(event)
+    assert failure.value.category is AIErrorCategory.REFUSAL
+    assert failure.value.usage.input_tokens == 7
+    assert failure.value.usage.reported_fields >= {"input_tokens", "output_tokens"}
+    assert not emitted
+
+
+def test_gemini_buffered_response_keeps_thought_out_of_structured_content():
+    response = GeminiNativeAdapter().parse_response(
+        {
+            "promptFeedback": {"blockReason": "BLOCK_REASON_UNSPECIFIED"},
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"thought": True, "text": "internal summary"},
+                            {"text": '{"status":"ok"}'},
+                        ]
+                    },
+                    "finishReason": "STOP",
+                }
+            ],
+        },
+        raw=None,
+        request_model="gemini-fixture",
+    )
+    assert response.stop_reason is StopReason.END_TURN
+    assert response.content == '{"status":"ok"}'
 
 
 def test_protocol_adapters_classify_terminal_and_recoverable_errors():

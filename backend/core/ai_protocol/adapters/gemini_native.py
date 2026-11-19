@@ -49,7 +49,32 @@ _GEMINI_STOP_MAP: dict[str, StopReason] = {
     "SAFETY": StopReason.REFUSAL,
     "RECITATION": StopReason.REFUSAL,
     "LANGUAGE": StopReason.REFUSAL,
+    "BLOCKLIST": StopReason.REFUSAL,
+    "PROHIBITED_CONTENT": StopReason.REFUSAL,
+    "SPII": StopReason.REFUSAL,
+    "IMAGE_SAFETY": StopReason.REFUSAL,
+    "IMAGE_PROHIBITED_CONTENT": StopReason.REFUSAL,
+    "IMAGE_RECITATION": StopReason.REFUSAL,
+    "ESCALATION": StopReason.REFUSAL,
 }
+
+
+def _reported_stop(
+    payload: dict[str, Any], candidate: dict[str, Any]
+) -> StopReason | None:
+    feedback = payload.get("promptFeedback")
+    if isinstance(feedback, dict):
+        blocked = feedback.get("blockReason")
+        if (
+            isinstance(blocked, str)
+            and blocked
+            and blocked != "BLOCK_REASON_UNSPECIFIED"
+        ):
+            return StopReason.REFUSAL
+    finish = candidate.get("finishReason")
+    if not finish or finish == "FINISH_REASON_UNSPECIFIED":
+        return None
+    return _GEMINI_STOP_MAP.get(str(finish), StopReason.END_TURN)
 
 
 class GeminiNativeAdapter(ProtocolAdapter):
@@ -308,15 +333,16 @@ class GeminiNativeAdapter(ProtocolAdapter):
         self, payload: dict[str, Any], raw: Any, request_model: str
     ) -> UnifiedResponse:
         candidates = payload.get("candidates") or []
+        candidate = candidates[0] if candidates else {}
         text_parts: list[str] = []
         tool_calls: list[UnifiedToolCall] = []
-        stop_reason = StopReason.END_TURN
-        if candidates:
-            candidate = candidates[0]
+        stop_reason = _reported_stop(payload, candidate) or StopReason.END_TURN
+        if stop_reason is not StopReason.REFUSAL:
             parts = candidate.get("content", {}).get("parts") or []
             for part in parts:
                 if "text" in part:
-                    text_parts.append(part["text"])
+                    if part.get("thought") is not True:
+                        text_parts.append(part["text"])
                 elif "functionCall" in part:
                     fc = part["functionCall"]
                     try:
@@ -330,8 +356,6 @@ class GeminiNativeAdapter(ProtocolAdapter):
                             arguments=arguments,
                         )
                     )
-            finish = candidate.get("finishReason")
-            stop_reason = _GEMINI_STOP_MAP.get(str(finish), StopReason.END_TURN)
         usage = self._parse_usage(payload.get("usageMetadata"))
         return UnifiedResponse(
             content="".join(text_parts),
@@ -478,22 +502,35 @@ class GeminiNativeAdapter(ProtocolAdapter):
             model=request.model,
             operation="Gemini chat 请求",
         )
-        response = self.parse_response(payload, raw=resp, request_model=request.model)
+        return self._parse_http_answer(payload, resp, endpoint, request.model)
+
+    def _reject_refusal(
+        self,
+        reason: StopReason | None,
+        usage: UnifiedUsage | None,
+        endpoint: ResolvedEndpoint,
+        model: str,
+    ) -> None:
+        if reason is StopReason.REFUSAL:
+            raise self.raise_error(
+                AIErrorCategory.REFUSAL,
+                "Gemini 安全拒绝 / safety refusal",
+                provider=endpoint.base_url,
+                model=model,
+                usage=usage,
+            )
+
+    def _parse_http_answer(
+        self, payload: dict[str, Any], raw: Any, endpoint: ResolvedEndpoint, model: str
+    ) -> UnifiedResponse:
+        response = self.parse_response(payload, raw=raw, request_model=model)
+        self._reject_refusal(response.stop_reason, response.usage, endpoint, model)
         if not response.content and not response.tool_calls:
-            # Gemini 在安全拒绝时可能返回空 candidates
-            if response.stop_reason == StopReason.REFUSAL:
-                raise self.raise_error(
-                    AIErrorCategory.REFUSAL,
-                    "Gemini 安全拒绝 / safety refusal",
-                    provider=endpoint.base_url,
-                    model=request.model,
-                    usage=response.usage,
-                )
             raise self.raise_error(
                 AIErrorCategory.EMPTY_RESPONSE,
                 "Gemini 端点返回空响应",
                 provider=endpoint.base_url,
-                model=request.model,
+                model=model,
                 usage=response.usage,
             )
         return response
@@ -522,8 +559,12 @@ class GeminiNativeAdapter(ProtocolAdapter):
             ) as resp:
                 if self.accepts_json_stream_fallback(resp, request):
                     await resp.aread()
-                    payload = self.parse_json_response(resp, endpoint, model=request.model)
-                    for event in response_events(self.parse_response(payload, raw=resp, request_model=request.model)):
+                    payload = self.parse_json_response(
+                        resp, endpoint, model=request.model
+                    )
+                    for event in response_events(
+                        self._parse_http_answer(payload, resp, endpoint, request.model)
+                    ):
                         yield event
                     return
                 if (
@@ -558,6 +599,9 @@ class GeminiNativeAdapter(ProtocolAdapter):
                         )
                     has_terminal_usage = False
                     for event in self._parse_stream_chunk(chunk):
+                        self._reject_refusal(
+                            event.stop_reason, event.usage, endpoint, request.model
+                        )
                         ended = ended or event.type == "done"
                         has_terminal_usage = ended and event.usage is not None and bool(event.usage.reported_fields)
                         yield event
@@ -577,11 +621,10 @@ class GeminiNativeAdapter(ProtocolAdapter):
     @staticmethod
     def _parse_stream_chunk(chunk: dict[str, Any]) -> Iterator[UnifiedStreamEvent]:
         candidates = chunk.get("candidates") or []
-        finish_reason = None
+        candidate = candidates[0] if candidates else {}
+        finish_reason = _reported_stop(chunk, candidate)
         usage = chunk.get("usageMetadata")
-        if candidates:
-            candidate = candidates[0]
-            finish_reason = candidate.get("finishReason")
+        if finish_reason is not StopReason.REFUSAL:
             parts = candidate.get("content", {}).get("parts") or []
             for part in parts:
                 thought = part.get("thought")
@@ -593,10 +636,7 @@ class GeminiNativeAdapter(ProtocolAdapter):
                             text=part["text"],
                             reasoning_availability="provider_exposed",
                             provider_event_metadata=safe_provider_event_metadata(
-                                {
-                                    "event": "candidate.content.part",
-                                    "item_type": "thought",
-                                }
+                                {"event": "candidate.content.part", "item_type": "thought"}
                             ),
                         )
                     else:
@@ -643,9 +683,7 @@ class GeminiNativeAdapter(ProtocolAdapter):
             yield UnifiedStreamEvent(
                 type="done",
                 usage=GeminiNativeAdapter._parse_usage(usage) if usage else None,
-                stop_reason=_GEMINI_STOP_MAP.get(
-                    str(finish_reason), StopReason.END_TURN
-                ),
+                stop_reason=finish_reason,
             )
         elif usage:
             yield UnifiedStreamEvent(type="usage", usage=GeminiNativeAdapter._parse_usage(usage))

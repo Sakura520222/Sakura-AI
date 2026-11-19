@@ -230,6 +230,87 @@ async def test_idle_after_output_keeps_partial_usage_and_does_not_replay(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("request_usage", "final_usage", "sentinel"),
+    [
+        (True, False, False),
+        (True, True, False),
+        (False, False, False),
+        (True, False, True),
+    ],
+)
+async def test_compatible_choice_finish_waits_for_requested_usage(
+    request_usage, final_usage, sentinel, observed_usage
+):
+    async def respond(writer):
+        await start_sse(writer)
+        await send_bytes(writer, event({"choices": [{"delta": {"content": "answer"}}]}))
+        if not sentinel:
+            await send_bytes(
+                writer, event({"choices": [], "usage": {"prompt_tokens": 11}})
+            )
+        await send_bytes(
+            writer, event({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+        )
+        if final_usage:
+            await send_bytes(
+                writer,
+                event(
+                    {
+                        "choices": [],
+                        "usage": {"prompt_tokens": 11, "completion_tokens": 5},
+                    }
+                ),
+            )
+        if sentinel:
+            await send_bytes(writer, b"data: [DONE]\n\n")
+
+    async with (
+        provider_socket(respond) as (base, requests),
+        httpx.AsyncClient(trust_env=False) as http,
+    ):
+        primary = resolve_candidate("custom", "primary", "fixture", base)
+        fallback = resolve_candidate("custom", "fallback", "fixture", base)
+        capabilities = replace(primary.model.capabilities, stream_usage=request_usage)
+        primary = replace(
+            primary, model=replace(primary.model, capabilities=capabilities)
+        )
+        client = UnifiedAIClient(
+            http_client=http, fallback_config=FallbackConfig(max_retries=1)
+        )
+        chunks = []
+
+        async def collect():
+            async for chunk in client.stream_with_retry(
+                [primary, fallback], [UnifiedMessage("user", "hi")]
+            ):
+                chunks.append(chunk)
+
+        if request_usage and not final_usage and not sentinel:
+            with pytest.raises(AIError, match="before completion"):
+                await collect()
+            assert [chunk.type for chunk in chunks] == ["text_delta", "usage"]
+            persisted = observed_usage.await_args.kwargs
+            assert persisted["outcome"] == "failed" and not persisted["usage_complete"]
+            assert persisted["usage"].input_tokens == 11
+            assert "output_tokens" not in persisted["usage"].reported_fields
+        else:
+            await collect()
+            assert [chunk.type for chunk in chunks].count("done") == 1
+            assert (
+                chunks[-1].type == "done"
+                and chunks[-1].stop_reason is StopReason.END_TURN
+            )
+            if final_usage:
+                assert chunks[-2].usage.output_tokens == 5
+            if sentinel:
+                usage = observed_usage.await_args.kwargs["usage"]
+                assert not getattr(usage, "reported_fields", None)
+        assert len(requests) == 1
+        assert ("stream_options" in requests[0]) is request_usage
+
+
+@pytest.mark.asyncio
 async def test_final_candidate_failure_retains_read_timeout_cause(observed_usage):
     async def respond(writer):
         await asyncio.sleep(1)
