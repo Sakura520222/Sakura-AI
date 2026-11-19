@@ -598,3 +598,36 @@ async def test_provider_relay_does_not_forward_tool_events_in_text_lane(
                 )
     assert [item["type"] for item in fixture.emitted] == ["response.created"]
     assert not evidence()[2]
+
+
+@pytest.mark.parametrize(
+    "response_id,accepted",
+    [
+        ("provider:opaque+/identifier=", True),
+        ("bad\nidentity", False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_provider_response_identifiers_are_opaque_bounded_values(
+    sql_runtime,
+    evidence,
+    response_id,
+    accepted,
+):
+    fixture = Harness()
+    await _price(sql_runtime)
+
+    async def frames():
+        start = _created()
+        start["response"]["id"] = response_id
+        yield start
+        yield _completed(_USAGE, response_id=response_id)
+
+    with bind_billing_context(_CONTEXT):
+        task = fixture.call()
+        if accepted:
+            await task.run(_SCOPE, open_frames=frames, emit=fixture.emit)
+        else:
+            with pytest.raises(CodexResponsesRejected, match="provider identity"):
+                await task.run(_SCOPE, open_frames=frames, emit=fixture.emit)
+    assert bool(evidence()[2]) == accepted

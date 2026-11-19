@@ -31,6 +31,8 @@ if TYPE_CHECKING:
     import httpx
 
 _SCOPE_ID = re.compile(r"[a-zA-Z0-9_.-]{1,128}")
+# Upstream response IDs are opaque values, never routes or billing IDs.
+_PROVIDER_RESPONSE_ID = re.compile(r"[!-~]{1,256}")
 _MAX_TOKENS = 2**63 - 1
 
 
@@ -186,7 +188,7 @@ class CodexResponsesCall:
                             current_id = response.get("id")
                             if not isinstance(
                                 current_id, str
-                            ) or not _SCOPE_ID.fullmatch(current_id):
+                            ) or not _PROVIDER_RESPONSE_ID.fullmatch(current_id):
                                 raise CodexResponsesRejected(
                                     "Codex Responses provider identity is missing"
                                 )
