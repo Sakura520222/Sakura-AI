@@ -26,7 +26,6 @@ from backend.core.ai_protocol.stream_response import collect_stream_response
 from backend.core.log_sanitizer import sanitize_text
 from backend.core.time_service import now_utc
 from backend.models import database
-from backend.models.agent_team_models import AgentTeamTask
 from backend.models.chat_models import (
     ChatAction,
     ChatConversation,
@@ -34,6 +33,7 @@ from backend.models.chat_models import (
     ChatTurn,
 )
 from backend.services import chat_followups, chat_tools
+from backend.services.agent_team.cloud_tasks import read_owned_cloud_task
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import BillingContext, bind_billing_context
@@ -802,23 +802,16 @@ async def _run_chat(
                         admission, current_repo, call_id, name, args
                     )
                     result = {"status": "approval_required", "action_id": action_id}
-                elif name == "cloud_task":
+                elif name in {"cloud_task", "cloud_task_evidence"}:
                     async with database.async_session() as db:
-                        row = await db.get(AgentTeamTask, args["number"])
-                        if (
-                            row is None
-                            or row.repo_full_name.casefold()
-                            != repo.full_name.casefold()
-                            or (row.started_by or "").casefold()
-                            != admission.username.casefold()
-                        ):
-                            raise ValueError("chat_cloud_task_missing")
-                        result = {
-                            "id": row.id,
-                            "status": row.status,
-                            "phase": row.current_phase,
-                            "pr_url": row.pr_url,
-                        }
+                        result = await read_owned_cloud_task(
+                            db,
+                            task_id=args["number"],
+                            actor_id=admission.user_id,
+                            username=admission.username,
+                            repository=current_repo.full_name,
+                            evidence=name == "cloud_task_evidence",
+                        )
                 else:
                     result = await chat_tools.read_github_tool(
                         current_repo, name, args, reauthorize=authorize_repository

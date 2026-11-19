@@ -86,6 +86,11 @@ class StartCloudArgs(ToolArgs):
 
 READ_TOOLS = GITHUB_READ_TOOLS | {
     "cloud_task": ("Read the status of an authorized cloud task", ItemArgs),
+    "cloud_task_evidence": (
+        "Read the recorded published pull request and commit of your own cloud task. "
+        "The number is the cloud task ID. An empty artifacts list means publication is unconfirmed.",
+        ItemArgs,
+    ),
 }
 WRITE_TOOLS = {
     "propose_create_issue": (

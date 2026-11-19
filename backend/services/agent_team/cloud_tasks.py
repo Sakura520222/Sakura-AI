@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from github import GithubException
 from loguru import logger
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +22,7 @@ from backend.core.time_service import now_utc
 from backend.models import database
 from backend.models.agent_team_models import (
     AgentCloudCIRepair,
+    AgentCloudPublication,
     AgentCloudSubmission,
     AgentTeamSession,
     AgentTeamSourceType,
@@ -166,6 +167,108 @@ async def _existing_submission(db, request_key, intent_digest, actor_id):
     if existing.actor_user_id != actor_id or existing.intent_digest != intent_digest:
         raise CloudTaskError(409, "cloud_task_request_conflict")
     return existing.task_id
+
+
+async def read_owned_cloud_task(
+    db: AsyncSession,
+    *,
+    task_id: int,
+    actor_id: int,
+    username: str,
+    repository: str,
+    evidence: bool = False,
+) -> dict:
+    """Project a task after its caller has reauthorized the selected repository."""
+    if not username or not _REPOSITORY.fullmatch(repository):
+        raise CloudTaskError(404, "cloud_task_not_found")
+    task = (
+        await db.execute(
+            select(
+                AgentTeamTask.id,
+                AgentTeamTask.status,
+                AgentTeamTask.current_phase,
+                AgentTeamTask.pr_number,
+                AgentTeamTask.pr_url,
+                AgentTeamTask.pr_head_sha,
+                AgentTeamTask.base_commit_sha,
+                AgentTeamTask.resume_count,
+                AgentTeamTask.billing_operation_id,
+            )
+            .join(
+                AgentCloudSubmission, AgentCloudSubmission.task_id == AgentTeamTask.id
+            )
+            .join(TelegramUser, TelegramUser.id == AgentCloudSubmission.actor_user_id)
+            .where(
+                AgentTeamTask.id == task_id,
+                AgentTeamTask.source_type == AgentTeamSourceType.CLOUD.value,
+                func.lower(AgentTeamTask.repo_full_name) == repository.casefold(),
+                func.lower(AgentTeamTask.started_by) == username.casefold(),
+                TelegramUser.id == actor_id,
+                TelegramUser.is_active.is_(True),
+                func.lower(TelegramUser.github_username) == username.casefold(),
+            )
+        )
+    ).one_or_none()
+    if task is None:
+        raise CloudTaskError(404, "cloud_task_not_found")
+    canonical_pr = (
+        f"https://github.com/{repository}/pull/{task.pr_number}"
+        if task.pr_number and task.pr_number > 0
+        else None
+    )
+    pr_url = (
+        canonical_pr
+        if canonical_pr and (task.pr_url or "").casefold() == canonical_pr.casefold()
+        else None
+    )
+    if not evidence:
+        return {
+            "id": task.id,
+            "status": task.status,
+            "phase": task.current_phase,
+            "pr_url": pr_url,
+        }
+
+    artifacts = []
+    if (
+        pr_url
+        and task.billing_operation_id
+        and task.status in {"pr_opened", "completed", "waiting_ci", "waiting_human"}
+        and task.pr_head_sha
+        and _COMMIT.fullmatch(task.pr_head_sha)
+        and task.pr_head_sha != task.base_commit_sha
+    ):
+        proof = (
+            await db.execute(
+                select(
+                    AgentCloudPublication.commit_sha,
+                    AgentCloudPublication.candidate_pr_number,
+                ).where(
+                    AgentCloudPublication.task_id == task.id,
+                    AgentCloudPublication.generation == task.resume_count,
+                    AgentCloudPublication.operation_id == task.billing_operation_id,
+                    AgentCloudPublication.commit_sha == task.pr_head_sha,
+                    or_(
+                        AgentCloudPublication.candidate_pr_number.is_(None),
+                        AgentCloudPublication.candidate_pr_number == task.pr_number,
+                    ),
+                )
+            )
+        ).one_or_none()
+        if proof is not None:
+            artifacts.append(
+                {
+                    "kind": "pull_request",
+                    "publication": "updated"
+                    if proof.candidate_pr_number
+                    else "created_as_draft",
+                    "pr_number": task.pr_number,
+                    "pr_url": pr_url,
+                    "published_commit_sha": proof.commit_sha,
+                    "commit_url": f"https://github.com/{repository}/commit/{proof.commit_sha}",
+                }
+            )
+    return {"id": task.id, "artifacts": artifacts}
 
 
 async def create_cloud_task(

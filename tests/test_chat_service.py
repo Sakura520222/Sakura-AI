@@ -26,6 +26,11 @@ from backend.core.ai_protocol.models import (
 )
 from backend.core.time_service import now_utc
 from backend.models import database
+from backend.models.agent_team_models import (
+    AgentCloudPublication,
+    AgentCloudSubmission,
+    AgentTeamTask,
+)
 from backend.models.chat_models import (
     ChatAction,
     ChatConversation,
@@ -78,6 +83,9 @@ async def chat_db(monkeypatch):
             ChatTurn,
             ChatFollowup,
             ChatAction,
+            AgentTeamTask,
+            AgentCloudSubmission,
+            AgentCloudPublication,
             UserMemory,
             UserMemoryRevision,
             RepositoryMemory,
@@ -123,6 +131,150 @@ async def create(factory, *, repo=False):
         )
         await db.commit()
     return conversation
+
+
+@pytest.mark.asyncio
+async def test_chat_retrieves_only_its_owners_confirmed_cloud_publications(
+    chat_db, monkeypatch
+):
+    conversation = await create(chat_db, repo=True)
+    repo = SimpleNamespace(id=23, full_name="owner/project")
+    authorize = AsyncMock(return_value=repo)
+    monkeypatch.setattr(chat_tools, "open_repository", authorize)
+
+    async with chat_db() as db:
+        for identifier, task_values, proof_values, owner in (
+            (71, {}, {}, 1),
+            (72, {"status": "waiting_ci"}, {"candidate_pr_number": 12}, 1),
+            (73, {"status": "pushing"}, {}, 1),
+            (74, {"status": "failed", "failed_phase": "publication_unknown"}, {}, 1),
+            (75, {}, {"generation": 0}, 1),
+            (76, {}, {"operation_id": "old-operation"}, 1),
+            (77, {}, {"commit_sha": _HEAD}, 1),
+            (78, {}, {"candidate_pr_number": 13}, 1),
+            (79, {}, {}, 2),
+            (80, {"repo_full_name": "owner/other"}, {}, 1),
+            (81, {"source_type": "manual"}, {}, 1),
+            (82, {"pr_url": "https://invalid.example/other"}, {}, 1),
+        ):
+            operation = f"task-operation-{identifier}"
+            task = {
+                "id": identifier,
+                "source_type": "cloud",
+                "repo_full_name": "OWNER/Project",
+                "repo_owner": "owner",
+                "repo_name": "project",
+                "title": "Unserialized task title",
+                "started_by": "OWNER",
+                "status": "completed",
+                "current_phase": "completed",
+                "pr_number": 12,
+                "pr_url": "https://github.com/owner/project/pull/12",
+                "base_commit_sha": _HEAD,
+                "pr_head_sha": _NEW_HEAD,
+                "resume_count": 1,
+                "billing_operation_id": operation,
+            }
+            proof = {
+                "task_id": identifier,
+                "generation": 1,
+                "operation_id": operation,
+                "commit_sha": _NEW_HEAD,
+                "pr_body": "Unserialized publication body",
+            }
+            db.add_all(
+                [
+                    AgentTeamTask(**{**task, **task_values}),
+                    AgentCloudSubmission(
+                        request_key=f"{identifier:064d}",
+                        intent_digest="c" * 64,
+                        task_id=identifier,
+                        actor_user_id=owner,
+                        reference_context="Unserialized task context",
+                    ),
+                    AgentCloudPublication(**{**proof, **proof_values}),
+                ]
+            )
+        await db.commit()
+
+    results = {}
+
+    async def runtime(*, messages, tools, invoke_tool, **_rest):
+        assert "cloud_task_evidence" in {item["function"]["name"] for item in tools}
+
+        async def read(identifier, name="cloud_task_evidence"):
+            response = await invoke_tool(
+                {
+                    "id": f"{name}-{identifier}",
+                    "function": {
+                        "name": name,
+                        "arguments": json.dumps({"number": identifier}),
+                    },
+                }
+            )
+            return json.loads(response.message["content"])
+
+        for identifier in range(71, 84):
+            results[identifier] = await read(identifier)
+        results["status"] = await read(71, "cloud_task")
+        results["other_status"] = await read(79, "cloud_task")
+        # A replacement repository identity invalidates even an owned task.
+        authorize.return_value = SimpleNamespace(id=24, full_name="owner/project")
+        results["changed_repository"] = await read(71)
+        authorize.return_value = repo
+        async with chat_db() as db:
+            actor = await db.get(TelegramUser, 1)
+            actor.is_active = False
+            await db.commit()
+        results["inactive_actor"] = await read(71)
+        return SimpleNamespace(
+            messages=[*messages, {"role": "assistant", "content": "Processed"}],
+            finish_reason="stop",
+        )
+
+    monkeypatch.setattr(
+        chat_service,
+        "get_platform_runtime",
+        lambda: SimpleNamespace(available=lambda: True, run=runtime),
+    )
+    turn = await admit(chat_db, conversation, "Find my cloud task deliverables")
+    events = [event async for event in chat_service.stream_turn(turn)]
+    assert events[-1]["status"] == "completed"
+    artifact = {
+        "kind": "pull_request",
+        "publication": "created_as_draft",
+        "pr_number": 12,
+        "pr_url": "https://github.com/owner/project/pull/12",
+        "published_commit_sha": _NEW_HEAD,
+        "commit_url": f"https://github.com/owner/project/commit/{_NEW_HEAD}",
+    }
+    assert results[71] == {"id": 71, "artifacts": [artifact]}
+    assert results[72] == {
+        "id": 72,
+        "artifacts": [{**artifact, "publication": "updated"}],
+    }
+    for identifier in (73, 74, 75, 76, 77, 78, 82):
+        assert results[identifier] == {"id": identifier, "artifacts": []}
+    for identifier in (
+        79,
+        80,
+        81,
+        83,
+        "other_status",
+        "changed_repository",
+        "inactive_actor",
+    ):
+        assert results[identifier] == {"error": "tool_unavailable_or_denied"}
+    assert results["status"] == {
+        "id": 71,
+        "status": "completed",
+        "phase": "completed",
+        "pr_url": artifact["pr_url"],
+    }
+    assert "Unserialized" not in json.dumps(results)
+    assert all(
+        not call.kwargs.get("write", False) for call in authorize.await_args_list
+    )
 
 
 async def _save_chat_tool_history(
