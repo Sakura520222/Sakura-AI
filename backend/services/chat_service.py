@@ -739,6 +739,9 @@ async def _run_chat(
 
         options = {}
         if admission.model_candidate is not None:
+            current = await resolve_role_from_config(ROLE_MAIN)
+            if current is None or admission.model_candidate not in current.candidates:
+                raise ChatError(422, "chat_model_option_unavailable")
             options["candidates"] = [admission.model_candidate]
         if admission.reasoning_effort is not None:
             options["effort"] = admission.reasoning_effort
@@ -902,6 +905,8 @@ async def _execute_turn(
             raise
         except chat_tools.RepositoryAccessError as exc:
             error = exc.args[0]
+        except ChatError as exc:
+            error = exc.code
         except ExecutionLeaseLost, ServiceExecutionLeaseLost:
             logger.warning("Chat turn lost execution ownership: {}", admission.id)
             error = "chat_interrupted"
