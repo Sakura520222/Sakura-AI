@@ -142,10 +142,28 @@ class _SocketProvider:
 class _NativeWire:
     def __init__(self, transport, launch):
         self.isolation_id = launch.isolation_id
-        self._process = asyncio.create_task(transport.start(launch))
         self.methods = []
         self.prompt_finished = None
         self.reload_history = {}
+        self.stages = []
+        self.exit_status = None
+        self._process = asyncio.create_task(transport.start(launch))
+        self._diagnostics = asyncio.create_task(self._collect_diagnostics())
+
+    async def _collect_diagnostics(self):
+        try:
+            process = await self._process
+        except OSError:
+            self.stages.append("docker_spawn_failed")
+            return
+        async for line in process.stderr:
+            if len(self.stages) >= 16 or not line.startswith(
+                loopback.DIAGNOSTIC_PREFIX
+            ):
+                continue
+            label = line.removeprefix(loopback.DIAGNOSTIC_PREFIX).strip()
+            if re.fullmatch(rb"(?:[a-z_]{3,40}|native_exit_-?[0-9]{1,3})", label):
+                self.stages.append(label.decode("ascii"))
 
     async def send(self, frame):
         process = await self._process
@@ -179,7 +197,10 @@ class _NativeWire:
     async def aclose(self):
         process = await self._process
         process.stdin.close()
-        await asyncio.wait_for(process.wait(), 5)
+        try:
+            self.exit_status = await asyncio.wait_for(process.wait(), 5)
+        finally:
+            await asyncio.wait_for(self._diagnostics, 5)
 
 
 class _NativeTransport:
@@ -197,11 +218,11 @@ class _NativeTransport:
 
     async def start(self, launch):
         environment = {
-            "HOME": "/tmp/opencode-home",
-            "XDG_CONFIG_HOME": "/tmp/opencode-home/config",
-            "XDG_DATA_HOME": "/tmp/opencode-home/data",
-            "XDG_STATE_HOME": "/tmp/opencode-home/state",
-            "XDG_CACHE_HOME": "/tmp/opencode-home/cache",
+            "HOME": "/tmp/home",
+            "XDG_CONFIG_HOME": "/tmp/home/config",
+            "XDG_DATA_HOME": "/tmp/home/data",
+            "XDG_STATE_HOME": "/tmp/home/state",
+            "XDG_CACHE_HOME": "/tmp/home/cache",
         } | launch.trusted_environment()
         env = [
             arg
@@ -225,7 +246,7 @@ class _NativeTransport:
             "--memory=768m",
             "--memory-swap=768m",
             "--pids-limit=128",
-            "--workdir=/",
+            "--workdir=/workspace",
             "--tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m",
             f"--mount=type=bind,src={self.stage},dst=/fixture,readonly,bind-recursive=disabled",
             f"--mount=type=bind,src={self.socket_dir},dst=/fixture-provider,readonly,bind-recursive=disabled",
@@ -239,7 +260,7 @@ class _NativeTransport:
             *launch.argv,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
             limit=256 * 1024,
         )
 
@@ -360,8 +381,10 @@ async def test_pinned_opencode_stream_meters_one_call_and_verifies_loaded_histor
                     except Exception as error:
                         error.add_note(f"fixture socket stage: {provider.stage}")
                         if transport.wires:
+                            wire = transport.wires[0]
                             error.add_note(
-                                f"fixture ACP methods: {transport.wires[0].methods}"
+                                f"fixture ACP methods: {wire.methods}; "
+                                f"guest stages: {wire.stages}; Docker exit: {wire.exit_status}"
                             )
                         raise
                     finally:
