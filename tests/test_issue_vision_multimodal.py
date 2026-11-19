@@ -62,6 +62,7 @@ from backend.services.issue_image_service import (
     extract_image_references,
     strip_image_payloads_for_display,
 )
+from tests.platform_runtime_fixture import install_platform_runtime
 
 
 def _png_bytes(*, size: tuple[int, int] = (8, 8), noisy: bool = False) -> bytes:
@@ -1294,6 +1295,8 @@ async def _result(value):
 
 @pytest.mark.asyncio
 async def test_analyze_issue_attaches_images_and_sanitizes_callback(monkeypatch):
+    install_platform_runtime(monkeypatch)
+
     class _Settings:
         ai_temperature = 0.2
         issue_price_per_1k_prompt = 1
@@ -1438,6 +1441,8 @@ async def test_analyze_issue_attaches_images_and_sanitizes_callback(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_analyze_issue_skips_images_when_disabled(monkeypatch):
+    install_platform_runtime(monkeypatch)
+
     class _Settings:
         ai_temperature = 0.2
         issue_price_per_1k_prompt = 1
@@ -1552,6 +1557,8 @@ async def test_analyze_issue_collects_images_when_only_fallback_sees_vision(
     monkeypatch,
 ):
     """primary 无 vision 但 fallback 候选支持时仍应收集图片，并透传取消信号。"""
+    install_platform_runtime(monkeypatch)
+
     class _Settings:
         ai_temperature = 0.2
         issue_price_per_1k_prompt = 1
