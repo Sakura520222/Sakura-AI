@@ -56,7 +56,7 @@ COPY updater ./updater
 RUN python -m pip --python /opt/venv install --no-deps --no-compile ./updater
 
 # Stage 2: runtime — 只保留运行所需
-FROM python:3.14-slim-trixie@sha256:51dafde81dbdb6bede285137a295cf18a47ca95234fe388a343719cb97305b3d AS runtime
+FROM python:3.14-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS runtime
 
 ARG SAKURA_BUILD_CHANNEL=source
 ARG SAKURA_BUILD_VERSION=unknown
@@ -97,7 +97,7 @@ RUN node --version
 # ── 应用代码（显式 COPY，不用 COPY . .）──
 WORKDIR /app
 COPY backend ./backend
-COPY sandboxer/src/sakura_ai_sandboxer/codex_enrollment.py ./sandboxer/src/sakura_ai_sandboxer/codex_enrollment.py
+COPY sandboxer/src/sakura_ai_sandboxer/codex_enrollment.py sandboxer/src/sakura_ai_sandboxer/opencode_enrollment.py ./sandboxer/src/sakura_ai_sandboxer/
 COPY --from=platform-runtime-builder /pi/node_modules ./backend/runtime/pi/node_modules
 COPY --from=web-builder /web/dist ./web/dist
 COPY scripts ./scripts

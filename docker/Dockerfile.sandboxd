@@ -12,7 +12,7 @@ ARG SAKURA_BUILD_CREATED=1970-01-01T00:00:00Z
 ARG SAKURA_BUILD_CHANNEL=unknown
 
 FROM docker:29-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d AS docker-cli
-FROM python:3.14-slim-trixie@sha256:51dafde81dbdb6ebde285137a295cf18a47ca95234fe388a343719cb97305b3d AS builder
+FROM python:3.14-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS builder
 
 WORKDIR /opt/sakura-ai-sandboxer
 COPY sandboxer/pyproject.toml ./pyproject.toml
@@ -20,7 +20,7 @@ COPY sandboxer/src ./src
 RUN python -m venv --without-pip /opt/venv \
     && python -m pip --python /opt/venv install --no-cache-dir --no-compile .
 
-FROM python:3.14-slim-trixie@sha256:51dafde81dbdb6ebde285137a295cf18a47ca95234fe388a343719cb97305b3d
+FROM python:3.14-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
 
 ARG SAKURA_BUILD_VERSION=unknown
 ARG SAKURA_BUILD_REVISION=unknown

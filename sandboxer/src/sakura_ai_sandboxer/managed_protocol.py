@@ -10,11 +10,11 @@ from pydantic import Field, StrictStr
 
 from .errors import InvalidRequestError, PolicyDeniedError
 from .models import REQUEST_ID_PATTERN, WORKSPACE_KEY_PATTERN, StrictModel
+from .opencode_enrollment import OPENCODE_VERSION
 
 BACKEND = "codex_app_server"
 BACKEND_ARGV = ("/usr/local/bin/codex", "app-server", "--listen", "stdio://")
 OPENCODE_BACKEND = "opencode_acp"
-OPENCODE_VERSION = "1.19.6"
 OPENCODE_PROTOCOL = 1
 OPENCODE_BACKEND_ARGV = (
     "/usr/local/bin/opencode",

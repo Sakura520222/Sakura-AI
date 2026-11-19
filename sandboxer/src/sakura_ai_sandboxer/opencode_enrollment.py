@@ -13,8 +13,8 @@ from .codex_enrollment import (
     _strict_object,
     _validate_process_identities,
 )
-from .managed_protocol import OPENCODE_VERSION
 
+OPENCODE_VERSION = "1.19.6"
 OPENCODE_MANIFEST_NAME = "opencode-enrollment.json"
 OPENCODE_ENROLLMENT_SCHEMA = "sakura-opencode-acp-v1"
 

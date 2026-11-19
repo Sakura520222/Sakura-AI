@@ -25,8 +25,8 @@ from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import (
     CodexEnrollment,
     EnrollmentUnavailable,
 )
-from sandboxer.src.sakura_ai_sandboxer.managed_protocol import OPENCODE_VERSION
 from sandboxer.src.sakura_ai_sandboxer.opencode_enrollment import (
+    OPENCODE_VERSION,
     OpenCodeEnrollment,
     load_opencode_enrollment,
 )
