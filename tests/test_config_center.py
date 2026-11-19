@@ -163,6 +163,36 @@ async def test_retired_task_config_is_not_editable(config_db):
             await service.save_app_updates(db, {"enable_auto_review": False})
 
 
+@pytest.mark.asyncio
+async def test_project_memory_editor_exposes_live_fields_and_preserves_legacy_data(config_db):
+    service = ConfigCenterService()
+    key = "strategy.context_enhancement"
+    prefix = f"section/{key}/sakura_memory/"
+    async with config_db() as db:
+        db.add(AppConfig(key_name=key, key_value=json.dumps({
+            "sakura_memory": {"initialization": {"auto_init": False}},
+        })))
+        await db.commit()
+        visible = {
+            item["id"] for item in await service.describe(db, ADMIN, search=True)
+            if item["id"].startswith(prefix)
+        }
+        assert visible == {
+            prefix + "enabled",
+            prefix + "reflection/enabled",
+            prefix + "issue_reflection/enabled",
+        }
+        current = await field(service, db, prefix + "enabled")
+        await service.mutate(
+            db, ADMIN, current["id"], value=False, version=current["version"]
+        )
+        saved = await db.scalar(select(AppConfig.key_value).where(AppConfig.key_name == key))
+        assert json.loads(saved)["sakura_memory"] == {
+            "enabled": False,
+            "initialization": {"auto_init": False},
+        }
+
+
 @pytest_asyncio.fixture
 async def config_http(config_db, monkeypatch):
     from backend.api.v1 import config, settings, user_config
@@ -499,9 +529,7 @@ async def test_legacy_general_projects_inheritance_without_materializing_rows(
         "consolidation/model",
     ],
 )
-async def test_nullable_section_strings_save_and_reset_without_changing_siblings(
-    config_db, path
-):
+async def test_legacy_nullable_memory_options_remain_importable(config_db, path):
     from backend.services.config_metadata import lookup_path, replace_path
 
     service = ConfigCenterService()
@@ -510,33 +538,23 @@ async def test_nullable_section_strings_save_and_reset_without_changing_siblings
     key = f"section/{section}/" + "/".join(nested_path)
     async with config_db() as db:
         await service.save_section(db, section, {"max_file_size": 123456}, mode="patch")
-        current = await field(service, db, key)
-        assert current["default"] is None and current["type"] == "string"
-        saved = await service.mutate(
-            db, ADMIN, key, version=current["version"], value="custom-model-or-template"
-        )
-        assert saved["value"] == "custom-model-or-template"
-        assert lookup_path(get_section_config(section), nested_path) == saved["value"]
+        with pytest.raises(ConfigError, match="unknown_field"):
+            service.resolve(key, ADMIN)
         for invalid in (42, False, [], {}):
             with pytest.raises(ConfigError, match="invalid_type"):
                 await service.save_section(
                     db, section, replace_path({}, nested_path, invalid), mode="patch"
                 )
-        reset = await service.mutate(
-            db, ADMIN, key, version=saved["version"], reset=True
-        )
-        assert reset["value"] is None and reset["source"] == "builtin"
-        raw = (await db.execute(select(AppConfig))).scalar_one().key_value
-        assert json.loads(raw) == {"max_file_size": 123456}
-        # The legacy whole-section path also accepts the declared nullable type.
         await service.save_section(
             db, section, replace_path({}, nested_path, "legacy-string"), mode="patch"
         )
-        assert (await field(service, db, key))["value"] == "legacy-string"
+        assert lookup_path(get_section_config(section), nested_path) == "legacy-string"
         await service.save_section(
             db, section, replace_path({}, nested_path, None), mode="patch"
         )
-        assert (await field(service, db, key))["value"] is None
+        assert lookup_path(get_section_config(section), nested_path) is None
+        raw = (await db.execute(select(AppConfig))).scalar_one().key_value
+        assert json.loads(raw)["max_file_size"] == 123456
 
 
 @pytest.mark.asyncio

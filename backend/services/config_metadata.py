@@ -241,6 +241,15 @@ def _setting_field(key: str, category: str, group: str) -> ConfigField:
     )
 
 
+_PROJECT_MEMORY_SETTING_PATHS = frozenset(
+    {
+        ("sakura_memory", "enabled"),
+        ("sakura_memory", "reflection", "enabled"),
+        ("sakura_memory", "issue_reflection", "enabled"),
+    }
+)
+
+
 def field_catalog() -> dict[str, ConfigField]:
     fields = {}
     for group, spec in DYNAMIC_CONFIG_GROUPS.items():
@@ -257,6 +266,14 @@ def field_catalog() -> dict[str, ConfigField]:
             fields[item.id] = item
     for key, section in SECTION_REGISTRY.items():
         for path, default in leaf_items(section["defaults"]):
+            # Historical file-memory options still round-trip through section
+            # backups. The Settings editor exposes the database worker controls.
+            if (
+                key == "strategy.context_enhancement"
+                and path[0] == "sakura_memory"
+                and path not in _PROJECT_MEMORY_SETTING_PATHS
+            ):
+                continue
             item = ConfigField(
                 id="section/" + key + "/" + "/".join(path),
                 key=key,
