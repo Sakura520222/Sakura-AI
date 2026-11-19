@@ -166,8 +166,9 @@ def test_standalone_source_compose_resolves_absolute_workspace_identity(tmp_path
     temp_root = tmp_path
     (temp_root / "docker").mkdir()
     (temp_root / ".deploy").mkdir()
-    (temp_root / ".deploy" / "deployment.env").write_text(
-        "# Non-sensitive test fixture\n",
+    env_file = temp_root / ".deploy" / "deployment.env"
+    env_file.write_text(
+        f"SAKURA_DB_PASSWORD={'a' * 64}\n",
         encoding="utf-8",
     )
     compose_file = temp_root / "docker" / "docker-compose.yml"
@@ -175,12 +176,15 @@ def test_standalone_source_compose_resolves_absolute_workspace_identity(tmp_path
 
     environment = os.environ.copy()
     environment.pop("SAKURA_SANDBOX_WORKSPACE_ROOT", None)
+    environment.pop("SAKURA_DB_PASSWORD", None)
     environment.pop("COMPOSE_FILE", None)
     environment["PWD"] = str(temp_root)
     result = subprocess.run(
         [
             docker,
             "compose",
+            "--env-file",
+            str(env_file),
             "-f",
             str(compose_file),
             "config",
@@ -224,14 +228,16 @@ def test_standalone_source_compose_honors_explicit_absolute_workspace_override(
     (temp_root / ".deploy").mkdir()
     external_cwd.mkdir()
     explicit_workspace.mkdir()
-    (temp_root / ".deploy" / "deployment.env").write_text(
-        "# Non-sensitive test fixture\n",
+    env_file = temp_root / ".deploy" / "deployment.env"
+    env_file.write_text(
+        f"SAKURA_DB_PASSWORD={'a' * 64}\n",
         encoding="utf-8",
     )
     compose_file = temp_root / "docker" / "docker-compose.yml"
     shutil.copy2(ROOT / "docker" / "docker-compose.yml", compose_file)
 
     environment = os.environ.copy()
+    environment.pop("SAKURA_DB_PASSWORD", None)
     environment.pop("COMPOSE_FILE", None)
     environment["PWD"] = str(external_cwd)
     environment["SAKURA_SANDBOX_WORKSPACE_ROOT"] = str(explicit_workspace)
@@ -239,6 +245,8 @@ def test_standalone_source_compose_honors_explicit_absolute_workspace_override(
         [
             docker,
             "compose",
+            "--env-file",
+            str(env_file),
             "-f",
             str(compose_file),
             "config",

@@ -136,8 +136,8 @@ def test_deployment_guide_documents_two_uninstall_levels():
     guide = (ROOT / "docs" / "DEPLOYMENT.md").read_text(encoding="utf-8")
     assert "sudo ./start.sh uninstall" in guide
     assert "sudo ./start.sh uninstall --purge" in guide
-    assert "保留 MySQL、Redis" in guide
-    assert "`--purge` 会永久删除 Compose 数据卷" in guide
+    assert "保留 PostgreSQL、Redis" in guide
+    assert "当前 Compose 数据卷（包括 PostgreSQL 与 Redis 数据）" in guide
     assert "只保留 `start.sh`" in guide
 
     for name in ("README.md", "README_EN.md"):

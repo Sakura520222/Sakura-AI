@@ -72,18 +72,118 @@ fi
 # 工具函数
 # ============================================================
 
-BOLD="\033[1m"
-DIM="\033[2m"
-GREEN="\033[0;32m"
-YELLOW="\033[1;33m"
-RED="\033[0;31m"
-CYAN="\033[0;36m"
-RESET="\033[0m"
+UI_LANGUAGE=zh-CN
+case "${SAKURA_START_LANG:-}" in
+    en|en-US) UI_LANGUAGE=en ;;
+esac
 
-info()  { echo -e "${CYAN}[INFO]${RESET} $*"; }
-ok()    { echo -e "${GREEN}[OK]${RESET} $*"; }
-warn()  { echo -e "${YELLOW}[WARN]${RESET} $*"; }
-fail()  { echo -e "${RED}[FAIL]${RESET} $*"; }
+BOLD="" DIM="" GREEN="" YELLOW="" RED="" CYAN="" MAGENTA="" RESET=""
+if [[ -t 1 && -t 2 && "${TERM:-dumb}" != dumb && ! ${NO_COLOR+x} ]]; then
+    BOLD=$'\033[1m'
+    DIM=$'\033[2m'
+    GREEN=$'\033[32m'
+    YELLOW=$'\033[33m'
+    RED=$'\033[31m'
+    CYAN=$'\033[36m'
+    MAGENTA=$'\033[35m'
+    RESET=$'\033[0m'
+fi
+
+ui_text() {
+    if [[ "$UI_LANGUAGE" == en && $# -gt 1 ]]; then
+        printf '%s' "$2"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+ui_print() { printf '%s\n' "$(ui_text "$@")"; }
+
+ui_status() {
+    local style="$1" label="$2"
+    shift 2
+    printf '%s[%s]%s %s\n' "$style" "$label" "$RESET" "$(ui_text "$@")"
+}
+
+info() { ui_status "$CYAN" INFO "$@"; }
+ok()   { ui_status "$GREEN" OK "$@"; }
+warn() { ui_status "$YELLOW" WARN "$@"; }
+fail() { ui_status "$RED" FAIL "$@"; }
+
+ui_header() {
+    printf '\n%s%s%s\n' "$BOLD$MAGENTA" "$(ui_text "$@")" "$RESET"
+    printf '%s%s%s\n' "$DIM" '────────────────────────────────' "$RESET"
+}
+
+startup_preference_file() {
+    local config_home="${XDG_CONFIG_HOME:-}"
+    if [[ "$config_home" != /* ]]; then
+        [[ "${HOME:-}" == /* ]] || return 1
+        config_home="$HOME/.config"
+    fi
+    printf '%s/sakura-ai/start.language' "$config_home"
+}
+
+save_startup_language() (
+    umask 077
+    local path="$1" temp_file
+    mkdir -p -- "${path%/*}" || return 1
+    temp_file=$(mktemp -- "$path.XXXXXX") || return 1
+    if ! printf '%s\n' "$UI_LANGUAGE" > "$temp_file" || ! mv -fT -- "$temp_file" "$path"; then
+        rm -f -- "$temp_file"
+        return 1
+    fi
+)
+
+configure_startup_language() {
+    local preference="" saved="" choice="" input_fd=0
+    case "${SAKURA_START_LANG:-}" in
+        en|en-US|zh|zh-CN) return 0 ;;
+        '') ;;
+        *) warn "无法识别 SAKURA_START_LANG，请使用 zh-CN 或 en。" \
+                "Unrecognized SAKURA_START_LANG. Use zh-CN or en." >&2 ;;
+    esac
+    preference=$(startup_preference_file) || preference=""
+    if [[ -n "$preference" && -f "$preference" && ! -L "$preference" ]]; then
+        IFS= read -r saved < "$preference" || saved=""
+        case "$saved" in
+            zh-CN|en) UI_LANGUAGE="$saved"; return 0 ;;
+        esac
+    fi
+
+    if ! [[ -t 1 && -t 2 && -z "${CI:-}" ]] || bootstrap_help_requested "$@"; then
+        return 0
+    fi
+    if [[ ! -t 0 ]]; then
+        # The piped installer consumes stdin. Read the choice from its terminal.
+        [[ "${_START_SH_PIPED:-0}" == 1 ]] || return 0
+        { exec {input_fd}</dev/tty; } 2>/dev/null || return 0
+    fi
+    ui_header "Sakura AI"
+    printf '  %s\n\n' '请选择语言 / Choose your language'
+    printf '  %s[1]%s 简体中文\n' "$CYAN" "$RESET"
+    printf '  %s[2]%s English\n\n' "$CYAN" "$RESET"
+    while IFS= read -r -u "$input_fd" -p '  语言 / Language [1/2] ' choice; do
+        case "$choice" in
+            1) UI_LANGUAGE=zh-CN; break ;;
+            2) UI_LANGUAGE=en; break ;;
+            *) printf '  %s\n' '请输入 1 或 2 / Enter 1 or 2.' ;;
+        esac
+    done
+    if (( input_fd != 0 )); then
+        exec {input_fd}<&-
+    fi
+    if [[ "$choice" == 1 || "$choice" == 2 ]]; then
+        if [[ -z "$preference" ]] || ! save_startup_language "$preference"; then
+            warn "本次可继续使用所选语言，无法保存语言偏好。" \
+                 "This session will use the selected language. The preference could not be saved." >&2
+        fi
+    fi
+}
+
+compose_prefers_native_progress() {
+    [[ ! ${NO_COLOR+x} && "${SAKURA_START_TTY_PROGRESS:-1}" == 1 ]]
+}
 
 set_phase() {
     echo "$1" > "$PHASE_FILE"
@@ -201,7 +301,7 @@ wait_for_pid() {
     while kill -0 "$pid" 2>/dev/null; do
         sleep 2
         elapsed=$((elapsed + 2))
-        printf "\r%s 进行中... %ds " "$label" "$elapsed"
+        printf '\r%s %s %ds ' "$label" "$(ui_text "进行中…" "in progress…")" "$elapsed"
     done
     echo ""
     wait "$pid"
@@ -232,15 +332,16 @@ bootstrap_help_requested() {
 bootstrap_piped_install() {
     local tmp
     mkdir -p "$SAKURA_INSTALL_ROOT" 2>/dev/null || {
-        fail "创建 $SAKURA_INSTALL_ROOT 失败，管道安装请使用 sudo"
+        fail "创建 $SAKURA_INSTALL_ROOT 失败，管道安装请使用 sudo" "Could not create $SAKURA_INSTALL_ROOT. Run the piped installer with sudo."
         return 1
     }
     tmp="$SAKURA_INSTALL_ROOT/.start.sh.bootstrap.$$"
-    info "管道模式：下载 start.sh 到 $SAKURA_INSTALL_ROOT"
+    info "管道模式：下载 start.sh 到 $SAKURA_INSTALL_ROOT" "Piped installer. Downloading start.sh to $SAKURA_INSTALL_ROOT."
     if ! curl --fail --location --silent --show-error \
         "$SAKURA_DIST_BASE_URL/start.sh" -o "$tmp"; then
         rm -f "$tmp"
-        fail "下载 start.sh 失败（$SAKURA_DIST_BASE_URL）；可用 SAKURA_DIST_BASE_URL 指定镜像源"
+        fail "下载 start.sh 失败（$SAKURA_DIST_BASE_URL）；可用 SAKURA_DIST_BASE_URL 指定镜像源" \
+             "Could not download start.sh from $SAKURA_DIST_BASE_URL. Set SAKURA_DIST_BASE_URL to use a mirror."
         return 1
     fi
     chmod 0755 "$tmp"
@@ -262,28 +363,33 @@ bootstrap_canonical_install() {
     target="$SAKURA_INSTALL_ROOT/start.sh"
     [[ "$target_abs" == "$target" ]] && return 0
     mkdir -p "$SAKURA_INSTALL_ROOT" 2>/dev/null || {
-        fail "创建 $SAKURA_INSTALL_ROOT 失败；初始化部署目录请使用 sudo"
+        fail "创建 $SAKURA_INSTALL_ROOT 失败；初始化部署目录请使用 sudo" \
+             "Could not create $SAKURA_INSTALL_ROOT. Use sudo to initialize the installation directory."
         return 1
     }
     if start_sh_repo_layout "$SAKURA_INSTALL_ROOT"; then
         # 目标位置是源码仓库：不覆盖源码树，直接运行其现有脚本。
-        info "规范位置是项目源码仓库，直接运行现有脚本: $target"
+        info "规范位置是项目源码仓库，直接运行现有脚本: $target" "The installation directory contains a source checkout. Running its script at $target."
         exec env -u _START_SH_SOURCED bash "$target" "$@"
     fi
     tmp="$SAKURA_INSTALL_ROOT/.start.sh.bootstrap.$$"
     cp -f "$target_abs" "$tmp" || {
         rm -f "$tmp"
-        fail "复制 start.sh 到 $SAKURA_INSTALL_ROOT 失败"
+        fail "复制 start.sh 到 $SAKURA_INSTALL_ROOT 失败" "Could not copy start.sh to $SAKURA_INSTALL_ROOT."
         return 1
     }
     chmod 0755 "$tmp"
     mv -f "$tmp" "$target"
-    info "已安置 start.sh 到 $target"
+    info "已安置 start.sh 到 $target" "Installed start.sh at $target."
     exec env -u _START_SH_SOURCED bash "$target" "$@"
 }
 
 compose_pull_with_native_progress() {
     local compose_help=""
+    if ! compose_prefers_native_progress; then
+        $COMPOSE --ansi never pull
+        return $?
+    fi
     # The deployment runner is detached, so Compose would normally downgrade to
     # noisy plain layer logs. Force its native TTY renderer; tail/--attach passes
     # the control stream to the administrator's terminal while the pull itself
@@ -292,7 +398,7 @@ compose_pull_with_native_progress() {
     if [[ "$compose_help" == *--progress* ]]; then
         $COMPOSE --ansi always --progress tty pull
     else
-        warn "当前 Docker Compose 不支持原生 TTY 进度条，回退到普通拉取输出"
+        warn "当前 Docker Compose 不支持原生 TTY 进度条，回退到普通拉取输出" "Docker Compose does not support native TTY progress. Showing plain pull output."
         $COMPOSE pull
     fi
 }
@@ -305,11 +411,13 @@ compose_pull_with_native_progress() {
 docker_pull_native_progress() {
     local reference="$1" attempt=1 rc=1 compose_help=""
     [[ "$reference" =~ ^[A-Za-z0-9][A-Za-z0-9._/@:-]{0,254}$ ]] || {
-        fail "镜像引用包含不允许的字符: $reference" >&2
+        fail "镜像引用包含不允许的字符: $reference" "Image reference contains unsupported characters: $reference" >&2
         return 1
     }
 
-    compose_help=$(docker compose --help 2>/dev/null || true)
+    if compose_prefers_native_progress; then
+        compose_help=$(docker compose --help 2>/dev/null || true)
+    fi
     while [[ "$attempt" -le 3 ]]; do
         if [[ "$compose_help" == *--progress* ]]; then
             if (
@@ -330,7 +438,7 @@ docker_pull_native_progress() {
             rc=$?
         fi
         if [[ "$attempt" -lt 3 ]]; then
-            warn "镜像拉取失败（第 ${attempt} 次），2 秒后重试"
+            warn "镜像拉取失败（第 ${attempt} 次），2 秒后重试" "Image pull attempt ${attempt} failed. Retrying in 2 seconds."
             sleep 2
         fi
         attempt=$((attempt + 1))
@@ -385,7 +493,7 @@ production_sync_transaction_file() {
     if sync 2>/dev/null; then
         return 0
     fi
-    fail "无法持久化生产部署事务文件: $path" >&2
+    fail "无法持久化生产部署事务文件: $path" "Could not save the production deployment transaction file: $path" >&2
     return 1
 }
 
@@ -416,19 +524,22 @@ production_write_transaction_journal() {
     } > "$tmp" || return 1
     if ! chmod 600 "$tmp"; then
         if ! production_remove_transaction_file "$tmp"; then
-            fail "无法清理失败的生产部署事务 journal 临时文件: $tmp" >&2
+            fail "无法清理失败的生产部署事务 journal 临时文件: $tmp" \
+                 "Could not remove the temporary journal for the failed production transaction: $tmp" >&2
         fi
-        fail "无法将生产部署事务 journal 权限设置为 0600" >&2
+        fail "无法将生产部署事务 journal 权限设置为 0600" "Could not set the production transaction journal permissions to 0600." >&2
         return 1
     fi
     if ! production_sync_transaction_file "$tmp"; then
         if ! production_remove_transaction_file "$tmp"; then
-            fail "无法清理未持久化的生产部署事务 journal 临时文件: $tmp" >&2
+            fail "无法清理未持久化的生产部署事务 journal 临时文件: $tmp" \
+                 "Could not remove the temporary journal for the unsaved production transaction: $tmp" >&2
         fi
         return 1
     fi
     if ! mv -f -- "$tmp" "$PRODUCTION_TRANSACTION_JOURNAL_FILE"; then
-        fail "生产部署事务 journal 原子提交失败；保留临时 journal 以便恢复" >&2
+        fail "生产部署事务 journal 原子提交失败；保留临时 journal 以便恢复" \
+             "Could not commit the production transaction journal atomically. The temporary journal is available for recovery." >&2
         return 1
     fi
 }
@@ -475,17 +586,19 @@ production_recover_env_transaction() {
             had_original=*) had_original="${line#had_original=}" ;;
             schema_version=1) ;;
             *)
-                fail "生产部署事务 journal 含未知字段，拒绝自动恢复" >&2
+                fail "生产部署事务 journal 含未知字段，拒绝自动恢复" \
+                     "The production transaction journal contains unknown fields. Automatic recovery stopped." >&2
                 return 1
                 ;;
         esac
     done < "$journal"
     [[ "$recorded_auth" == "$authoritative" ]] || {
-        fail "生产部署事务 journal 权威路径不匹配，拒绝恢复" >&2
+        fail "生产部署事务 journal 权威路径不匹配，拒绝恢复" \
+             "The production transaction journal points to a different deployment file. Recovery stopped." >&2
         return 1
     }
     [[ "$staged" == "$deploy_root/"* && "$original" == "$deploy_root/"* ]] || {
-        fail "生产部署事务 journal 路径越出 .deploy，拒绝恢复" >&2
+        fail "生产部署事务 journal 路径越出 .deploy，拒绝恢复" "The production transaction journal points outside .deploy. Recovery stopped." >&2
         return 1
     }
     case "$state" in
@@ -505,42 +618,48 @@ production_recover_env_transaction() {
             case "$had_original" in
                 1)
                     [[ -f "$original" && ! -L "$original" ]] || {
-                        fail "生产部署事务原始备份缺失或不安全，拒绝启动" >&2
+                        fail "生产部署事务原始备份缺失或不安全，拒绝启动" "The production transaction backup is missing or unsafe. Startup stopped." >&2
                         return 1
                     }
                     local restore_tmp="$authoritative.restore.$$"
                     if ! cp -- "$original" "$restore_tmp"; then
-                        fail "无法复制生产部署事务原始备份，拒绝覆盖权威状态" >&2
+                        fail "无法复制生产部署事务原始备份，拒绝覆盖权威状态" \
+                             "Could not copy the production transaction backup. The deployment file was preserved." >&2
                         return 1
                     fi
                     if ! chmod 600 "$restore_tmp" || ! production_sync_transaction_file "$restore_tmp"; then
                         if ! production_remove_transaction_file "$restore_tmp"; then
-                            fail "无法清理失败的生产部署事务恢复临时文件: $restore_tmp" >&2
+                            fail "无法清理失败的生产部署事务恢复临时文件: $restore_tmp" \
+                                 "Could not remove the temporary file for the failed production recovery: $restore_tmp" >&2
                         fi
-                        fail "生产部署事务恢复副本无法持久化，拒绝启动" >&2
+                        fail "生产部署事务恢复副本无法持久化，拒绝启动" "Could not save the production recovery copy. Startup stopped." >&2
                         return 1
                     fi
                     if ! mv -f -- "$restore_tmp" "$authoritative"; then
-                        fail "生产部署事务恢复原子替换失败；保留备份和 journal" >&2
+                        fail "生产部署事务恢复原子替换失败；保留备份和 journal" \
+                             "Could not replace the deployment file atomically. The backup and journal are available for recovery." >&2
                         return 1
                     fi
                     cmp -s "$authoritative" "$original" || {
-                        fail "生产部署事务恢复校验失败；保留备份和 journal" >&2
+                        fail "生产部署事务恢复校验失败；保留备份和 journal" \
+                             "Could not verify the restored deployment file. The backup and journal are available for recovery." >&2
                         return 1
                     }
                     ;;
                 0)
                     production_remove_transaction_file "$authoritative" || {
-                        fail "无法移除无原始部署状态的半完成生产事务" >&2
+                        fail "无法移除无原始部署状态的半完成生产事务" \
+                             "Could not remove the incomplete production transaction, which had no previous deployment file." >&2
                         return 1
                     }
                     [[ ! -e "$authoritative" ]] || {
-                        fail "无原始部署状态的生产事务恢复后权威文件仍存在" >&2
+                        fail "无原始部署状态的生产事务恢复后权威文件仍存在" \
+                             "The deployment file still exists after recovering a production transaction that had no previous deployment file." >&2
                         return 1
                     }
                     ;;
                 *)
-                    fail "生产部署事务 journal 的 had_original 无效" >&2
+                    fail "生产部署事务 journal 的 had_original 无效" "The production transaction journal has an invalid had_original field." >&2
                     return 1
                     ;;
             esac
@@ -552,7 +671,7 @@ production_recover_env_transaction() {
             production_remove_transaction_file "$original" || return 1
             ;;
         *)
-            fail "生产部署事务 journal 状态无效: $state" >&2
+            fail "生产部署事务 journal 状态无效: $state" "Invalid production transaction journal status: $state" >&2
             return 1
             ;;
     esac
@@ -583,7 +702,7 @@ production_prepare_env_stage() {
         cp -- "$authoritative" "$original" || return 1
         cp -- "$authoritative" "$stage" || {
             if ! production_remove_transaction_file "$original"; then
-                fail "无法清理生产部署事务原始备份；拒绝继续" >&2
+                fail "无法清理生产部署事务原始备份；拒绝继续" "Could not remove the original production transaction backup. Deployment stopped." >&2
             fi
             return 1
         }
@@ -596,10 +715,12 @@ production_prepare_env_stage() {
     export PRODUCTION_AUTH_ENV_FILE PRODUCTION_STAGED_ENV_FILE PRODUCTION_ORIGINAL_ENV_FILE PRODUCTION_TRANSACTION_JOURNAL_FILE
     if ! production_write_transaction_journal prepared; then
         if ! production_remove_transaction_file "$stage"; then
-            fail "无法清理生产部署事务 pending 文件；保留以便人工恢复: $stage" >&2
+            fail "无法清理生产部署事务 pending 文件；保留以便人工恢复: $stage" \
+                 "Could not remove the pending production transaction file. It is available for manual recovery at $stage." >&2
         fi
         if ! production_remove_transaction_file "$original"; then
-            fail "无法清理生产部署事务原始备份；保留以便人工恢复: $original" >&2
+            fail "无法清理生产部署事务原始备份；保留以便人工恢复: $original" \
+                 "Could not remove the original production transaction backup. It is available for manual recovery at $original." >&2
         fi
         return 1
     fi
@@ -608,7 +729,8 @@ production_prepare_env_stage() {
     if ! init_deployment_env; then
         DEPLOYMENT_ENV_FILE="$saved_env"
         if ! production_restore_env_transaction 1; then
-            fail "生产部署状态初始化失败且事务恢复失败；保留 journal/备份，拒绝继续" >&2
+            fail "生产部署状态初始化失败且事务恢复失败；保留 journal/备份，拒绝继续" \
+                 "Could not initialize or restore production deployment state. The journal and backup are available for recovery." >&2
         fi
         return 1
     fi
@@ -648,7 +770,8 @@ production_restore_env_transaction() {
     local journal_state=""
     if [[ -f "$PRODUCTION_TRANSACTION_JOURNAL_FILE" ]]; then
         journal_state=$(production_transaction_journal_field "$PRODUCTION_TRANSACTION_JOURNAL_FILE" state) || {
-            fail "生产 deployment.env 事务 journal 状态不可读；拒绝破坏权威文件" >&2
+            fail "生产 deployment.env 事务 journal 状态不可读；拒绝破坏权威文件" \
+                 "Could not read the production deployment.env transaction journal. The deployment file was preserved." >&2
             return 1
         }
         if [[ "$journal_state" == "committed" ]]; then
@@ -662,7 +785,8 @@ production_restore_env_transaction() {
         # Without a journal there is no durable evidence that the original
         # backup is safe to use.  Never remove or overwrite a committed
         # authority on the strength of an in-memory flag alone.
-        fail "生产 deployment.env 已提交但事务 journal 缺失；拒绝回滚权威文件" >&2
+        fail "生产 deployment.env 已提交但事务 journal 缺失；拒绝回滚权威文件" \
+             "The journal for the committed production deployment.env is missing. The deployment file was preserved." >&2
         return 1
     fi
     if [[ "$PRODUCTION_ENV_COMMITTED" == "1" ]]; then
@@ -671,40 +795,48 @@ production_restore_env_transaction() {
         # replacing the authoritative file so a crash during restore cannot
         # be mistaken for a successfully committed deployment.
         if ! production_write_transaction_journal restored; then
-            fail "无法记录生产 deployment.env 恢复意图；保留新状态、备份和 journal" >&2
+            fail "无法记录生产 deployment.env 恢复意图；保留新状态、备份和 journal" \
+                 "Could not save the request to restore production deployment.env. The current file, backup and journal are available for recovery." >&2
             return 1
         fi
         if [[ -f "$PRODUCTION_ORIGINAL_ENV_FILE" ]]; then
             local restore_tmp="$PRODUCTION_AUTH_ENV_FILE.restore.$$"
             cp -- "$PRODUCTION_ORIGINAL_ENV_FILE" "$restore_tmp" || {
-                fail "无法复制生产 deployment.env 原始备份；保留备份和 journal" >&2
+                fail "无法复制生产 deployment.env 原始备份；保留备份和 journal" \
+                     "Could not copy the original production deployment.env. The backup and journal are available for recovery." >&2
                 return 1
             }
             if ! chmod 600 "$restore_tmp" || ! production_sync_transaction_file "$restore_tmp"; then
                 if ! production_remove_transaction_file "$restore_tmp"; then
-                    fail "无法清理失败的生产 deployment.env 恢复临时文件: $restore_tmp" >&2
+                    fail "无法清理失败的生产 deployment.env 恢复临时文件: $restore_tmp" \
+                         "Could not remove the temporary file for the failed deployment.env recovery: $restore_tmp" >&2
                 fi
-                fail "生产 deployment.env 恢复副本无法持久化；保留备份和 journal" >&2
+                fail "生产 deployment.env 恢复副本无法持久化；保留备份和 journal" \
+                     "Could not save the production deployment.env recovery copy. The backup and journal are available for recovery." >&2
                 return 1
             fi
             mv -f -- "$restore_tmp" "$PRODUCTION_AUTH_ENV_FILE" || {
-                fail "生产 deployment.env 恢复原子替换失败；保留备份和 journal" >&2
+                fail "生产 deployment.env 恢复原子替换失败；保留备份和 journal" \
+                     "Could not replace production deployment.env atomically. The backup and journal are available for recovery." >&2
                 return 1
             }
             cmp -s "$PRODUCTION_AUTH_ENV_FILE" "$PRODUCTION_ORIGINAL_ENV_FILE" || {
-                fail "生产 deployment.env 恢复校验失败；保留备份和 journal" >&2
+                fail "生产 deployment.env 恢复校验失败；保留备份和 journal" \
+                     "Could not verify the restored production deployment.env. The backup and journal are available for recovery." >&2
                 return 1
             }
         else
             local had_original=""
             if [[ -n "$journal_state" ]]; then
                 had_original=$(production_transaction_journal_field "$PRODUCTION_TRANSACTION_JOURNAL_FILE" had_original) || {
-                    fail "生产 deployment.env 事务缺少 had_original 标记；拒绝删除权威文件" >&2
+                    fail "生产 deployment.env 事务缺少 had_original 标记；拒绝删除权威文件" \
+                         "The production deployment.env journal is missing had_original. The deployment file was preserved." >&2
                     return 1
                 }
             fi
             if [[ "$had_original" != "0" ]]; then
-                fail "生产 deployment.env 原始备份缺失；拒绝删除权威文件" >&2
+                fail "生产 deployment.env 原始备份缺失；拒绝删除权威文件" \
+                     "The original production deployment.env backup is missing. The deployment file was preserved." >&2
                 return 1
             fi
             production_remove_transaction_file "$PRODUCTION_AUTH_ENV_FILE" || return 1
@@ -729,7 +861,8 @@ generate_deployment_db_password() {
     fi
 
     if [[ ! "$generated" =~ ^[0-9a-f]{64}$ ]]; then
-        fail "无法生成 64 位十六进制 SAKURA_DB_PASSWORD；请安装 openssl 或 Python 3" >&2
+        fail "无法生成 64 位十六进制 SAKURA_DB_PASSWORD；请安装 openssl 或 Python 3" \
+             "Could not generate a 64-character hexadecimal SAKURA_DB_PASSWORD. Install OpenSSL or Python 3." >&2
         return 1
     fi
     printf '%s' "$generated"
@@ -770,11 +903,13 @@ resolve_deployment_db_password() {
             generate_deployment_db_password
             ;;
         exists)
-            fail "PostgreSQL 数据卷 $volume_name 已存在；请恢复 deployment.env 或提供原 SAKURA_DB_PASSWORD" >&2
+            fail "PostgreSQL 数据卷 $volume_name 已存在；请恢复 deployment.env 或提供原 SAKURA_DB_PASSWORD" \
+                 "PostgreSQL volume $volume_name already exists. Restore deployment.env or provide the original SAKURA_DB_PASSWORD." >&2
             return 1
             ;;
         *)
-            fail "无法确认 PostgreSQL 数据卷 $volume_name 的状态；请检查 Docker daemon 和权限" >&2
+            fail "无法确认 PostgreSQL 数据卷 $volume_name 的状态；请检查 Docker daemon 和权限" \
+                 "Could not check PostgreSQL volume $volume_name. Verify Docker daemon access." >&2
             return 1
             ;;
     esac
@@ -786,7 +921,7 @@ resolve_deployment_db_password() {
 write_deployment_env_keys() {
     local tmp="" arg key replaced line
     if [[ ! -f "$DEPLOYMENT_ENV_FILE" ]]; then
-        fail "缺少部署状态文件: $DEPLOYMENT_ENV_FILE" >&2
+        fail "缺少部署状态文件: $DEPLOYMENT_ENV_FILE" "Deployment state file is missing: $DEPLOYMENT_ENV_FILE" >&2
         return 1
     fi
     tmp=$(mktemp "$DEPLOY_DIR/.deployment.env.keys.XXXXXX") || return 1
@@ -820,13 +955,14 @@ write_deployment_env_keys() {
     done
     if ! chmod 600 "$tmp"; then
         rm -f "$tmp"
-        fail "无法将 deployment.env 权限设置为 0600；拒绝写入数据库凭据" >&2
+        fail "无法将 deployment.env 权限设置为 0600；拒绝写入数据库凭据" \
+             "Could not set deployment.env permissions to 0600. Database credentials were not written." >&2
         return 1
     fi
     sync -d "$tmp" 2>/dev/null || sync 2>/dev/null || true
     if ! mv -f -- "$tmp" "$DEPLOYMENT_ENV_FILE"; then
         rm -f "$tmp"
-        fail "deployment.env 原子替换失败" >&2
+        fail "deployment.env 原子替换失败" "Could not replace deployment.env atomically." >&2
         return 1
     fi
 }
@@ -837,7 +973,8 @@ init_deployment_env() {
         mode="image"
     fi
     sandbox_egress_network_is_safe "$SANDBOX_EGRESS_NETWORK" || {
-        fail "SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" >&2
+        fail "SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" \
+             "SAKURA_SANDBOX_EGRESS_NETWORK does not name a supported administrator-configured network." >&2
         return 1
     }
 
@@ -876,7 +1013,8 @@ init_deployment_env() {
         if [[ "$egress_network_present" -eq 1 ]]; then
             SANDBOX_EGRESS_NETWORK="$persisted_egress_network"
             sandbox_egress_network_is_safe "$SANDBOX_EGRESS_NETWORK" || {
-                fail "deployment.env 中的 SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" >&2
+                fail "deployment.env 中的 SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" \
+                     "SAKURA_SANDBOX_EGRESS_NETWORK in deployment.env does not name a supported administrator-configured network." >&2
                 return 1
             }
         elif [[ "$dependency_network_present" -eq 1 ]]; then
@@ -889,7 +1027,8 @@ init_deployment_env() {
                 SANDBOX_EGRESS_NETWORK="$persisted_dependency_network"
             fi
             sandbox_egress_network_is_safe "$SANDBOX_EGRESS_NETWORK" || {
-                fail "deployment.env 中的 SAKURA_SANDBOX_DEPENDENCY_NETWORK 不是受支持的管理员网络名" >&2
+                fail "deployment.env 中的 SAKURA_SANDBOX_DEPENDENCY_NETWORK 不是受支持的管理员网络名" \
+                     "SAKURA_SANDBOX_DEPENDENCY_NETWORK in deployment.env does not name a supported administrator-configured network." >&2
                 return 1
             }
         fi
@@ -907,7 +1046,7 @@ init_deployment_env() {
                     write_deployment_env_keys \
                         "SAKURA_DB_PASSWORD=$persisted_password" \
                         "SAKURA_SANDBOX_EGRESS_NETWORK=$SANDBOX_EGRESS_NETWORK" || return 1
-                    info "已补全部署状态: $DEPLOYMENT_ENV_FILE"
+                    info "已补全部署状态: $DEPLOYMENT_ENV_FILE" "Completed the deployment state at $DEPLOYMENT_ENV_FILE."
                 fi
                 ;;
             image)
@@ -981,7 +1120,7 @@ init_deployment_env() {
                             "SAKURA_AI_IMAGE=$persisted_image" \
                             "SAKURA_SANDBOX_EGRESS_NETWORK=$SANDBOX_EGRESS_NETWORK" || return 1
                     fi
-                    info "已补全部署状态: $DEPLOYMENT_ENV_FILE"
+                    info "已补全部署状态: $DEPLOYMENT_ENV_FILE" "Completed the deployment state at $DEPLOYMENT_ENV_FILE."
                 fi
                 ;;
             *)
@@ -990,7 +1129,8 @@ init_deployment_env() {
                 ;;
         esac
         chmod 600 "$DEPLOYMENT_ENV_FILE" || {
-            fail "无法将 deployment.env 权限收紧为 0600；拒绝启动以保护数据库凭据" >&2
+            fail "无法将 deployment.env 权限收紧为 0600；拒绝启动以保护数据库凭据" \
+                 "Could not restrict deployment.env permissions to 0600. Startup stopped to protect database credentials." >&2
             return 1
         }
         # Compose must read the persisted secret, even if one was supplied for recovery.
@@ -1023,7 +1163,8 @@ init_deployment_env() {
 
     chmod 600 "$tmp" || {
         rm -f "$tmp"
-        fail "无法将 deployment.env 权限设置为 0600；拒绝写入数据库凭据" >&2
+        fail "无法将 deployment.env 权限设置为 0600；拒绝写入数据库凭据" \
+             "Could not set deployment.env permissions to 0600. Database credentials were not written." >&2
         return 1
     }
 
@@ -1033,11 +1174,11 @@ init_deployment_env() {
     sync -d "$tmp" 2>/dev/null || sync 2>/dev/null || true
     if ! mv -f -- "$tmp" "$DEPLOYMENT_ENV_FILE"; then
         rm -f "$tmp"
-        fail "deployment.env 原子替换失败" >&2
+        fail "deployment.env 原子替换失败" "Could not replace deployment.env atomically." >&2
         return 1
     fi
     unset SAKURA_DB_PASSWORD
-    info "已初始化部署状态: $DEPLOYMENT_ENV_FILE (mode=$mode)"
+    info "已初始化部署状态: $DEPLOYMENT_ENV_FILE (mode=$mode)" "Initialized deployment state at $DEPLOYMENT_ENV_FILE (mode=$mode)."
 }
 
 # 原子更新 deployment.env 的 SAKURA_AI_IMAGE：保留其余键值与 0600 权限。
@@ -1047,7 +1188,7 @@ init_deployment_env() {
 write_deployment_env_image() {
     local new_image="$1" tmp replaced=0 line
     if [[ ! -f "$DEPLOYMENT_ENV_FILE" ]]; then
-        fail "缺少部署状态文件: $DEPLOYMENT_ENV_FILE" >&2
+        fail "缺少部署状态文件: $DEPLOYMENT_ENV_FILE" "Deployment state file is missing: $DEPLOYMENT_ENV_FILE" >&2
         return 1
     fi
     tmp="$DEPLOY_DIR/.deployment.env.image.$$"
@@ -1065,13 +1206,13 @@ write_deployment_env_image() {
     fi
     if ! chmod 600 "$tmp"; then
         rm -f "$tmp"
-        fail "无法将 deployment.env 权限设置为 0600；拒绝写入" >&2
+        fail "无法将 deployment.env 权限设置为 0600；拒绝写入" "Could not set deployment.env permissions to 0600. Write stopped." >&2
         return 1
     fi
     sync -d "$tmp" 2>/dev/null || sync 2>/dev/null || true
     if ! mv -f -- "$tmp" "$DEPLOYMENT_ENV_FILE"; then
         rm -f "$tmp"
-        fail "deployment.env 原子替换失败" >&2
+        fail "deployment.env 原子替换失败" "Could not replace deployment.env atomically." >&2
         return 1
     fi
 }
@@ -1154,7 +1295,8 @@ sandbox_workspace_root_is_safe() {
 
 sandbox_require_runtime_paths() {
     sandbox_egress_network_is_safe "$SANDBOX_EGRESS_NETWORK" || {
-        fail "SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" >&2
+        fail "SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" \
+             "SAKURA_SANDBOX_EGRESS_NETWORK does not name a supported administrator-configured network." >&2
         return 1
     }
     sandbox_numeric_gid_is_safe || {
@@ -1243,7 +1385,8 @@ sandbox_load_deployment_config() {
     # different tag/digest pair.
     if [[ ! -f "$DEPLOYMENT_ENV_FILE" ]]; then
         sandbox_egress_network_is_safe "$SANDBOX_EGRESS_NETWORK" || {
-            fail "SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" >&2
+            fail "SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" \
+                 "SAKURA_SANDBOX_EGRESS_NETWORK does not name a supported administrator-configured network." >&2
             return 1
         }
         return 0
@@ -1272,7 +1415,8 @@ sandbox_load_deployment_config() {
         fi
     fi
     sandbox_egress_network_is_safe "$SANDBOX_EGRESS_NETWORK" || {
-        fail "deployment.env 中的 SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" >&2
+        fail "deployment.env 中的 SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" \
+             "SAKURA_SANDBOX_EGRESS_NETWORK in deployment.env does not name a supported administrator-configured network." >&2
         return 1
     }
 }
@@ -1479,14 +1623,16 @@ PY
 
 sandbox_pull_image() {
     local component="$1" reference="$2" actual_digest=""
-    info "拉取 ${component} 镜像: $reference"
+    info "拉取 ${component} 镜像: $reference" "Pulling ${component} image $reference."
     if ! docker_pull_native_progress "$reference"; then
-        fail "无法拉取 ${component} 镜像: $reference" >&2
-        fail "恢复：检查 Docker daemon、GHCR 登录状态和网络后重试；未启动 Web 或 sandboxd" >&2
+        fail "无法拉取 ${component} 镜像: $reference" "Could not pull ${component} image $reference." >&2
+        fail "恢复：检查 Docker daemon、GHCR 登录状态和网络后重试；未启动 Web 或 sandboxd" \
+             "Check the Docker daemon, GHCR authentication and your network connection, then retry. Web and sandboxd have not started." >&2
         return 1
     fi
     if ! docker image inspect "$reference" >/dev/null 2>&1; then
-        fail "拉取后的 ${component} 镜像无法通过 docker image inspect 验证: $reference" >&2
+        fail "拉取后的 ${component} 镜像无法通过 docker image inspect 验证: $reference" \
+             "Could not verify the pulled ${component} image with docker image inspect: $reference" >&2
         return 1
     fi
     if sandbox_registry_digest_is_safe "$reference"; then
@@ -1494,7 +1640,8 @@ sandbox_pull_image() {
         # 隐式 :latest tag，按 digest 拉取的镜像在该 tag 下不可见（No such image）。
         actual_digest=$(image_digest_of "$reference" 2>/dev/null || true)
         if [[ "$actual_digest" != "${reference##*@}" ]]; then
-            fail "拉取后的 ${component} RepoDigests 与请求的 immutable ref 不一致: $reference" >&2
+            fail "拉取后的 ${component} RepoDigests 与请求的 immutable ref 不一致: $reference" \
+                 "The ${component} image's RepoDigests do not match the requested immutable reference: $reference" >&2
             return 1
         fi
     fi
@@ -1513,21 +1660,24 @@ sandbox_pin_latest_web_image() {
     web_image="ghcr.io/sakura520222/sakura-ai:v${version}"
     sandbox_pull_image "Web" "$web_image" || return 1
     if ! web_digest=$(image_digest_of "$web_image" 2>/dev/null); then
-        fail "无法解析稳定 Web 镜像 digest: $web_image" >&2
-        fail "恢复：确认 docker image inspect 能返回 GHCR RepoDigests 后重试" >&2
+        fail "无法解析稳定 Web 镜像 digest: $web_image" "Could not resolve the stable Web image digest for $web_image." >&2
+        fail "恢复：确认 docker image inspect 能返回 GHCR RepoDigests 后重试" \
+             "Check that docker image inspect returns GHCR RepoDigests and retry." >&2
         return 1
     fi
     if [[ ! "$web_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        fail "稳定 Web 镜像 digest 无效: $web_digest" >&2
+        fail "稳定 Web 镜像 digest 无效: $web_digest" "Invalid stable Web image digest: $web_digest" >&2
         return 1
     fi
     if [[ -n "${PRODUCTION_STABLE_MANIFEST_DIGEST:-}" && "$web_digest" != "$PRODUCTION_STABLE_MANIFEST_DIGEST" ]]; then
-        fail "拉取的稳定 Web 镜像 digest 与已验证的 stable manifest 不一致；拒绝 pin" >&2
+        fail "拉取的稳定 Web 镜像 digest 与已验证的 stable manifest 不一致；拒绝 pin" \
+             "The downloaded stable Web digest differs from the verified stable manifest. Pinning stopped." >&2
         return 1
     fi
     PRODUCTION_WEB_IMAGE="${web_image}@${web_digest}"
     PRODUCTION_WEB_DIGEST="$web_digest"
-    info "已将 Web :latest 解析为同一稳定 Release: ${web_image}@${web_digest}"
+    info "已将 Web :latest 解析为同一稳定 Release: ${web_image}@${web_digest}" \
+         "Resolved Web :latest to the stable release ${web_image}@${web_digest}."
 }
 
 sandbox_ensure_production_digests() {
@@ -1542,7 +1692,7 @@ sandbox_ensure_production_digests() {
     if [[ "$deploy_channel" == "development" && -n "$existing_daemon" && -n "$existing_runner" ]] \
         && sandbox_registry_digest_is_safe "$existing_daemon" \
         && sandbox_registry_digest_is_safe "$existing_runner"; then
-        info "development 频道：沿用已 pin 的 sandboxd/runner 镜像对"
+        info "development 频道：沿用已 pin 的 sandboxd/runner 镜像对" "Development channel is using the pinned sandboxd and runner images."
         return 0
     fi
     if [[ -n "$existing_daemon" || -n "$existing_runner" ]]; then
@@ -1574,8 +1724,10 @@ sandbox_ensure_production_digests() {
             done < "$DEPLOYMENT_ENV_FILE"
         fi
         if [[ "$release_identity_present" -eq 1 ]]; then
-            fail "无法解析已配置 Web/release 的稳定版本；拒绝沿用旧 sandbox 镜像对" >&2
-            fail "恢复：确认 GitHub Release 与 deployment.env 后重试；未启动 sandboxd" >&2
+            fail "无法解析已配置 Web/release 的稳定版本；拒绝沿用旧 sandbox 镜像对" \
+                 "Could not resolve the stable version of the configured Web image or release. Reusing the old sandbox images was refused." >&2
+            fail "恢复：确认 GitHub Release 与 deployment.env 后重试；未启动 sandboxd" \
+                 "Check the GitHub Release and deployment.env, then retry. sandboxd has not started." >&2
             return 1
         fi
         return 0
@@ -2015,7 +2167,8 @@ sandbox_ensure_egress_network_exists() {
     esac
     docker network inspect "$SANDBOX_EGRESS_NETWORK" >/dev/null 2>&1 || {
         fail "configured sandbox egress network does not exist: $SANDBOX_EGRESS_NETWORK" >&2
-        fail "恢复：由管理员创建该 Docker network 后重试；start.sh 不会自动创建或替换它" >&2
+        fail "恢复：由管理员创建该 Docker network 后重试；start.sh 不会自动创建或替换它" \
+             "Create this Docker network as an administrator and retry. start.sh does not manage this network." >&2
         return 1
     }
 }
@@ -2175,7 +2328,8 @@ production_validate_dev_image_set() {
             esac
             value=$(image_label_of "$reference" "$label") || return 1
             if [[ "$value" != "$expected_component" ]]; then
-                fail "dev 镜像 label 与 deployment 身份不一致: $reference ($label)" >&2
+                fail "dev 镜像 label 与 deployment 身份不一致: $reference ($label)" \
+                     "The development image label does not match the deployment identity: $reference ($label)" >&2
                 return 2
             fi
         done
@@ -2208,13 +2362,14 @@ production_pull_dev_channel_images() {
             SANDBOX_RUNNER_DIGEST="$persisted_runner"
             SANDBOX_IMAGE="${persisted_daemon%@*}"
             SANDBOX_RUNNER_IMAGE="${persisted_runner%@*}"
-            info "development 频道：按已 pin 且 revision 一致的旧部署拉取三镜像"
+            info "development 频道：按已 pin 且 revision 一致的旧部署拉取三镜像" "Pulling three pinned development images from the same revision."
             return 0
         fi
         if [[ "$validation_status" -ne 2 ]]; then
             return "$validation_status"
         fi
-        warn "已 pin 的旧 development 镜像 revision 不一致；改为解析完整 channel head 自愈" >&2
+        warn "已 pin 的旧 development 镜像 revision 不一致；改为解析完整 channel head 自愈" \
+             "The pinned development images use different revisions. Resolving a complete image set from the development channel." >&2
     fi
 
     refs=$(production_resolve_dev_deployment "$manifest_reference") || return 1
@@ -2233,7 +2388,8 @@ production_pull_dev_channel_images() {
     SANDBOX_RUNNER_DIGEST="$runner_ref"
     SANDBOX_IMAGE="${sandboxd_ref%@*}"
     SANDBOX_RUNNER_IMAGE="${runner_ref%@*}"
-    info "development 频道完整三镜像已验证: $PRODUCTION_DEV_VALIDATED_REVISION"
+    info "development 频道完整三镜像已验证: $PRODUCTION_DEV_VALIDATED_REVISION" \
+         "Verified all three development images at revision $PRODUCTION_DEV_VALIDATED_REVISION."
 }
 
 # The stable Web image is a multi-arch OCI index.  ``docker manifest inspect
@@ -2298,7 +2454,7 @@ except Exception as exc:
     raise SystemExit("unable to read production Web manifest: " + str(exc))
 PYSTABLE
     then
-        fail "无法读取生产 Web manifest: $reference" >&2
+        fail "无法读取生产 Web manifest: $reference" "Could not read the production Web manifest for $reference." >&2
         return 1
     fi
 }
@@ -2306,14 +2462,16 @@ PYSTABLE
 production_verify_stable_web_alias() {
     local version="$1" latest_digest tagged_digest
     [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
-        fail "无法验证非严格 stable Web 版本: $version" >&2
+        fail "无法验证非严格 stable Web 版本: $version" "Could not verify a nonstandard stable Web version: $version" >&2
         return 1
     }
     latest_digest=$(production_manifest_digest "ghcr.io/sakura520222/sakura-ai:latest") || return 1
     tagged_digest=$(production_manifest_digest "ghcr.io/sakura520222/sakura-ai:v${version}") || return 1
     if [[ "$latest_digest" != "$tagged_digest" ]]; then
-        fail "生产 Web :latest 与官方 v${version} manifest digest 不一致；拒绝部署" >&2
-        fail "恢复：等待 GHCR stable alias 收敛后重试，不会 pin 不一致的镜像" >&2
+        fail "生产 Web :latest 与官方 v${version} manifest digest 不一致；拒绝部署" \
+             "The production Web :latest digest differs from the official v${version} manifest. Deployment stopped." >&2
+        fail "恢复：等待 GHCR stable alias 收敛后重试，不会 pin 不一致的镜像" \
+             "Retry after the GHCR stable alias points to the release. Only matching images can be pinned." >&2
         return 1
     fi
     PRODUCTION_STABLE_MANIFEST_DIGEST="$latest_digest"
@@ -2336,7 +2494,8 @@ production_prepare_and_pull_images() {
             "SAKURA_SANDBOX_EGRESS_NETWORK=$SANDBOX_EGRESS_NETWORK" \
             "SAKURA_SANDBOX_WORKSPACE_ROOT=$SANDBOX_WORKSPACE_ROOT" || return 1
         compose_pull_with_native_progress || {
-            fail "无法拉取生产 Compose 镜像；权威 deployment.env 保持不变" >&2
+            fail "无法拉取生产 Compose 镜像；权威 deployment.env 保持不变" \
+                 "Could not pull the production Compose images. The deployment.env file was preserved." >&2
             return 1
         }
         return 0
@@ -2367,7 +2526,8 @@ production_prepare_and_pull_images() {
         PRODUCTION_WEB_IMAGE="$web_ref"
         PRODUCTION_WEB_DIGEST="${web_ref##*@}"
         if [[ "$PRODUCTION_WEB_DIGEST" != "$PRODUCTION_STABLE_MANIFEST_DIGEST" ]]; then
-            fail "已 pin 的稳定 Web digest 与官方 stable manifest 不一致；拒绝部署" >&2
+            fail "已 pin 的稳定 Web digest 与官方 stable manifest 不一致；拒绝部署" \
+                 "The pinned stable Web digest differs from the official stable manifest. Deployment stopped." >&2
             return 1
         fi
     fi
@@ -2401,7 +2561,8 @@ production_prepare_and_pull_images() {
     fi
 
     compose_pull_with_native_progress || {
-        fail "无法拉取生产 Compose 镜像；权威 deployment.env 保持不变" >&2
+        fail "无法拉取生产 Compose 镜像；权威 deployment.env 保持不变" \
+             "Could not pull the production Compose images. The deployment.env file was preserved." >&2
         return 1
     }
 }
@@ -2442,8 +2603,9 @@ sandbox_retain_failed_container() {
         fail "unable to stop failed sandboxd container for diagnostics" >&2
         return 1
     }
-    warn "sandboxd 启动失败；已停止并保留容器以供诊断: $SANDBOX_CONTAINER_NAME ($id)"
-    warn "查看日志: docker logs $SANDBOX_CONTAINER_NAME"
+    warn "sandboxd 启动失败；已停止并保留容器以供诊断: $SANDBOX_CONTAINER_NAME ($id)" \
+         "sandboxd failed to start. The stopped container is available for diagnosis: $SANDBOX_CONTAINER_NAME ($id)"
+    warn "查看日志: docker logs $SANDBOX_CONTAINER_NAME" "Inspect the logs with docker logs $SANDBOX_CONTAINER_NAME."
 }
 
 sandbox_start_container() {
@@ -2622,7 +2784,7 @@ sandbox_stop() {
     local id instance
     if [[ ! -e "$SANDBOX_RUNTIME_DIR" && ! -e "$SANDBOX_STATE_DIR" \
         && ! -e "$SANDBOX_SOCKET_PATH" ]]; then
-        info "sandboxd 未安装/未运行，无需停止"
+        info "sandboxd 未安装/未运行，无需停止" "sandboxd is not installed or running."
         return 0
     fi
     sandbox_prepare_directories || return 1
@@ -2630,7 +2792,7 @@ sandbox_stop() {
     instance=$(sandbox_instance_id) || return 1
     id=$(sandbox_read_container_id 2>/dev/null || sandbox_container_id_from_name "$instance" 2>/dev/null || true)
     if [[ -z "$id" ]]; then
-        info "sandboxd 未运行，无需停止"
+        info "sandboxd 未运行，无需停止" "sandboxd is not running."
         return 0
     fi
     sandbox_container_owned "$id" "$instance" || {
@@ -2646,7 +2808,7 @@ sandbox_stop() {
         fail "sandboxd UDS listener remains live after stop" >&2
         return 1
     fi
-    ok "sandboxd 已停止并保留容器: $SANDBOX_CONTAINER_NAME ($id)"
+    ok "sandboxd 已停止并保留容器: $SANDBOX_CONTAINER_NAME ($id)" "Stopped sandboxd and retained container $SANDBOX_CONTAINER_NAME ($id)."
 }
 
 sandbox_uninstall() {
@@ -2667,7 +2829,8 @@ sandbox_uninstall() {
             # docker rm, Docker data-root reset, or install-root migration.
             # Missing is not the same as unowned; continue with exact-name
             # recovery before clearing the stale state below.
-            warn "sandboxd container.id 已过期（容器不存在），正在按严格标签恢复卸载"
+            warn "sandboxd container.id 已过期（容器不存在），正在按严格标签恢复卸载" \
+                 "The container in sandboxd container.id is gone. Resuming uninstall using verified container labels."
         fi
     fi
     if [[ -z "$id" ]]; then
@@ -2698,7 +2861,8 @@ sandbox_uninstall() {
                 fail "refusing to remove an unowned sandboxd container" >&2
                 return 1
             }
-            warn "sandboxd 容器属于 Sakura controller，但 instance 与当前安装目录不一致；按迁移模式清理"
+            warn "sandboxd 容器属于 Sakura controller，但 instance 与当前安装目录不一致；按迁移模式清理" \
+                 "The sandboxd container belongs to Sakura, but its instance differs from this installation. Cleaning it up in migration mode."
         fi
         sandbox_write_identity "$id" "$instance" || return 1
         sandbox_stop_known_container "$id" || return 1
@@ -2726,26 +2890,26 @@ sandbox_uninstall() {
 sandbox_status() {
     local instance id
     if [[ ! -f "$SANDBOX_CONTAINER_ID_FILE" ]]; then
-        info "sandboxd 未安装/未运行"
+        info "sandboxd 未安装/未运行" "sandboxd is not installed or running."
         return 0
     fi
     # The durable deployment file owns the daemon identity, including the
     # dependency network.  Load it before checking health so a named network
     # is not accidentally compared as the default ``none`` during --status.
     if ! sandbox_load_deployment_config; then
-        warn "sandboxd 部署配置无效，拒绝健康检查"
+        warn "sandboxd 部署配置无效，拒绝健康检查" "The sandboxd deployment configuration is invalid. Health check stopped."
         return 0
     fi
     instance=$(sandbox_instance_id 2>/dev/null || true)
     id=$(sandbox_read_container_id 2>/dev/null || true)
     if [[ -n "$id" ]] && sandbox_container_owned "$id" "$instance"; then
         if sandbox_identity_matches && sandbox_health_ready; then
-            ok "sandboxd 运行中 (instance=$instance, gid=$SANDBOX_GID)"
+            ok "sandboxd 运行中 (instance=$instance, gid=$SANDBOX_GID)" "sandboxd is running (instance=$instance, gid=$SANDBOX_GID)."
         else
-            warn "sandboxd 容器存在但未通过健康/身份检查"
+            warn "sandboxd 容器存在但未通过健康/身份检查" "The sandboxd container failed its health or identity check."
         fi
     else
-        warn "sandboxd 状态文件存在但容器身份无法验证"
+        warn "sandboxd 状态文件存在但容器身份无法验证" "Found sandboxd state, but its container identity could not be verified."
     fi
 }
 
@@ -2840,8 +3004,9 @@ cmd_sandbox() {
             sandbox_status
             ;;
         *)
-            fail "未知 sandboxd 子命令: $action" >&2
-            echo "用法: ./start.sh sandboxd [start|stop|restart|reinstall|uninstall|status]" >&2
+            fail "未知 sandboxd 子命令: $action" "Unknown sandboxd subcommand: $action" >&2
+            ui_print "用法: ./start.sh sandboxd [start|stop|restart|reinstall|uninstall|status]" \
+                     "Usage: ./start.sh sandboxd [start|stop|restart|reinstall|uninstall|status]" >&2
             return 1
             ;;
     esac
@@ -2960,16 +3125,17 @@ ensure_prod_compose_file() {
     mkdir -p "$(dirname "$target")"
     tmp="$target.bootstrap.$$"
     source_tmp="$source_file.bootstrap.$$"
-    info "正在获取当前频道生产 compose: $source_url"
+    info "正在获取当前频道生产 compose: $source_url" "Fetching production Compose for the selected channel: $source_url"
     if ! curl --fail --location --silent --show-error \
         "$source_url" -o "$tmp"; then
         rm -f -- "$tmp" "$source_tmp"
-        fail "下载 docker-compose.prod.yml 失败；可用 SAKURA_DIST_BASE_URL 指定镜像源"
+        fail "下载 docker-compose.prod.yml 失败；可用 SAKURA_DIST_BASE_URL 指定镜像源" \
+             "Could not download docker-compose.prod.yml. Set SAKURA_DIST_BASE_URL to use a mirror."
         return 1
     fi
     if ! grep -q '^services:' "$tmp"; then
         rm -f -- "$tmp" "$source_tmp"
-        fail "下载的 compose 文件内容异常（缺少 services 段）"
+        fail "下载的 compose 文件内容异常（缺少 services 段）" "The downloaded Compose file has no services section."
         return 1
     fi
     printf '%s\n' "$source_url" > "$source_tmp" || {
@@ -2986,10 +3152,10 @@ ensure_prod_compose_file() {
     }
     mv -f -- "$source_tmp" "$source_file" || {
         rm -f -- "$source_tmp"
-        fail "无法记录生产 compose 来源: $source_file" >&2
+        fail "无法记录生产 compose 来源: $source_file" "Could not record the production Compose source at $source_file." >&2
         return 1
     }
-    ok "已获取生产 compose: $target ($source_url)"
+    ok "已获取生产 compose: $target ($source_url)" "Fetched production Compose at $target ($source_url)."
 }
 
 configure_compose_service_env_file() {
@@ -3078,8 +3244,10 @@ updater_require_systemd() {
     if updater_systemd_available; then
         return 0
     fi
-    fail "生产 Host Updater 需要正在运行的 systemd（PID 1=systemd 且 systemctl is-system-running 可用）；当前主机不支持 systemd，未配置开机自启" >&2
-    fail "请在支持 systemd 的 Linux 主机上重试；源码/dev 模式可继续使用手动 daemon" >&2
+    fail "生产 Host Updater 需要正在运行的 systemd（PID 1=systemd 且 systemctl is-system-running 可用）；当前主机不支持 systemd，未配置开机自启" \
+         "Production Host Updater requires a host running systemd as PID 1 with a working systemctl. Startup at boot has not been enabled." >&2
+    fail "请在支持 systemd 的 Linux 主机上重试；源码/dev 模式可继续使用手动 daemon" \
+         "Use a Linux host with systemd or run a manual daemon in source/development mode." >&2
     return 1
 }
 
@@ -3151,11 +3319,13 @@ updater_systemd_stop_for_reinstall() {
     if systemctl stop "$UPDATER_SYSTEMD_UNIT_NAME"; then
         :
     else
-        fail "无法停止 updater systemd service；已通过维护门禁但拒绝继续替换" >&2
+        fail "无法停止 updater systemd service；已通过维护门禁但拒绝继续替换" \
+             "Could not stop the updater systemd service. Replacement stopped after the maintenance check." >&2
         return 1
     fi
     if systemctl is-active --quiet "$UPDATER_SYSTEMD_UNIT_NAME"; then
-        fail "updater systemd service 停止后仍处于 active；拒绝继续替换" >&2
+        fail "updater systemd service 停止后仍处于 active；拒绝继续替换" \
+             "The updater systemd service is still active after stop. Replacement stopped." >&2
         return 1
     fi
 }
@@ -3808,7 +3978,8 @@ install_updater_binary() {
         if [[ "$binary_http_status" == "404" ]] \
             && stable_version=$(resolve_latest_stable_updater_version) \
             && [[ "$stable_version" != "$version" ]]; then
-            warn "v${version} 无对应 Release 资产（development 构建超前 stable），回退使用最近 stable v${stable_version} 的 updater" >&2
+            warn "v${version} 无对应 Release 资产（development 构建超前 stable），回退使用最近 stable v${stable_version} 的 updater" \
+                 "No updater exists for v${version}. Using the updater from stable v${stable_version}." >&2
             version="$stable_version"
             binary_url="$UPDATER_RELEASE_BASE_URL/v${version}/${asset}"
             sums_url="$UPDATER_RELEASE_BASE_URL/v${version}/SHA256SUMS"
@@ -3873,13 +4044,15 @@ install_updater_binary() {
     # including a stable fallback for an unreleased development version.
     if ! candidate_identity=$(TMPDIR="$UPDATER_STATE_DIR" "$binary_tmp" --identity) \
         || ! updater_identity_compatible <<< "$candidate_identity"; then
-        fail "下载的 Host Updater 不满足当前三镜像部署 contract；旧 binary 保持不变。请使用包含兼容 Updater 的 Release。" >&2
+        fail "下载的 Host Updater 不满足当前三镜像部署 contract；旧 binary 保持不变。请使用包含兼容 Updater 的 Release。" \
+             "The downloaded Host Updater is incompatible with the current three-image deployment. Install a compatible release." >&2
         updater_abort_acquisition "$lock_fd" "$binary_tmp" "$sums_tmp" "$binary_headers_tmp" "$sums_headers_tmp"
         return 1
     fi
     if [[ -n "$requested_release" ]] \
         && ! updater_identity_is_current "$requested_release" "$candidate_identity"; then
-        fail "下载的 Host Updater 发布构建过旧或身份无效；旧 binary 保持不变" >&2
+        fail "下载的 Host Updater 发布构建过旧或身份无效；旧 binary 保持不变" \
+             "The downloaded Host Updater is too old or its release identity is invalid. The installed binary was preserved." >&2
         updater_abort_acquisition "$lock_fd" "$binary_tmp" "$sums_tmp" "$binary_headers_tmp" "$sums_headers_tmp"
         return 1
     fi
@@ -3955,13 +4128,15 @@ updater_service_install() {
         --binary-path "$binary" \
         --compose-file "$COMPOSE_FILE" \
         --deployment-env "$UPDATER_DEPLOYMENT_ENV_FILE" "$@"; then
-        ok "updater systemd service 已安装、启用并启动"
+        ok "updater systemd service 已安装、启用并启动" "Installed, enabled and started the updater systemd service."
         return 0
     else
         service_rc=$?
     fi
-    fail "updater systemd service-install 失败；未能确认服务已启用并运行，请检查 systemctl（当前 binary 可能不支持 service-install）" >&2
-    fail "请先升级到包含 systemd service lifecycle 的 updater release，再运行: sudo ./start.sh updater reinstall" >&2
+    fail "updater systemd service-install 失败；未能确认服务已启用并运行，请检查 systemctl（当前 binary 可能不支持 service-install）" \
+         "Could not confirm that the updater systemd service is enabled and running. Check systemctl and the installed binary's service-install support." >&2
+    fail "请先升级到包含 systemd service lifecycle 的 updater release，再运行: sudo ./start.sh updater reinstall" \
+         "Install an updater release with systemd service support and run sudo ./start.sh updater reinstall." >&2
     return "$service_rc"
 }
 
@@ -3983,13 +4158,15 @@ updater_service_uninstall() {
         if ! updater_systemd_remove_residual_enable_link; then
             return 1
         fi
-        ok "updater systemd service 已停止、禁用并清理"
+        ok "updater systemd service 已停止、禁用并清理" "Stopped, disabled and removed the updater systemd service."
         return 0
     else
         service_rc=$?
     fi
-    fail "updater systemd service-uninstall 失败；binary 保留以便恢复，unit 清理状态需检查 systemctl" >&2
-    fail "请升级到包含 systemd service lifecycle 的 updater release，再运行: sudo ./start.sh updater uninstall" >&2
+    fail "updater systemd service-uninstall 失败；binary 保留以便恢复，unit 清理状态需检查 systemctl" \
+         "Could not remove the updater systemd service. The binary is available for recovery. Inspect the unit through systemctl." >&2
+    fail "请升级到包含 systemd service lifecycle 的 updater release，再运行: sudo ./start.sh updater uninstall" \
+         "Install an updater release with systemd service support and run sudo ./start.sh updater uninstall." >&2
     return "$service_rc"
 }
 
@@ -4103,7 +4280,7 @@ updater_install_release() {
     if updater_start_daemon "$@"; then
         :
     else
-        warn "updater 已安装但 daemon 启动失败" >&2
+        warn "updater 已安装但 daemon 启动失败" "The updater is installed, but the daemon failed to start." >&2
         return 1
     fi
 }
@@ -4208,7 +4385,7 @@ updater_reinstall_release() {
         start_rc=$?
         return "$start_rc"
     fi
-    ok "updater 已重新安装并启动"
+    ok "updater 已重新安装并启动" "Reinstalled and started the updater."
     local binary="${UPDATER_BINARY:-$UPDATER_STATE_DIR/sakura-ai-updater}"
     updater_backend status \
         --state-dir "$UPDATER_STATE_DIR" \
@@ -4278,7 +4455,7 @@ cmd_updater_uninstall() {
     if [[ -S "$UPDATER_SOCKET_PATH" || -L "$UPDATER_SOCKET_PATH" ]]; then
         rm -f -- "$UPDATER_SOCKET_PATH"
     fi
-    ok "updater 已卸载"
+    ok "updater 已卸载" "Uninstalled the updater."
 }
 
 # 拉起 updater daemon（install 与 ensure_updater_running 共用；避免递归）。
@@ -4295,11 +4472,11 @@ updater_start_daemon() {
         --binary-path "$binary" \
         --compose-file "$COMPOSE_FILE" \
         --deployment-env "$UPDATER_DEPLOYMENT_ENV_FILE" "$@"; then
-        fail "updater 启动失败" >&2
-        fail "  若无 binary，设 SAKURA_UPDATER_DEV=1 用源码模式" >&2
+        fail "updater 启动失败" "Could not start the updater." >&2
+        fail "  若无 binary，设 SAKURA_UPDATER_DEV=1 用源码模式" "  Set SAKURA_UPDATER_DEV=1 for source mode when no binary is installed." >&2
         return 1
     fi
-    ok "updater daemon 已运行"
+    ok "updater daemon 已运行" "The updater daemon is running."
 }
 
 # 生产 + unit 已加载时必须经 systemctl stop：裸 backend stop 在 daemon 超过
@@ -4322,13 +4499,14 @@ updater_stop_daemon() {
         if systemctl stop "$UPDATER_SYSTEMD_UNIT_NAME"; then
             :
         else
-            fail "无法停止 updater systemd service（systemctl stop 失败）" >&2
+            fail "无法停止 updater systemd service（systemctl stop 失败）" "Could not stop the updater systemd service. systemctl stop failed." >&2
             return 1
         fi
         if updater_socket_listener_responds; then
-            warn "updater socket 仍在监听（unit 外手动 daemon）；执行裸 backend stop 兜底" >&2
+            warn "updater socket 仍在监听（unit 外手动 daemon）；执行裸 backend stop 兜底" \
+                 "The updater socket still has a listener outside the systemd unit. Stopping the manual daemon." >&2
         else
-            ok "updater systemd service 已停止"
+            ok "updater systemd service 已停止" "Stopped the updater systemd service."
             return 0
         fi
     fi
@@ -4362,7 +4540,8 @@ ensure_updater_running() {
         return 0
     fi
     if [[ "$read_only_status" -eq 1 ]] && updater_uses_systemd; then
-        warn "host updater daemon 未运行；status 不会安装或启用 systemd service" >&2
+        warn "host updater daemon 未运行；status 不会安装或启用 systemd service" \
+             "The Host Updater daemon is stopped. The status command only reports its state." >&2
         return 1
     fi
     if updater_socket_listener_responds; then
@@ -4370,7 +4549,7 @@ ensure_updater_running() {
         fail "stop the verified listener process, then run: sudo ./start.sh updater install && sudo ./start.sh updater start" >&2
         return 1
     fi
-    warn "updater daemon 未运行，正在拉起..."
+    warn "updater daemon 未运行，正在拉起..." "The updater daemon is stopped. Starting it now."
 
     local install_rc
     if updater_binary_is_safe "$binary"; then
@@ -4440,8 +4619,9 @@ cmd_updater() {
                 --binary-path "$binary" "$@"
             ;;
         *)
-            fail "未知 updater 子命令: $action"
-            echo "用法: ./start.sh updater [install|reinstall|uninstall|start|stop|status|is-running]" >&2
+            fail "未知 updater 子命令: $action" "Unknown updater subcommand: $action"
+            ui_print "用法: ./start.sh updater [install|reinstall|uninstall|start|stop|status|is-running]" \
+                     "Usage: ./start.sh updater [install|reinstall|uninstall|start|stop|status|is-running]" >&2
             return 1
             ;;
     esac
@@ -4491,26 +4671,28 @@ cmd_status() {
         --state-dir "$UPDATER_STATE_DIR" \
         --socket-path "$UPDATER_SOCKET_PATH" \
         --binary-path "$binary" >/dev/null 2>&1; then
-        ok "host updater daemon 运行中"
+        ok "host updater daemon 运行中" "The Host Updater daemon is running."
     else
         if [[ "$build_active" -eq 1 ]]; then
-            warn "host updater daemon 未运行；部署仍在进行，等待应用健康后再恢复"
+            warn "host updater daemon 未运行；部署仍在进行，等待应用健康后再恢复" \
+                 "The Host Updater daemon is stopped. Recovery will wait until this deployment is healthy."
         elif updater_binary_is_safe "${UPDATER_BINARY:-$UPDATER_STATE_DIR/sakura-ai-updater}" \
             || [[ "${SAKURA_UPDATER_DEV:-0}" == "1" ]] \
             || updater_path_exists "${UPDATER_BINARY:-$UPDATER_STATE_DIR/sakura-ai-updater}"; then
             if ensure_updater_running --status; then
-                ok "host updater daemon 运行中"
+                ok "host updater daemon 运行中" "The Host Updater daemon is running."
             else
-                warn "host updater daemon 不可用"
+                warn "host updater daemon 不可用" "The Host Updater daemon is unavailable."
             fi
         elif updater_health_payload >/dev/null 2>&1; then
             if ensure_updater_running --status; then
-                ok "host updater daemon 运行中"
+                ok "host updater daemon 运行中" "The Host Updater daemon is running."
             else
-                warn "host updater daemon 不可用"
+                warn "host updater daemon 不可用" "The Host Updater daemon is unavailable."
             fi
         else
-            warn "host updater daemon 未运行；应用尚未健康，暂不尝试安装 updater"
+            warn "host updater daemon 未运行；应用尚未健康，暂不尝试安装 updater" \
+                 "The Host Updater daemon is stopped. It will be installed after the app is healthy."
         fi
     fi
 
@@ -4524,16 +4706,17 @@ cmd_status() {
         local phase
         phase=$(get_phase)
         echo ""
-        info "构建进程正在运行 (PID: $pid, 阶段: $phase)"
+        info "构建进程正在运行 (PID: $pid, 阶段: $phase)" "The build runner is active (PID $pid, phase $phase)."
         echo ""
-        echo "最近日志 (最后 20 行):"
+        ui_print "最近日志 (最后 20 行):" "Recent logs · last 20 lines"
         echo "──────────────────────────"
-        tail -20 "$BUILD_LOG" 2>/dev/null || echo "(无日志)"
+        tail -20 "$BUILD_LOG" 2>/dev/null || ui_print "(无日志)" "(No logs)"
         echo "──────────────────────────"
         echo ""
-        echo "使用 ./start.sh --attach 查看完整实时日志"
+        ui_print "使用 ./start.sh --attach 查看完整实时日志" "Run ./start.sh --attach to follow the live logs."
         if [[ "$runner_verified" -ne 1 ]]; then
-            warn "该进程缺少匹配的 starttime/command 元数据；请人工检查，脚本不会向其发送信号"
+            warn "该进程缺少匹配的 starttime/command 元数据；请人工检查，脚本不会向其发送信号" \
+                 "The runner process identity could not be verified from its start time and command. Inspect it manually."
         fi
     else
         local phase result
@@ -4541,12 +4724,12 @@ cmd_status() {
         result=$(get_result)
         echo ""
         if [[ "$phase" == "done" ]]; then
-            ok "上次启动流程已完成"
+            ok "上次启动流程已完成" "The last deployment completed."
         elif [[ "$phase" == "none" ]]; then
-            info "尚未运行过启动流程"
+            info "尚未运行过启动流程" "No deployment has been run."
         else
-            warn "上次流程在阶段 [$phase] 结束 (结果: ${result:-未知})"
-            echo "  重新运行 ./start.sh 可从中断处继续"
+            warn "上次流程在阶段 [$phase] 结束 (结果: ${result:-未知})" "The last run ended in phase $phase (result: ${result:-unknown})."
+            ui_print "  重新运行 ./start.sh 可从中断处继续" "  Rerun ./start.sh to resume from the last completed step."
         fi
         echo ""
     fi
@@ -4580,12 +4763,12 @@ cmd_attach() {
             fail "build.pid refers to a live process whose runner identity cannot be verified"
             exit 1
         fi
-        fail "没有正在进行的构建进程"
+        fail "没有正在进行的构建进程" "No build is running."
         exit 1
     fi
     local pid
     pid=$(runner_read_pid)
-    info "附加到构建日志 (Ctrl+C 退出查看，不会中断构建)..."
+    info "附加到构建日志 (Ctrl+C 退出查看，不会中断构建)..." "Following build logs. Press Ctrl+C to leave the build running in the background."
     if tail_build_log_until_runner_exits "$pid"; then
         show_setup_token_after_completed_deployment
     fi
@@ -4601,12 +4784,12 @@ cmd_stop() {
             fail "build.pid refers to a live process whose runner identity cannot be verified"
             exit 1
         fi
-        fail "没有正在进行的构建进程"
+        fail "没有正在进行的构建进程" "No build is running."
         exit 1
     fi
     local pid
     pid=$(runner_read_pid)
-    info "正在终止构建进程 (PID: $pid)..."
+    info "正在终止构建进程 (PID: $pid)..." "Stopping the build runner (PID $pid)…"
     runner_identity_matches || {
         fail "refusing to signal an unverified build runner"
         exit 1
@@ -4621,7 +4804,7 @@ cmd_stop() {
         runner_identity_matches && kill -KILL "$pid" 2>/dev/null || true
     fi
     clear_runner_identity
-    ok "已终止"
+    ok "已终止" "The build runner stopped."
 }
 
 # ============================================================
@@ -4648,7 +4831,7 @@ build_runner() {
 
     COMPOSE=$(detect_compose)
     if [[ -z "$COMPOSE" ]]; then
-        fail "Docker Compose 未安装"
+        fail "Docker Compose 未安装" "Docker Compose is required."
         set_phase "preflight" "fail"
         return 1
     fi
@@ -4667,19 +4850,20 @@ build_runner() {
             return 1
         }
         if [[ "$prod" == "true" ]]; then
-            info "生产模式：延迟 sandboxd 启动，待 Web/sandboxd/runner 全部拉取并校验后提交部署状态"
+            info "生产模式：延迟 sandboxd 启动，待 Web/sandboxd/runner 全部拉取并校验后提交部署状态" \
+                 "Production mode will start sandboxd and commit the deployment after all three images are downloaded and verified."
         elif ! ensure_sandboxd_running "$prod"; then
             set_phase "preflight" "fail"
             return 1
         fi
     else
-        info "跳过 sandboxd 生命周期（source/local 或 Agent 已禁用）"
+        info "跳过 sandboxd 生命周期（source/local 或 Agent 已禁用）" "Skipping standalone sandboxd for source/local or disabled Agent mode."
     fi
 
     if $prod; then
         # 生产模式：镜像不可变，跳过本地构建判定（requirements/Dockerfile 哈希），
         # 直接拉取 GHCR 已发布镜像；--rebuild 仅表示重新 up -d 拉取最新镜像
-        info "生产模式：跳过本地构建，直接拉取镜像"
+        info "生产模式：跳过本地构建，直接拉取镜像" "Production mode will pull images from the registry."
     else
         if [[ -f "requirements.txt" ]]; then
             current_hash=$(md5sum requirements.txt | awk '{print $1}')
@@ -4689,19 +4873,19 @@ build_runner() {
         fi
 
         if [[ "$rebuild" == "true" ]]; then
-            info "强制重建模式"
+            info "强制重建模式" "Forcing an image rebuild."
             need_build=true
         elif [[ ! -f "$HASH_FILE" ]]; then
-            info "首次部署，需要构建镜像"
+            info "首次部署，需要构建镜像" "Building images for the first deployment."
             need_build=true
         elif [[ -f "$DOCKERFILE_HASH_FILE" ]] && [[ "$dockerfile_hash" != "$(cat "$DOCKERFILE_HASH_FILE")" ]]; then
-            info "检测到 Dockerfile 变更，需要重建镜像"
+            info "检测到 Dockerfile 变更，需要重建镜像" "The Dockerfile changed. Rebuilding images."
             need_build=true
         elif [[ "$current_hash" != "$(cat "$HASH_FILE")" ]]; then
-            info "检测到依赖变更，将使用临时容器安装新依赖"
+            info "检测到依赖变更，将使用临时容器安装新依赖" "Dependencies changed. Installing them in a temporary container."
             need_pip=true
         else
-            ok "依赖未变更，跳过构建"
+            ok "依赖未变更，跳过构建" "Dependencies are up to date."
         fi
     fi
 
@@ -4719,14 +4903,14 @@ build_runner() {
     # --- build ---
     if $need_build; then
         set_phase "build"
-        info "停止现有容器..."
+        info "停止现有容器..." "Stopping existing containers…"
         $COMPOSE down >> "$BUILD_LOG" 2>&1 || true
 
-        info "构建并启动服务..."
+        info "构建并启动服务..." "Building images and starting services…"
         if $COMPOSE up -d --build >> "$BUILD_LOG" 2>&1; then
             echo "$current_hash" > "$HASH_FILE"
             [[ -n "$dockerfile_hash" ]] && echo "$dockerfile_hash" > "$DOCKERFILE_HASH_FILE"
-            ok "镜像构建完成，依赖哈希已更新"
+            ok "镜像构建完成，依赖哈希已更新" "Built images and recorded the dependency hash."
         else
             set_phase "build" "fail"
             return 1
@@ -4734,10 +4918,10 @@ build_runner() {
     # --- pip install ---
     elif $need_pip; then
         set_phase "pip"
-        info "停止现有容器..."
+        info "停止现有容器..." "Stopping existing containers…"
         $COMPOSE down >> "$BUILD_LOG" 2>&1 || true
 
-        info "在临时容器内安装新依赖..."
+        info "在临时容器内安装新依赖..." "Installing dependencies in a temporary container…"
         local temp_container="sakura-ai-pip-${current_hash:0:8}"
         local image_tag="sakura-ai:pip-${current_hash:0:8}"
         docker rm -f "$temp_container" >/dev/null 2>&1 || true
@@ -4747,24 +4931,24 @@ build_runner() {
             sakura-ai:latest \
             sh -c "pip install -r /app/requirements.txt" >> "$BUILD_LOG" 2>&1; then
 
-            info "将依赖写入镜像 $image_tag ..."
+            info "将依赖写入镜像 $image_tag ..." "Adding dependencies to image $image_tag…"
             docker commit \
                 --change 'CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]' \
                 "$temp_container" "$image_tag" >> "$BUILD_LOG" 2>&1
             docker tag "$image_tag" sakura-ai:latest >> "$BUILD_LOG" 2>&1
             docker rm -f "$temp_container" >/dev/null 2>&1 || true
             echo "$current_hash" > "$HASH_FILE"
-            ok "依赖安装完成，镜像已更新"
+            ok "依赖安装完成，镜像已更新" "Installed dependencies and updated the image."
 
             set_phase "start"
-            info "启动服务（已更新依赖镜像）..."
+            info "启动服务（已更新依赖镜像）..." "Starting services with the updated image…"
             $COMPOSE up -d >> "$BUILD_LOG" 2>&1
         else
-            warn "临时容器 pip install 失败，自动回退到重建镜像..."
+            warn "临时容器 pip install 失败，自动回退到重建镜像..." "Dependency installation in the temporary container failed. Rebuilding the image."
             docker rm -f "$temp_container" >/dev/null 2>&1 || true
             if $COMPOSE up -d --build >> "$BUILD_LOG" 2>&1; then
                 echo "$current_hash" > "$HASH_FILE"
-                ok "镜像重建完成，依赖哈希已更新"
+                ok "镜像重建完成，依赖哈希已更新" "Rebuilt the image and recorded the dependency hash."
             else
                 set_phase "pip" "fail"
                 return 1
@@ -4773,12 +4957,14 @@ build_runner() {
     # --- prod: 拉取 GHCR 镜像部署 ---
     elif $prod; then
         if [[ "$rebuild" == "true" ]]; then
-            info "--rebuild 生产模式：重新拉取最新镜像"
+            info "--rebuild 生产模式：重新拉取最新镜像" "Production --rebuild will pull the latest images again."
         fi
         set_phase "pull"
-        info "解析并拉取生产 Web/sandboxd/runner 镜像（成功后才提交 deployment.env）"
+        info "解析并拉取生产 Web/sandboxd/runner 镜像（成功后才提交 deployment.env）" \
+             "Resolving and pulling the production Web, sandboxd and runner images before committing deployment.env."
         if ! production_prepare_and_pull_images; then
-            fail "无法完成生产三镜像解析/拉取/inspect；权威 deployment.env 保持旧状态" >&2
+            fail "无法完成生产三镜像解析/拉取/inspect；权威 deployment.env 保持旧状态" \
+                 "Could not resolve, pull or verify the three production images. The deployment.env file was preserved." >&2
             set_phase "pull" "fail"
             return 1
         fi
@@ -4786,15 +4972,16 @@ build_runner() {
         # All image pulls and inspections have succeeded.  Only now may the
         # old containers be stopped and the independently managed sandboxd be
         # converged to the same immutable release pair.
-        info "启动服务..."
+        info "启动服务..." "Starting services…"
         $COMPOSE down >> "$BUILD_LOG" 2>&1 || true
         if sandbox_lifecycle_enabled "$prod" && ! sandbox_start_container "$prod"; then
-            fail "sandboxd 启动失败；部署事务将回退到执行前状态（全新安装不保留 deployment.env），Web 不启动" >&2
+            fail "sandboxd 启动失败；部署事务将回退到执行前状态（全新安装不保留 deployment.env），Web 不启动" \
+                 "sandboxd failed to start. Rolling back the deployment transaction. Web startup stopped." >&2
             set_phase "start" "fail"
             return 1
         fi
         if $COMPOSE up -d >> "$BUILD_LOG" 2>&1; then
-            ok "服务已启动"
+            ok "服务已启动" "Services started."
         else
             set_phase "start" "fail"
             return 1
@@ -4802,19 +4989,19 @@ build_runner() {
     else
         # 无需构建
         set_phase "start"
-        info "停止现有容器..."
+        info "停止现有容器..." "Stopping existing containers…"
         $COMPOSE down >> "$BUILD_LOG" 2>&1 || true
-        info "启动服务（无构建）..."
+        info "启动服务（无构建）..." "Starting services with existing images…"
         $COMPOSE up -d >> "$BUILD_LOG" 2>&1
     fi
 
     # --- health check ---
     set_phase "health"
-    info "等待服务启动..."
+    info "等待服务启动..." "Waiting for services…"
     local elapsed=0
     while [[ $elapsed -lt $HEALTH_TIMEOUT ]]; do
         if curl -sf http://localhost:8000/health >/dev/null 2>&1; then
-            ok "服务已就绪 (${elapsed}s)"
+            ok "服务已就绪 (${elapsed}s)" "Services became ready in ${elapsed}s."
             break
         fi
         sleep 3
@@ -4825,12 +5012,13 @@ build_runner() {
 
     if [[ $elapsed -ge $HEALTH_TIMEOUT ]]; then
         if [[ "$prod" == "true" ]]; then
-            fail "服务启动超时 (${HEALTH_TIMEOUT}s)；权威 deployment.env 保持旧状态" >&2
+            fail "服务启动超时 (${HEALTH_TIMEOUT}s)；权威 deployment.env 保持旧状态" \
+                 "Services did not become ready in ${HEALTH_TIMEOUT}s. The deployment.env file was preserved." >&2
             $COMPOSE down >> "$BUILD_LOG" 2>&1 || true
             set_phase "health" "fail"
             return 1
         else
-            warn "服务启动超时 (${HEALTH_TIMEOUT}s)"
+            warn "服务启动超时 (${HEALTH_TIMEOUT}s)" "Services did not become ready in ${HEALTH_TIMEOUT}s."
         fi
     fi
 
@@ -4851,7 +5039,8 @@ build_runner() {
     # sole authoritative replacement in the direct --prod path.
     if [[ "$prod" == "true" ]]; then
         if ! production_commit_env_stage; then
-            fail "生产 deployment.env 提交失败；恢复旧状态并拒绝完成部署" >&2
+            fail "生产 deployment.env 提交失败；恢复旧状态并拒绝完成部署" \
+                 "Could not commit production deployment.env. The previous deployment state will be restored." >&2
             set_phase "health" "fail"
             return 1
         fi
@@ -4872,13 +5061,14 @@ build_runner() {
         if ensure_updater_running; then
             :
         else
-            fail "生产 Host Updater 未能安装并启用 systemd service；部署未完成" >&2
+            fail "生产 Host Updater 未能安装并启用 systemd service；部署未完成" \
+                 "Could not install and enable the Host Updater systemd service. Deployment is incomplete." >&2
             set_phase "start" "fail"
             return 1
         fi
     else
         # host updater daemon 恢复（spec §11.4）
-        ensure_updater_running || warn "updater daemon 未拉起（更新功能不可用，服务不受影响）"
+        ensure_updater_running || warn "updater daemon 未拉起（更新功能不可用，服务不受影响）" "The updater daemon did not start. Services are available. Updates require the daemon."
     fi
 
     # --- done ---
@@ -4886,9 +5076,9 @@ build_runner() {
 
     echo "" >> "$BUILD_LOG"
     echo "==============================" >> "$BUILD_LOG"
-    ok "启动流程完成" | tee -a "$BUILD_LOG"
+    ok "启动流程完成" "Deployment completed." | tee -a "$BUILD_LOG"
     echo "" >> "$BUILD_LOG"
-    echo "服务状态:" >> "$BUILD_LOG"
+    ui_print "服务状态:" "Service status" >> "$BUILD_LOG"
     $COMPOSE ps >> "$BUILD_LOG" 2>&1 || true
     echo "" >> "$BUILD_LOG"
 
@@ -4912,25 +5102,33 @@ build_runner() {
 UI_TITLE=""
 UI_LINES=()
 
-ui_title() { UI_TITLE="$1"; }
+ui_title() { UI_TITLE=$(ui_text "$@"); }
 ui_reset() { UI_LINES=(); }
 ui_blank() { UI_LINES+=(""); }
-ui_line()  { UI_LINES+=("$1"); }
+ui_line()  { UI_LINES+=("$(ui_text "$@")"); }
+ui_section() {
+    ui_blank
+    ui_line "$CYAN$(ui_text "$@")$RESET"
+}
 
 ui_render() {
-    clear 2>/dev/null || printf '\033[2J\033[H'
-    echo -e "${BOLD}${UI_TITLE}${RESET}"
-    echo -e "${BOLD}==========================${RESET}"
+    if [[ -n "$BOLD" ]]; then
+        clear 2>/dev/null || printf '\033[2J\033[H'
+    fi
+    ui_header "$UI_TITLE"
     local line
     for line in ${UI_LINES[@]+"${UI_LINES[@]}"}; do
-        echo -e "$line"
+        printf '%s\n' "$line"
     done
     ui_reset
 }
 
 # 交互动作结束后暂停，等待回车再重绘画面。
 ui_pause() {
-    local prompt="${1:-按回车键返回菜单...}" _
+    local prompt="${1:-}" _
+    if [[ -z "$prompt" ]]; then
+        prompt=$(ui_text "按回车键返回菜单…" "Press Enter to return to the menu…")
+    fi
     echo ""
     read -rp "$prompt" _ || exit 0
 }
@@ -5103,16 +5301,16 @@ ensure_image_updater_current() {
         fail "refusing unsafe updater executable: $binary" >&2
         return 126
     fi
-    info "检查 Host Updater 最新稳定 Release..."
+    info "检查 Host Updater 最新稳定 Release..." "Checking the latest stable Host Updater release…"
     if ! release=$(resolve_latest_stable_updater_version); then
-        fail "无法检查 Host Updater Release；未提交应用更新" >&2
+        fail "无法检查 Host Updater Release；未提交应用更新" "Could not check the Host Updater release. The update was not submitted." >&2
         return 1
     fi
     installed_identity=$(updater_installed_identity 2>/dev/null) || installed_identity=""
     running_identity=$(updater_ipc_get /v1/status) || running_identity=""
     if updater_identity_is_current "$release" "$installed_identity"; then
         if ! updater_identity_is_current "$release" "$running_identity" "$installed_identity"; then
-            info "同步 Host Updater 运行进程与已安装构建..."
+            info "同步 Host Updater 运行进程与已安装构建..." "Synchronizing the installed Host Updater with its running process…"
             updater_prepare_stop || return $?
             if updater_stop_daemon; then
                 :
@@ -5124,24 +5322,26 @@ ensure_image_updater_current() {
         fi
         ensure_updater_running || return $?
     else
-        info "升级 Host Updater 到 v${release}..."
+        info "升级 Host Updater 到 v${release}..." "Upgrading Host Updater to v${release}…"
         updater_reinstall_release "$release" || return $?
     fi
     installed_identity=$(updater_installed_identity 2>/dev/null) || return 1
     running_identity=$(updater_ipc_get /v1/status) || return 1
     if ! updater_identity_is_current "$release" "$installed_identity" \
         || ! updater_identity_is_current "$release" "$running_identity" "$installed_identity"; then
-        fail "Host Updater 构建身份未同步；未提交应用更新" >&2
+        fail "Host Updater 构建身份未同步；未提交应用更新" \
+             "The running Host Updater does not match the installed build. The update was not submitted." >&2
         return 1
     fi
-    ok "Host Updater 发布构建与运行进程已就绪"
+    ok "Host Updater 发布构建与运行进程已就绪" "The installed and running Host Updater builds match."
 }
 
 require_image_updater_transaction() {
     ensure_image_updater_current || return $?
     if ! updater_daemon_is_running; then
-        fail "生产镜像更新需要可用的 host updater daemon；拒绝 Web-only Compose fallback" >&2
-        fail "请先执行: sudo ./start.sh updater start" >&2
+        fail "生产镜像更新需要可用的 host updater daemon；拒绝 Web-only Compose fallback" \
+             "Production image updates require a working Host Updater daemon." >&2
+        fail "请先执行: sudo ./start.sh updater start" "Start it with sudo ./start.sh updater start." >&2
         return 1
     fi
     updater_ipc_get /v1/status | updater_identity_compatible || return 1
@@ -5223,14 +5423,15 @@ updater_submit_image_transaction() {
         fi
     elif [[ "$channel" == "development" ]]; then
         if ! body=$(updater_development_target_body "$image"); then
-            fail "无法从当前 development 镜像构造 updater 结构化 target；请使用 WebUI 选择精确版本" >&2
+            fail "无法从当前 development 镜像构造 updater 结构化 target；请使用 WebUI 选择精确版本" \
+                 "Could not build a verified updater target from the development image. Choose an exact version in the WebUI." >&2
             return 1
         fi
         if [[ "$confirm" == "true" ]]; then
             body="${body%?},\"confirm_channel_switch\":true}"
         fi
     else
-        fail "无法识别目标频道: $channel" >&2
+        fail "无法识别目标频道: $channel" "Unknown target channel: $channel" >&2
         return 1
     fi
 
@@ -5244,7 +5445,8 @@ updater_submit_image_transaction() {
         --write-out '%{http_code}' \
         http://localhost/v1/update); then
         rm -f -- "$body_file"
-        fail "无法连接 host updater daemon；拒绝 Web-only Compose fallback" >&2
+        fail "无法连接 host updater daemon；拒绝 Web-only Compose fallback" \
+             "Could not connect to the Host Updater daemon. The update was not submitted." >&2
         return 1
     fi
     payload=$(cat "$body_file" 2>/dev/null) || payload=""
@@ -5252,14 +5454,14 @@ updater_submit_image_transaction() {
 
     if [[ "$http_status" =~ ^2[0-9][0-9]$ ]]; then
         if ! job_id=$(updater_ipc_field job_id "$payload"); then
-            fail "updater 响应缺少 job_id: $payload" >&2
+            fail "updater 响应缺少 job_id: $payload" "The updater response had no job_id: $payload" >&2
             return 1
         fi
         if updater_ipc_wait_job "$job_id"; then
-            ok "镜像更新完成"
+            ok "镜像更新完成" "Image update completed."
             return 0
         fi
-        fail "镜像更新未成功 (job: $job_id)" >&2
+        fail "镜像更新未成功 (job: $job_id)" "Image update failed (job $job_id)." >&2
         updater_ipc_show_job_logs "$job_id"
         return 1
     fi
@@ -5270,25 +5472,27 @@ updater_submit_image_transaction() {
             diagnosis="${summary%%$'\n'*}"
             case "$diagnosis" in
                 already_current)
-                    ok "${channel} 频道完整部署已一致，无需更新"
+                    ok "${channel} 频道完整部署已一致，无需更新" "The full ${channel} channel deployment is already up to date."
                     return 0 ;;
                 current_identity_invalid)
-                    fail "updater 无法验证当前部署，不能安全执行镜像更新" >&2
-                    warn "停服更新需要已保存的不可变镜像和匹配的本地镜像身份；请检查下方失败项及 deployment.env，确认频道不能跳过镜像校验" >&2 ;;
+                    fail "updater 无法验证当前部署，不能安全执行镜像更新" "The updater could not verify the current deployment. The image update stopped." >&2
+                    warn "停服更新需要已保存的不可变镜像和匹配的本地镜像身份；请检查下方失败项及 deployment.env，确认频道不能跳过镜像校验" \
+                         "An offline update requires saved immutable image references and matching local image identities. Review the checks below and deployment.env." >&2 ;;
                 channel_confirmation_required)
-                    fail "updater 无法确认当前运行频道与目标 ${channel} 一致" >&2
-                    warn "请先检查服务运行状态；确需选择目标频道时，用菜单 [11] 显式确认，镜像标签本身不代表运行频道" >&2 ;;
-                *) fail "updater 预检未通过 (422):" >&2 ;;
+                    fail "updater 无法确认当前运行频道与目标 ${channel} 一致" "The updater could not confirm that the current channel is ${channel}." >&2
+                    warn "请先检查服务运行状态；确需选择目标频道时，用菜单 [11] 显式确认，镜像标签本身不代表运行频道" \
+                         "Check the service status. To select a different channel, use menu item [11] to confirm it explicitly." >&2 ;;
+                *) fail "updater 预检未通过 (422):" "Updater preflight rejected the update (422)." >&2 ;;
             esac
             printf '%s\n' "${summary#*$'\n'}" >&2
             return 1
         fi
-        fail "updater 预检未通过 (422):" >&2
+        fail "updater 预检未通过 (422):" "Updater preflight rejected the update (422)." >&2
         echo "$payload" >&2
         return 1
     fi
 
-    fail "updater 更新提交失败 (HTTP $http_status): $payload" >&2
+    fail "updater 更新提交失败 (HTTP $http_status): $payload" "Could not submit the updater job (HTTP $http_status): $payload" >&2
     return 1
 }
 
@@ -5302,12 +5506,12 @@ updater_has_active_job() {
 # 轮询 job 直至终态（success / failed / rolled_back）。
 updater_ipc_wait_job() {
     local job_id="$1" payload state last="" elapsed=0
-    info "等待 updater job 完成 ($job_id)..."
+    info "等待 updater job 完成 ($job_id)..." "Waiting for updater job $job_id…"
     while true; do
         payload=$(updater_ipc_get "/v1/jobs/$job_id") || payload=""
         if state=$(updater_ipc_field state "$payload"); then
             if [[ "$state" != "$last" ]]; then
-                info "job 状态: $state"
+                info "job 状态: $state" "Job status: $state"
                 last="$state"
             fi
             case "$state" in
@@ -5319,7 +5523,8 @@ updater_ipc_wait_job() {
             esac
         fi
         if [[ "$elapsed" -ge "$UPDATE_JOB_TIMEOUT" ]]; then
-            warn "等待超时 (${UPDATE_JOB_TIMEOUT}s)；job 可能仍在后台执行"
+            warn "等待超时 (${UPDATE_JOB_TIMEOUT}s)；job 可能仍在后台执行" \
+                 "Stopped waiting after ${UPDATE_JOB_TIMEOUT}s. The job may still be running in the background."
             return 1
         fi
         sleep 2
@@ -5332,11 +5537,11 @@ updater_ipc_show_job_logs() {
     local job_id="$1" payload
     payload=$(updater_ipc_get "/v1/jobs/$job_id/logs") || payload=""
     if [[ -z "$payload" ]]; then
-        warn "无法获取 job 日志"
+        warn "无法获取 job 日志" "Could not retrieve job logs."
         return 0
     fi
     echo ""
-    info "job 日志 (原始 JSON):"
+    info "job 日志 (原始 JSON):" "Job logs · raw JSON"
     echo "$payload"
 }
 
@@ -5348,15 +5553,16 @@ require_image_deployment() {
     local mode
     mode=$(read_deployment_mode)
     if [[ "$mode" != "image" ]]; then
-        warn "当前部署模式不是生产镜像 (${mode:-未初始化})；该操作仅适用于 image 部署"
-        info "可先执行「生产镜像部署」完成 image 模式初始化"
+        warn "当前部署模式不是生产镜像 (${mode:-未初始化})；该操作仅适用于 image 部署" \
+             "This action requires a production image deployment. Current mode: ${mode:-uninitialized}."
+        info "可先执行「生产镜像部署」完成 image 模式初始化" "Use Deploy production images to initialize image mode."
         return 1
     fi
 }
 
 require_idle_image_deployment() {
     if is_running; then
-        warn "后台部署正在进行；请等待完成或先停止正在进行的构建"
+        warn "后台部署正在进行；请等待完成或先停止正在进行的构建" "A deployment is in progress. Wait for it to complete or stop the build."
         return 1
     fi
     if runner_pid_is_live; then
@@ -5364,7 +5570,7 @@ require_idle_image_deployment() {
         return 1
     fi
     if updater_daemon_is_running && updater_has_active_job; then
-        warn "updater 正在执行更新 job；请等待其完成后再操作"
+        warn "updater 正在执行更新 job；请等待其完成后再操作" "The updater is running an update job. Wait for it to finish."
         return 1
     fi
 }
@@ -5391,7 +5597,7 @@ menu_health_summary() {
 # 轮询 /health 直至就绪；成功后打印运行版本与频道。
 menu_wait_healthy() {
     local elapsed=0 payload version channel revision pattern
-    info "等待服务启动..."
+    info "等待服务启动..." "Waiting for services…"
     while [[ "$elapsed" -lt "$HEALTH_TIMEOUT" ]]; do
         payload=$(curl --silent --connect-timeout 2 --max-time 5 \
             -H 'Accept: application/json' "$UPDATER_HEALTH_URL" 2>/dev/null) || payload=""
@@ -5407,13 +5613,13 @@ menu_wait_healthy() {
             if [[ "$channel" == "development" && "$payload" =~ $pattern ]]; then
                 revision="+${BASH_REMATCH[1]:0:7}"
             fi
-            ok "服务已就绪: v${version} (${channel:-unknown}${revision})"
+            ok "服务已就绪: v${version} (${channel:-unknown}${revision})" "Services are ready on v${version} (${channel:-unknown}${revision})."
             return 0
         fi
         sleep 3
         elapsed=$((elapsed + 3))
     done
-    warn "服务启动超时 (${HEALTH_TIMEOUT}s)"
+    warn "服务启动超时 (${HEALTH_TIMEOUT}s)" "Services did not become ready in ${HEALTH_TIMEOUT}s."
     return 1
 }
 
@@ -5427,7 +5633,7 @@ apply_channel_image() {
         return 1
     fi
     if ! channel_tag=$(channel_alias "$channel"); then
-        fail "无法识别目标频道: $channel"
+        fail "无法识别目标频道: $channel" "Unknown target channel: $channel"
         return 1
     fi
     repository=$(image_repo_of "$(read_deployment_value "SAKURA_AI_IMAGE")")
@@ -5436,30 +5642,30 @@ apply_channel_image() {
     fi
     image="$repository:$channel_tag"
 
-    info "拉取镜像: $image"
+    info "拉取镜像: $image" "Pulling image $image."
     docker_pull_native_progress "$image" || return 1
 
     if ! digest=$(image_digest_of "$image"); then
-        fail "无法解析镜像 digest: $image"
+        fail "无法解析镜像 digest: $image" "Could not resolve the image digest for $image."
         return 1
     fi
     image="$image@$digest"
 
     write_deployment_env_image "$image" || return 1
-    ok "部署状态已指向: $image"
+    ok "部署状态已指向: $image" "Deployment state now points to $image."
 
     select_compose_for_operation true || return 1
     compose_cmd=$(detect_compose)
     if [[ -z "$compose_cmd" ]]; then
-        fail "Docker Compose 未安装"
+        fail "Docker Compose 未安装" "Docker Compose is required."
         return 1
     fi
     COMPOSE="$compose_cmd"
-    info "应用新镜像..."
+    info "应用新镜像..." "Applying the new image…"
     $COMPOSE up -d || return 1
     menu_wait_healthy
     # 与 do_start 一致：镜像部署完成后自动拉起 host updater daemon（失败不阻断）
-    ensure_updater_running || warn "updater daemon 未拉起（更新功能不可用，服务不受影响）"
+    ensure_updater_running || warn "updater daemon 未拉起（更新功能不可用，服务不受影响）" "The updater daemon did not start. Services are available. Updates require the daemon."
 }
 
 # 更新当前频道的镜像到最新（菜单 [3]）。image/production 模式所有更新都
@@ -5474,11 +5680,12 @@ cmd_update_image() {
 
     image=$(read_deployment_value "SAKURA_AI_IMAGE")
     channel=$(image_channel_of "$image")
-    info "当前镜像: ${image:-未记录}"
-    info "目标频道: $channel"
+    info "当前镜像: ${image:-未记录}" "Current image: ${image:-unrecorded}"
+    info "目标频道: $channel" "Target channel: $channel"
 
     if [[ "$channel" != "stable" && "$channel" != "development" ]]; then
-        fail "当前镜像无法识别频道；镜像更新仅支持 stable/development 别名"
+        fail "当前镜像无法识别频道；镜像更新仅支持 stable/development 别名" \
+             "Could not identify the current channel. Image updates support stable and development aliases."
         return 1
     fi
     target_image="$image"
@@ -5486,17 +5693,18 @@ cmd_update_image() {
         # The saved pin identifies the baseline, not the newest deployment.
         # Resolve the complete channel manifest without changing local state.
         if ! resolved=$(production_resolve_dev_deployment); then
-            fail "无法解析 development 频道最新完整部署；未提交更新" >&2
+            fail "无法解析 development 频道最新完整部署；未提交更新" \
+                 "Could not resolve the latest complete development deployment. The update was not submitted." >&2
             return 1
         fi
         target_image="${resolved%%$'\n'*}"
         if ! production_dev_web_reference_is_safe "$target_image"; then
-            fail "development 频道返回了无效的目标镜像；未提交更新" >&2
+            fail "development 频道返回了无效的目标镜像；未提交更新" "The development channel returned an invalid image. The update was not submitted." >&2
             return 1
         fi
-        info "目标镜像: $target_image"
+        info "目标镜像: $target_image" "Target image: $target_image"
     fi
-    info "通过 host updater daemon 执行 ${channel} 三镜像事务..."
+    info "通过 host updater daemon 执行 ${channel} 三镜像事务..." "Starting a three-image ${channel} update through the Host Updater daemon…"
     updater_submit_image_transaction "$channel" "$target_image" false
 }
 
@@ -5506,15 +5714,15 @@ menu_prod_deploy() {
     local mode choice
     mode=$(read_deployment_mode)
     if [[ "$mode" == "image" ]]; then
-        info "已存在镜像部署；沿用当前频道（切换频道请用菜单 [11]）"
+        info "已存在镜像部署；沿用当前频道（切换频道请用菜单 [11]）" "Using the existing image deployment's channel. Use menu item [11] to switch channels."
         do_start false true
         return
     fi
     echo ""
-    info "选择镜像频道:"
-    echo "  [1] 正式  — 稳定 Release 镜像，经 manifest 校验后部署"
-    echo "  [2] 开发  — 最新 develop 构建镜像（三镜像同一 dev 构建部署）"
-    read -rp "  请选择频道 [1]: " choice || return 0
+    info "选择镜像频道:" "Select an image channel"
+    ui_print "  [1] 正式  — 稳定 Release 镜像，经 manifest 校验后部署" "  [1] Stable · verified release images"
+    ui_print "  [2] 开发  — 最新 develop 构建镜像（三镜像同一 dev 构建部署）" "  [2] Development · latest matching three-image build from develop"
+    read -rp "$(ui_text "  请选择频道 [1]: " "  Choose channel [1] ")" choice || return 0
     case "$choice" in
         2) export SAKURA_DEPLOY_CHANNEL=development ;;
         *) unset SAKURA_DEPLOY_CHANNEL || true ;;
@@ -5539,36 +5747,39 @@ cmd_switch_channel() {
     fi
 
     echo ""
-    info "当前镜像: ${image:-未记录}"
-    info "当前频道: $channel"
+    info "当前镜像: ${image:-未记录}" "Current image: ${image:-unrecorded}"
+    info "当前频道: $channel" "Current channel: $channel"
     echo ""
-    echo -e "  ${BOLD}[1]${RESET} stable      正式频道 ($repository:latest)"
-    echo -e "  ${BOLD}[2]${RESET} development 开发频道（首次部署会解析最新 dev 构建）"
-    echo -e "  ${BOLD}[0]${RESET} 取消"
+    ui_print "  ${BOLD}[1]${RESET} stable      正式频道 ($repository:latest)" \
+             "  ${BOLD}[1]${RESET} stable · release images ($repository:latest)"
+    ui_print "  ${BOLD}[2]${RESET} development 开发频道（首次部署会解析最新 dev 构建）" \
+             "  ${BOLD}[2]${RESET} development · latest development build on first deployment"
+    ui_print "  ${BOLD}[0]${RESET} 取消" "  ${BOLD}[0]${RESET} Cancel"
     echo ""
-    read -rp "  切换到: " choice
+    read -rp "$(ui_text "  切换到: " "  Switch to ")" choice
     case "$choice" in
         1) target=stable ;;
         2) target=development ;;
-        *) info "已取消"; return 0 ;;
+        *) info "已取消" "Cancelled."; return 0 ;;
     esac
 
     if [[ "$target" == "$channel" ]]; then
-        info "已保存的镜像属于 $target 频道；确认后将执行频道内更新"
+        info "已保存的镜像属于 $target 频道；确认后将执行频道内更新" "The saved image belongs to $target. Confirm to update within that channel."
     else
-        warn "切换频道会更新三镜像部署并重启服务"
+        warn "切换频道会更新三镜像部署并重启服务" "Switching channels updates all three images and restarts the services."
     fi
     # The persisted tag is not runtime identity. Even selecting the same saved
     # channel needs an explicit answer before sending the updater confirmation.
-    if ! read -rp "  确认以 $target 频道执行三镜像更新? (y/N): " confirm || [[ ! "$confirm" =~ ^[yY]$ ]]; then
-        info "已取消"
+    if ! read -rp "$(ui_text "  确认以 $target 频道执行三镜像更新? (y/N): " "  Update all three images on $target? [y/N] ")" confirm || [[ ! "$confirm" =~ ^[yY]$ ]]; then
+        info "已取消" "Cancelled."
         return 0
     fi
     if [[ "$target" == "development" && "$channel" != "development" ]]; then
-        fail "从 stable 切换 development 需要 updater 可验证的结构化 development target；请使用 WebUI 选择精确版本" >&2
+        fail "从 stable 切换 development 需要 updater 可验证的结构化 development target；请使用 WebUI 选择精确版本" \
+             "Switching from stable to development requires an updater-verifiable target. Choose an exact version in the WebUI." >&2
         return 1
     fi
-    info "通过 host updater daemon 执行 ${target} 三镜像事务..."
+    info "通过 host updater daemon 执行 ${target} 三镜像事务..." "Starting a three-image ${target} update through the Host Updater daemon…"
     updater_submit_image_transaction "$target" "$image" true
 }
 
@@ -5581,54 +5792,55 @@ render_main_menu() {
     local mode mode_label image channel health phase daemon
     mode=$(read_deployment_mode)
     case "$mode" in
-        image)  mode_label="image (生产镜像)" ;;
-        source) mode_label="source (源码构建)" ;;
-        *)      mode_label="未初始化" ;;
+        image)  mode_label=$(ui_text "image (生产镜像)" "image (production images)") ;;
+        source) mode_label=$(ui_text "source (源码构建)" "source (local build)") ;;
+        *)      mode_label=$(ui_text "未初始化" "Uninitialized") ;;
     esac
     image=$(read_deployment_value "SAKURA_AI_IMAGE")
     channel=$(image_channel_of "$image")
-    health=$(menu_health_summary) || health="不可达"
+    health=$(menu_health_summary) || health=$(ui_text "不可达" "Unavailable")
     phase=$(get_phase)
     if is_running; then
-        phase="部署进行中 ($phase)"
+        phase=$(ui_text "部署进行中 ($phase)" "Deploying ($phase)")
     else
-        phase="空闲 (上次: $phase)"
+        phase=$(ui_text "空闲 (上次: $phase)" "Idle (last phase: $phase)")
     fi
     if updater_daemon_is_running; then
-        daemon="运行中"
+        daemon=$(ui_text "运行中" "Running")
     else
-        daemon="未运行"
+        daemon=$(ui_text "未运行" "Stopped")
     fi
 
-    ui_title "Sakura AI 管理菜单"
+    ui_title "Sakura AI 管理菜单" "Sakura AI management"
     ui_blank
-    ui_line "  ${DIM}部署模式: ${mode_label}${RESET}"
+    ui_line "  ${DIM}部署模式: ${mode_label}${RESET}" "  ${DIM}Deployment mode: ${mode_label}${RESET}"
     if [[ "$mode" == "image" ]]; then
-        ui_line "  ${DIM}当前镜像: ${image:-未记录}${RESET}"
-        ui_line "  ${DIM}镜像频道: ${channel}${RESET}"
+        ui_line "  ${DIM}当前镜像: ${image:-未记录}${RESET}" "  ${DIM}Current image: ${image:-unrecorded}${RESET}"
+        ui_line "  ${DIM}镜像频道: ${channel}${RESET}" "  ${DIM}Image channel: ${channel}${RESET}"
     fi
-    ui_line "  ${DIM}运行版本: ${health}${RESET}"
-    ui_line "  ${DIM}后台任务: ${phase}${RESET}"
-    ui_line "  ${DIM}Updater : ${daemon}${RESET}"
-    ui_blank
-# Menu order follows the service lifecycle: control, status, build/deploy,
-# images, administration.
-    ui_line "  ${BOLD}[1]${RESET} 启动服务 (自动检测构建)"
-    ui_line "  ${BOLD}[2]${RESET} 停止服务"
-    ui_line "  ${BOLD}[3]${RESET} 查看构建/运行状态"
-    ui_line "  ${BOLD}[4]${RESET} 查看服务容器状态"
-    ui_line "  ${BOLD}[5]${RESET} Agent sandboxd 状态"
-    ui_line "  ${BOLD}[6]${RESET} 强制重建镜像并启动"
-    ui_line "  ${BOLD}[7]${RESET} 生产镜像部署"
-    ui_line "  ${BOLD}[8]${RESET} 附加到构建日志"
-    ui_line "  ${BOLD}[9]${RESET} 停止正在进行的构建"
-    ui_line "  ${BOLD}[10]${RESET} 更新镜像 (当前频道)"
-    ui_line "  ${BOLD}[11]${RESET} 切换镜像频道 (正式/开发)"
-    ui_line "  ${BOLD}[12]${RESET} 查看容器当前日志"
-    ui_line "  ${BOLD}[13]${RESET} 查看往期运行日志"
-    ui_line "  ${BOLD}[14]${RESET} Updater daemon 管理"
-    ui_line "  ${BOLD}[15]${RESET} 卸载 Sakura AI"
-    ui_line "  ${BOLD}[0]${RESET} 退出"
+    ui_line "  ${DIM}运行版本: ${health}${RESET}" "  ${DIM}Running version: ${health}${RESET}"
+    ui_line "  ${DIM}后台任务: ${phase}${RESET}" "  ${DIM}Background job: ${phase}${RESET}"
+    ui_line "  ${DIM}Updater: ${daemon}${RESET}"
+    ui_section "服务" "Services"
+    ui_line "  ${BOLD}[1]${RESET} 启动服务 (自动检测构建)" "  ${BOLD}[1]${RESET} Start services"
+    ui_line "  ${BOLD}[2]${RESET} 停止服务" "  ${BOLD}[2]${RESET} Stop services"
+    ui_line "  ${BOLD}[3]${RESET} 查看构建/运行状态" "  ${BOLD}[3]${RESET} View deployment status"
+    ui_line "  ${BOLD}[4]${RESET} 查看服务容器状态" "  ${BOLD}[4]${RESET} View service containers"
+    ui_line "  ${BOLD}[5]${RESET} Agent sandboxd 状态" "  ${BOLD}[5]${RESET} Check Agent sandboxd"
+    ui_section "部署" "Deployment"
+    ui_line "  ${BOLD}[6]${RESET} 强制重建镜像并启动" "  ${BOLD}[6]${RESET} Rebuild images and start"
+    ui_line "  ${BOLD}[7]${RESET} 生产镜像部署" "  ${BOLD}[7]${RESET} Deploy production images"
+    ui_line "  ${BOLD}[8]${RESET} 附加到构建日志" "  ${BOLD}[8]${RESET} Follow build logs"
+    ui_line "  ${BOLD}[9]${RESET} 停止正在进行的构建" "  ${BOLD}[9]${RESET} Stop the current build"
+    ui_section "镜像" "Images"
+    ui_line "  ${BOLD}[10]${RESET} 更新镜像 (当前频道)" "  ${BOLD}[10]${RESET} Update images in the current channel"
+    ui_line "  ${BOLD}[11]${RESET} 切换镜像频道 (正式/开发)" "  ${BOLD}[11]${RESET} Switch between stable and development"
+    ui_section "管理" "Administration"
+    ui_line "  ${BOLD}[12]${RESET} 查看容器当前日志" "  ${BOLD}[12]${RESET} View current container logs"
+    ui_line "  ${BOLD}[13]${RESET} 查看往期运行日志" "  ${BOLD}[13]${RESET} View historical logs"
+    ui_line "  ${BOLD}[14]${RESET} Updater daemon 管理" "  ${BOLD}[14]${RESET} Manage Host Updater"
+    ui_line "  ${BOLD}[15]${RESET} 卸载 Sakura AI" "  ${BOLD}[15]${RESET} Uninstall Sakura AI"
+    ui_line "  ${BOLD}[0]${RESET} 退出" "  ${BOLD}[0]${RESET} Exit"
     ui_blank
 }
 
@@ -5644,7 +5856,7 @@ menu_loop() {
     while true; do
         render_main_menu
         ui_render
-        read -rp "  请选择操作: " choice || exit 0
+        read -rp "$(ui_text "  请选择操作: " "  Choose an action ")" choice || exit 0
         case "$choice" in
             1)  menu_run do_start false ;;
             2)  menu_run do_down ;;
@@ -5661,8 +5873,8 @@ menu_loop() {
             13) menu_run cmd_historical_logs ;;
             14) updater_menu_loop ;;
             15) uninstall_menu_loop ;;
-            0)  info "已退出" ; exit 0 ;;
-            *)  warn "无效选项: $choice" ; sleep 1 ;;
+            0)  exit 0 ;;
+            *)  warn "无效选项: $choice" "Invalid selection: $choice" ; sleep 1 ;;
         esac
     done
 }
@@ -5670,15 +5882,15 @@ menu_loop() {
 # Updater daemon 管理子菜单（host updater CLI 的交互入口）
 # 复用 cmd_updater：包括 install/reinstall/uninstall 与 daemon 生命周期操作。
 render_updater_menu() {
-    ui_title "Updater daemon 管理"
+    ui_title "Updater daemon 管理" "Host Updater"
     ui_blank
-    ui_line "  ${BOLD}[1]${RESET} 安装 updater (需 root)"
-    ui_line "  ${BOLD}[2]${RESET} 启动 updater daemon"
-    ui_line "  ${BOLD}[3]${RESET} 停止 updater daemon"
-    ui_line "  ${BOLD}[4]${RESET} 查看 updater daemon 状态"
-    ui_line "  ${BOLD}[5]${RESET} 重新安装并启动 updater"
-    ui_line "  ${BOLD}[6]${RESET} 卸载 updater"
-    ui_line "  ${BOLD}[0]${RESET} 返回主菜单"
+    ui_line "  ${BOLD}[1]${RESET} 安装 updater (需 root)" "  ${BOLD}[1]${RESET} Install updater (requires root)"
+    ui_line "  ${BOLD}[2]${RESET} 启动 updater daemon" "  ${BOLD}[2]${RESET} Start the updater daemon"
+    ui_line "  ${BOLD}[3]${RESET} 停止 updater daemon" "  ${BOLD}[3]${RESET} Stop the updater daemon"
+    ui_line "  ${BOLD}[4]${RESET} 查看 updater daemon 状态" "  ${BOLD}[4]${RESET} View updater status"
+    ui_line "  ${BOLD}[5]${RESET} 重新安装并启动 updater" "  ${BOLD}[5]${RESET} Reinstall and start the updater"
+    ui_line "  ${BOLD}[6]${RESET} 卸载 updater" "  ${BOLD}[6]${RESET} Uninstall the updater"
+    ui_line "  ${BOLD}[0]${RESET} 返回主菜单" "  ${BOLD}[0]${RESET} Back to main menu"
     ui_blank
 }
 
@@ -5687,7 +5899,7 @@ updater_menu_loop() {
     while true; do
         render_updater_menu
         ui_render
-        read -rp "  请选择操作: " choice || exit 0
+        read -rp "$(ui_text "  请选择操作: " "  Choose an action ")" choice || exit 0
         case "$choice" in
             1) menu_run cmd_updater install ;;
             2) menu_run cmd_updater start  ;;
@@ -5696,7 +5908,7 @@ updater_menu_loop() {
             5) menu_run cmd_updater reinstall ;;
             6) menu_run cmd_updater uninstall ;;
             0) return 0 ;;
-            *) warn "无效选项: $choice" ; sleep 1 ;;
+            *) warn "无效选项: $choice" "Invalid selection: $choice" ; sleep 1 ;;
         esac
     done
 }
@@ -5705,11 +5917,11 @@ updater_menu_loop() {
 # Uninstall submenu: standard uninstall keeps volumes and deployment state;
 # full uninstall additionally removes volumes, images, and deployment state.
 render_uninstall_menu() {
-    ui_title "卸载 Sakura AI"
+    ui_title "卸载 Sakura AI" "Uninstall Sakura AI"
     ui_blank
-    ui_line "  ${BOLD}[1]${RESET} 标准卸载 (保留数据卷和部署状态，可重新部署)"
-    ui_line "  ${BOLD}[2]${RESET} 完全卸载 (删除数据、镜像；独立目录仅保留 start.sh)"
-    ui_line "  ${BOLD}[0]${RESET} 返回主菜单"
+    ui_line "  ${BOLD}[1]${RESET} 标准卸载 (保留数据卷和部署状态，可重新部署)" "  ${BOLD}[1]${RESET} Standard uninstall (keep data and deployment settings)"
+    ui_line "  ${BOLD}[2]${RESET} 完全卸载 (删除数据、镜像；独立目录仅保留 start.sh)" "  ${BOLD}[2]${RESET} Full uninstall (remove managed data and images)"
+    ui_line "  ${BOLD}[0]${RESET} 返回主菜单" "  ${BOLD}[0]${RESET} Back to main menu"
     ui_blank
 }
 
@@ -5718,12 +5930,12 @@ uninstall_menu_loop() {
     while true; do
         render_uninstall_menu
         ui_render
-        read -rp "  请选择操作: " choice || exit 0
+        read -rp "$(ui_text "  请选择操作: " "  Choose an action ")" choice || exit 0
         case "$choice" in
             1) menu_run cmd_uninstall ;;
             2) menu_run cmd_uninstall --purge ;;
             0) return 0 ;;
-            *) warn "无效选项: $choice" ; sleep 1 ;;
+            *) warn "无效选项: $choice" "Invalid selection: $choice" ; sleep 1 ;;
         esac
     done
 }
@@ -5735,7 +5947,7 @@ do_ps() {
     local compose_cmd
     compose_cmd=$(detect_compose)
     if [[ -z "$compose_cmd" ]]; then
-        fail "Docker Compose 未安装"
+        fail "Docker Compose 未安装" "Docker Compose is required."
         return 1
     fi
     echo ""
@@ -5778,35 +5990,41 @@ sandbox_controller_id_for_logs() {
     printf '%s\n' "$id"
 }
 
-current_setup_token() {
+current_setup_token() (
+    set +x
     local id="" token=""
     id=$(compose_service_container_id "sakura-ai" "web") || return 1
     # Explicit local operator access; docker exec stdout is not a container log.
     token=$(docker exec "$id" cat /app/config/.setup-token 2>/dev/null) || return 1
     [[ "$token" =~ ^[A-Za-z0-9_-]{43}$ ]] || return 1
     printf '%s\n' "$token"
-}
+)
 
-show_current_setup_token() {
+show_current_setup_token() (
+    # Display the credential only to the local operator's terminal.
+    [[ -t 1 && -t 2 && -z "${CI:-}" ]] || return 0
+    set +x
     local token=""
     if ! token=$(current_setup_token); then
-        info "当前启动未生成 Setup Token（Setup 可能已完成）"
+        info "未找到 Setup Token。若已完成初始化，直接打开 WebUI。" \
+             "No Setup Token found. If setup is complete, open the WebUI."
         return 0
     fi
-    echo ""
-    echo -e "${BOLD}Setup Wizard${RESET}"
-    echo -e "${YELLOW}[WARN] Setup Token 属于敏感凭据，请勿分享。${RESET}"
-    echo -e "  ${BOLD}Setup Token: ${token}${RESET}"
-    echo "  Setup URL  : http://localhost:8000/setup/verify"
-    echo ""
-}
+    ui_header "Sakura AI 初始化" "Sakura AI setup"
+    warn "Setup Token 是私密凭据，请仅输入到本机的初始化页面。" \
+         "Keep the Setup Token private. Enter it only on the local setup page."
+    printf '  %sSetup Token: %s%s\n' "$BOLD" "$token" "$RESET"
+    ui_print "  初始化页面  http://localhost:8000/setup/verify" \
+             "  Setup page  http://localhost:8000/setup/verify"
+    printf '\n'
+)
 
 follow_container_current_logs() {
     local kind="$1" id="" started_at="" label=""
     case "$kind" in
         web)
             id=$(compose_service_container_id "sakura-ai" "web") || {
-                fail "Web 容器不存在或身份校验失败" >&2
+                fail "Web 容器不存在或身份校验失败" "The Web container does not exist or failed identity verification." >&2
                 return 1
             }
             label="Web"
@@ -5818,49 +6036,49 @@ follow_container_current_logs() {
                 project="${COMPOSE_PROJECT_NAME:-docker}"
             fi
             id=$(compose_service_container_id "$name" "postgres" "$project") || {
-                fail "PostgreSQL 容器不存在或身份校验失败" >&2
+                fail "PostgreSQL 容器不存在或身份校验失败" "The PostgreSQL container does not exist or failed identity verification." >&2
                 return 1
             }
             label="PostgreSQL"
             ;;
         redis)
             id=$(compose_service_container_id "sakura-ai-redis" "redis") || {
-                fail "Redis 容器不存在或身份校验失败" >&2
+                fail "Redis 容器不存在或身份校验失败" "The Redis container does not exist or failed identity verification." >&2
                 return 1
             }
             label="Redis"
             ;;
         sandboxd)
             id=$(sandbox_controller_id_for_logs) || {
-                fail "sandboxd 容器不存在或身份校验失败" >&2
+                fail "sandboxd 容器不存在或身份校验失败" "The sandboxd container does not exist or failed identity verification." >&2
                 return 1
             }
             label="sandboxd"
             ;;
         *)
-            fail "未知容器日志类型: $kind" >&2
+            fail "未知容器日志类型: $kind" "Unknown container log type: $kind" >&2
             return 1
             ;;
     esac
     started_at=$(docker inspect --type container --format '{{.State.StartedAt}}' "$id" 2>/dev/null) || return 1
     if [[ -z "$started_at" || "$started_at" == "0001-01-01T00:00:00Z" ]]; then
-        fail "$label 容器尚未启动，没有当前运行日志" >&2
+        fail "$label 容器尚未启动，没有当前运行日志" "$label has not started. There are no current logs." >&2
         return 1
     fi
-    info "查看 $label 当前启动日志（最近 200 行，Ctrl+C 返回）..."
+    info "查看 $label 当前启动日志（最近 200 行，Ctrl+C 返回）..." "Following $label logs (last 200 lines). Press Ctrl+C to return."
     trap 'trap - INT; return 0' INT
     docker logs --since "$started_at" --tail 200 --follow "$id" || true
     trap - INT
 }
 
 render_container_logs_menu() {
-    ui_title "容器当前日志"
+    ui_title "容器当前日志" "Current container logs"
     ui_blank
     ui_line "  ${BOLD}[1]${RESET} Web"
     ui_line "  ${BOLD}[2]${RESET} PostgreSQL"
     ui_line "  ${BOLD}[3]${RESET} Redis"
     ui_line "  ${BOLD}[4]${RESET} Agent sandboxd"
-    ui_line "  ${BOLD}[0]${RESET} 返回主菜单"
+    ui_line "  ${BOLD}[0]${RESET} 返回主菜单" "  ${BOLD}[0]${RESET} Back to main menu"
     ui_blank
 }
 
@@ -5869,14 +6087,14 @@ container_logs_menu_loop() {
     while true; do
         render_container_logs_menu
         ui_render
-        read -rp "  请选择容器: " choice || return 0
+        read -rp "$(ui_text "  请选择容器: " "  Choose a container ")" choice || return 0
         case "$choice" in
             1) menu_run follow_container_current_logs web ;;
             2) menu_run follow_container_current_logs postgres ;;
             3) menu_run follow_container_current_logs redis ;;
             4) menu_run follow_container_current_logs sandboxd ;;
             0) return 0 ;;
-            *) warn "无效选项: $choice"; sleep 1 ;;
+            *) warn "无效选项: $choice" "Invalid selection: $choice"; sleep 1 ;;
         esac
     done
 }
@@ -5949,7 +6167,8 @@ cmd_historical_logs() {
     if [[ "$mode" == "image" ]] || sakura_logs_volume_owned; then
         backend="production"
         if ! listing=$(production_historical_log_files); then
-            fail "无法安全读取生产日志卷；请确认部署镜像和 logs_data 卷仍存在" >&2
+            fail "无法安全读取生产日志卷；请确认部署镜像和 logs_data 卷仍存在" \
+                 "Could not safely read the production log volume. Check that the deployed image and the logs_data volume exist." >&2
             return 1
         fi
     else
@@ -5958,29 +6177,29 @@ cmd_historical_logs() {
     fi
     [[ -z "$listing" ]] || mapfile -t files <<< "$listing"
     if [[ "${#files[@]}" -eq 0 ]]; then
-        info "没有可用的历史运行日志"
+        info "没有可用的历史运行日志" "No historical run logs are available."
         return 0
     fi
     echo ""
-    info "历史运行日志（按时间从新到旧，显示所选文件最后 1000 行）:"
+    info "历史运行日志（按时间从新到旧，显示所选文件最后 1000 行）:" "Historical run logs · newest first, last 1,000 lines from the selected file"
     for filename in "${files[@]}"; do
         printf '  [%d] %s\n' "$index" "$filename"
         index=$((index + 1))
     done
-    echo "  [0] 返回"
-    read -rp "  请选择日志: " choice || return 0
+    ui_print "  [0] 返回" "  [0] Back"
+    read -rp "$(ui_text "  请选择日志: " "  Choose a log ")" choice || return 0
     [[ "$choice" =~ ^[0-9]+$ ]] || {
-        warn "无效选项: $choice"
+        warn "无效选项: $choice" "Invalid selection: $choice"
         return 1
     }
     [[ "$choice" -ne 0 ]] || return 0
     if [[ "$choice" -lt 1 || "$choice" -gt "${#files[@]}" ]]; then
-        warn "无效选项: $choice"
+        warn "无效选项: $choice" "Invalid selection: $choice"
         return 1
     fi
     filename="${files[$((choice - 1))]}"
     echo ""
-    info "查看历史日志: $filename"
+    info "查看历史日志: $filename" "Historical log: $filename"
     echo "──────────────────────────"
     if [[ "$backend" == "production" ]]; then
         production_historical_log_tail "$filename"
@@ -6001,19 +6220,23 @@ confirm_sakura_uninstall() {
     fi
     echo ""
     if [[ "$purge" == "true" ]]; then
-        warn "完全卸载将删除容器、网络、数据卷、全部镜像和部署文件，不可恢复。"
+        warn "完全卸载将删除容器、网络、数据卷、全部镜像和部署文件，不可恢复。" \
+             "A full uninstall permanently removes managed containers, networks, volumes, images and deployment files."
         if ! start_sh_repo_layout "$UPDATER_PROJECT_ROOT"; then
-            warn "独立安装目录将只保留 start.sh: $UPDATER_PROJECT_ROOT"
+            warn "独立安装目录将只保留 start.sh: $UPDATER_PROJECT_ROOT" \
+                 "The standalone installation directory will retain start.sh: $UPDATER_PROJECT_ROOT"
         fi
     else
-        warn "即将停止并删除 Sakura AI 容器、网络和 Host Updater。"
-        info "Docker 数据卷和 .deploy/deployment.env 将保留，可供以后重新部署。"
+        warn "即将停止并删除 Sakura AI 容器、网络和 Host Updater。" \
+             "The uninstall will stop and remove Sakura AI containers, networks and the Host Updater."
+        info "Docker 数据卷和 .deploy/deployment.env 将保留，可供以后重新部署。" \
+             "Docker volumes and .deploy/deployment.env will be available for redeployment."
     fi
     # 标准与完全卸载共用同一确认词，避免引入额外的确认提示词。
     # Both modes share the single UNINSTALL confirmation word.
-    read -r -p "输入 'UNINSTALL' 继续: " answer
+    read -r -p "$(ui_text "输入 'UNINSTALL' 继续: " "Type 'UNINSTALL' to continue: ")" answer
     if [[ "$answer" != "UNINSTALL" ]]; then
-        fail "确认内容不匹配，已取消卸载" >&2
+        fail "确认内容不匹配，已取消卸载" "Uninstall cancelled. The confirmation did not match." >&2
         return 1
     fi
 }
@@ -6029,7 +6252,7 @@ stop_deployment_for_uninstall() {
         return 0
     fi
     pid=$(runner_read_pid) || return 1
-    warn "正在停止后台部署进程 (PID: $pid)..."
+    warn "正在停止后台部署进程 (PID: $pid)..." "Stopping the deployment runner (PID $pid)…"
     runner_identity_matches || return 1
     kill -TERM -- -"$pid" 2>/dev/null || true
     runner_identity_matches && kill -TERM "$pid" 2>/dev/null || true
@@ -6048,22 +6271,23 @@ sakura_compose_uninstall() {
     local purge="$1" mode
     local -a compose_cmd=(docker compose)
     command -v docker >/dev/null 2>&1 || {
-        fail "Docker 未安装，无法卸载 Compose 服务" >&2
+        fail "Docker 未安装，无法卸载 Compose 服务" "Docker is required to uninstall the Compose services." >&2
         return 1
     }
     docker compose version >/dev/null 2>&1 || {
-        fail "Docker Compose V2 未安装" >&2
+        fail "Docker Compose V2 未安装" "Docker Compose v2 is required." >&2
         return 1
     }
     if [[ ! -f "$UPDATER_DEPLOYMENT_ENV_FILE" ]]; then
         # 从未成功部署过（权威状态只在部署完全成功后提交）：不存在任何
         # Compose 服务/网络/数据卷；镜像与状态清理由 purge 步骤继续执行。
-        info "部署从未成功初始化；无 Compose 服务需要清理"
+        info "部署从未成功初始化；无 Compose 服务需要清理" "Deployment was never initialized. There are no Compose services to remove."
         return 0
     fi
     mode="$(read_deployment_mode "$UPDATER_DEPLOYMENT_ENV_FILE" 2>/dev/null || true)"
     if [[ "$mode" != "source" && "$mode" != "image" ]]; then
-        warn "部署状态无效（SAKURA_DEPLOY_MODE=${mode:-空}）；跳过 Compose 服务清理"
+        warn "部署状态无效（SAKURA_DEPLOY_MODE=${mode:-空}）；跳过 Compose 服务清理" \
+             "Invalid deployment state (SAKURA_DEPLOY_MODE=${mode:-empty}). Skipping Compose service cleanup."
         return 0
     fi
     select_compose_from_deployment_mode || return $?
@@ -6093,7 +6317,7 @@ purge_sakura_compose_resources() {
     local -a image_refs=()
     listing=$(docker ps -aq --no-trunc \
         --filter "label=com.docker.compose.project=$project" 2>/dev/null) || {
-        fail "无法枚举 Sakura AI Compose 容器" >&2
+        fail "无法枚举 Sakura AI Compose 容器" "Could not list Sakura AI Compose containers." >&2
         return 1
     }
     while IFS= read -r id || [[ -n "$id" ]]; do
@@ -6115,22 +6339,23 @@ purge_sakura_compose_resources() {
                 image_refs+=("$image_ref")
                 ;;
             *)
-                warn "遗留 Compose 容器使用非标准镜像，仅删除容器，保留镜像: $image_ref"
+                warn "遗留 Compose 容器使用非标准镜像，仅删除容器，保留镜像: $image_ref" \
+                     "Removing the legacy container and keeping its nonstandard image: $image_ref"
                 ;;
         esac
-        info "正在删除遗留 Compose 容器: $id"
+        info "正在删除遗留 Compose 容器: $id" "Removing legacy Compose container $id."
         docker rm -f "$id" >/dev/null || return 1
     done <<< "$listing"
 
     for image_ref in "${image_refs[@]}"; do
-        info "正在删除遗留 Compose 镜像: $image_ref"
+        info "正在删除遗留 Compose 镜像: $image_ref" "Removing legacy Compose image $image_ref."
         docker image rm "$image_ref" >/dev/null 2>&1 \
-            || warn "镜像 $image_ref 删除失败（可能被其他容器使用），已继续"
+            || warn "镜像 $image_ref 删除失败（可能被其他容器使用），已继续" "Could not remove image $image_ref. It may be used by another container."
     done
 
     listing=$(docker network ls \
         --filter "label=com.docker.compose.project=$project" --format '{{.Name}}' 2>/dev/null) || {
-        fail "无法枚举 Sakura AI Compose 网络" >&2
+        fail "无法枚举 Sakura AI Compose 网络" "Could not list Sakura AI Compose networks." >&2
         return 1
     }
     while IFS= read -r name || [[ -n "$name" ]]; do
@@ -6142,13 +6367,13 @@ purge_sakura_compose_resources() {
         owner=$(docker network inspect \
             --format '{{index .Labels "com.docker.compose.project"}}' "$name" 2>/dev/null) || return 1
         [[ "$owner" == "$project" ]] || return 1
-        info "正在删除遗留 Compose 网络: $name"
+        info "正在删除遗留 Compose 网络: $name" "Removing legacy Compose network $name."
         docker network rm "$name" >/dev/null || return 1
     done <<< "$listing"
 
     listing=$(docker volume ls \
         --filter "label=com.docker.compose.project=$project" --format '{{.Name}}' 2>/dev/null) || {
-        fail "无法枚举 Sakura AI Compose 数据卷" >&2
+        fail "无法枚举 Sakura AI Compose 数据卷" "Could not list Sakura AI Compose volumes." >&2
         return 1
     }
     while IFS= read -r name || [[ -n "$name" ]]; do
@@ -6165,7 +6390,7 @@ purge_sakura_compose_resources() {
         owner=$(docker volume inspect \
             --format '{{index .Labels "com.docker.compose.project"}}' "$name" 2>/dev/null) || return 1
         [[ "$owner" == "$project" ]] || return 1
-        info "正在删除遗留 Compose 数据卷: $name"
+        info "正在删除遗留 Compose 数据卷: $name" "Removing legacy Compose volume $name."
         docker volume rm "$name" >/dev/null || return 1
     done <<< "$listing"
 }
@@ -6192,9 +6417,9 @@ purge_sakura_images() {
                 *) continue ;;
             esac
         fi
-        info "正在删除镜像 ($id) $repo:$tag..."
+        info "正在删除镜像 ($id) $repo:$tag..." "Removing image $id ($repo:$tag)…"
         docker rmi -f "$id" >/dev/null 2>&1 \
-            || warn "镜像 $id 删除失败（可能被占用），已跳过"
+            || warn "镜像 $id 删除失败（可能被占用），已跳过" "Could not remove image $id. It may still be in use."
     done < <(docker image ls --format '{{.ID}} {{.Repository}} {{.Tag}}' | awk '!seen[$1]++')
 }
 
@@ -6220,7 +6445,7 @@ purge_standalone_install_artifacts() {
     local root="$UPDATER_PROJECT_ROOT" install_root="${SAKURA_INSTALL_ROOT%/}"
     local keep entry
     if start_sh_repo_layout "$root"; then
-        info "检测到源码仓库；保留项目源码，仅清理部署状态"
+        info "检测到源码仓库；保留项目源码，仅清理部署状态" "Found a source checkout. Only deployment state will be removed."
         return 0
     fi
     [[ -n "$install_root" ]] || install_root="/"
@@ -6248,7 +6473,7 @@ purge_standalone_install_artifacts() {
         esac
         rm -rf -- "$entry" || return 1
     done < <(find "$root" -mindepth 1 -maxdepth 1 -print0)
-    ok "独立安装目录已清理，仅保留: $keep"
+    ok "独立安装目录已清理，仅保留: $keep" "Cleaned the standalone installation directory and kept $keep."
 }
 
 cmd_uninstall() {
@@ -6258,8 +6483,8 @@ cmd_uninstall() {
             --purge) purge=true ;;
             --yes) assume_yes=true ;;
             *)
-                fail "未知卸载参数: $arg" >&2
-                echo "用法: ./start.sh uninstall [--purge] [--yes]" >&2
+                fail "未知卸载参数: $arg" "Unknown uninstall option: $arg" >&2
+                ui_print "用法: ./start.sh uninstall [--purge] [--yes]" "Usage: ./start.sh uninstall [--purge] [--yes]" >&2
                 return 1
                 ;;
         esac
@@ -6273,7 +6498,7 @@ cmd_uninstall() {
     # separate verified lifecycle gate.
     sandbox_uninstall "$purge" || return $?
 
-    info "正在删除 Sakura AI Compose 服务..."
+    info "正在删除 Sakura AI Compose 服务..." "Removing Sakura AI Compose services…"
     sakura_compose_uninstall "$purge" || return $?
     cmd_updater_uninstall || return $?
     if [[ "$purge" == "true" ]]; then
@@ -6283,10 +6508,11 @@ cmd_uninstall() {
         purge_sakura_images || return $?
         purge_sakura_deployment_state || return $?
         purge_standalone_install_artifacts || return $?
-        ok "Sakura AI 已完全卸载；数据卷、镜像和部署文件已删除"
+        ok "Sakura AI 已完全卸载；数据卷、镜像和部署文件已删除" "Sakura AI was fully uninstalled. Managed volumes, images and deployment files were removed."
     else
-        ok "Sakura AI 已卸载；Docker 数据卷和部署状态已保留"
-        info "项目源码/脚本目录未删除，可手动检查后移除: $UPDATER_PROJECT_ROOT"
+        ok "Sakura AI 已卸载；Docker 数据卷和部署状态已保留" "Sakura AI was uninstalled. Docker volumes and deployment state were preserved."
+        info "项目源码/脚本目录未删除，可手动检查后移除: $UPDATER_PROJECT_ROOT" \
+             "The project directory remains at $UPDATER_PROJECT_ROOT. Inspect it before removing it manually."
     fi
 }
 
@@ -6306,23 +6532,24 @@ do_down() {
     local compose_cmd
     compose_cmd=$(detect_compose)
     if [[ -z "$compose_cmd" ]]; then
-        fail "Docker Compose 未安装"
+        fail "Docker Compose 未安装" "Docker Compose is required."
         return 1
     fi
     echo ""
-    info "停止服务..."
+    info "停止服务..." "Stopping services…"
     if [[ "$manage_sandbox" == "true" ]]; then
-        info "停止独立 Agent sandboxd..."
+        info "停止独立 Agent sandboxd..." "Stopping standalone Agent sandboxd…"
         sandbox_stop || down_failed=true
     else
-        info "未启动 sandboxd，无需停止独立 Agent 边界"
+        info "未启动 sandboxd，无需停止独立 Agent 边界" "Standalone Agent sandboxd is already stopped."
     fi
     $compose_cmd down || down_failed=true
     if [[ "$down_failed" == "true" ]]; then
-        fail "服务未完全停止；请根据上方错误检查 sandboxd 和 Compose 容器" >&2
+        fail "服务未完全停止；请根据上方错误检查 sandboxd 和 Compose 容器" \
+             "Services did not stop cleanly. Review the errors above for sandboxd and Compose." >&2
         return 1
     fi
-    ok "服务已停止"
+    ok "服务已停止" "Services stopped."
 }
 
 # Actual start logic (called from menu or CLI args)
@@ -6360,7 +6587,8 @@ fi
 production_runner_exit() {
     local runner_status="$1"
     if ! production_restore_env_transaction "$runner_status"; then
-        fail "生产部署事务清理/恢复失败；保留 journal/备份供下一次启动恢复" >&2
+        fail "生产部署事务清理/恢复失败；保留 journal/备份供下一次启动恢复" \
+             "Could not clean up or restore the production transaction. The journal and backup are available for recovery next time." >&2
         runner_status=1
     fi
     if ! clear_runner_identity; then
@@ -6377,13 +6605,11 @@ do_start() {
     local rebuild=${1:-false}
     local prod=${2:-false}
 
-    echo ""
-    echo -e "${BOLD}Sakura AI 启动脚本${RESET}"
-    echo -e "${BOLD}==========================${RESET}"
+    ui_header "Sakura AI 部署" "Sakura AI deployment"
 
     # Check Docker
     if ! command -v docker &>/dev/null; then
-        fail "Docker 未安装"
+        fail "Docker 未安装" "Docker is required."
         exit 1
     fi
 
@@ -6391,14 +6617,14 @@ do_start() {
     # 后再次运行交互菜单的“启动服务”也不会误入缺少源码文件的开发构建路径。
     if should_use_production_mode "$prod"; then
         if [[ "$prod" != "true" ]]; then
-            info "检测到持久化 image 部署，继续使用生产模式"
+            info "检测到持久化 image 部署，继续使用生产模式" "Found an existing image deployment. Continuing in production mode."
         fi
         prod=true
-        info "生产模式：使用生产 compose ($PROD_COMPOSE_FILE)"
+        info "生产模式：使用生产 compose ($PROD_COMPOSE_FILE)" "Production mode is using $PROD_COMPOSE_FILE."
     elif ! start_sh_repo_layout; then
         # 独立部署目录没有源码树，本地构建路径不可用。
-        fail "当前目录不是项目源码仓库，本地构建不可用"
-        info "独立部署请使用生产镜像部署（菜单 7 或 --prod）"
+        fail "当前目录不是项目源码仓库，本地构建不可用" "A local build requires the Sakura AI source checkout."
+        info "独立部署请使用生产镜像部署（菜单 7 或 --prod）" "Use Deploy production images (menu [7]) or --prod for a standalone installation."
         return 1
     fi
 
@@ -6427,7 +6653,7 @@ do_start() {
                 || SAKURA_DEPLOY_CHANNEL="stable"
         fi
         export SAKURA_DEPLOY_CHANNEL
-        info "镜像频道: $SAKURA_DEPLOY_CHANNEL"
+        info "镜像频道: $SAKURA_DEPLOY_CHANNEL" "Image channel: $SAKURA_DEPLOY_CHANNEL"
     else
         init_deployment_env
     fi
@@ -6437,12 +6663,12 @@ do_start() {
     # Detect compose
     COMPOSE=$(detect_compose)
     if [[ -z "$COMPOSE" ]]; then
-        fail "Docker Compose 未安装"
+        fail "Docker Compose 未安装" "Docker Compose is required."
         production_restore_env_transaction 1
         exit 1
     fi
 
-    ok "环境检查完成"
+    ok "环境检查完成" "Environment checks passed."
 
     # Create directories
     mkdir -p logs "$DEPLOY_DIR" workplace Skills
@@ -6451,9 +6677,9 @@ do_start() {
     if is_running; then
         local pid
         pid=$(runner_read_pid)
-        warn "构建进程已在运行 (PID: $pid)"
+        warn "构建进程已在运行 (PID: $pid)" "A build is already active (PID $pid)."
         echo ""
-        info "附加到日志 (Ctrl+C 退出查看，不会中断构建)..."
+        info "附加到日志 (Ctrl+C 退出查看，不会中断构建)..." "Following logs. Press Ctrl+C to leave the build running in the background."
         echo ""
         if tail_build_log_until_runner_exits "$pid"; then
             show_setup_token_after_completed_deployment
@@ -6476,8 +6702,8 @@ do_start() {
     fi
 
     echo ""
-    info "构建将在后台运行，SSH 断线不影响进度"
-    info "日志文件: $BUILD_LOG"
+    info "构建将在后台运行，SSH 断线不影响进度" "Deployment will continue in the background if SSH disconnects."
+    info "日志文件: $BUILD_LOG" "Deployment log: $BUILD_LOG"
     echo ""
 
     # Rotate log
@@ -6505,7 +6731,7 @@ do_start() {
     local bg_pid=$!
     echo "$bg_pid" > "$(runner_pid_file_path)"
     if ! runner_write_identity "$bg_pid" "$runner_script"; then
-        fail "后台构建进程身份记录失败；拒绝留下不可验证的 runner"
+        fail "后台构建进程身份记录失败；拒绝留下不可验证的 runner" "Could not verify the background build process identity. Startup stopped."
         kill -TERM -- -"$bg_pid" 2>/dev/null || true
         kill -TERM "$bg_pid" 2>/dev/null || true
         clear_runner_identity
@@ -6518,14 +6744,14 @@ do_start() {
     # Brief pause to let the background process start
     sleep 0.5
 
-    ok "后台构建已启动 (PID: $bg_pid)"
+    ok "后台构建已启动 (PID: $bg_pid)" "Started the background build (PID $bg_pid)."
     echo ""
-    echo -e "  ${DIM}./start.sh --status${RESET}  查看进度"
-    echo -e "  ${DIM}./start.sh --attach${RESET}  实时日志"
+    ui_print "  ${DIM}./start.sh --status${RESET}  查看进度" "  ${DIM}./start.sh --status${RESET}  Show deployment progress"
+    ui_print "  ${DIM}./start.sh --attach${RESET}  实时日志" "  ${DIM}./start.sh --attach${RESET}  Follow live logs"
     echo ""
 
     # Auto-attach to log — trap SIGINT so Ctrl+C only stops tail, not the build
-    info "自动附加日志 (Ctrl+C 退出查看，不会中断构建)..."
+    info "自动附加日志 (Ctrl+C 退出查看，不会中断构建)..." "Following live logs. Press Ctrl+C to leave the build running in the background."
     echo ""
     if tail_build_log_until_runner_exits "$bg_pid"; then
         show_setup_token_after_completed_deployment
@@ -6533,6 +6759,14 @@ do_start() {
 }
 
 main() {
+    configure_startup_language "$@"
+    export SAKURA_START_LANG="$UI_LANGUAGE"
+    # Keep Compose's progress output consistent in the detached runner.
+    export SAKURA_START_TTY_PROGRESS=0
+    if [[ -n "$BOLD" ]]; then
+        SAKURA_START_TTY_PROGRESS=1
+    fi
+
     # 位置无关自举：管道执行下载自身；任意位置的文件执行先安置到规范位置。
     # 源码仓库内与规范位置本身不受影响；自举成功后 exec 重新进入这里。
     # 管道判定必须在顶层完成（stdin 模式下函数内 BASH_SOURCE[0] 为 "bash"
@@ -6576,7 +6810,8 @@ main() {
             --channel=stable|--channel=development)
                          export SAKURA_DEPLOY_CHANNEL="${arg#--channel=}" ;;
             --channel=*)
-                         echo "未知镜像频道: $arg（支持 --channel=stable 或 --channel=development）"
+                         ui_print "未知镜像频道: $arg（支持 --channel=stable 或 --channel=development）" \
+                                  "Unknown image channel $arg. Use --channel=stable or --channel=development."
                          exit 1
                          ;;
             --status)    cmd=status ;;
@@ -6585,37 +6820,50 @@ main() {
             --ps)        cmd=ps ;;
             --down)      cmd=down ;;
             --help|-h)
-                echo "用法: ./start.sh [选项]"
+                ui_print "用法: ./start.sh [选项]" "Usage: ./start.sh [options]"
                 echo ""
-                echo "选项:"
-                echo "  (无参数)    交互式菜单（支持更新镜像、切换 stable/development 频道）"
-                echo "  --rebuild   强制重建镜像并启动"
-                echo "  --prod      生产模式：拉取 GHCR 镜像一键部署（跳过本地构建）"
-                echo "  --channel=stable|development  指定镜像频道（配合 --prod；默认 stable，首次也可在菜单 7 选择）"
-                echo "  --status    查看当前构建/运行状态"
-                echo "  --attach    附加到正在进行的构建日志"
-                echo "  --stop      停止正在进行的构建"
-                echo "  --ps        查看服务容器状态"
-                echo "  --down      停止服务"
-                echo "  --help      显示帮助"
-                echo "  uninstall [--purge] [--yes]  卸载服务；--purge 删除数据/镜像，独立目录仅保留 start.sh"
-                echo "  生产 Agent 沙箱由独立 sandboxd 管理；生产必须配置 runner immutable digest"
-                echo "  updater [action]  管理 host updater daemon（含 reinstall/uninstall；生产操作需 root）"
-                echo "  sandboxd [action] 管理 Agent sandboxd（start/stop/restart/reinstall/uninstall/status）"
+                ui_print "选项:" "Options"
+                ui_print "  (无参数)    交互式菜单（支持更新镜像、切换 stable/development 频道）" "  (no arguments)    Open the interactive management menu"
+                ui_print "  --rebuild   强制重建镜像并启动" "  --rebuild   Rebuild and start"
+                ui_print "  --prod      生产模式：拉取 GHCR 镜像一键部署（跳过本地构建）" "  --prod      Pull verified production images from GHCR and deploy"
+                ui_print "  --channel=stable|development  指定镜像频道（配合 --prod；默认 stable，首次也可在菜单 7 选择）" \
+                         "  --channel=stable|development  Choose the production image channel (default: stable)"
+                ui_print "  --status    查看当前构建/运行状态" "  --status    Show deployment and runtime status"
+                ui_print "  --attach    附加到正在进行的构建日志" "  --attach    Follow the build in progress"
+                ui_print "  --stop      停止正在进行的构建" "  --stop      Stop the build in progress"
+                ui_print "  --ps        查看服务容器状态" "  --ps        List service containers"
+                ui_print "  --down      停止服务" "  --down      Stop services"
+                ui_print "  --help      显示帮助" "  --help      Show this help"
+                ui_print "  uninstall [--purge] [--yes]  卸载服务；--purge 删除数据/镜像，独立目录仅保留 start.sh" \
+                         "  uninstall [--purge] [--yes]  Uninstall. --purge removes managed data and images"
+                ui_print "  生产 Agent 沙箱由独立 sandboxd 管理；生产必须配置 runner immutable digest" \
+                         "  Production Agent execution uses standalone sandboxd with an immutable runner digest."
+                ui_print "  updater [action]  管理 host updater daemon（含 reinstall/uninstall；生产操作需 root）" \
+                         "  updater [action]  Manage the Host Updater (reinstall/uninstall supported, root required in production)"
+                ui_print "  sandboxd [action] 管理 Agent sandboxd（start/stop/restart/reinstall/uninstall/status）" \
+                         "  sandboxd [action] Manage Agent sandboxd (start/stop/restart/reinstall/uninstall/status)"
                 echo ""
-                echo "位置无关:"
-                echo "  支持从任意位置/管道运行（curl -fsSL <url> | sudo bash -s -- --prod），"
-                echo "  自动安置到规范位置（SAKURA_INSTALL_ROOT，默认 $SAKURA_INSTALL_ROOT）"
-                echo "  并按需下载生产 compose（SAKURA_DIST_BASE_URL 可指定镜像源）。"
+                ui_print "位置无关:" "Installing from any directory"
+                ui_print "  支持从任意位置/管道运行（curl -fsSL <url> | sudo bash -s -- --prod），" \
+                         "  Run from a file or pipe (curl -fsSL <url> | sudo bash -s -- --prod)."
+                ui_print "  自动安置到规范位置（SAKURA_INSTALL_ROOT，默认 $SAKURA_INSTALL_ROOT）" \
+                         "  The script is placed in SAKURA_INSTALL_ROOT (currently $SAKURA_INSTALL_ROOT)."
+                ui_print "  并按需下载生产 compose（SAKURA_DIST_BASE_URL 可指定镜像源）。" \
+                         "  SAKURA_DIST_BASE_URL can point to a production Compose mirror."
                 echo ""
-                echo "断线续跑:"
-                echo "  构建过程在后台运行，SSH 断开不会中断。"
-                echo "  重连后使用 --status 查看进度，--attach 查看日志。"
+                ui_print "断线续跑:" "Resuming after a disconnect"
+                ui_print "  构建过程在后台运行，SSH 断开不会中断。" "  Builds continue in the background when SSH disconnects."
+                ui_print "  重连后使用 --status 查看进度，--attach 查看日志。" \
+                         "  After reconnecting, use --status to check progress or --attach to follow logs."
+                printf '\n'
+                ui_print "语言与颜色" "Language and color"
+                ui_print "  SAKURA_START_LANG=zh-CN 或 en 可覆盖当前语言。" "  Set SAKURA_START_LANG=zh-CN or en to override the display language."
+                ui_print "  设置 NO_COLOR 可关闭终端颜色。" "  Set NO_COLOR to disable terminal colors."
                 exit 0
                 ;;
             *)
-                echo "未知参数: $arg"
-                echo "使用 --help 查看帮助"
+                ui_print "未知参数: $arg" "Unknown option: $arg"
+                ui_print "使用 --help 查看帮助" "Run ./start.sh --help for options."
                 exit 1
                 ;;
         esac
