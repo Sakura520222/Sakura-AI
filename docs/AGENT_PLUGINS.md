@@ -40,6 +40,8 @@ MCP 使用 HTTP/HTTPS 地址，不接受 URL 用户信息、查询字符串或 f
 
 运行时绑定当前任务、已注册的操作者、GitHub 仓库 ID 和执行轮次。发现、调用和实际传输前均重新核验范围。无任务上下文时只加载 Hooks。动态工具定义只存在于本次运行，Activity 的可重放请求使用常驻工具定义。内联请求头在保存时由 Secret Service 加密，已有配置可在下一次保存时转换；`SAKURA_MCP_*` 凭据引用继续由部署环境解析。
 
+Chat 使用独立的 `mcp_chat_grants` 列表。每条授权包含 `server_id`、平台内部 `user_id`、GitHub 数字仓库 ID 的字符串 `repository_id` 和精确的 `tool_names`。授权还要满足部署配置中已有的服务、仓库和只读能力约束。仓库会话的所有者通过 Chat API 设置 `mcp_reads_enabled` 后才可使用这类工具。Chat 会在每次发送前核验会话和活跃轮次，调用时仅发送平台绑定的 `repository_id`。用户可在当前轮次运行时撤回会话授权。
+
 Hook 事件支持 `session_start`、`before_model`、`after_model`、`before_tool`、`after_tool`、`before_write`、`after_write`、`before_finish`、`after_finish`、`task_failed` 和 `task_cancelled`。`audit` 仅记录生命周期，不能携带 `argv`；`command` 的 `argv` 必须非空，不能声明 `read_only: true`，只在主会话执行。命令经现有执行后端在任务工作区运行，支持独立参数 `{workspace}`，不读取仓库 Hooks。`required: true` 的失败保留失败语义，`before_finish` 可以阻止完成并提供修正证据。只读子 Agent 不继承命令 Hook 权限。
 
 ## English summary
@@ -55,5 +57,7 @@ The locked SDK 2.3 separately applies a ten-second modern discovery probe deadli
 Credentials reference deployment variables named `SAKURA_MCP_*` containing the complete header value. The Secret Service encrypts inline headers on save. HTML and JSON responses mask static values. Retaining `[UNCHANGED SECRET]` preserves a value for the same server ID, endpoint and header. Changing endpoints requires supplying credentials again.
 
 The runtime binds MCP to the active Agent execution, its registered actor and the installed GitHub repository ID. Discovery, invocation and transport recheck that binding. Ordinary Agent tasks support missing or null repository scopes. Cloud and delegated read-only tasks require an explicit matching repository and exact tool policies with read-only capabilities. An unbound runtime loads hooks only. Discoveries are available to the active request, and Activity replay uses the stable tool definitions.
+
+Chat requires an explicit `mcp_chat_grants` entry with `server_id`, the platform `user_id`, a GitHub `repository_id` string, and exact `tool_names`. The owner opts in with `mcp_reads_enabled` on a repository conversation through the Chat API. Chat sends the bound `repository_id` as the only tool argument and verifies the active turn and grant before each send. The owner can revoke consent during a running turn.
 
 The eleven lifecycle event names are listed above. Audit hooks do not run commands. Command hooks require a nonempty argument array, cannot claim read-only status and run only in the main session through the existing workspace execution backend. `{workspace}` is supported as a standalone argument. Repository files cannot install hooks. Required failures remain visible; `before_finish` may prevent completion until corrected. Ordinary execution has no new approval agent or per-tool confirmation step.

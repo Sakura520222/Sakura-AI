@@ -34,11 +34,13 @@ class ChatInput(BaseModel):
 class NewConversation(ChatInput):
     title: str = Field(min_length=1, max_length=160)
     repository: str | None = Field(default=None, min_length=3, max_length=201)
+    mcp_reads_enabled: bool = Field(default=False, strict=True)
 
 
 class EditConversation(ChatInput):
     title: str | None = Field(default=None, min_length=1, max_length=160)
     archived: bool | None = None
+    mcp_reads_enabled: bool | None = Field(default=None, strict=True)
 
 
 class SendTurn(ChatInput):
@@ -101,6 +103,7 @@ def _conversation(row: ChatConversation) -> dict:
         "updated_at": _date(row.updated_at),
         "running": bool(row.active_until and row.active_until > now_utc()),
         "memory_suggestions_enabled": row.memory_suggestions_enabled,
+        "mcp_reads_enabled": row.mcp_reads_enabled,
     }
 
 
@@ -174,6 +177,8 @@ async def create_conversation(
 ):
     repository = body.repository
     repository_id = None
+    if body.mcp_reads_enabled and not repository:
+        raise HTTPException(422, "chat_mcp_repository_required")
     if repository:
         try:
             repo = await chat_tools.open_repository(repository, user["sub"])
@@ -186,6 +191,7 @@ async def create_conversation(
         title=body.title,
         repository=repository,
         repository_id=repository_id,
+        mcp_reads_enabled=body.mcp_reads_enabled,
     )
     db.add(row)
     await db.flush()
@@ -257,6 +263,7 @@ async def edit_conversation(
             user["user_id"],
             title=body.title,
             archived=body.archived,
+            mcp_reads_enabled=body.mcp_reads_enabled,
         )
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc

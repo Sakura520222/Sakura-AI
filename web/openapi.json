@@ -15767,6 +15767,17 @@
               }
             ],
             "title": "Archived"
+          },
+          "mcp_reads_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Reads Enabled"
           }
         },
         "additionalProperties": false,
@@ -16527,6 +16538,11 @@
               }
             ],
             "title": "Repository"
+          },
+          "mcp_reads_enabled": {
+            "type": "boolean",
+            "title": "Mcp Reads Enabled",
+            "default": false
           }
         },
         "additionalProperties": false,

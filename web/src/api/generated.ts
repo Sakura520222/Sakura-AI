@@ -5586,6 +5586,8 @@ export interface components {
             title?: string | null;
             /** Archived */
             archived?: boolean | null;
+            /** Mcp Reads Enabled */
+            mcp_reads_enabled?: boolean | null;
         };
         /** EndpointCreate */
         EndpointCreate: {
@@ -5868,6 +5870,11 @@ export interface components {
             title: string;
             /** Repository */
             repository?: string | null;
+            /**
+             * Mcp Reads Enabled
+             * @default false
+             */
+            mcp_reads_enabled: boolean;
         };
         /**
          * OAuthCallbackRequest

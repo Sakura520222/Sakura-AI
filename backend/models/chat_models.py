@@ -37,6 +37,9 @@ class ChatConversation(Base):
     deleted_at = Column(UTCDateTime, nullable=True)
     active_turn_id = Column(String(36), nullable=True)
     active_until = Column(UTCDateTime, nullable=True)
+    mcp_reads_enabled = Column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     memory_suggestions_enabled = Column(
         Boolean, nullable=False, default=False, server_default=false()
     )

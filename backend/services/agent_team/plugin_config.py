@@ -26,12 +26,37 @@ class PluginConfigError(ValueError):
     """Credential-free validation failure."""
 
 
+class MCPChatGrant(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    server_id: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
+    user_id: int = Field(gt=0)
+    repository_id: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+    tool_names: tuple[str, ...] = Field(min_length=1, max_length=100)
+
+    @field_validator("tool_names", mode="before")
+    @classmethod
+    def tool_tuple(cls, value):
+        if not isinstance(value, list | tuple):
+            raise ValueError("invalid_chat_mcp_tools")
+        return tuple(value)
+
+    @model_validator(mode="after")
+    def exact_tools(self):
+        if len(set(self.tool_names)) != len(self.tool_names) or any(
+            not name or len(name) > 128 or name.strip() != name
+            for name in self.tool_names
+        ):
+            raise ValueError("invalid_chat_mcp_tools")
+        return self
+
+
 class HarnessPluginConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     version: Literal[1] = 1
     mcp: MCPConfig = Field(default_factory=MCPConfig)
     hooks: tuple[HookConfig, ...] = ()
     mcp_repository_scopes: dict[str, list[str] | None] = Field(default_factory=dict)
+    mcp_chat_grants: tuple[MCPChatGrant, ...] = Field(default=(), max_length=1000)
 
     @field_validator("version", mode="before")
     @classmethod
@@ -40,7 +65,7 @@ class HarnessPluginConfig(BaseModel):
             raise ValueError("invalid_version")
         return value
 
-    @field_validator("hooks", mode="before")
+    @field_validator("hooks", "mcp_chat_grants", mode="before")
     @classmethod
     def hook_tuple(cls, value):
         return tuple(value)
@@ -50,6 +75,12 @@ class HarnessPluginConfig(BaseModel):
         if len({h.id for h in self.hooks}) != len(self.hooks):
             raise ValueError("duplicate_hook")
         servers = {s.id for s in self.mcp.servers}
+        chat_grants = set()
+        for grant in self.mcp_chat_grants:
+            key = (grant.server_id, grant.user_id, grant.repository_id)
+            if grant.server_id not in servers or key in chat_grants:
+                raise ValueError("invalid_chat_mcp_scope")
+            chat_grants.add(key)
         for server in self.mcp.servers:
             if any(
                 not _REFERENCE.fullmatch(ref)
@@ -138,7 +169,9 @@ async def load_registered_plugins() -> HarnessPluginConfig:
 async def load_harness_plugins() -> HarnessPluginConfig:
     """Load deployment hooks. MCP settings require an explicitly bound scope."""
     config = await load_registered_plugins()
-    return config.model_copy(update={"mcp": MCPConfig(), "mcp_repository_scopes": {}})
+    return config.model_copy(
+        update={"mcp": MCPConfig(), "mcp_repository_scopes": {}, "mcp_chat_grants": ()}
+    )
 
 
 async def resolve_mcp_credential(reference: str) -> str:

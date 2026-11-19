@@ -10,7 +10,11 @@ from backend.models import database
 from backend.models.agent_team_models import AgentTeamSourceType, AgentTeamTask
 from backend.models.telegram_models import TelegramUser
 from backend.services.agent_team.capability_policy import READ_ONLY_CAPABILITIES
-from backend.services.agent_team.mcp_runtime import MCPConfig, MCPToolPolicy
+from backend.services.agent_team.mcp_runtime import (
+    MCPConfig,
+    MCPServerConfig,
+    MCPToolPolicy,
+)
 from backend.services.agent_team.plugin_config import (
     HarnessPluginConfig,
     PluginConfigError,
@@ -46,6 +50,24 @@ class MCPTaskScope:
     source_type: str
 
 
+def project_read_only_server(
+    server: MCPServerConfig, *, tool_names: frozenset[str] | None = None
+) -> MCPServerConfig | None:
+    tools = {
+        name: policy
+        for name, policy in server.tools.items()
+        if (tool_names is None or name in tool_names)
+        and policy.enabled
+        and policy.read_only
+        and set(policy.required_capabilities) <= READ_ONLY_CAPABILITIES
+    }
+    if not server.enabled or not tools:
+        return None
+    return server.model_copy(
+        update={"default_policy": MCPToolPolicy(enabled=False), "tools": tools}
+    )
+
+
 def project_scoped_mcp(
     config: HarnessPluginConfig, scope: MCPTaskScope | None, *, read_only: bool
 ) -> MCPConfig:
@@ -66,21 +88,10 @@ def project_scoped_mcp(
             # tool attestation. Discovery alone grants no executable effects.
             if repositories is None:
                 continue
-            admitted = {
-                name: policy
-                for name, policy in server.tools.items()
-                if policy.enabled
-                and policy.read_only
-                and set(policy.required_capabilities) <= READ_ONLY_CAPABILITIES
-            }
-            if not admitted:
+            projected = project_read_only_server(server)
+            if projected is None:
                 continue
-            server = server.model_copy(
-                update={
-                    "default_policy": MCPToolPolicy(enabled=False),
-                    "tools": admitted,
-                }
-            )
+            server = projected
         servers.append(server)
     return MCPConfig(servers=tuple(servers))
 
