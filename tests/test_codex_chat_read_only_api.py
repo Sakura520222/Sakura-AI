@@ -92,7 +92,7 @@ def native_api(chat_db, monkeypatch, tmp_path):
             self.workspace_key = self.workspace.name
             assert workspaces.base_dir == tmp_path
             assert kwargs["expected_runtime"] == "docker"
-            assert kwargs["expected_runner_image_digest"] == IMAGE
+            assert "expected_runner_image_digest" not in kwargs
             assert list(self.workspace.iterdir()) == []
 
     monkeypatch.setattr(

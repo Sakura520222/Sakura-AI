@@ -143,9 +143,14 @@ class CodexProviderControl:
         poll_seconds: float = 0.2,
         authority: CodexRegistrationAuthority | None = None,
         read_tool: CodexReadToolSpec | None = None,
+        approved_image_digest: str | None = None,
     ) -> None:
         billing = get_billing_context()
-        image = runner.config.expected_runner_image_digest
+        image = (
+            approved_image_digest
+            if approved_image_digest is not None
+            else runner.config.expected_runner_image_digest
+        )
         if read_idle is None:
             read_idle = get_settings().ai_api_timeout_seconds
         if chat is None:
@@ -179,6 +184,7 @@ class CodexProviderControl:
         if (
             not admitted_carrier
             or billing is None
+            or (approved_image_digest is not None and authority is None)
             or billing.operation_id != owner.operation_id
             or candidate.effective_protocol is not ProtocolFamily.OPENAI_RESPONSES
             or not candidate.account_id

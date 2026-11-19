@@ -3,7 +3,7 @@
 import json
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -14,9 +14,10 @@ from backend.core.time_service import now_utc
 from backend.models.chat_models import ChatConversation, ChatTurn
 from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.models.telegram_models import TelegramUser
+from backend.services.agent_team.sandbox_client import SandboxExecutionConfig
 from backend.services.billing_context import BillingContext, bind_billing_context
 from backend.services.chat_execution_scope import ChatExecutionScope
-from backend.services.codex_provider_control import CodexProviderControl
+from backend.services.codex_deployment import AppCodexEnrollment
 from backend.services.codex_registration_authority import CodexRegistrationAuthority
 from backend.services.codex_responses_meter import CodexResponsesIdentity
 from backend.services.service_execution_capacity import ExecutionOwnership
@@ -205,22 +206,33 @@ async def test_chat_registration_requires_both_sql_leases_and_exact_scope(
         return {"data": {}}
 
     runner = SimpleNamespace(
-        config=SimpleNamespace(expected_runner_image_digest=IMAGE),
+        config=SandboxExecutionConfig(
+            deploy_mode="image",
+            expected_runner_image_digest="ghcr.io/example/runner@sha256:" + "f" * 64,
+        ),
         workspace_key=WORKSPACE,
         _request=AsyncMock(side_effect=request),
     )
     candidate = _upstream_candidate()
+    policy = SimpleNamespace(image_digest=IMAGE, admits=Mock(return_value=True))
+    enrollment = AppCodexEnrollment(policy, runner.config.socket_path, authority)
     with bind_billing_context(billing):
-        control = CodexProviderControl(
+        control = enrollment.create_control(
             runner,
             chat=scope,
             owner=owner,
             candidate=candidate,
-            authority=authority,
             read_tool=TOOL,
             session_factory=chat_db,
         )
+        policy.admits.assert_called_once_with(
+            image_digest=IMAGE,
+            model_id=candidate.model.model_id,
+            read_tool_requested=True,
+            chat_requested=True,
+        )
         registration = await control.open()
+        assert sent[0]["image_digest"] == IMAGE
         assert sent[0]["chat"] == {
             "conversation_id": conversation_id,
             "turn_id": turn_id,

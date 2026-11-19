@@ -230,7 +230,6 @@ async def run_turn(
             socket_path=route.enrollment.socket_path,
             socket_root=str(Path(route.enrollment.socket_path).parent),
             expected_runtime="docker",
-            expected_runner_image_digest=route.image_digest,
         )
         await _pin_workspace(admission, route, runner.workspace_key)
         control = route.enrollment.create_control(

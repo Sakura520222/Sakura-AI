@@ -39,8 +39,15 @@ class AppCodexEnrollment:
     ):
         from backend.services.codex_provider_control import CodexProviderControl
 
+        # Chat uses the ordinary sandbox client to reach the daemon. The
+        # separate native image comes from the protected Codex enrollment.
+        image = (
+            self.policy.image_digest
+            if chat is not None
+            else runner.config.expected_runner_image_digest
+        )
         if runner.config.socket_path != self.socket_path or not self.policy.admits(
-            image_digest=runner.config.expected_runner_image_digest,
+            image_digest=image,
             model_id=candidate.model.model_id,
             read_tool_requested=read_tool is not None,
             chat_requested=chat is not None,
@@ -59,6 +66,7 @@ class AppCodexEnrollment:
             session_factory=session_factory,
             authority=self.authority,
             read_tool=read_tool,
+            approved_image_digest=image,
         )
 
 
