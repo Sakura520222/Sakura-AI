@@ -76,6 +76,27 @@ def test_chat_projection_requires_exact_persisted_user_repository_and_tool_scope
     assert set(granted.tools) == {"read_summary", "lookup"}
 
 
+@pytest.mark.asyncio
+async def test_grant_preview_reflects_registry_changes_without_tool_discovery(
+    chat_db, monkeypatch
+):
+    discover = AsyncMock(side_effect=AssertionError("preview must not open MCP"))
+    monkeypatch.setattr(MCPRuntime, "discover", discover)
+    eligible = chat_mcp.chat_mcp_reads_granted
+    async with chat_db() as db:
+        await save_plugin_config(db, settings(), "autonomous")
+    scope = {"repository": "owner/project", "repository_id": "23"}
+    assert await eligible(user_id=1, **scope)
+    assert not await eligible(user_id=2, **scope)
+    assert not await eligible(
+        user_id=1, repository=scope["repository"], repository_id=None
+    )
+    async with chat_db() as db:
+        await save_plugin_config(db, settings(granted=False), "autonomous")
+    assert not await eligible(user_id=1, **scope)
+    discover.assert_not_awaited()
+
+
 def fake_client():
     repo_argument = {
         "type": "object",

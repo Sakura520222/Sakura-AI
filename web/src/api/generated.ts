@@ -5279,6 +5279,37 @@ export interface components {
             /** Quote */
             quote: string;
         };
+        /** ChatConversationDetailResponse */
+        ChatConversationDetailResponse: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Repository */
+            repository: string | null;
+            /** Archived At */
+            archived_at: string | null;
+            /** Updated At */
+            updated_at: string | null;
+            /** Running */
+            running: boolean;
+            /** Memory Suggestions Enabled */
+            memory_suggestions_enabled: boolean;
+            /** Mcp Reads Enabled */
+            mcp_reads_enabled: boolean;
+            /** Mcp Reads Granted */
+            mcp_reads_granted: boolean;
+            /** Turns */
+            turns: {
+                [key: string]: unknown;
+            }[];
+            /** Actions */
+            actions: {
+                [key: string]: unknown;
+            }[];
+            /** Next */
+            next: number | null;
+        };
         /**
          * CompleteSetupRequest
          * @description 完成 Setup 请求；未知旧字段必须被忽略而不是写入 AppConfig。
@@ -15457,7 +15488,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ChatConversationDetailResponse"];
                 };
             };
             /** @description Validation Error */

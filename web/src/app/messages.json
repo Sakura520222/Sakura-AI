@@ -1227,6 +1227,10 @@
     "已读",
     "Read"
   ],
+  "[\"关闭 MCP 设置\",\"Close MCP settings\"]": [
+    "关闭 MCP 设置",
+    "Close MCP settings"
+  ],
   "[\"邮件中的验证码\",\"Code from your email\"]": [
     "邮件中的验证码",
     "Code from your email"
@@ -1246,6 +1250,10 @@
   "[\"暂无用量记录\",\"No usage records\"]": [
     "暂无用量记录",
     "No usage records"
+  ],
+  "[\"开启后，此对话可以使用管理员为你和此仓库授权的只读 MCP 工具。生成回复时也可以撤销访问。\",\"This conversation can use the read-only MCP tools your administrator granted you for this repository. You can revoke access while a reply is running.\"]": [
+    "开启后，此对话可以使用管理员为你和此仓库授权的只读 MCP 工具。生成回复时也可以撤销访问。",
+    "This conversation can use the read-only MCP tools your administrator granted you for this repository. You can revoke access while a reply is running."
   ],
   "[\"模型测试失败。请检查模型能力、接口和凭据。\",\"Model test failed. Check the model capability, endpoint, and credentials.\"]": [
     "模型测试失败。请检查模型能力、接口和凭据。",
@@ -2099,6 +2107,10 @@
     "通用经验文本",
     "General experience text"
   ],
+  "[\"无法更新只读 MCP 访问，请重试。\",\"Could not update read-only MCP access. Try again.\"]": [
+    "无法更新只读 MCP 访问，请重试。",
+    "Could not update read-only MCP access. Try again."
+  ],
   "[\"PR 依赖图提示词\",\"PR dependency graph prompts\"]": [
     "PR 依赖图提示词",
     "PR dependency graph prompts"
@@ -2810,6 +2822,10 @@
   "[\"金额\",\"Amount\"]": [
     "金额",
     "Amount"
+  ],
+  "[\"MCP 访问\",\"MCP access\"]": [
+    "MCP 访问",
+    "MCP access"
   ],
   "[\"文件数\",\"Files\"]": [
     "文件数",
@@ -4158,6 +4174,10 @@
   "[\"当前账号的 Agent 配额已用完。\",\"Your Agent quota has been used.\"]": [
     "当前账号的 Agent 配额已用完。",
     "Your Agent quota has been used."
+  ],
+  "[\"当前没有可用的仓库 MCP 授权，你仍可以关闭此对话的访问设置。\",\"No repository MCP grant is currently available. You can still turn off access for this conversation.\"]": [
+    "当前没有可用的仓库 MCP 授权，你仍可以关闭此对话的访问设置。",
+    "No repository MCP grant is currently available. You can still turn off access for this conversation."
   ],
   "[\"准备仓库\",\"Preparing repository\"]": [
     "准备仓库",
@@ -6179,6 +6199,10 @@
     "核实并发布",
     "Verify and publish"
   ],
+  "[\"允许使用只读 MCP 工具\",\"Allow read-only MCP tools\"]": [
+    "允许使用只读 MCP 工具",
+    "Allow read-only MCP tools"
+  ],
   "[\"检查数据库连接\",\"Check database connection\"]": [
     "检查数据库连接",
     "Check database connection"
@@ -7182,6 +7206,10 @@
   "[\"构建时间\",\"Build time\"]": [
     "构建时间",
     "Build time"
+  ],
+  "[\"正在保存\",\"Saving\"]": [
+    "正在保存",
+    "Saving"
   ],
   "[\"查看详情\",\"Details\"]": [
     "查看详情",

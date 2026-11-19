@@ -3,7 +3,7 @@
 import base64
 import json
 from contextlib import aclosing
-from typing import Literal
+from typing import Literal, TypedDict
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -20,6 +20,7 @@ from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_co
 from backend.core.time_service import format_rfc3339, now_utc
 from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
 from backend.services import chat_service, chat_tools
+from backend.services.chat_mcp import chat_mcp_reads_granted
 from backend.services.platform_runtime import get_platform_runtime
 from backend.webui.deps import get_db, require_csrf_header
 
@@ -90,11 +91,29 @@ class _ChatTurnStream(StreamingResponse):
                     await chat_service.cancel_unstarted_turn(self.admission)
 
 
+class ChatConversationResponse(TypedDict):
+    id: str
+    title: str
+    repository: str | None
+    archived_at: str | None
+    updated_at: str | None
+    running: bool
+    memory_suggestions_enabled: bool
+    mcp_reads_enabled: bool
+
+
+class ChatConversationDetailResponse(ChatConversationResponse):
+    mcp_reads_granted: bool
+    turns: list[dict]
+    actions: list[dict]
+    next: int | None
+
+
 def _date(value):
     return format_rfc3339(value) if value else None
 
 
-def _conversation(row: ChatConversation) -> dict:
+def _conversation(row: ChatConversation) -> ChatConversationResponse:
     return {
         "id": row.id,
         "title": row.title,
@@ -200,7 +219,9 @@ async def create_conversation(
     return result
 
 
-@router.get("/conversations/{conversation_id}")
+@router.get(
+    "/conversations/{conversation_id}", response_model=ChatConversationDetailResponse
+)
 async def conversation(
     conversation_id: UUID,
     offset: int = Query(default=0, ge=0, le=100_000),
@@ -241,6 +262,12 @@ async def conversation(
     ).all()
     return {
         **_conversation(row),
+        "mcp_reads_granted": not row.archived_at
+        and await chat_mcp_reads_granted(
+            user_id=row.owner_id,
+            repository=row.repository,
+            repository_id=row.repository_id,
+        ),
         "turns": [_turn(turn, row) for turn in reversed(turns[:50])],
         "actions": [_action(action) for action in actions],
         "next": offset + 50 if len(turns) > 50 else None,

@@ -12847,7 +12847,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChatConversationDetailResponse"
+                }
               }
             }
           },
@@ -14902,6 +14904,110 @@
           "quote"
         ],
         "title": "CaptureMemory"
+      },
+      "ChatConversationDetailResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository"
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "memory_suggestions_enabled": {
+            "type": "boolean",
+            "title": "Memory Suggestions Enabled"
+          },
+          "mcp_reads_enabled": {
+            "type": "boolean",
+            "title": "Mcp Reads Enabled"
+          },
+          "mcp_reads_granted": {
+            "type": "boolean",
+            "title": "Mcp Reads Granted"
+          },
+          "turns": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Turns"
+          },
+          "actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Actions"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "repository",
+          "archived_at",
+          "updated_at",
+          "running",
+          "memory_suggestions_enabled",
+          "mcp_reads_enabled",
+          "mcp_reads_granted",
+          "turns",
+          "actions",
+          "next"
+        ],
+        "title": "ChatConversationDetailResponse"
       },
       "CompleteSetupRequest": {
         "properties": {

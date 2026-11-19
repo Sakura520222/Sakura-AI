@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.core.time_service import now_utc
 from backend.models import database
@@ -27,6 +28,7 @@ from backend.services.agent_team.mcp_runtime import (
 )
 from backend.services.agent_team.plugin_config import (
     HarnessPluginConfig,
+    PluginConfigError,
     load_registered_plugins,
     resolve_mcp_credential,
 )
@@ -64,6 +66,26 @@ def project_chat_mcp(
         if eligible is not None:
             projected.append(eligible)
     return MCPConfig(servers=tuple(projected))
+
+
+async def chat_mcp_reads_granted(
+    *, user_id: int, repository: str | None, repository_id: str | None
+) -> bool:
+    """Show registry eligibility without discovering tools or resolving credentials."""
+    if not repository or not repository_id:
+        return False
+    try:
+        config = await load_registered_plugins()
+    except (PluginConfigError, SQLAlchemyError) as exc:
+        logger.warning(
+            "Chat MCP registry eligibility unavailable ({})", type(exc).__name__
+        )
+        return False
+    return bool(
+        project_chat_mcp(
+            config, user_id=user_id, repository=repository, repository_id=repository_id
+        ).servers
+    )
 
 
 class ChatMCP:

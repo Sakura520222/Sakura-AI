@@ -4,6 +4,7 @@ Only the test runner imports this module. Production never mounts test auth.
 External providers and deployment operations remain disabled by the base fixture.
 """
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -62,6 +63,8 @@ from tests.config_center_app import admin, app, user
 
 _real_list_skills = AgentSkillService.list_skills
 _COMMIT_CHAT = "b25efb6a-d31e-4cdf-93fa-daad5c823249"
+_HELD_CHAT_MESSAGE = "Hold this reply while I revoke MCP access"
+_release_chat_reply = asyncio.Event()
 _COMMIT_TURN = "526fcf03-b53b-4ab2-a234-4f49737b0569"
 
 
@@ -130,11 +133,21 @@ class BrowserChatRuntime:
 
 async def browser_chat_completion(_self, _messages, **_kwargs):
     async def chunks():
+        held = _messages[-1]["content"] == _HELD_CHAT_MESSAGE
+        if held:
+            _release_chat_reply.clear()
         yield UnifiedStreamEvent(type="text_delta", text="The browser fixture ")
+        if held:
+            await _release_chat_reply.wait()
         yield UnifiedStreamEvent(type="text_delta", text="received your message.")
         yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
 
     return chunks()
+
+
+@app.post("/__browser_fixture/release-chat-reply", include_in_schema=False)
+async def release_chat_reply():
+    _release_chat_reply.set()
 
 
 @asynccontextmanager

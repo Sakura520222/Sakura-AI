@@ -2833,11 +2833,13 @@ webui_v2:
   m_27e4cbebb19b: Replay event
   m_280f6532c667: Add a tool-capable model and assign it to the primary role to start PR reviews and Issue analysis.
   m_2814bbcc4de5: Read
+  m_283dbe9caab1: Close MCP settings
   m_28478e383d3a: Code from your email
   m_287f8e1cb999: Searching…
   m_288d680147c1: Model usage
   m_288f9ea8d0ea: Verify and sign in
   m_28be8b877799: No usage records
+  m_293d5083ec3d: This conversation can use the read-only MCP tools your administrator granted you for this repository. You can revoke access while a reply is running.
   m_294be1dcee8a: Model test failed. Check the model capability, endpoint, and credentials.
   m_29665382ccbf: Time
   m_29775c3ba4e8: Setup will verify your existing primary model before finishing.
@@ -3051,6 +3053,7 @@ webui_v2:
   m_44500e72453d: Could not refresh release history.
   m_4451b4465994: Could not update the skill. Refresh and try again.
   m_446239bbdb4d: General experience text
+  m_44a03f816eb9: Could not update read-only MCP access. Try again.
   m_44c5b7d68c83: PR dependency graph prompts
   m_44d386341d17: Payment status
   m_453299d9362d: Grant a plan
@@ -3229,6 +3232,7 @@ webui_v2:
   m_5cd757a93d8e: Authorize repositories
   m_5cddb3352dc1: Inspect repository copies and task worktrees, and clean up files after tasks finish.
   m_5d1242b2498a: Amount
+  m_5d243659826c: MCP access
   m_5d30dee368e8: Files
   m_5dc8a31d6515: Disabled
   m_5dd5a9b915eb: files
@@ -3566,6 +3570,7 @@ webui_v2:
   m_8a975cab6608: Community projects
   m_8aa728c443fe: Tool call
   m_8aab9f95a7ed: Your Agent quota has been used.
+  m_8ab4c906a051: No repository MCP grant is currently available. You can still turn off access for this conversation.
   m_8ace5496a9d8: Preparing repository
   m_8b3f64a6ec24: Retry
   m_8b5b2861739e: Filter transactions
@@ -4071,6 +4076,7 @@ webui_v2:
   m_ceccd72fb60d: All queue records
   m_ced4a6c0425b: Install the GitHub App for your account or organization, then refresh this page.
   m_cee213838184: Verify and publish
+  m_cefca36cb7cf: Allow read-only MCP tools
   m_cf1f93877d34: Check database connection
   m_cf46de558e9d: Labels & scans
   m_cf6f93797fbb: Toggle enabled
@@ -4322,6 +4328,7 @@ webui_v2:
   m_eeabc92e4fd8: Search results
   m_eeb154b39866: Execution was interrupted. Continue from the available checkpoint.
   m_eecf453445e6: Build time
+  m_eed6244b4e1c: Saving
   m_ef1195d46d5b: Details
   m_ef403320985d: Branch
   m_efc016afbf49: Grant this plan?
