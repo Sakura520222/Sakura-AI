@@ -926,11 +926,6 @@ write_deployment_env_keys() {
     fi
     tmp=$(mktemp "$DEPLOY_DIR/.deployment.env.keys.XXXXXX") || return 1
     while IFS= read -r line || [[ -n "$line" ]]; do
-        # Remove the retired dependency-only network key on the first durable
-        # state rewrite.  It must not remain an alternative source of truth.
-        if [[ "$line" == SAKURA_SANDBOX_DEPENDENCY_NETWORK=* ]]; then
-            continue
-        fi
         replaced=0
         for arg in "$@"; do
             if [[ "$line" == "${arg%%=*}="* ]]; then
@@ -967,7 +962,16 @@ write_deployment_env_keys() {
     fi
 }
 
+retired_dependency_network_error() {
+    fail "SAKURA_SANDBOX_DEPENDENCY_NETWORK 已退役。请初始化新的部署状态，并用 SAKURA_SANDBOX_EGRESS_NETWORK 指定网络。" \
+         "SAKURA_SANDBOX_DEPENDENCY_NETWORK has been retired. Initialize fresh deployment state and use SAKURA_SANDBOX_EGRESS_NETWORK to specify a network." >&2
+}
+
 init_deployment_env() {
+    if [[ ${SAKURA_SANDBOX_DEPENDENCY_NETWORK+x} ]]; then
+        retired_dependency_network_error
+        return 1
+    fi
     local mode="source"
     if ${prod:-false}; then
         mode="image"
@@ -989,8 +993,6 @@ init_deployment_env() {
         local persisted_runner_digest=""
         local persisted_egress_network=""
         local egress_network_present=0
-        local persisted_dependency_network=""
-        local dependency_network_present=0
         local persisted_instance_id=""
         local sandbox_state_present=0
         local line
@@ -1005,7 +1007,7 @@ init_deployment_env() {
                 SAKURA_AGENT_RUNNER_IMAGE=*) persisted_runner_image="${line#SAKURA_AGENT_RUNNER_IMAGE=}"; sandbox_state_present=1 ;;
                 SAKURA_AGENT_RUNNER_IMAGE_DIGEST=*) persisted_runner_digest="${line#SAKURA_AGENT_RUNNER_IMAGE_DIGEST=}"; sandbox_state_present=1 ;;
                 SAKURA_SANDBOX_EGRESS_NETWORK=*) persisted_egress_network="${line#SAKURA_SANDBOX_EGRESS_NETWORK=}"; egress_network_present=1 ;;
-                SAKURA_SANDBOX_DEPENDENCY_NETWORK=*) persisted_dependency_network="${line#SAKURA_SANDBOX_DEPENDENCY_NETWORK=}"; dependency_network_present=1 ;;
+                SAKURA_SANDBOX_DEPENDENCY_NETWORK=*) retired_dependency_network_error; return 1 ;;
                 SAKURA_SANDBOX_INSTANCE_ID=*) persisted_instance_id="${line#SAKURA_SANDBOX_INSTANCE_ID=}"; sandbox_state_present=1 ;;
             esac
         done < "$DEPLOYMENT_ENV_FILE"
@@ -1015,20 +1017,6 @@ init_deployment_env() {
             sandbox_egress_network_is_safe "$SANDBOX_EGRESS_NETWORK" || {
                 fail "deployment.env 中的 SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" \
                      "SAKURA_SANDBOX_EGRESS_NETWORK in deployment.env does not name a supported administrator-configured network." >&2
-                return 1
-            }
-        elif [[ "$dependency_network_present" -eq 1 ]]; then
-            # Migrate the retired dependency-only key.  ``none`` was the old
-            # default and must become the new default bridge rather than
-            # silently leaving full_access without an egress capability.
-            if [[ "$persisted_dependency_network" == "none" ]]; then
-                SANDBOX_EGRESS_NETWORK="bridge"
-            else
-                SANDBOX_EGRESS_NETWORK="$persisted_dependency_network"
-            fi
-            sandbox_egress_network_is_safe "$SANDBOX_EGRESS_NETWORK" || {
-                fail "deployment.env 中的 SAKURA_SANDBOX_DEPENDENCY_NETWORK 不是受支持的管理员网络名" \
-                     "SAKURA_SANDBOX_DEPENDENCY_NETWORK in deployment.env does not name a supported administrator-configured network." >&2
                 return 1
             }
         fi
@@ -1042,7 +1030,7 @@ init_deployment_env() {
         fi
         case "$persisted_mode" in
             source)
-                if [[ "$password_changed" -eq 1 || "$egress_network_present" -eq 0 || "$dependency_network_present" -eq 1 ]]; then
+                if [[ "$password_changed" -eq 1 || "$egress_network_present" -eq 0 ]]; then
                     write_deployment_env_keys \
                         "SAKURA_DB_PASSWORD=$persisted_password" \
                         "SAKURA_SANDBOX_EGRESS_NETWORK=$SANDBOX_EGRESS_NETWORK" || return 1
@@ -1051,7 +1039,7 @@ init_deployment_env() {
                 ;;
             image)
                 local need_write="$password_changed"
-                if [[ "$egress_network_present" -eq 0 || "$dependency_network_present" -eq 1 ]]; then
+                if [[ "$egress_network_present" -eq 0 ]]; then
                     need_write=1
                 fi
                 if [[ -z "$persisted_project" ]]; then
@@ -1251,19 +1239,8 @@ SANDBOX_STOP_TIMEOUT="${SANDBOX_STOP_TIMEOUT:-20}"
 SANDBOX_SOURCE_MODE="${SAKURA_SANDBOX_SOURCE_MODE:-1}"
 # ``egress`` is a server-owned capability.  The concrete network defaults to
 # Docker's built-in bridge so full_access works on a fresh installation without
-# an extra ``docker network create`` step.  A retired dependency-only key is
-# read only by the deployment-state migration above.
-if [[ -n "${SAKURA_SANDBOX_EGRESS_NETWORK:-}" ]]; then
-    SANDBOX_EGRESS_NETWORK="$SAKURA_SANDBOX_EGRESS_NETWORK"
-elif [[ -n "${SAKURA_SANDBOX_DEPENDENCY_NETWORK:-}" ]]; then
-    if [[ "$SAKURA_SANDBOX_DEPENDENCY_NETWORK" == "none" ]]; then
-        SANDBOX_EGRESS_NETWORK="bridge"
-    else
-        SANDBOX_EGRESS_NETWORK="$SAKURA_SANDBOX_DEPENDENCY_NETWORK"
-    fi
-else
-    SANDBOX_EGRESS_NETWORK="bridge"
-fi
+# an extra ``docker network create`` step.
+SANDBOX_EGRESS_NETWORK="${SAKURA_SANDBOX_EGRESS_NETWORK:-bridge}"
 
 sandbox_numeric_gid_is_safe() {
     [[ "$SANDBOX_GID" =~ ^[0-9]+$ ]] || return 1
@@ -1379,6 +1356,10 @@ sandbox_egress_network_is_safe() {
 }
 
 sandbox_load_deployment_config() {
+    if [[ ${SAKURA_SANDBOX_DEPENDENCY_NETWORK+x} ]]; then
+        retired_dependency_network_error
+        return 1
+    fi
     # deployment.env is the durable source of image identity after the first
     # production run.  Explicit environment values seed a new file; once a
     # key exists, loading it here prevents an accidental restart with a
@@ -1391,29 +1372,19 @@ sandbox_load_deployment_config() {
         }
         return 0
     fi
-    local line persisted_egress_network_present=0 legacy_dependency_network=""
+    local line
     while IFS= read -r line || [[ -n "$line" ]]; do
         case "$line" in
             SAKURA_SANDBOXD_IMAGE=*) SANDBOX_IMAGE="${line#SAKURA_SANDBOXD_IMAGE=}" ;;
             SAKURA_SANDBOXD_IMAGE_DIGEST=*) SANDBOX_IMAGE_DIGEST="${line#SAKURA_SANDBOXD_IMAGE_DIGEST=}" ;;
             SAKURA_AGENT_RUNNER_IMAGE=*) SANDBOX_RUNNER_IMAGE="${line#SAKURA_AGENT_RUNNER_IMAGE=}" ;;
             SAKURA_AGENT_RUNNER_IMAGE_DIGEST=*) SANDBOX_RUNNER_DIGEST="${line#SAKURA_AGENT_RUNNER_IMAGE_DIGEST=}" ;;
-            SAKURA_SANDBOX_EGRESS_NETWORK=*) SANDBOX_EGRESS_NETWORK="${line#SAKURA_SANDBOX_EGRESS_NETWORK=}"; persisted_egress_network_present=1 ;;
-            SAKURA_SANDBOX_DEPENDENCY_NETWORK=*) legacy_dependency_network="${line#SAKURA_SANDBOX_DEPENDENCY_NETWORK=}" ;;
+            SAKURA_SANDBOX_EGRESS_NETWORK=*) SANDBOX_EGRESS_NETWORK="${line#SAKURA_SANDBOX_EGRESS_NETWORK=}" ;;
+            SAKURA_SANDBOX_DEPENDENCY_NETWORK=*) retired_dependency_network_error; return 1 ;;
             SAKURA_SANDBOX_WORKSPACE_ROOT=*) SANDBOX_WORKSPACE_ROOT="${line#SAKURA_SANDBOX_WORKSPACE_ROOT=}" ;;
             SAKURA_SANDBOX_INSTANCE_ID=*) SANDBOX_CONFIGURED_INSTANCE_ID="${line#SAKURA_SANDBOX_INSTANCE_ID=}" ;;
         esac
     done < "$DEPLOYMENT_ENV_FILE"
-    if [[ "$persisted_egress_network_present" -eq 0 && -n "$legacy_dependency_network" ]]; then
-        # Legacy deployment.env files carried only the dependency key.  The
-        # old ``none`` default migrates to bridge so full_access does not
-        # silently persist an unavailable egress capability.
-        if [[ "$legacy_dependency_network" == "none" ]]; then
-            SANDBOX_EGRESS_NETWORK="bridge"
-        else
-            SANDBOX_EGRESS_NETWORK="$legacy_dependency_network"
-        fi
-    fi
     sandbox_egress_network_is_safe "$SANDBOX_EGRESS_NETWORK" || {
         fail "deployment.env 中的 SAKURA_SANDBOX_EGRESS_NETWORK 不是受支持的管理员网络名" \
              "SAKURA_SANDBOX_EGRESS_NETWORK in deployment.env does not name a supported administrator-configured network." >&2

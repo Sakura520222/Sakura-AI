@@ -253,7 +253,6 @@ Harness 后端和恢复要求见[运行指南](AGENT_HARNESS_RUNTIME.md)。本�
 | `AGENT_TEAM_SANDBOX_EXPECTED_INSTANCE_ID` | `start.sh` 持久化并注入 | 绑定当前受管 sandboxd 实例，缺失或不匹配即拒绝 Agent 执行 |
 | `AGENT_TEAM_SANDBOX_EXPECTED_WORKSPACE_ROOT` | `start.sh` 计算的宿主绝对路径 | 仅作为 daemon 身份；Web 实际访问路径仍是 `/app/workplace` |
 | `SAKURA_SANDBOX_EGRESS_NETWORK` | `bridge`；部署管理员固定 | sandboxd 服务端把 wire 上的 `egress` 能力映射到该 Docker 网络；允许内置 `bridge` 或安全的 named network，拒绝 `host`、`container:*`、`ns:*` 和任意参数 |
-| `SAKURA_SANDBOX_DEPENDENCY_NETWORK` | 旧部署兼容键 | 仅用于迁移旧 deployment.env；新生命周期使用 `SAKURA_SANDBOX_EGRESS_NETWORK`，WebUI 和执行请求都不接触 Docker 网络名 |
 | `AGENT_TEAM_SANDBOX_TIMEOUT_SECONDS` | 900 | Backend 请求上限；daemon 仍使用更严格的服务端 clamp |
 | `AGENT_TEAM_SANDBOX_MAX_OUTPUT_BYTES` | 1 MiB | stdout + stderr 合计字节上限 |
 

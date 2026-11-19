@@ -1124,7 +1124,7 @@ def test_standalone_source_compose_has_workspace_default_without_interpolation_e
     assert "SAKURA_SANDBOX_WORKSPACE_ROOT:?" not in compose
 
 
-def test_legacy_dependency_network_is_migrated_to_server_owned_egress():
+def test_legacy_dependency_network_is_rejected_without_mutating_deployment_state():
     result = _run_bash(
         """
 set -euo pipefail
@@ -1140,17 +1140,16 @@ trap 'rm -rf "$case_dir"' EXIT
 DEPLOYMENT_ENV_FILE="$case_dir/deployment.env"
 DEPLOY_DIR="$case_dir"
 printf 'SAKURA_DEPLOY_MODE=source\nSAKURA_SANDBOX_DEPENDENCY_NETWORK=sakura-deps_1\n' > "$DEPLOYMENT_ENV_FILE"
-SANDBOX_EGRESS_NETWORK=bridge
-sandbox_load_deployment_config
-[[ "$SANDBOX_EGRESS_NETWORK" == sakura-deps_1 ]]
-printf 'SAKURA_DEPLOY_MODE=source\nSAKURA_SANDBOX_DEPENDENCY_NETWORK=none\nSAKURA_DB_PASSWORD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' > "$DEPLOYMENT_ENV_FILE"
-SANDBOX_EGRESS_NETWORK=bridge
-init_deployment_env
-grep -Fq 'SAKURA_SANDBOX_EGRESS_NETWORK=bridge' "$DEPLOYMENT_ENV_FILE"
-! grep -Fq 'SAKURA_SANDBOX_DEPENDENCY_NETWORK=' "$DEPLOYMENT_ENV_FILE"
+before=$(cat "$DEPLOYMENT_ENV_FILE")
+if sandbox_load_deployment_config || init_deployment_env; then exit 1; fi
+[[ "$(cat "$DEPLOYMENT_ENV_FILE")" == "$before" ]]
+DEPLOYMENT_ENV_FILE="$case_dir/fresh.env"
+if SAKURA_SANDBOX_DEPENDENCY_NETWORK=none init_deployment_env; then exit 1; fi
+[[ ! -e "$DEPLOYMENT_ENV_FILE" ]]
 """
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "SAKURA_SANDBOX_DEPENDENCY_NETWORK" in result.stderr
 
 
 def test_egress_network_defaults_to_bridge_and_rejects_runtime_namespace_inputs():

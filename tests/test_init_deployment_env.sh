@@ -247,13 +247,13 @@ E3_PW=$(printf '%064d' 7)
 FAKE_POSTGRES_VOLUME=1 SAKURA_DB_PASSWORD="$E3_PW" DEPLOY_DIR="$DIGEST_DIR" DEPLOYMENT_ENV_FILE="$E3_ENV" init_deployment_env >/dev/null 2>&1
 assert_contains "$E3_ENV" "SAKURA_DB_PASSWORD=$E3_PW" "E3: 环境变量密码被补写"
 
-# E4: 完整合法状态不触发补全（内容不变）
+# E4: 旧配置,拒绝启动,保留原始状态
 E4_ENV="$DIGEST_DIR/e4.env"
 printf 'SAKURA_DEPLOY_MODE=image\nSAKURA_AI_IMAGE=ghcr.io/sakura520222/sakura-ai:edge@sha256:%s\nCOMPOSE_PROJECT_NAME=sakura-ai\nSAKURA_DB_PASSWORD=%064d\nSAKURA_SANDBOX_DEPENDENCY_NETWORK=none\n' "$FAKE_IMAGE_DIGEST" 8 > "$E4_ENV"
 E4_BEFORE=$(cat "$E4_ENV")
 DEPLOY_DIR="$DIGEST_DIR" DEPLOYMENT_ENV_FILE="$E4_ENV" init_deployment_env >/dev/null 2>&1
-[[ "$(grep -c '^SAKURA_SANDBOX_EGRESS_NETWORK=bridge$' "$E4_ENV")" -eq 1 && "$(grep -c '^SAKURA_SANDBOX_DEPENDENCY_NETWORK=' "$E4_ENV")" -eq 0 ]] \
-    && report 0 "E4: 旧依赖网络键迁移为 bridge" || report 1 "E4: 旧依赖网络键未安全迁移"
+[[ "$?" -ne 0 && "$(cat "$E4_ENV")" == "$E4_BEFORE" ]] \
+    && report 0 "E4: 拒绝旧状态并保留文件" || report 1 "E4: 退役网络键验证失败"
 
 # E5: 镜像部署成功后自动拉起 host updater daemon
 ENSURE_LOG="$DIGEST_DIR/ensure.log"

@@ -80,7 +80,7 @@ docker network create sakura-ai-egress
 sudo env SAKURA_SANDBOX_EGRESS_NETWORK=sakura-ai-egress ./start.sh --prod
 ```
 
-网络名只允许 `bridge` 或符合 sandboxd 校验的 named network（字母/数字、`.`、`_`、`-`，最长 63 个字符）；`host`、`container:*`、`ns:*`、路径/选项字符串及空值均拒绝。脚本会将它持久化并纳入 sandboxd 容器 label/identity drift 检查；不存在的 named network 会使 sandboxd 启动失败。模型只能请求抽象执行能力，不能改变管理员策略、Docker 网络名或其他运行参数。旧版本的 `SAKURA_SANDBOX_DEPENDENCY_NETWORK` 仅作 deployment.env 迁移兼容，不应作为新配置入口。
+网络名只允许 `bridge` 或符合 sandboxd 校验的 named network（字母/数字、`.`、`_`、`-`，最长 63 个字符）；`host`、`container:*`、`ns:*`、路径/选项字符串及空值均拒绝。脚本会将它持久化并纳入 sandboxd 容器 label/identity drift 检查；不存在的 named network 会使 sandboxd 启动失败。模型只能请求抽象执行能力，不能改变管理员策略、Docker 网络名或其他运行参数。含旧 `SAKURA_SANDBOX_DEPENDENCY_NETWORK` 的部署状态会收到明确的启动诊断。全新部署通过 `SAKURA_SANDBOX_EGRESS_NETWORK` 设置出口。
 
 源码开发只有在 `SAKURA_DEPLOY_MODE=source`、显式选择 `agent_team_execution_backend=local` 且网络策略为 `full_access` 时才允许本地执行，此模式使用宿主网络，**不提供 OS 隔离或临时沙箱出口**。`image`、`production`、`unknown` 或缺失部署模式均拒绝 local。macOS/Windows 的仅容器部署没有 Linux sandboxd，若启用 Agent 执行会明确失败，而不会降级到 Web 宿主进程。
 
