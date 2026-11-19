@@ -9,6 +9,7 @@ import stat
 import sys
 
 import pytest
+from sakura_ai_sandboxer.codex_tool_policy import ToolWireRejected
 from sakura_ai_sandboxer.errors import (
     InvalidRequestError,
     RequestConflictError,
@@ -318,6 +319,28 @@ class _ResponseWriter:
 
 
 @pytest.mark.asyncio
+async def test_unadmitted_tool_wire_returns_a_fixed_http_error(tmp_path):
+    async def reject(body):
+        if body.get("input"):
+            raise ToolWireRejected("managed tool continuation does not match")
+        yield b"data: {}\n\n"
+
+    relay = ProviderSocket(
+        tmp_path,
+        ProviderSocketBinding(_RUNTIME_ID, _MODEL, reject, 1, read_tool=True),
+        uid=65532,
+        gid=65532,
+        read_idle=1,
+        max_response_bytes=4096,
+    )
+    writer = _ResponseWriter()
+    await relay._send_stream(_BODY, writer)
+    assert writer.writes == [
+        b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    ]
+
+
+@pytest.mark.asyncio
 async def test_tool_socket_rejected_reconnect_does_not_spend_continuation_slot(
     tmp_path, monkeypatch
 ):
@@ -364,13 +387,13 @@ async def test_tool_socket_rejected_reconnect_does_not_spend_continuation_slot(
     async with asyncio.TaskGroup() as group:
         initial = group.create_task(post(_BODY))
         await asyncio.wait_for(opened.wait(), 1)
-        assert await post(_BODY) == b""
+        assert (await post(_BODY)).startswith(b"HTTP/1.1 409")
         finish_first.set()
         assert (await initial).startswith(b"HTTP/1.1 200")
 
     continuation = {**_BODY, "input": "fixture result"}
     assert (await post(continuation)).startswith(b"HTTP/1.1 200")
-    assert await post(continuation) == b""
+    assert (await post(continuation)).startswith(b"HTTP/1.1 409")
     assert admitted == ["fixture", "fixture result"]
 
 

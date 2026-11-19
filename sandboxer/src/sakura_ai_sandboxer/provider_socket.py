@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import os
 import re
@@ -16,9 +17,16 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .codex_tool_policy import CodexReadToolSpec, canonical
-from .errors import CleanupFailedError, InvalidRequestError, RuntimeUnavailableError
+from .codex_tool_policy import CodexReadToolSpec, ToolWireRejected, canonical
+from .errors import (
+    CleanupFailedError,
+    InvalidRequestError,
+    RequestConflictError,
+    RuntimeUnavailableError,
+)
 from .managed_protocol import parse_line
+
+logger = logging.getLogger(__name__)
 
 CONTAINER_PROVIDER_ROOT = "/run/sakura-provider"
 SOCKET_NAME = "responses.sock"
@@ -529,7 +537,14 @@ class ProviderSocket:
         try:
             try:
                 request = await self._read_request(reader)
-            except InvalidRequestError, ValueError, TimeoutError:
+            except (InvalidRequestError, ValueError, TimeoutError) as error:
+                logger.warning(
+                    "Managed provider request rejected for %s: %s",
+                    self._binding.runtime_id,
+                    error.detail
+                    if isinstance(error, InvalidRequestError)
+                    else type(error).__name__,
+                )
                 await self._write(
                     writer,
                     b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -626,6 +641,29 @@ class ProviderSocket:
                 try:
                     async with asyncio.timeout(self._read_idle):
                         frame = await anext(events)
+                except (
+                    InvalidRequestError,
+                    ToolWireRejected,
+                    RequestConflictError,
+                ) as error:
+                    if sent:
+                        raise
+                    if isinstance(error, RequestConflictError):
+                        status = b"409 Conflict"
+                    else:
+                        status = b"400 Bad Request"
+                        logger.warning(
+                            "Managed provider body rejected for %s: %s",
+                            self._binding.runtime_id,
+                            str(error),
+                        )
+                    await self._write(
+                        writer,
+                        b"HTTP/1.1 "
+                        + status
+                        + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    return
                 except StopAsyncIteration:
                     if sent and not self._revoked:
                         await self._write(writer, b"0\r\n\r\n")

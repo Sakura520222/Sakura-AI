@@ -168,7 +168,9 @@ def _events(response):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", ["owned", "other_task", "repository_revoked"])
+@pytest.mark.parametrize(
+    "scenario", ["owned", "other_task", "repository_revoked", "invalid_number"]
+)
 async def test_owned_codex_chat_turn_pins_identity_and_never_replays(
     chat_db, native_api, monkeypatch, scenario
 ):
@@ -208,6 +210,12 @@ async def test_owned_codex_chat_turn_pins_identity_and_never_replays(
         assert get_billing_context().feature == "chat"
         assert values["candidate"] is candidate
         assert tool.name == "sakura_cloud_task_evidence"
+        assert tool.input_schema == {
+            "type": "object",
+            "properties": {"number": {"type": "integer"}},
+            "required": ["number"],
+            "additionalProperties": False,
+        }
         async with chat_db() as db:
             assert await db.scalar(active_chat_turn(scope, owner)) == scope.turn_id
             row = await db.get(ChatTurn, scope.turn_id)
@@ -235,7 +243,13 @@ async def test_owned_codex_chat_turn_pins_identity_and_never_replays(
             authorize.return_value = SimpleNamespace(
                 id=55, full_name=_REPOSITORY.full_name
             )
-        task = 42 if scenario == "other_task" else 41
+        task = (
+            0
+            if scenario == "invalid_number"
+            else 42
+            if scenario == "other_task"
+            else 41
+        )
         evidence = json.loads(
             await execute(
                 CodexReadOnlyCall(

@@ -41,10 +41,21 @@ if TYPE_CHECKING:
 
 _TITLE = "cloud_task_evidence"
 _DESCRIPTION, _ARGUMENTS = chat_tools.READ_TOOLS[_TITLE]
+_ARGUMENT_SCHEMA = _ARGUMENTS.model_json_schema()
+# Codex 0.170.0 emits the structural schema for dynamic tools. The shared
+# argument validator below still enforces the bounds on the task number.
 _TOOL = CodexReadToolSpec(
     name=CHAT_EVIDENCE_TOOL,
     description=_DESCRIPTION,
-    input_schema=_ARGUMENTS.model_json_schema(),
+    input_schema={
+        "type": _ARGUMENT_SCHEMA["type"],
+        "properties": {
+            name: {"type": fields["type"]}
+            for name, fields in _ARGUMENT_SCHEMA["properties"].items()
+        },
+        "required": _ARGUMENT_SCHEMA["required"],
+        "additionalProperties": _ARGUMENT_SCHEMA["additionalProperties"],
+    },
 )
 
 

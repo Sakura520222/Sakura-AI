@@ -654,7 +654,7 @@ class CodexProviderControl:
 
         try:
             async with asyncio.TaskGroup() as group:
-                group.create_task(relay())
+                provider_task = group.create_task(relay())
                 await native.open_tool_thread(
                     model=self._candidate.model.model_id,
                     tool=CodexReadOnlyTool(
@@ -664,6 +664,8 @@ class CodexProviderControl:
                 result = await native.run_tool_turn(
                     text, execute=execute_checked, on_delta=on_delta
                 )
+                if result.status != "completed":
+                    provider_task.cancel()
             return result
         finally:
             await native.aclose()
