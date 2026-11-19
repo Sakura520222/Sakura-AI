@@ -883,6 +883,10 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
     performer = Mock(return_value={"saved": True})
     monkeypatch.setattr(chat_tools, "open_repository", open_repository)
     monkeypatch.setattr(chat_tools, "perform_github_write", performer)
+    proposals = AsyncMock(wraps=chat_service._proposal)
+    decisions = AsyncMock(wraps=chat_service.decide_action)
+    monkeypatch.setattr(chat_service, "_proposal", proposals)
+    monkeypatch.setattr(chat_service, "decide_action", decisions)
 
     async def stream(_self, messages, **_kwargs):
         async def chunks():
@@ -922,6 +926,9 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
     assert events[-1]["status"] == "completed"
     tool = next(event for event in events if event["type"] == "tool")
     assert tool["status"] == expected
+    if mode == "bypass":
+        proposals.assert_not_awaited()
+        decisions.assert_not_awaited()
     async with chat_db() as db:
         action = await db.get(ChatAction, tool["action_id"])
         row = await db.get(ChatTurn, turn.id)

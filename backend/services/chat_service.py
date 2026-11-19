@@ -653,10 +653,6 @@ async def _proposal(
 
 
 def _automatic_approval(mode: ApprovalMode, name: str, arguments: dict) -> bool:
-    if name not in chat_tools.WRITE_TOOLS:
-        return False
-    if mode == "bypass":
-        return True
     return mode == "auto" and (
         name == "propose_create_branch"
         or name == "propose_create_pull_request"
@@ -672,6 +668,10 @@ def _active_approval_scope(admission: TurnAdmission):
         select(ChatTurn.id)
         .join(ChatConversation, ChatConversation.id == ChatTurn.conversation_id)
         .join(TelegramUser, TelegramUser.id == ChatConversation.owner_id)
+        .join(
+            ServiceExecutionOwnership,
+            ServiceExecutionOwnership.operation_id == ChatTurn.id,
+        )
         .where(
             ChatTurn.id == admission.id,
             ChatTurn.status == "running",
@@ -686,18 +686,105 @@ def _active_approval_scope(admission: TurnAdmission):
             ChatConversation.deleted_at.is_(None),
             TelegramUser.is_active.is_(True),
             func.lower(TelegramUser.github_username) == admission.username.casefold(),
-            select(ServiceExecutionOwnership.token)
-            .where(
-                ServiceExecutionOwnership.token == ownership.token,
-                ServiceExecutionOwnership.operation_id == admission.id,
-                ServiceExecutionOwnership.owner_id == ownership.owner_id,
-                ServiceExecutionOwnership.user_id == admission.user_id,
-                ServiceExecutionOwnership.state == "running",
-                ServiceExecutionOwnership.expires_at > now_utc(),
-            )
-            .exists(),
+            ServiceExecutionOwnership.token == ownership.token,
+            ServiceExecutionOwnership.owner_id == ownership.owner_id,
+            ServiceExecutionOwnership.user_id == admission.user_id,
+            ServiceExecutionOwnership.state == "running",
+            ServiceExecutionOwnership.expires_at > now_utc(),
         )
     )
+
+
+async def _current_tool_actor(db: AsyncSession, admission: TurnAdmission) -> dict:
+    actor = await db.get(TelegramUser, admission.user_id)
+    if (
+        actor is None
+        or not actor.is_active
+        or (actor.github_username or "").casefold() != admission.username.casefold()
+    ):
+        raise ChatError(403, "chat_repository_denied")
+    return {"user_id": actor.id, "sub": actor.github_username, "role": actor.role}
+
+
+async def _execute_direct_action(
+    admission: TurnAdmission, repo, call_id: str, name: str, arguments: dict
+) -> dict:
+    """Claim an execution receipt directly for a tool in a Full access turn."""
+    if (
+        admission.approval_mode != "bypass"
+        or name not in chat_tools.WRITE_TOOLS
+        or (admission.repository or "").casefold() != repo.full_name.casefold()
+        or admission.repository_id != str(repo.id)
+    ):
+        raise ChatError(403, "chat_repository_denied")
+    async with database.async_session() as db:
+        user = await _current_tool_actor(db, admission)
+        await get_conversation(
+            db, admission.conversation_id, admission.user_id, locked=True
+        )
+        if (
+            await db.scalar(
+                _active_approval_scope(admission).where(
+                    TelegramUser.role == user["role"]
+                )
+            )
+            is None
+        ):
+            raise ChatError(409, "chat_interrupted")
+        existing = await db.scalar(
+            select(ChatAction)
+            .where(
+                ChatAction.turn_id == admission.id, ChatAction.tool_call_id == call_id
+            )
+            .with_for_update()
+        )
+        if existing is not None:
+            if (
+                existing.name != name
+                or existing.arguments != arguments
+                or existing.approval_source != "bypass"
+            ):
+                raise ChatError(409, "chat_request_conflict")
+            status, result = action_outcome(existing)
+            return {"status": status, "result": result, "action_id": existing.id}
+        actor_client = (
+            await chat_tools.commit_actor_client(admission.user_id)
+            if name == "propose_commit"
+            else None
+        )
+        action = ChatAction(
+            id=str(uuid4()),
+            turn_id=admission.id,
+            tool_call_id=call_id,
+            name=name,
+            repository=repo.full_name,
+            repository_id=str(repo.id),
+            arguments=arguments,
+            status="executing",
+            admitted_at=now_utc(),
+            approval_source="bypass",
+        )
+        try:
+            if (
+                await db.scalar(
+                    _active_approval_scope(admission)
+                    .where(TelegramUser.role == user["role"])
+                    .with_for_update()
+                )
+                is None
+            ):
+                raise ChatError(409, "chat_interrupted")
+            db.add(action)
+            await db.commit()
+        except BaseException:
+            if actor_client is not None:
+                with suppress(Exception):
+                    actor_client.close()
+            raise
+        result = await _execute_claimed_action(
+            db, action, repo, user, arguments, actor_client
+        )
+        return {**result, "action_id": action.id}
 
 
 async def _run_chat(
@@ -876,31 +963,35 @@ async def _run_chat(
                 if name in chat_tools.WRITE_TOOLS:
                     if name == "propose_commit":
                         await chat_tools.inspect_commit_proposal(current_repo, args)
-                    action_id = await _proposal(
-                        admission, current_repo, call_id, name, args
-                    )
-                    result = {"status": "approval_required", "action_id": action_id}
-                    if call_id in approved_calls:
-                        approved_calls.discard(call_id)
-                        async with database.async_session() as db:
-                            try:
-                                decision = await decide_action(
-                                    db,
-                                    conversation_id=admission.conversation_id,
-                                    action_id=action_id,
-                                    user={"user_id": admission.user_id},
-                                    approve=True,
-                                    active_admission=admission,
-                                )
-                            except ChatError, chat_tools.RepositoryAccessError:
-                                # The action is still pending when admission fails.
-                                # Keep it visible for manual review and a later authorized attempt.
-                                pass
-                            else:
-                                result = {**decision, "action_id": action_id}
-                                outcome = decision.get("result")
-                                if isinstance(outcome, dict) and outcome.get("error"):
-                                    result["error"] = outcome["error"]
+                    if admission.approval_mode == "bypass":
+                        result = await _execute_direct_action(
+                            admission, current_repo, call_id, name, args
+                        )
+                    else:
+                        action_id = await _proposal(
+                            admission, current_repo, call_id, name, args
+                        )
+                        result = {"status": "approval_required", "action_id": action_id}
+                        if call_id in approved_calls:
+                            approved_calls.discard(call_id)
+                            async with database.async_session() as db:
+                                try:
+                                    decision = await decide_action(
+                                        db,
+                                        conversation_id=admission.conversation_id,
+                                        action_id=action_id,
+                                        user={"user_id": admission.user_id},
+                                        approve=True,
+                                        active_admission=admission,
+                                    )
+                                except ChatError, chat_tools.RepositoryAccessError:
+                                    # Keep the action pending when automatic admission fails.
+                                    pass
+                                else:
+                                    result = {**decision, "action_id": action_id}
+                    outcome = result.get("result")
+                    if isinstance(outcome, dict) and outcome.get("error"):
+                        result["error"] = outcome["error"]
                 elif name in {"cloud_task", "cloud_task_evidence"}:
                     async with database.async_session() as db:
                         result = await read_owned_cloud_task(
@@ -949,7 +1040,7 @@ async def _run_chat(
                 max_turns=_CHAT_MAX_MODEL_TURNS,
                 **(
                     {"before_tool": before_tool}
-                    if admission.approval_mode != "ask"
+                    if admission.approval_mode == "auto"
                     else {}
                 ),
                 **({"refresh_tools": refresh_tools} if mcp is not None else {}),
@@ -1130,15 +1221,7 @@ async def decide_action(
             or await db.scalar(_active_approval_scope(active_admission)) is None
         ):
             raise ChatError(409, "chat_interrupted")
-        actor = await db.get(TelegramUser, active_admission.user_id)
-        if (
-            actor is None
-            or not actor.is_active
-            or (actor.github_username or "").casefold()
-            != active_admission.username.casefold()
-        ):
-            raise ChatError(403, "chat_repository_denied")
-        user = {"user_id": actor.id, "sub": actor.github_username, "role": actor.role}
+        user = await _current_tool_actor(db, active_admission)
         approval_source = active_admission.approval_mode
     if approve:
         repo = await chat_tools.open_repository(repository, user["sub"], write=True)
@@ -1177,6 +1260,21 @@ async def decide_action(
     await db.commit()
     if not approve:
         return {"status": "rejected", "result": None}
+    return await _execute_claimed_action(
+        db, action, repo, user, arguments, actor_client
+    )
+
+
+async def _execute_claimed_action(
+    db: AsyncSession,
+    action: ChatAction,
+    repo,
+    user: dict,
+    arguments: dict,
+    actor_client,
+) -> dict:
+    action_id, name = action.id, action.name
+    repository, repository_id = action.repository, action.repository_id
     cancelled = None
     try:
         if name == "propose_cloud_task":
