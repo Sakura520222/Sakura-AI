@@ -30,6 +30,7 @@ Use the [hosted service](https://ai.firefly520.top/) with free trial credits aft
 - Use Cloud tasks to submit a goal and a GitHub repository, with an optional branch or issue. Tasks pin the base commit, support pause, continue, and cancel, and publish changes to a draft PR on a dedicated branch.
 - Scans repositories periodically and publishes code quality and security findings as report Issues.
 - Provides a WebUI for repositories, models and tasks, with AI conversations, tool calls, usage tracking and optional Email, Telegram or Webhook subscriptions.
+- Review file commit proposals from a repository chat. Inspect each path, proposed contents and exact branch head before approving a commit to that non-default branch with your GitHub authorization. Generate a new proposal if the branch moves.
 - Save excerpts from your own chat messages as private memory candidates. Once verified, relevant memories can inform your future chats in the same repository or general-chat scope. You can search, inspect the source, correct or remove a memory.
   Opt in to automatic suggestions per conversation. The summary model proposes candidates from your own new messages in the background, which may use Chat Credits on installations with billing enabled.
 - Super admins can publish authorized general engineering experience from the repository memory page. Published entries with matching keywords can inform pull request reviews and issue analysis.

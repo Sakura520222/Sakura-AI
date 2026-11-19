@@ -125,6 +125,30 @@ function useErrorText() {
           "请先将 GitHub App 安装到此仓库。",
           "Install the GitHub App on this repository first.",
         );
+      case "chat_commit_user_access_required":
+        return t(
+          "请在 GitHub 访问页面重新授权当前账号，然后确认提交。",
+          "Authorize your current account on the GitHub access page, then approve the commit.",
+        );
+      case "chat_commit_default_branch":
+        return t("请选择非默认分支。", "Choose a non-default branch.");
+      case "chat_head_changed":
+        return t(
+          "GitHub 分支已变化。请基于最新提交重新生成提案。",
+          "The GitHub branch changed. Generate a new proposal from its latest commit.",
+        );
+      case "chat_commit_rejected":
+        return t(
+          "GitHub 拒绝提交。请检查分支规则和当前账号的写入权限。",
+          "GitHub rejected the commit. Check branch rules and current write access.",
+        );
+      case "chat_commit_path_type":
+      case "chat_commit_path_missing":
+      case "chat_commit_tree_unavailable":
+        return t(
+          "无法在该提交上验证所选文件。请检查分支上的路径。",
+          "The proposed files could not be verified at that commit. Check their paths on the branch.",
+        );
       case "chat_github_unavailable":
         return t(
           "暂时无法读取 GitHub 仓库，请稍后重试。",
@@ -961,6 +985,7 @@ function ActionView({
     propose_update_issue: t("更新 Issue", "Update issue"),
     propose_create_branch: t("创建分支", "Create branch"),
     propose_create_pull_request: t("创建 Pull Request", "Create pull request"),
+    propose_commit: t("提交文件更改", "Commit file changes"),
     propose_cloud_task: t("提交云端任务", "Submit cloud task"),
   };
   const status: Record<string, string> = {
@@ -972,16 +997,21 @@ function ActionView({
     unknown: t("结果待核对", "Outcome requires verification"),
   };
   const link = action.result?.url && safeExternalUrl(action.result.url);
+  const commit = action.name === "propose_commit";
   return (
     <section className="chat-approval">
       <h3>{labels[action.name] ?? action.name}</h3>
       <p className="muted">
         {action.repository} · {status[action.status] ?? action.status}
       </p>
-      <details open={action.status === "pending"}>
-        <summary>{t("查看操作内容", "View proposed changes")}</summary>
-        <pre>{JSON.stringify(action.arguments, null, 2)}</pre>
-      </details>
+      {commit ? (
+        <CommitPreview args={action.arguments} />
+      ) : (
+        <details open={action.status === "pending"}>
+          <summary>{t("查看操作内容", "View proposed changes")}</summary>
+          <pre>{JSON.stringify(action.arguments, null, 2)}</pre>
+        </details>
+      )}
       {action.status === "pending" && (
         <div className="chat-actions">
           <button
@@ -991,7 +1021,13 @@ function ActionView({
               if (
                 await confirm({
                   title: labels[action.name] ?? action.name,
-                  description: action.repository,
+                  description: commit
+                    ? t(
+                        "将所列文件更改提交到 {0} 的 {1} 分支。",
+                        "Commit the listed changes to {1} in {0}.",
+                        [action.repository, String(action.arguments.branch)],
+                      )
+                    : action.repository,
                 })
               )
                 decide(true);
@@ -1020,5 +1056,51 @@ function ActionView({
       )}
       {action.result?.error && <p>{errorText(action.result.error)}</p>}
     </section>
+  );
+}
+
+function CommitPreview({ args }: { args: Record<string, unknown> }) {
+  const { t } = useLocale();
+  const files = Array.isArray(args.files)
+    ? args.files.filter(
+        (file): file is { path: string; content: string | null } =>
+          !!file &&
+          typeof file.path === "string" &&
+          (file.content === null || typeof file.content === "string"),
+      )
+    : [];
+  return (
+    <div>
+      <p>{String(args.message ?? "")}</p>
+      <p className="muted">
+        {t("目标分支", "Target branch")}{" "}
+        <code>{String(args.branch ?? "")}</code>
+        {" · "}
+        {t("预期分支提交", "Expected branch commit")}{" "}
+        <code>{String(args.head_sha ?? "")}</code>
+      </p>
+      <ul className="chat-commit-files">
+        {files.map(({ path, content }) => (
+          <li key={path}>
+            {content === null ? (
+              <>
+                {t("删除文件", "Delete file")} <code>{path}</code>
+              </>
+            ) : (
+              <details>
+                <summary>
+                  {t("写入文件", "Write file")} <code>{path}</code>
+                </summary>
+                {content ? (
+                  <pre>{content}</pre>
+                ) : (
+                  <p className="muted">{t("空文件", "Empty file")}</p>
+                )}
+              </details>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

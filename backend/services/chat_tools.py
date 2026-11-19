@@ -7,9 +7,10 @@ stored intent after a fresh permission check and one durable admission.
 import asyncio
 import re
 from typing import Annotated, Literal
+from unicodedata import category
 
 from github import GithubException
-from pydantic import StringConstraints
+from pydantic import Field, StringConstraints
 
 from backend.core.github_app import GitHubAppClient
 from backend.services.github_read_tools import (
@@ -26,6 +27,7 @@ from backend.services.github_read_tools import (
 from backend.services.github_read_tools import (
     read_github_tool as read_github_tool,  # noqa: PLC0414 - Chat's existing dispatch export.
 )
+from backend.services.github_write_service import get_github_write_service
 
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")
 _WRITE_PERMISSIONS = {"admin", "maintain", "write"}
@@ -63,6 +65,17 @@ class CreatePullArgs(ToolArgs):
     draft: bool = True
 
 
+class CommitFile(ToolArgs):
+    path: Annotated[str, StringConstraints(min_length=1, max_length=240)]
+    content: Annotated[str, StringConstraints(max_length=16_384)] | None
+
+
+class ProposeCommitArgs(BranchArgs):
+    head_sha: Commit
+    message: Title
+    files: Annotated[list[CommitFile], Field(min_length=1, max_length=8)]
+
+
 class StartCloudArgs(ToolArgs):
     goal: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12_000)
@@ -90,6 +103,12 @@ WRITE_TOOLS = {
     "propose_create_pull_request": (
         "Propose a pull request for the user to confirm",
         CreatePullArgs,
+    ),
+    "propose_commit": (
+        "Propose one approved commit on an existing non-default branch at its exact head SHA. "
+        "Read the branch first. Specify a message and each repository-relative path with its complete "
+        "UTF-8 text, or null to delete the file. The user reviews all proposed changes before publication.",
+        ProposeCommitArgs,
     ),
     "propose_cloud_task": (
         "Propose an isolated cloud coding task that can test changes and open a draft pull request after approval",
@@ -140,7 +159,90 @@ async def open_repository(repository: str, username: str, *, write: bool = False
 
 def validate_arguments(name: str, arguments: str | dict) -> dict:
     _, model = (READ_TOOLS | WRITE_TOOLS)[name]
-    return parse_tool_arguments(model, arguments)
+    value = parse_tool_arguments(model, arguments)
+    if name == "propose_commit":
+        _validate_commit_files(value)
+    return value
+
+
+def _validate_commit_files(args: dict) -> None:
+    message = args["message"]
+    if any(ord(char) < 32 or ord(char) == 127 for char in message):
+        raise ValueError("chat_commit_invalid_message")
+    paths = set()
+    byte_count = 0
+    for file in args["files"]:
+        path, content = file["path"], file["content"]
+        parts = tuple(part.casefold() for part in path.split("/"))
+        if (
+            len(parts) > 8
+            or any(
+                not part or part in {".", "..", ".git"} or part.endswith((".", " "))
+                for part in parts
+            )
+            or any(
+                char in '\\:*?"<>|' or category(char) in {"Cc", "Cf", "Cs"}
+                for char in path
+            )
+            or any(
+                parts[: len(other)] == other or other[: len(parts)] == parts
+                for other in paths
+            )
+        ):
+            raise ValueError("chat_commit_invalid_path")
+        paths.add(parts)
+        if content is not None:
+            if any(category(char) == "Cc" and char not in "\r\n\t" for char in content):
+                raise ValueError("chat_commit_invalid_text")
+            try:
+                byte_count += len(content.encode("utf-8"))
+            except UnicodeEncodeError:
+                raise ValueError("chat_commit_invalid_text") from None
+    if byte_count > 24_576:
+        raise ValueError("chat_commit_too_large")
+
+
+async def inspect_commit_proposal(repo, arguments: dict) -> None:
+    await asyncio.to_thread(
+        get_github_write_service().inspect_commit_target,
+        repo,
+        arguments["branch"],
+        arguments["head_sha"],
+    )
+
+
+async def commit_actor_client(user_id: int):
+    client = await GitHubAppClient().get_user_client(user_id)
+    if client is None:
+        raise RepositoryAccessError("chat_commit_user_access_required")
+    return client
+
+
+async def publish_commit(
+    client,
+    repository: str,
+    repository_id: int,
+    username: str,
+    arguments: dict,
+    action_id: str,
+):
+    def publish():
+        try:
+            return get_github_write_service().commit_at_expected_head(
+                client,
+                repository=repository,
+                repository_id=repository_id,
+                username=username,
+                branch=arguments["branch"],
+                expected_head=arguments["head_sha"],
+                message=arguments["message"],
+                files=arguments["files"],
+                intent_id=action_id,
+            )
+        finally:
+            client.close()
+
+    return await asyncio.to_thread(publish)
 
 
 def perform_github_write(

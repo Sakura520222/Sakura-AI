@@ -568,6 +568,8 @@ async def _run_chat(
 
             current_repo = await authorize_repository()
             if name in chat_tools.WRITE_TOOLS:
+                if name == "propose_commit":
+                    await chat_tools.inspect_commit_proposal(current_repo, args)
                 action_id = await _proposal(
                     admission, current_repo, call_id, name, args
                 )
@@ -761,11 +763,14 @@ async def decide_action(
         action.repository,
         action.repository_id,
     )
+    actor_client = None
     if approve:
         repo = await chat_tools.open_repository(repository, user["sub"], write=True)
         if str(repo.id) != repository_id:
             raise ChatError(409, "chat_repository_changed")
         arguments = chat_tools.validate_arguments(name, arguments)
+        if name == "propose_commit":
+            actor_client = await chat_tools.commit_actor_client(user["user_id"])
     valid_conversation = _owned(conversation_id, user["user_id"])
     if approve:
         valid_conversation = valid_conversation.where(
@@ -801,6 +806,15 @@ async def decide_action(
                 **arguments,
             )
             result = {"task_id": task_id}
+        elif name == "propose_commit":
+            result = await chat_tools.publish_commit(
+                actor_client,
+                repository,
+                int(repository_id),
+                user["sub"],
+                arguments,
+                action_id,
+            )
         else:
             result = await asyncio.to_thread(
                 chat_tools.perform_github_write, repo, name, arguments

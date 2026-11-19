@@ -247,6 +247,10 @@
   margin: 0 0 6px;
 }
 
+.chat-approval code {
+  overflow-wrap: anywhere;
+}
+
 .chat-approval pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -258,6 +262,11 @@
 
 .chat-approval .chat-actions {
   margin-top: 10px;
+}
+
+.chat-commit-files {
+  padding-inline-start: 22px;
+  overflow-wrap: anywhere;
 }
 
 .chat-composer {

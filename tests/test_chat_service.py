@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import uuid
 from datetime import timedelta
 from io import BytesIO
@@ -30,11 +31,22 @@ from backend.models.chat_models import (
 from backend.models.database import AppConfig, RepositoryMemory
 from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.models.telegram_models import TelegramUser
-from backend.services import chat_service, chat_tools
+from backend.services import chat_service, chat_tools, github_write_service
 from backend.services.billing_context import get_billing_context
 
 USER = {"user_id": 1, "sub": "owner"}
 OTHER = {"user_id": 2, "sub": "other"}
+_HEAD = "a" * 40
+_NEW_HEAD = "b" * 40
+_COMMIT_PLAN = {
+    "branch": "feature/documentation",
+    "head_sha": _HEAD,
+    "message": "Update generated manifest documentation",
+    "files": [
+        {"path": "docs/readme.txt", "content": "Actual UTF-8 text\r\n"},
+        {"path": "obsolete.txt", "content": None},
+    ],
+}
 
 
 @pytest_asyncio.fixture
@@ -257,6 +269,228 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
         )
     repo.create_issue.assert_called_once_with(title="Test issue", body="Test body")
     open_repository.assert_awaited_with("owner/project", "owner", write=True)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ["../outside.txt"],
+        [".git/config"],
+        ["a\\b"],
+        ["/absolute.txt"],
+        ["docs/Readme", "docs/README"],
+        ["docs/readme", "docs"],
+        ["x\u202etxt"],
+    ],
+)
+def test_commit_intent_rejects_invalid_or_ambiguous_paths(paths):
+    args = dict(
+        _COMMIT_PLAN, files=[{"path": path, "content": "text"} for path in paths]
+    )
+    with pytest.raises(ValueError, match="chat_commit_invalid_path"):
+        chat_tools.validate_arguments("propose_commit", args)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "final_status", "error"),
+    [
+        ("success", "completed", None),
+        ("default", "failed", "chat_commit_default_branch"),
+        ("branch_changed", "failed", "chat_head_changed"),
+        ("remote_cas", "failed", "chat_head_changed"),
+        ("token_revoked", "failed", "chat_commit_rejected"),
+        ("unverified", "unknown", "chat_action_outcome_unknown"),
+        ("read_failure", "unknown", "chat_action_outcome_unknown"),
+        ("special_file", "failed", "chat_commit_path_type"),
+    ],
+)
+async def test_chat_commit_requires_approval_and_exact_head(
+    chat_db, monkeypatch, outcome, final_status, error
+):
+    conversation = await create(chat_db, repo=True)
+    branch = _COMMIT_PLAN["branch"]
+    actor_auth = object()
+    branch_ref = SimpleNamespace(
+        ref=f"refs/heads/{branch}",
+        object=SimpleNamespace(sha=_HEAD, type="commit"),
+        node_id="repo-23-exact-ref-node",
+    )
+    target = SimpleNamespace(
+        full_name="owner/project",
+        id=23,
+        default_branch="main",
+        get_git_ref=Mock(return_value=branch_ref),
+        get_git_commit=Mock(
+            return_value=SimpleNamespace(tree=SimpleNamespace(sha="root"))
+        ),
+        get_git_tree=Mock(
+            return_value=SimpleNamespace(
+                truncated=False,
+                tree=[SimpleNamespace(path="obsolete.txt", type="blob", mode="100644")],
+            )
+        ),
+    )
+    actor = SimpleNamespace(
+        get_user=Mock(return_value=SimpleNamespace(login="OWNER")),
+        get_repo=Mock(return_value=target),
+        requester=SimpleNamespace(
+            auth=SimpleNamespace(token="opaque-fixture-credential"),
+            kwargs={"auth": actor_auth, "retry": 9},
+        ),
+        close=Mock(),
+    )
+    mutation = Mock()
+
+    def commit_mutation(_method, _url, *, input):
+        payload = input["variables"]["input"]
+        assert payload == {
+            "branch": {"id": branch_ref.node_id},
+            "expectedHeadOid": _HEAD,
+            "message": {"headline": _COMMIT_PLAN["message"]},
+            "fileChanges": {
+                "additions": [
+                    {
+                        "path": "docs/readme.txt",
+                        "contents": base64.b64encode(b"Actual UTF-8 text\r\n").decode(),
+                    }
+                ],
+                "deletions": [{"path": "obsolete.txt"}],
+            },
+            "clientMutationId": action_id,
+        }
+        if outcome == "read_failure":
+            raise TimeoutError("opaque-fixture-credential")
+        if outcome == "remote_cas":
+            return {}, {
+                "data": {"createCommitOnBranch": None},
+                "errors": [{"type": "STALE_DATA"}],
+            }
+        if outcome == "token_revoked":
+            return {}, {
+                "data": {"createCommitOnBranch": None},
+                "errors": [{"type": "FORBIDDEN"}],
+            }
+        response_ref = {
+            "name": branch,
+            "prefix": "refs/heads/",
+            "repository": {"nameWithOwner": "owner/project"},
+        }
+        if outcome == "unverified":
+            response_ref["name"] = "different-branch"
+        return {}, {
+            "data": {
+                "createCommitOnBranch": {
+                    "clientMutationId": action_id,
+                    "commit": {"oid": _NEW_HEAD},
+                    "ref": response_ref,
+                }
+            }
+        }
+
+    mutation.side_effect = commit_mutation
+    requester_factory = Mock(
+        return_value=SimpleNamespace(
+            requestJsonAndCheck=mutation,
+            graphql_url="https://api.github.com/graphql",
+            close=Mock(),
+        )
+    )
+    monkeypatch.setattr(github_write_service, "Requester", requester_factory)
+    open_repository = AsyncMock(return_value=target)
+    monkeypatch.setattr(chat_tools, "open_repository", open_repository)
+    github_app = SimpleNamespace(get_user_client=AsyncMock(return_value=actor))
+    monkeypatch.setattr(chat_tools, "GitHubAppClient", lambda: github_app)
+
+    async def invoke_pending_plan(*, messages, tools, invoke_tool, **_rest):
+        assert "propose_commit" in {item["function"]["name"] for item in tools}
+        tool = await invoke_tool(
+            {
+                "id": "commit-call",
+                "function": {
+                    "name": "propose_commit",
+                    "arguments": json.dumps(_COMMIT_PLAN),
+                },
+            }
+        )
+        assert tool.message["role"] == "tool" and not tool.is_error
+        return SimpleNamespace(
+            messages=[
+                *messages,
+                {"role": "assistant", "content": "Review and approve."},
+            ],
+            finish_reason="stop",
+        )
+
+    monkeypatch.setattr(
+        chat_service,
+        "get_platform_runtime",
+        lambda: SimpleNamespace(available=lambda: True, run=invoke_pending_plan),
+    )
+    admitted = await admit(chat_db, conversation, "Propose a documentation commit")
+    events = [item async for item in chat_service.stream_turn(admitted)]
+    proposed = next(item for item in events if item["type"] == "tool")
+    action_id = proposed["action_id"]
+    assert proposed["status"] == "approval_required"
+    assert events[-1]["status"] == "completed"
+    requester_factory.assert_not_called()
+    github_app.get_user_client.assert_not_awaited()
+
+    async def decide(user=USER):
+        async with chat_db() as db:
+            return await chat_service.decide_action(
+                db,
+                conversation_id=conversation,
+                action_id=action_id,
+                user=user,
+                approve=True,
+            )
+
+    with pytest.raises(chat_service.ChatError, match="chat_conversation_missing"):
+        await decide(OTHER)
+    open_repository.side_effect = chat_tools.RepositoryAccessError(
+        "chat_repository_denied"
+    )
+    with pytest.raises(
+        chat_tools.RepositoryAccessError, match="chat_repository_denied"
+    ):
+        await decide()
+    open_repository.side_effect = None
+    github_app.get_user_client.return_value = None
+    with pytest.raises(
+        chat_tools.RepositoryAccessError, match="chat_commit_user_access_required"
+    ):
+        await decide()
+    github_app.get_user_client.return_value = actor
+    assert not mutation.called
+    if outcome == "default":
+        target.default_branch = branch
+    if outcome == "branch_changed":
+        branch_ref.object.sha = _NEW_HEAD
+    if outcome == "special_file":
+        target.get_git_tree.return_value.tree[0].mode = "120000"
+
+    accepted = await decide()
+    assert await decide() == accepted
+    assert accepted["status"] == final_status
+    if error:
+        assert accepted["result"] == {"error": error}
+    else:
+        assert accepted["result"] == {
+            "branch": branch,
+            "sha": _NEW_HEAD,
+            "url": f"https://github.com/owner/project/commit/{_NEW_HEAD}",
+        }
+    async with chat_db() as db:
+        stored = await db.get(ChatAction, action_id)
+        assert stored.arguments == _COMMIT_PLAN
+        assert stored.status == final_status
+    if outcome in {"default", "branch_changed", "special_file"}:
+        requester_factory.assert_not_called()
+    else:
+        requester_factory.assert_called_once_with(auth=actor_auth, retry=0)
+        mutation.assert_called_once()
+    actor.close.assert_called_once()
 
 
 @pytest.mark.asyncio

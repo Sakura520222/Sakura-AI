@@ -2627,6 +2627,7 @@ webui_v2:
   m_0e9d1e9c783f: Host Updater reports no active job, but the previous request outcome remains unconfirmed. After checking the deployment, unlock this page and run preflight again.
   m_0f1e60f2c9c8: Refresh models
   m_0f3a32cb59c3: API endpoint
+  m_0f56dc292dbc: Delete file
   m_0f929e60c477: Back to results for “{0}”
   m_0fdcb05cdc0b: Appearance & output preferences
   m_0fdfe2265827: No update job is active. A fresh preflight is still required before another update can be submitted.
@@ -2641,6 +2642,7 @@ webui_v2:
   m_10eb4566b20c: Enable
   m_10fbf926b016: Continue checking this job
   m_111544ca568e: The task runs in the background and opens a draft PR on GitHub when complete.
+  m_118050ece19b: The proposed files could not be verified at that commit. Check their paths on the branch.
   m_118b5c4a1f82: All issues
   m_118ead2a700c: Review activity
   m_11ea11729912: Clear
@@ -2905,6 +2907,7 @@ webui_v2:
   m_338aa3866c29: Requires version {0}
   m_338c5ef18cd8: Newest messages
   m_33942fde23b3: Credentials are used to connect to the service. Saved secrets are never displayed.
+  m_33a60ae1178e: Empty file
   m_33aac21fe5e2: Release history
   m_33d3c0415e44: Delete {0} selected documents?
   m_33d54c724e11: Internal
@@ -3238,6 +3241,7 @@ webui_v2:
   m_609eafb10865: Bug
   m_60ec8b185805: Last push
   m_60f5af6e5f74: The action did not complete. Check the values and try again.
+  m_6108ea5e71de: Commit the listed changes to {1} in {0}.
   m_6151e3f7cff0: Review comments
   m_61666353f5ba: Add an authenticator or passkey to continue to your workspace.
   m_61a301f4d3ae: Stable
@@ -3248,6 +3252,7 @@ webui_v2:
   m_6392b5a4ca1c: No repositories connected
   m_63a03ead15f1: Choose an account or auxiliary service
   m_63a725137922: Restore committed, but its audit record could not be saved. Check operational logs.
+  m_63aa0ace2c50: Write file
   m_63bbce24ec8f: Restart
   m_63f96e5638b5: Installed at
   m_641ade1f3c7b: No sign-in method is available. Contact your administrator.
@@ -3366,6 +3371,7 @@ webui_v2:
   m_73c98e4d9e2a: Delete preference {0}
   m_73f82b6ed917: Disabled
   m_740a51b29653: The selected model's account is disabled or unavailable.
+  m_7439db8734c6: Choose a non-default branch.
   m_744c1f2e2991: (empty string)
   m_745a837aee45: Unverified
   m_74a6a386d7c4: Per-user business execution limit
@@ -3377,6 +3383,7 @@ webui_v2:
   m_759b479cb1f0: Show more
   m_759e95c19db7: Export & restore backups
   m_75b1416a35ea: Adjust this balance?
+  m_75bb07c10cee: The GitHub branch changed. Generate a new proposal from its latest commit.
   m_76056378570e: Telegram ID (blank to unbind)
   m_76293f5bce7b: Configure Agent allowlists, sandbox/network policy, test execution and Draft PR review.
   m_7657a18c40b9: Notifications
@@ -3563,6 +3570,7 @@ webui_v2:
   m_8dcb633ca982: All repositories
   m_8de7072edbc7: List ({0} items)
   m_8e39d6057b68: Keep the authoritative content and its verification status. Retire the other entry from retrieval and keep both sources and version histories.
+  m_8e5d3b45f72c: Commit file changes
   m_8e6611ce7dc0: Default language & output
   m_8e6db71bdf64: Pick up where you left off with your reviews, issues and Agent tasks.
   m_8e945de02be6: User {0}
@@ -3657,6 +3665,7 @@ webui_v2:
   m_99fb3e894170: This deletes all local copies and worktrees for {0}. The remote repository is unaffected.
   m_9a11ab757c04: Sign in with your device fingerprint, face recognition, or security key.
   m_9a11febac58e: Connect AI accounts, assign task models & fallbacks, and tune request policy
+  m_9a2ce7bb34ef: Authorize your current account on the GitHub access page, then approve the commit.
   m_9a2e6bad7bad: Check the source URL or skill package format.
   m_9a3dbc0f25d4: PR reviews per month
   m_9a46ea7816ef: Priority {0}
@@ -3765,6 +3774,7 @@ webui_v2:
   m_a717906cbfa6: Call kind
   m_a75042ac2561: Clear failed records?
   m_a76e1280f4f7: Total
+  m_a7a8f9a7f9fb: Expected branch commit
   m_a7bd7c2acfd6: Save your recovery codes
   m_a7f5c0e6f13c: Analysis submitted
   m_a7f8e61799e8: Could not load these model settings. Check the model ID.
@@ -3865,6 +3875,7 @@ webui_v2:
   m_b415dfefb400: Supported
   m_b44ce9c36f3b: Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive.
   m_b4aa334b62d1: Delete memory
+  m_b4b7157917c3: GitHub rejected the commit. Check branch rules and current write access.
   m_b4cbd0af117d: Verify that the installed Pi can start and report its protocol version.
   m_b4ed2ae2aaae: Update available
   m_b4f6af8fc5d4: Rerank threshold
@@ -4243,6 +4254,7 @@ webui_v2:
   m_e81d1bacf19a: Validation output
   m_e8258905c572: Decision rationale
   m_e861c71d8b10: This task is not accepting feedback in its current state.
+  m_e87609faf7c0: Target branch
   m_e90388073b23: Select an experience entry
   m_e9331d22c2c6: This conversation already has a reply in progress.
   m_e979dca1aeec: Could not save this memory. Check the content and repository access.

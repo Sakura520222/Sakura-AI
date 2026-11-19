@@ -11,11 +11,26 @@ a branch + PR + auto-merge when branch protection blocks direct commits.
 
 import asyncio
 import base64
+import re
 
 from github.GithubException import GithubException, UnknownObjectException
+from github.Requester import Requester
 from loguru import logger
 
+from backend.core.log_sanitizer import sensitive_log_scope
 from backend.core.time_service import filename_timestamp
+
+_CREATE_COMMIT = """
+mutation SakuraChatCommit($input: CreateCommitOnBranchInput!) {
+  createCommitOnBranch(input: $input) {
+    clientMutationId
+    ref { name prefix repository { nameWithOwner } }
+    commit { oid }
+  }
+}
+"""
+_HEAD_MISMATCH = {"STALE_DATA", "EXPECTED_HEAD_OID_MISMATCH"}
+_DEFINITE_REJECTION = {"FORBIDDEN", "NOT_FOUND", "UNPROCESSABLE", "VALIDATION"}
 
 
 class GitHubWriteService:
@@ -26,6 +41,177 @@ class GitHubWriteService:
     def __init__(self):
         """初始化 / Initialize"""
         logger.info("GitHubWriteService initialized")
+
+    @staticmethod
+    def inspect_commit_target(repo, branch: str, expected_head: str) -> str:
+        """Resolve a non-default branch, using GitHub's exact Git ref identity."""
+        default = repo.default_branch
+        if not default or branch == default:
+            raise ValueError("chat_commit_default_branch")
+        try:
+            ref = repo.get_git_ref(f"heads/{branch}")
+        except UnknownObjectException:
+            raise ValueError("chat_head_changed") from None
+        if (
+            ref.ref != f"refs/heads/{branch}"
+            or ref.object.type != "commit"
+            or ref.object.sha != expected_head
+            or not ref.node_id
+        ):
+            raise ValueError("chat_head_changed")
+        return ref.node_id
+
+    @staticmethod
+    def _check_regular_paths(repo, expected_head: str, files: list[dict]) -> None:
+        tree_sha = repo.get_git_commit(expected_head).tree.sha
+        cached_trees = {}
+        for file in files:
+            parts = file["path"].split("/")
+            current = tree_sha
+            for index, name in enumerate(parts):
+                if current not in cached_trees:
+                    tree = repo.get_git_tree(current)
+                    if tree.truncated:
+                        raise ValueError("chat_commit_tree_unavailable")
+                    cached_trees[current] = {entry.path: entry for entry in tree.tree}
+                entry = cached_trees[current].get(name)
+                if entry is None:
+                    if file["content"] is None:
+                        raise ValueError("chat_commit_path_missing")
+                    break
+                if index == len(parts) - 1:
+                    if entry.type != "blob" or entry.mode not in {"100644", "100755"}:
+                        raise ValueError("chat_commit_path_type")
+                else:
+                    if entry.type != "tree":
+                        raise ValueError("chat_commit_path_type")
+                    current = entry.sha
+
+    def commit_at_expected_head(
+        self,
+        client,
+        *,
+        repository: str,
+        repository_id: int,
+        username: str,
+        branch: str,
+        expected_head: str,
+        message: str,
+        files: list[dict],
+        intent_id: str,
+    ) -> dict[str, str]:
+        """Publish one approved commit with the actor's own GitHub authorization."""
+        auth = client.requester.auth
+        if auth is None:
+            raise ValueError("chat_commit_user_access_required")
+        additions, deletions = [], []
+        for file in files:
+            path, content = file["path"], file["content"]
+            if content is None:
+                deletions.append({"path": path})
+            else:
+                additions.append(
+                    {
+                        "path": path,
+                        "contents": base64.b64encode(content.encode()).decode("ascii"),
+                    }
+                )
+        with sensitive_log_scope(
+            auth.token,
+            message,
+            *(file["path"] for file in files),
+            *(file["content"] for file in files if file["content"]),
+            *(file["contents"] for file in additions if file["contents"]),
+        ):
+            try:
+                if client.get_user().login.casefold() != username.casefold():
+                    raise ValueError("chat_commit_user_access_required")
+                repo = client.get_repo(repository_id)
+                if (
+                    repo.id != repository_id
+                    or repo.full_name.casefold() != repository.casefold()
+                ):
+                    raise ValueError("chat_repository_changed")
+                self._check_regular_paths(repo, expected_head, files)
+                # Refresh repository configuration (including the default branch)
+                # just before the provider's atomic ref and head comparison.
+                repo = client.get_repo(repository_id)
+                if (
+                    repo.id != repository_id
+                    or repo.full_name.casefold() != repository.casefold()
+                ):
+                    raise ValueError("chat_repository_changed")
+                identity = self.inspect_commit_target(repo, branch, expected_head)
+            except GithubException as exc:
+                raise ValueError(
+                    "chat_repository_denied"
+                    if exc.status in {401, 403, 404}
+                    else "chat_github_unavailable"
+                ) from None
+            params = {
+                "input": {
+                    "branch": {"id": identity},
+                    "expectedHeadOid": expected_head,
+                    "message": {"headline": message},
+                    "fileChanges": {"additions": additions, "deletions": deletions},
+                    "clientMutationId": intent_id,
+                }
+            }
+            # PyGithub's default retry policy includes POST. An ambiguous
+            # mutation must reach Chat's reconciliation state after one attempt.
+            requester = Requester(**(client.requester.kwargs | {"retry": 0}))
+            try:
+                _, response = requester.requestJsonAndCheck(
+                    "POST",
+                    requester.graphql_url,
+                    input={"query": _CREATE_COMMIT, "variables": params},
+                )
+            except GithubException as exc:
+                if exc.status in {401, 403, 404, 422}:
+                    raise ValueError("chat_commit_rejected") from None
+                raise RuntimeError("GitHub did not confirm the commit") from None
+            except Exception:
+                raise RuntimeError("GitHub did not confirm the commit") from None
+            finally:
+                requester.close()
+            return self._commit_result(response, repository, branch, intent_id)
+
+    @staticmethod
+    def _commit_result(
+        response: dict, repository: str, branch: str, intent_id: str
+    ) -> dict[str, str]:
+        payload = (response.get("data") or {}).get("createCommitOnBranch")
+        if not payload:
+            errors = response.get("errors", [])
+            if errors and all(
+                isinstance(error, dict) and error.get("type") in _HEAD_MISMATCH
+                for error in errors
+            ):
+                raise ValueError("chat_head_changed")
+            if errors and all(
+                isinstance(error, dict) and error.get("type") in _DEFINITE_REJECTION
+                for error in errors
+            ):
+                raise ValueError("chat_commit_rejected")
+            raise RuntimeError("GitHub did not confirm the commit")
+        commit = payload.get("commit") or {}
+        sha = commit.get("oid")
+        ref = payload.get("ref") or {}
+        if (
+            payload.get("clientMutationId") != intent_id
+            or ref.get("name") != branch
+            or ref.get("prefix") != "refs/heads/"
+            or ((ref.get("repository") or {}).get("nameWithOwner") or "").casefold()
+            != repository.casefold()
+            or not isinstance(sha, str)
+            or re.fullmatch(r"[0-9a-f]{40}", sha) is None
+        ):
+            raise RuntimeError("GitHub did not confirm the commit")
+        return {
+            "branch": branch,
+            "sha": sha,
+            "url": f"https://github.com/{repository}/commit/{sha}",
+        }
 
     async def commit_files(
         self,

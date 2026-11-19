@@ -48,7 +48,12 @@ from backend.models.global_memory_models import (
 from backend.models.notification_models import NotificationLockoutRound
 from backend.models.scan_models import RepoScan, ScanFinding
 from backend.models.service_execution_models import ServiceExecutionOwnership
-from backend.services import chat_service, mfa_lockout_service, webauthn_service
+from backend.services import (
+    chat_service,
+    chat_tools,
+    mfa_lockout_service,
+    webauthn_service,
+)
 from backend.services.agent_team.skill_service import AgentSkillService
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.webui.routes import spa
@@ -56,6 +61,8 @@ from tests import config_center_app as fixture
 from tests.config_center_app import admin, app, user
 
 _real_list_skills = AgentSkillService.list_skills
+_COMMIT_CHAT = "b25efb6a-d31e-4cdf-93fa-daad5c823249"
+_COMMIT_TURN = "526fcf03-b53b-4ab2-a234-4f49737b0569"
 
 
 class FixtureRedis:
@@ -200,6 +207,43 @@ async def browser_lifespan(application):
                 )
             db.add_all(
                 [
+                    ChatConversation(
+                        id=_COMMIT_CHAT,
+                        owner_id=1,
+                        title="Commit review fixture",
+                        repository="owner/browser-fixture",
+                        repository_id="745",
+                    ),
+                    ChatTurn(
+                        id=_COMMIT_TURN,
+                        conversation_id=_COMMIT_CHAT,
+                        request_id=_COMMIT_TURN,
+                        request_digest="a" * 64,
+                        message="Prepare a documentation commit.",
+                        answer="Review the proposed file changes.",
+                        status="completed",
+                    ),
+                    ChatAction(
+                        id="b6aed6c5-dc3f-4a79-8a9d-12d85e13da5a",
+                        turn_id=_COMMIT_TURN,
+                        tool_call_id="propose-docs",
+                        name="propose_commit",
+                        repository="owner/browser-fixture",
+                        repository_id="745",
+                        arguments={
+                            "branch": "feature/docs",
+                            "head_sha": "a" * 40,
+                            "message": "Update documentation",
+                            "files": [
+                                {
+                                    "path": "docs/notes.md",
+                                    "content": "Review the generated manifest.\n",
+                                },
+                                {"path": "docs/obsolete.txt", "content": None},
+                            ],
+                        },
+                        status="pending",
+                    ),
                     RepoScan(
                         id=1,
                         repo_name="browser-fixture",
@@ -265,6 +309,28 @@ async def browser_lifespan(application):
             ),
             patch.object(
                 chat_service.AIApiClient, "stream_with_retry", browser_chat_completion
+            ),
+            patch.object(
+                chat_tools,
+                "open_repository",
+                AsyncMock(
+                    return_value=SimpleNamespace(
+                        id=745, full_name="owner/browser-fixture"
+                    )
+                ),
+            ),
+            patch.object(
+                chat_tools, "commit_actor_client", AsyncMock(return_value=object())
+            ),
+            patch.object(
+                chat_tools,
+                "publish_commit",
+                AsyncMock(
+                    return_value={
+                        "sha": "b" * 40,
+                        "url": f"https://github.com/owner/browser-fixture/commit/{'b' * 40}",
+                    }
+                ),
             ),
             patch.object(AgentSkillService, "list_skills", _real_list_skills),
             patch.object(agent_management, "AgentSkillService", lambda: skills),

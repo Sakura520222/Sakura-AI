@@ -423,6 +423,10 @@
     "服务地址",
     "API endpoint"
   ],
+  "[\"删除文件\",\"Delete file\"]": [
+    "删除文件",
+    "Delete file"
+  ],
   "[\"返回“{0}”的搜索结果\",\"Back to results for “{0}”\"]": [
     "返回“{0}”的搜索结果",
     "Back to results for “{0}”"
@@ -478,6 +482,10 @@
   "[\"任务在后台运行，完成后会在 GitHub 创建草稿 PR。\",\"The task runs in the background and opens a draft PR on GitHub when complete.\"]": [
     "任务在后台运行，完成后会在 GitHub 创建草稿 PR。",
     "The task runs in the background and opens a draft PR on GitHub when complete."
+  ],
+  "[\"无法在该提交上验证所选文件。请检查分支上的路径。\",\"The proposed files could not be verified at that commit. Check their paths on the branch.\"]": [
+    "无法在该提交上验证所选文件。请检查分支上的路径。",
+    "The proposed files could not be verified at that commit. Check their paths on the branch."
   ],
   "[\"所有 Issue\",\"All issues\"]": [
     "所有 Issue",
@@ -1534,6 +1542,10 @@
   "[\"凭据只用于连接服务，已保存的密钥不会显示。\",\"Credentials are used to connect to the service. Saved secrets are never displayed.\"]": [
     "凭据只用于连接服务，已保存的密钥不会显示。",
     "Credentials are used to connect to the service. Saved secrets are never displayed."
+  ],
+  "[\"空文件\",\"Empty file\"]": [
+    "空文件",
+    "Empty file"
   ],
   "[\"发布记录\",\"Release history\"]": [
     "发布记录",
@@ -2867,6 +2879,10 @@
     "操作未完成，请检查输入后重试。",
     "The action did not complete. Check the values and try again."
   ],
+  "[\"将所列文件更改提交到 {0} 的 {1} 分支。\",\"Commit the listed changes to {1} in {0}.\"]": [
+    "将所列文件更改提交到 {0} 的 {1} 分支。",
+    "Commit the listed changes to {1} in {0}."
+  ],
   "[\"审查意见\",\"Review comments\"]": [
     "审查意见",
     "Review comments"
@@ -2906,6 +2922,10 @@
   "[\"恢复已提交，但审计记录写入失败，请检查运行日志。\",\"Restore committed, but its audit record could not be saved. Check operational logs.\"]": [
     "恢复已提交，但审计记录写入失败，请检查运行日志。",
     "Restore committed, but its audit record could not be saved. Check operational logs."
+  ],
+  "[\"写入文件\",\"Write file\"]": [
+    "写入文件",
+    "Write file"
   ],
   "[\"重启\",\"Restart\"]": [
     "重启",
@@ -3379,6 +3399,10 @@
     "所选模型的账号已停用或移除，请先切换为可用账号。",
     "The selected model's account is disabled or unavailable."
   ],
+  "[\"请选择非默认分支。\",\"Choose a non-default branch.\"]": [
+    "请选择非默认分支。",
+    "Choose a non-default branch."
+  ],
   "[\"（空字符串）\",\"(empty string)\"]": [
     "（空字符串）",
     "(empty string)"
@@ -3422,6 +3446,10 @@
   "[\"调整用户余额？\",\"Adjust this balance?\"]": [
     "调整用户余额？",
     "Adjust this balance?"
+  ],
+  "[\"GitHub 分支已变化。请基于最新提交重新生成提案。\",\"The GitHub branch changed. Generate a new proposal from its latest commit.\"]": [
+    "GitHub 分支已变化。请基于最新提交重新生成提案。",
+    "The GitHub branch changed. Generate a new proposal from its latest commit."
   ],
   "[\"Telegram ID（留空解绑）\",\"Telegram ID (blank to unbind)\"]": [
     "Telegram ID（留空解绑）",
@@ -4167,6 +4195,10 @@
     "保留选定的权威内容及其核实状态。另一条记忆将从检索下架，双方证据和版本仍可查看。",
     "Keep the authoritative content and its verification status. Retire the other entry from retrieval and keep both sources and version histories."
   ],
+  "[\"提交文件更改\",\"Commit file changes\"]": [
+    "提交文件更改",
+    "Commit file changes"
+  ],
   "[\"默认语言与全局输出\",\"Default language & output\"]": [
     "默认语言与全局输出",
     "Default language & output"
@@ -4542,6 +4574,10 @@
   "[\"连接 AI 账号，分配任务模型与回退链，调整能力与调用策略\",\"Connect AI accounts, assign task models & fallbacks, and tune request policy\"]": [
     "连接 AI 账号，分配任务模型与回退链，调整能力与调用策略",
     "Connect AI accounts, assign task models & fallbacks, and tune request policy"
+  ],
+  "[\"请在 GitHub 访问页面重新授权当前账号，然后确认提交。\",\"Authorize your current account on the GitHub access page, then approve the commit.\"]": [
+    "请在 GitHub 访问页面重新授权当前账号，然后确认提交。",
+    "Authorize your current account on the GitHub access page, then approve the commit."
   ],
   "[\"请检查来源地址或技能文件格式。\",\"Check the source URL or skill package format.\"]": [
     "请检查来源地址或技能文件格式。",
@@ -4975,6 +5011,10 @@
     "总计",
     "Total"
   ],
+  "[\"预期分支提交\",\"Expected branch commit\"]": [
+    "预期分支提交",
+    "Expected branch commit"
+  ],
   "[\"保存恢复码\",\"Save your recovery codes\"]": [
     "保存恢复码",
     "Save your recovery codes"
@@ -5374,6 +5414,10 @@
   "[\"删除记忆\",\"Delete memory\"]": [
     "删除记忆",
     "Delete memory"
+  ],
+  "[\"GitHub 拒绝提交。请检查分支规则和当前账号的写入权限。\",\"GitHub rejected the commit. Check branch rules and current write access.\"]": [
+    "GitHub 拒绝提交。请检查分支规则和当前账号的写入权限。",
+    "GitHub rejected the commit. Check branch rules and current write access."
   ],
   "[\"验证已安装的 Pi 能否启动并报告运行协议。\",\"Verify that the installed Pi can start and report its protocol version.\"]": [
     "验证已安装的 Pi 能否启动并报告运行协议。",
@@ -6886,6 +6930,10 @@
   "[\"当前任务状态不接受新反馈。\",\"This task is not accepting feedback in its current state.\"]": [
     "当前任务状态不接受新反馈。",
     "This task is not accepting feedback in its current state."
+  ],
+  "[\"目标分支\",\"Target branch\"]": [
+    "目标分支",
+    "Target branch"
   ],
   "[\"选择经验条目\",\"Select an experience entry\"]": [
     "选择经验条目",
