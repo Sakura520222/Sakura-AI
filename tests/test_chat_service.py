@@ -10,12 +10,14 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.requests import ClientDisconnect
 
 from backend.api.v1.chat import SendTurn, send_turn
+from backend.api.v1.chat import conversation as chat_detail
 from backend.core.ai_protocol.models import (
     StopReason,
     UnifiedStreamEvent,
@@ -113,6 +115,105 @@ async def create(factory, *, repo=False):
         )
         await db.commit()
     return conversation
+
+
+async def _save_chat_tool_history(
+    factory, *, events, owner=1, archived=False, deleted=False
+):
+    current = now_utc()
+    conversation_id, turn_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with factory() as db:
+        db.add(
+            ChatConversation(
+                id=conversation_id,
+                owner_id=owner,
+                title="Example conversation",
+                archived_at=current if archived else None,
+                deleted_at=current if deleted else None,
+            )
+        )
+        db.add(
+            ChatTurn(
+                id=turn_id,
+                conversation_id=conversation_id,
+                request_id=turn_id,
+                request_digest="a" * 64,
+                message="Check the saved conversation.",
+                answer="The operation returned a result.",
+                status="completed",
+                tool_events=events,
+            )
+        )
+        await db.commit()
+    return conversation_id, turn_id
+
+
+@pytest.mark.asyncio
+async def test_tool_history_search_keeps_owner_and_archive_scopes(chat_db):
+    visible = [{"name": "github_ci_diagnostics", "status": "completed"}]
+    own, _ = await _save_chat_tool_history(chat_db, events=visible)
+    archived, _ = await _save_chat_tool_history(chat_db, archived=True, events=visible)
+    await _save_chat_tool_history(chat_db, owner=2, events=visible)
+    await _save_chat_tool_history(chat_db, deleted=True, events=visible)
+    await _save_chat_tool_history(
+        chat_db, events=[{"name": "github_branches", "status": "failed"}]
+    )
+    async with chat_db() as db:
+        for query in ("GitHub CI diagnostics", "github_ci_diagnostics", "已完成"):
+            active = await chat_service.list_conversations(db, 1, query, False, 0)
+            past = await chat_service.list_conversations(db, 1, query, True, 0)
+            assert [row.id for row in active] == [own]
+            assert [row.id for row in past] == [archived]
+        assert (
+            await chat_service.list_conversations(db, 1, "github%diagnostics", False, 0)
+            == []
+        )
+
+
+@pytest.mark.asyncio
+async def test_turn_history_returns_saved_evidence_without_searching_other_json_fields(
+    chat_db,
+):
+    conversation, turn = await _save_chat_tool_history(
+        chat_db,
+        events=[
+            {
+                "name": "propose_commit",
+                "status": "approval_required",
+                "result": "unindexed-marker",
+            },
+            "invalid-event",
+            {"name": {"other": "unindexed-nested-marker"}, "status": "failed"},
+        ],
+    )
+    await _save_chat_tool_history(
+        chat_db, events={"name": "unindexed-object-marker", "status": "completed"}
+    )
+    async with chat_db() as db:
+        for query in ("propose commit", "Awaiting approval", "待确认"):
+            detail = await chat_detail(
+                uuid.UUID(conversation), offset=0, q=query, db=db, user=USER
+            )
+            assert [item["id"] for item in detail["turns"]] == [turn]
+        for query in (
+            "unindexed-marker",
+            "unindexed-nested-marker",
+            "unindexed-object-marker",
+        ):
+            assert await chat_service.list_conversations(db, 1, query, False, 0) == []
+            detail = await chat_detail(
+                uuid.UUID(conversation), offset=0, q=query, db=db, user=USER
+            )
+            assert detail["turns"] == []
+        detail = await chat_detail(
+            uuid.UUID(conversation), offset=0, q="failed", db=db, user=USER
+        )
+        assert detail["turns"] == []
+        with pytest.raises(HTTPException) as refused:
+            await chat_detail(
+                uuid.UUID(conversation), offset=0, q="propose commit", db=db, user=OTHER
+            )
+        assert refused.value.status_code == 404
 
 
 async def admit(factory, conversation, message="Hello", *, request_id=None, user=USER):

@@ -467,8 +467,8 @@ export default function ChatPage() {
           <input
             type="search"
             aria-label={t(
-              "搜索对话和消息",
-              "Search conversations and messages",
+              "搜索对话、消息和工具调用",
+              "Search conversations, messages and tool calls",
             )}
             value={query}
             maxLength={200}

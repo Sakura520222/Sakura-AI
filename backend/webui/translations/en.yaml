@@ -3642,7 +3642,6 @@ webui_v2:
   m_95a3dede4668: Choose an issue and describe the goal. The task will use your current configuration.
   m_95a67140b782: Search versions
   m_95dc469da3db: Submit cloud task
-  m_95e58fb3e108: Search conversations and messages
   m_95f1b2a49fe1: Activity type
   m_960cd604e0d4: Agent skills
   m_9649150fcb47: File
@@ -4263,6 +4262,7 @@ webui_v2:
   m_e4498fee5623: Preview content
   m_e4517cb6528f: Reload to connect to the new service instance.
   m_e4626cc6ee11: Personal account
+  m_e46ffc1e864e: Search conversations, messages and tool calls
   m_e471a9c85363: Delete worktree?
   m_e476bcbc3f5b: Call details
   m_e49072a14690: Cannot scan? Enter the setup key manually

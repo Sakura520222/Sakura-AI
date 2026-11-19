@@ -30,7 +30,9 @@ test("chat streams into durable history and supports conversation management", a
     page.getByRole("heading", { name: "Chat deployment smoke" }),
   ).toBeVisible();
   await page
-    .getByRole("searchbox", { name: "Search conversations and messages" })
+    .getByRole("searchbox", {
+      name: "Search conversations, messages and tool calls",
+    })
     .fill("browser fixture");
   await expect(
     page.getByRole("button", { name: "Chat deployment smoke" }),
@@ -51,4 +53,30 @@ test("chat streams into durable history and supports conversation management", a
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(page.getByText("No matching conversations.")).toBeVisible();
+});
+
+test("history search opens a turn matched by its saved tool call", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
+  await page.goto("/app/chat");
+  await page
+    .getByRole("searchbox", {
+      name: "Search conversations, messages and tool calls",
+    })
+    .fill("propose commit");
+  const results = page.getByRole("navigation", { name: "Conversations" });
+  await expect(results.getByRole("button")).toHaveCount(1);
+  await results
+    .getByRole("button", {
+      name: "Commit review fixture owner/browser-fixture",
+    })
+    .click();
+  const tools = page.getByRole("list", { name: "Tool calls" });
+  await expect(
+    tools.getByText("propose_commit", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    tools.getByText("Awaiting approval", { exact: true }),
+  ).toBeVisible();
 });

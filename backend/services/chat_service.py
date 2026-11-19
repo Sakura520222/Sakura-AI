@@ -15,7 +15,7 @@ import httpx
 from anyio import CancelScope
 from loguru import logger
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import or_, select, update
+from sqlalchemy import case, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
@@ -128,6 +128,82 @@ async def get_conversation(
     return conversation
 
 
+def _tool_events_for_search(dialect: str):
+    """Project only the string fields already displayed in the Chat timeline."""
+    payload = ChatTurn.tool_events
+    if dialect == "postgresql":
+        array = case(
+            (func.json_typeof(payload) == "array", payload),
+            else_=func.json_build_array(),
+        )
+        events = func.json_array_elements(array).table_valued("value")
+
+        def field(key):
+            return case(
+                (
+                    func.json_typeof(func.json_extract_path(events.c.value, key))
+                    == "string",
+                    func.json_extract_path_text(events.c.value, key),
+                )
+            )
+
+    elif dialect == "mysql":
+        array = case(
+            (func.json_type(payload) == "ARRAY", payload), else_=func.json_array()
+        )
+        events = func.json_table(
+            array,
+            literal_column(
+                "'$[*]' COLUMNS (tool_name JSON PATH '$.name', tool_status JSON PATH '$.status')"
+            ),
+        ).table_valued("tool_name", "tool_status")
+
+        def field(key):
+            value = events.c[f"tool_{key}"]
+            return case((func.json_type(value) == "STRING", func.json_unquote(value)))
+
+    else:  # SQLite is used by the isolated application fixtures.
+        array = case((func.json_type(payload) == "array", payload), else_="[]")
+        events = func.json_each(array).table_valued("value", "type")
+        item = case((events.c.type == "object", events.c.value), else_="{}")
+
+        def field(key):
+            path = f"$.{key}"
+            return case(
+                (func.json_type(item, path) == "text", func.json_extract(item, path))
+            )
+
+    return events, field("name"), field("status")
+
+
+def turn_history_matches(db: AsyncSession, query: str):
+    matches = [
+        ChatTurn.message.icontains(query, autoescape=True),
+        ChatTurn.answer.icontains(query, autoescape=True),
+    ]
+    tool_query = " ".join(query.replace("_", " ").split())
+    dialect = db.get_bind().dialect.name
+    if tool_query and dialect in {"mysql", "postgresql", "sqlite"}:
+        events, name, status = _tool_events_for_search(dialect)
+        evidence = func.replace(name, "_", " ").icontains(tool_query, autoescape=True)
+        status_query = {
+            "awaiting approval": "approval_required",
+            "待确认": "approval_required",
+            "已完成": "completed",
+            "失败": "failed",
+        }.get(tool_query.casefold(), tool_query.casefold().replace(" ", "_"))
+        if status_query in {"approval_required", "completed", "failed"}:
+            evidence = or_(evidence, status == status_query)
+        matches.append(
+            select(1)
+            .select_from(events)
+            .where(name.is_not(None), evidence)
+            .correlate(ChatTurn)
+            .exists()
+        )
+    return or_(*matches)
+
+
 async def list_conversations(
     db: AsyncSession, owner_id: int, query: str, archived: bool, offset: int
 ):
@@ -145,10 +221,7 @@ async def list_conversations(
                 select(ChatTurn.id)
                 .where(
                     ChatTurn.conversation_id == ChatConversation.id,
-                    or_(
-                        ChatTurn.message.icontains(query, autoescape=True),
-                        ChatTurn.answer.icontains(query, autoescape=True),
-                    ),
+                    turn_history_matches(db, query),
                 )
                 .exists(),
             )

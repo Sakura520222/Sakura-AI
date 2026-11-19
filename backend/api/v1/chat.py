@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import Receive, Scope, Send
 
@@ -236,13 +236,8 @@ async def conversation(
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc
     statement = select(ChatTurn).where(ChatTurn.conversation_id == row.id)
-    if q.strip():
-        statement = statement.where(
-            or_(
-                ChatTurn.message.icontains(q.strip(), autoescape=True),
-                ChatTurn.answer.icontains(q.strip(), autoescape=True),
-            )
-        )
+    if q := q.strip():
+        statement = statement.where(chat_service.turn_history_matches(db, q))
     from sqlalchemy.orm import defer
 
     turns = (

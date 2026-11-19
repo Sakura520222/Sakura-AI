@@ -319,6 +319,9 @@ async def browser_lifespan(application):
                         message="Prepare a documentation commit.",
                         answer="Review the proposed file changes.",
                         status="completed",
+                        tool_events=[
+                            {"name": "propose_commit", "status": "approval_required"}
+                        ],
                     ),
                     ChatAction(
                         id="b6aed6c5-dc3f-4a79-8a9d-12d85e13da5a",

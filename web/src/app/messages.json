@@ -4627,10 +4627,6 @@
     "提交云端任务",
     "Submit cloud task"
   ],
-  "[\"搜索对话和消息\",\"Search conversations and messages\"]": [
-    "搜索对话和消息",
-    "Search conversations and messages"
-  ],
   "[\"活动类型\",\"Activity type\"]": [
     "活动类型",
     "Activity type"
@@ -7110,6 +7106,10 @@
   "[\"个人账号\",\"Personal account\"]": [
     "个人账号",
     "Personal account"
+  ],
+  "[\"搜索对话、消息和工具调用\",\"Search conversations, messages and tool calls\"]": [
+    "搜索对话、消息和工具调用",
+    "Search conversations, messages and tool calls"
   ],
   "[\"删除工作树？\",\"Delete worktree?\"]": [
     "删除工作树？",
