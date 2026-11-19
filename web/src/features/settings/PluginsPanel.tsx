@@ -99,8 +99,8 @@ export function PluginsPanel({ store }: { store: SettingsStore }) {
       !(await confirm({
         title: t("放弃插件修改？", "Discard plugin changes?"),
         description: t(
-          "重新加载服务器上保存的插件与权限配置。",
-          "Reload the plugin and permission configuration saved on the server.",
+          "重新加载服务器保存的插件与工具授权。",
+          "Reload the plugin and tool grants saved on the server.",
         ),
         destructive: true,
       }))
@@ -119,7 +119,7 @@ export function PluginsPanel({ store }: { store: SettingsStore }) {
     <details className="settings-plugins-panel" id="plugins" ref={panel}>
       <summary>
         <Plug size={18} />
-        <span>{t("插件与运行权限", "Plugins & runtime permissions")}</span>
+        <span>{t("插件与工具授权", "Plugins & tool grants")}</span>
       </summary>
       <div className="settings-plugins-body">
         <p className="settings-hint">
@@ -140,7 +140,7 @@ export function PluginsPanel({ store }: { store: SettingsStore }) {
         {active && query.data && (
           <>
             <label className="settings-operation-label">
-              {t("运行权限", "Runtime permissions")}
+              {t("工作区与工具授权上限", "Workspace and tool access ceiling")}
               <select
                 value={active.profile}
                 disabled={save.isPending}
@@ -155,12 +155,20 @@ export function PluginsPanel({ store }: { store: SettingsStore }) {
                       : profile === "workspace_write"
                         ? t("允许写入工作区", "Workspace write")
                         : profile === "full_access"
-                          ? t("完整访问", "Full access")
-                          : profile}
+                          ? t("允许全部已授权工具", "All authorized tools")
+                          : profile === "autonomous"
+                            ? t("允许自动化工具", "Automation tools")
+                            : profile}
                   </option>
                 ))}
               </select>
             </label>
+            <p className="settings-hint">
+              {t(
+                "此处限制工作区和工具能力。运行时的审批方式在对话中选择。",
+                "These settings limit workspace and tool capabilities. Choose the runtime approval mode in Chat.",
+              )}
+            </p>
             <StructuredEditor
               value={active.plugins}
               schema={schema}

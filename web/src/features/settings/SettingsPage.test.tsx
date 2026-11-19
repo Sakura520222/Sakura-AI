@@ -106,7 +106,9 @@ it.each(["/settings/review", "/settings/agent?q=runtime"])(
     const settingsInput = await screen.findByRole("spinbutton", {
       name: "global/retries",
     });
-    const profile = await screen.findByLabelText("Runtime permissions");
+    const profile = await screen.findByLabelText(
+      "Workspace and tool access ceiling",
+    );
     fireEvent.change(settingsInput, { target: { value: "3" } });
     fireEvent.change(profile, { target: { value: "restricted" } });
 
@@ -137,9 +139,9 @@ it.each(["/settings/review", "/settings/agent?q=runtime"])(
     await act(async () => {
       await router.navigate("/settings/agent#plugins");
     });
-    expect(await screen.findByLabelText("Runtime permissions")).toHaveValue(
-      "default",
-    );
+    expect(
+      await screen.findByLabelText("Workspace and tool access ceiling"),
+    ).toHaveValue("default");
     expect(
       await screen.findByRole("spinbutton", { name: "global/retries" }),
     ).toHaveValue(3);

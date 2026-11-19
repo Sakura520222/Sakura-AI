@@ -1011,6 +1011,10 @@
     "重新检查",
     "Check again"
   ],
+  "[\"允许自动化工具\",\"Automation tools\"]": [
+    "允许自动化工具",
+    "Automation tools"
+  ],
   "[\"请选择至少一个工作流。\",\"Select at least one workflow.\"]": [
     "请选择至少一个工作流。",
     "Select at least one workflow."
@@ -2507,6 +2511,10 @@
     "GitHub App 尚未配置",
     "GitHub App is not configured"
   ],
+  "[\"允许全部已授权工具\",\"All authorized tools\"]": [
+    "允许全部已授权工具",
+    "All authorized tools"
+  ],
   "[\"待审核\",\"Pending\"]": [
     "待审核",
     "Pending"
@@ -3791,6 +3799,10 @@
     "搜索仓库…",
     "Search repositories…"
   ],
+  "[\"此处限制工作区和工具能力。运行时的审批方式在对话中选择。\",\"These settings limit workspace and tool capabilities. Choose the runtime approval mode in Chat.\"]": [
+    "此处限制工作区和工具能力。运行时的审批方式在对话中选择。",
+    "These settings limit workspace and tool capabilities. Choose the runtime approval mode in Chat."
+  ],
   "[\"搜索社区项目\",\"Search community projects\"]": [
     "搜索社区项目",
     "Search community projects"
@@ -4775,10 +4787,6 @@
     "当前配额权益",
     "Current quota benefits"
   ],
-  "[\"运行权限\",\"Runtime permissions\"]": [
-    "运行权限",
-    "Runtime permissions"
-  ],
   "[\"成本币种\",\"Provider currency\"]": [
     "成本币种",
     "Provider currency"
@@ -5607,10 +5615,6 @@
     "暂时没有仓库记忆",
     "No repository memories yet"
   ],
-  "[\"完整访问\",\"Full access\"]": [
-    "完整访问",
-    "Full access"
-  ],
   "[\"发布后会开始向符合条件的订阅者投递通知。\",\"Publication starts delivery to eligible subscribers.\"]": [
     "发布后会开始向符合条件的订阅者投递通知。",
     "Publication starts delivery to eligible subscribers."
@@ -6179,9 +6183,9 @@
     "操作失败，请稍后重试。",
     "Unable to complete this action. Try again later."
   ],
-  "[\"重新加载服务器上保存的插件与权限配置。\",\"Reload the plugin and permission configuration saved on the server.\"]": [
-    "重新加载服务器上保存的插件与权限配置。",
-    "Reload the plugin and permission configuration saved on the server."
+  "[\"重新加载服务器保存的插件与工具授权。\",\"Reload the plugin and tool grants saved on the server.\"]": [
+    "重新加载服务器保存的插件与工具授权。",
+    "Reload the plugin and tool grants saved on the server."
   ],
   "[\"回复仍在生成。\",\"A reply is still in progress.\"]": [
     "回复仍在生成。",
@@ -7259,6 +7263,10 @@
     "差异",
     "Differences"
   ],
+  "[\"工作区与工具授权上限\",\"Workspace and tool access ceiling\"]": [
+    "工作区与工具授权上限",
+    "Workspace and tool access ceiling"
+  ],
   "[\"新建套餐\",\"New plan\"]": [
     "新建套餐",
     "New plan"
@@ -7930,6 +7938,10 @@
   "[\"用量与账单\",\"Usage & billing\"]": [
     "用量与账单",
     "Usage & billing"
+  ],
+  "[\"插件与工具授权\",\"Plugins & tool grants\"]": [
+    "插件与工具授权",
+    "Plugins & tool grants"
   ],
   "[\"保存为候选任务\",\"Save as a candidate\"]": [
     "保存为候选任务",
