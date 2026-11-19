@@ -12,6 +12,7 @@ from sakura_ai_sandboxer.config import SandboxdConfig
 from sakura_ai_sandboxer.docker_runtime import _workspace_key_for_relative_identity
 from sakura_ai_sandboxer.errors import CleanupFailedError, RequestConflictError
 from sakura_ai_sandboxer.managed_protocol import ManagedBackendStart
+from sakura_ai_sandboxer.managed_provider_broker import RegisteredProviderStart
 from sakura_ai_sandboxer.managed_sessions import ManagedBackendSessions
 from sakura_ai_sandboxer.runtime import FakeRuntimeAdapter
 
@@ -433,6 +434,44 @@ async def test_idle_polling_does_not_prolong_lifetime(workspace):
     await asyncio.wait_for(runtime.cancelled_event.wait(), 2)
     await sessions.shutdown()
     assert runtime.managed_cancelled == [runtime.launches[0].request_id]
+
+
+@pytest.mark.asyncio
+async def test_registered_session_uses_its_provider_read_idle_limit(workspace):
+    _, config = workspace
+    runtime = FakeBackend()
+    start = ManagedBackendStart(**admission())
+    registration = RegisteredProviderStart(
+        **start.model_dump(),
+        task_id=1,
+        execution_round=1,
+        lease_fingerprint="b" * 64,
+        image_digest=_IMAGE,
+        model_id=_MODEL,
+        read_idle_seconds=0.5,
+    )
+
+    async def authorize(scope):
+        return scope == registration
+
+    sessions = ManagedBackendSessions(
+        config,
+        runtime,
+        frozenset({_MODEL}),
+        enrollment_image_digest=_IMAGE,
+        authorize_provider=authorize,
+        idle_seconds=0.025,
+        poll_seconds=0.02,
+    )
+    try:
+        data = await sessions.open(start, registration=registration)
+        token = data["session_token"]
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(runtime.cancelled_event.wait(), 0.1)
+        assert (await sessions.read(start.request_id, token, 0))["state"] == "pending"
+        await asyncio.wait_for(runtime.cancelled_event.wait(), 2)
+    finally:
+        await sessions.shutdown()
 
 
 @pytest.mark.asyncio

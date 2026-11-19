@@ -514,8 +514,13 @@ class ManagedBackendSessions:
         return {"closed": True}
 
     async def _watch_idle(self, record: _Session) -> None:
+        idle_seconds = (
+            record.provider.registration.read_idle_seconds
+            if record.provider is not None
+            else self._idle_seconds
+        )
         while record.state == "active":
-            remaining = record.last_activity + self._idle_seconds - _now()
+            remaining = record.last_activity + idle_seconds - _now()
             if remaining <= 0:
                 await asyncio.shield(self._schedule_close(record))
                 return
