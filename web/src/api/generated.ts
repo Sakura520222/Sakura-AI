@@ -6037,7 +6037,7 @@ export interface components {
              * Protocol
              * @enum {string}
              */
-            protocol: "jsonl" | "acp-v1";
+            protocol: "jsonl" | "acp-v1" | "claude-agent-sdk";
             /** Manifest Digest */
             manifest_digest: string | null;
             /** Local Config Digest */

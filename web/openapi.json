@@ -16972,7 +16972,8 @@
             "type": "string",
             "enum": [
               "jsonl",
-              "acp-v1"
+              "acp-v1",
+              "claude-agent-sdk"
             ],
             "title": "Protocol"
           },
