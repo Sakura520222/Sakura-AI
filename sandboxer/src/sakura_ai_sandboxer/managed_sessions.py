@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import math
 import secrets
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import uuid4
@@ -29,6 +29,11 @@ from .managed_protocol import (
     ManagedBackendStart,
     parse_line,
     validate_input,
+)
+from .managed_provider_broker import (
+    ProviderBroker,
+    ProviderFrame,
+    RegisteredProviderStart,
 )
 from .provider_socket import ProviderSocketBinding
 from .runtime import RuntimeAdapter
@@ -95,6 +100,7 @@ class _Session:
     read_sequence: int = 0
     last_line: str | None = None
     expires_at: float | None = None
+    provider: ProviderBroker | None = None
 
 
 def _now() -> float:
@@ -112,6 +118,8 @@ class ManagedBackendSessions:
         *,
         idle_seconds: float = 120.0,
         poll_seconds: float = 10.0,
+        authorize_provider: Callable[[RegisteredProviderStart], Awaitable[bool]]
+        | None = None,
     ):
         if not all(
             math.isfinite(value) and value > 0 for value in (idle_seconds, poll_seconds)
@@ -120,6 +128,7 @@ class ManagedBackendSessions:
         self._config = config
         self._runtime = runtime
         self._models = models
+        self._authorize_provider = authorize_provider
         self._resolver = (
             WorkspaceResolver(config.workspace_root) if config.workspace_root else None
         )
@@ -135,7 +144,12 @@ class ManagedBackendSessions:
             max(0, (int(config.max_response_bytes or 0) - 1024) // 6),
         )
 
-    async def open(self, request: ManagedBackendStart) -> dict:
+    async def open(
+        self,
+        request: ManagedBackendStart,
+        *,
+        registration: RegisteredProviderStart | None = None,
+    ) -> dict:
         image = self._config.runner_image_digest
         if (
             self._runtime is None
@@ -146,6 +160,16 @@ class ManagedBackendSessions:
         ):
             raise RuntimeUnavailableError("managed backend transport is unavailable")
         assert image is not None
+        if registration is not None:
+            if (
+                self._authorize_provider is None
+                or registration.image_digest != image
+                or registration.model_id not in self._models
+                or registration.request_id != request.request_id
+                or registration.workspace_key != request.workspace_key
+                or await self._authorize_provider(registration) is not True
+            ):
+                raise PolicyDeniedError("managed provider admission was denied")
         token = secrets.token_urlsafe(32)
         # Keep legacy execution IDs and managed process IDs independent even
         # when both paths share one runtime and its workspace lease registry.
@@ -155,6 +179,15 @@ class ManagedBackendSessions:
             hashlib.sha256(token.encode()).digest(),
             _now(),
         )
+        if registration is not None:
+            record.provider = ProviderBroker(
+                registration,
+                maximum_request_bytes=min(
+                    1024 * 1024,
+                    max(0, int(self._config.max_response_bytes or 0) - 1024),
+                ),
+                on_progress=lambda: self._progress(record),
+            )
         async with self._lock:
             now = _now()
             self._sessions = {
@@ -194,7 +227,14 @@ class ManagedBackendSessions:
             self._resolver.verify_snapshot(record.snapshot)
             record.open_task = asyncio.create_task(
                 self._runtime.open_backend(
-                    ManagedBackendLaunch(record.runtime_id, record.snapshot, image),
+                    ManagedBackendLaunch(
+                        record.runtime_id,
+                        record.snapshot,
+                        image,
+                        provider_binding=record.provider.binding(record.runtime_id)
+                        if record.provider is not None
+                        else None,
+                    ),
                     cancel_event=record.cancel_event,
                     deadline=deadline,
                 )
@@ -259,7 +299,12 @@ class ManagedBackendSessions:
         self, request_id: str, token: str | None, sequence: int, line: bytes
     ) -> dict:
         record = self._owned(request_id, token)
-        validate_input(line, self.max_line_bytes, self._models)
+        allowed_models = (
+            frozenset({record.provider.registration.model_id})
+            if record.provider is not None
+            else self._models
+        )
+        validate_input(line, self.max_line_bytes, allowed_models)
         digest = hashlib.sha256(line).digest()
         async with record.write_lock:
             channel = self._channel(record)
@@ -340,6 +385,32 @@ class ManagedBackendSessions:
             self._progress(record)
             return {"sequence": sequence, "state": "ready", "line": decoded}
 
+    async def _provider(self, request_id: str, token: str | None) -> ProviderBroker:
+        record = self._owned(request_id, token)
+        self._channel(record)
+        await self._verify_workspace(record)
+        if record.provider is None or self._authorize_provider is None:
+            raise PolicyDeniedError("managed provider registration is unavailable")
+        if await self._authorize_provider(record.provider.registration) is not True:
+            self._schedule_close(record)
+            raise PolicyDeniedError("managed provider registration was revoked")
+        self._channel(record)
+        return record.provider
+
+    async def provider_status(self, request_id: str, token: str | None) -> dict:
+        return {"state": (await self._provider(request_id, token)).state()}
+
+    async def provider_request(self, request_id: str, token: str | None) -> dict:
+        return (await self._provider(request_id, token)).request()
+
+    async def provider_frame(
+        self,
+        request_id: str,
+        token: str | None,
+        frame: ProviderFrame,
+    ) -> dict:
+        return (await self._provider(request_id, token)).publish(frame)
+
     async def close(self, request_id: str, token: str | None) -> dict:
         record = self._owned(request_id, token)
         await asyncio.shield(self._schedule_close(record))
@@ -362,6 +433,8 @@ class ManagedBackendSessions:
             record.state = "closing"
             record.last_line = None
             record.cancel_event.set()
+            if record.provider is not None:
+                record.provider.revoke()
             record.activity.set()
             record.close_task = asyncio.create_task(self._retire(record))
             _detach_task(record.close_task)

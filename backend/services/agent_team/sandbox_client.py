@@ -1064,6 +1064,7 @@ class SandboxExecutionRunner:
         json_body: dict[str, Any] | None = None,
         *,
         request_id: str | None = None,
+        managed_session_token: str | None = None,
     ) -> dict[str, Any]:
         _validate_socket_filesystem(
             self.config.socket_path,
@@ -1076,7 +1077,12 @@ class SandboxExecutionRunner:
                 base_url="http://sandboxd",
                 timeout=self.config.http_timeout,
             ) as client:
-                response = await client.request(method, path, json=json_body)
+                authorization = (
+                    {} if managed_session_token is None else {
+                        "headers": {"x-sakura-session-token": managed_session_token}
+                    }
+                )
+                response = await client.request(method, path, json=json_body, **authorization)
         except asyncio.CancelledError:
             if request_id:
                 await self._best_effort_cancel(request_id)

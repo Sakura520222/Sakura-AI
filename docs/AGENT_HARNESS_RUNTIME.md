@@ -132,6 +132,8 @@ Codex App Server 的模型请求走独立的 Responses SSE 接口。JSON-RPC 通
 
 内部计量契约绑定 Agent 任务、会话、服务端分配的调用身份及已选账号和模型，先持久化实际调用记录，再开始读取提供商事件。同一调用不可重发。读空闲窗口随事件推进，撤销权限或取消会停止事件转发。仅使用 `response.created` 和 `response.completed` 相互对应的提供商响应计量，缺失或不完整用量进入待对账。此契约目前通过 SQLite 和进程内提供商夹具验证。 [Responses 流式事件](https://developers.openai.com/api/reference/resources/responses/streaming-events)
 
+跨进程登记夹具通过现有 App 到 sandboxd 的私有 Unix 控制协议交换单次请求和有序 SSE 帧。App 先核对 SQL 中仍存活的 Agent 租约、任务执行轮次和工作区，再提交固定镜像摘要与冻结模型。sandboxd 需要注入独立登记授权器，并用同一会话令牌核对后续读写。原生进程只拥有其私有 provider socket。会话和调用 ID 在同一任务执行轮次内保持稳定。已持有令牌的控制端可重读当前请求，也可重试最近一帧的相同回执。daemon 重启会终止旧会话。账本继续拦截已有或结果未知的发送，保留待对账证据。正式入口当前未安装登记授权器与控制路由。
+
 ### Codex 专用 runner 制品
 
 构建脚本固定 Codex v0.170.0。它先将压缩发布资产复制到私有目录，校验发布页面给出的 SHA256 和大小，再提取预期架构的静态 ELF。随后用本地 Go 工具链离线编译启动器并产出 scratch 根文件系统。应将制品导入为专用镜像并记录对应镜像 ID。 [OpenAI Codex v0.170.0 官方发布](https://github.com/openai/codex/releases/tag/rust-v0.170.0)

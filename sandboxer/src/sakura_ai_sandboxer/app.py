@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any, cast
 
@@ -16,6 +17,11 @@ from . import PROTOCOL_VERSION, __version__
 from .config import SandboxdConfig
 from .errors import InvalidRequestError, SandboxError
 from .managed_protocol import ManagedBackendStart
+from .managed_provider_broker import (
+    MAX_FRAME_BYTES,
+    ProviderFrame,
+    RegisteredProviderStart,
+)
 from .managed_sessions import ManagedBackendRuntime, ManagedBackendSessions
 from .models import ErrorCode, ExecutionRequest, validate_protocol_envelope
 from .runtime import RuntimeAdapter
@@ -81,6 +87,7 @@ def create_app(
     *,
     runtime: RuntimeAdapter | None = None,
     managed_models: frozenset[str] = frozenset(),
+    authorize_provider_registration: Callable[[RegisteredProviderStart], Awaitable[bool]] | None = None,
 ) -> FastAPI:
     """Build an ASGI app; tests inject ``FakeRuntimeAdapter`` here."""
 
@@ -92,7 +99,10 @@ def create_app(
         if managed_models and callable(getattr(service.runtime, "open_backend", None))
         else None
     )
-    sessions = ManagedBackendSessions(service.config, managed_runtime, managed_models)
+    sessions = ManagedBackendSessions(
+        service.config, managed_runtime, managed_models,
+        authorize_provider=authorize_provider_registration,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -264,6 +274,49 @@ def create_app(
         return await session_response(sessions.close(
             request_id, request.headers.get("x-sakura-session-token")
         ))
+
+    if authorize_provider_registration is not None:
+        # The normal entrypoint supplies no registration authority and
+        # therefore exposes none of these control routes.
+        @app.post("/v1/runtime-sessions/registered")
+        async def open_registered_session(request: Request) -> JSONResponse:
+            async def start():
+                try:
+                    scope = RegisteredProviderStart.model_validate_json(
+                        await bounded_body(request, 2048)
+                    )
+                except ValidationError:
+                    raise InvalidRequestError("managed provider admission is invalid") from None
+                return await sessions.open(scope, registration=scope)
+
+            return await session_response(start(), 201)
+
+        @app.get("/v1/runtime-sessions/{request_id}/provider/request")
+        async def provider_request(request: Request, request_id: str) -> JSONResponse:
+            return await session_response(sessions.provider_request(
+                request_id, request.headers.get("x-sakura-session-token"),
+            ))
+
+        @app.get("/v1/runtime-sessions/{request_id}/provider/status")
+        async def provider_status(request: Request, request_id: str) -> JSONResponse:
+            return await session_response(sessions.provider_status(
+                request_id, request.headers.get("x-sakura-session-token"),
+            ))
+
+        @app.post("/v1/runtime-sessions/{request_id}/provider/frame")
+        async def provider_frame(request: Request, request_id: str) -> JSONResponse:
+            async def publish():
+                try:
+                    frame = ProviderFrame.model_validate_json(
+                        await bounded_body(request, MAX_FRAME_BYTES + 1024)
+                    )
+                except ValidationError:
+                    raise InvalidRequestError("managed provider frame is invalid") from None
+                return await sessions.provider_frame(
+                    request_id, request.headers.get("x-sakura-session-token"), frame,
+                )
+
+            return await session_response(publish())
 
     return app
 

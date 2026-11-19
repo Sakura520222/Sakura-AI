@@ -1,0 +1,323 @@
+"""Trusted App-side controller for one registered sandboxd Responses stream."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import hashlib
+import math
+import re
+from contextlib import suppress
+from dataclasses import dataclass, field
+from uuid import NAMESPACE_URL, uuid5
+
+import httpx
+from sqlalchemy import select
+
+from backend.core.ai_protocol.errors import ReviewCancelledError
+from backend.core.ai_protocol.models import ProtocolFamily, ResolvedModel
+from backend.core.config import get_settings
+from backend.core.time_service import now_utc
+from backend.models import database
+from backend.models.agent_team_models import AgentTeamTask, AgentTeamTaskStatus
+from backend.models.service_execution_models import ServiceExecutionOwnership
+from backend.services.agent_team.execution import execution_workspace_key
+from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
+from backend.services.billing_context import get_billing_context
+from backend.services.billing_service import BillingError
+from backend.services.codex_responses_meter import (
+    CodexResponsesCall,
+    CodexResponsesIdentity,
+    CodexResponsesRejected,
+)
+from backend.services.service_execution_capacity import ExecutionOwnership
+
+_IDENTIFIER = re.compile(r"[a-f0-9]{32}")
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+_IMAGE = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._/-]{0,254}@)?sha256:[a-f0-9]{64}")
+_BASE = "/v1/runtime-sessions"
+
+
+class _ExistingProviderRelay(CodexResponsesRejected):
+    """A different observed or uncertain controller already owns the stream."""
+
+
+@dataclass(frozen=True, slots=True)
+class RegisteredCodexSession:
+    request_id: str
+    lease_fingerprint: str
+    session_token: str = field(repr=False)
+
+
+class CodexProviderControl:
+    """Bind the already selected task, exact SQL lease and frozen provider route."""
+
+    def __init__(
+        self,
+        runner: SandboxExecutionRunner,
+        *,
+        task_id: int,
+        execution_round: int,
+        owner: ExecutionOwnership,
+        candidate: ResolvedModel,
+        read_idle: float | None = None,
+        session_factory=None,
+        poll_seconds: float = 0.2,
+    ) -> None:
+        billing = get_billing_context()
+        image = runner.config.expected_runner_image_digest
+        if read_idle is None:
+            read_idle = get_settings().ai_api_timeout_seconds
+        if (
+            type(task_id) is not int
+            or task_id <= 0
+            or type(execution_round) is not int
+            or execution_round < 0
+            or owner.feature != "agent"
+            or billing is None
+            or billing.source.get("task_id") != task_id
+            or billing.operation_id != owner.operation_id
+            or candidate.effective_protocol is not ProtocolFamily.OPENAI_RESPONSES
+            or not candidate.account_id
+            or not candidate.model.capabilities.token_usage
+            or not isinstance(image, str)
+            or not _IMAGE.fullmatch(image)
+            or not math.isfinite(read_idle)
+            or read_idle <= 0
+            or not math.isfinite(poll_seconds)
+            or poll_seconds <= 0
+        ):
+            raise CodexResponsesRejected("Managed provider admission is invalid")
+        self._runner = runner
+        self._task_id = task_id
+        self._round = execution_round
+        self._owner = owner
+        self._fingerprint = hashlib.sha256(owner.token.encode()).hexdigest()
+        self._candidate = copy.deepcopy(candidate)
+        self._billing = billing
+        self._image = image
+        # A replacement owner of the same execution cannot create a new
+        # billable call because a previous controller's open ACK was lost.
+        self._request_id = uuid5(
+            NAMESPACE_URL,
+            f"sakura:codex-session:{billing.operation_id}:{task_id}:{execution_round}",
+        ).hex
+        self._read_idle = read_idle
+        self._poll = poll_seconds
+        self._factory = session_factory or database.async_session
+
+    async def _live(self) -> bool:
+        if self._factory is None:
+            return False
+        async with self._factory() as db:
+            workspace = await db.scalar(
+                select(AgentTeamTask.workspace_path)
+                .join(
+                    ServiceExecutionOwnership,
+                    ServiceExecutionOwnership.operation_id
+                    == AgentTeamTask.billing_operation_id,
+                )
+                .where(
+                    AgentTeamTask.id == self._task_id,
+                    AgentTeamTask.execution_round == self._round,
+                    AgentTeamTask.status == AgentTeamTaskStatus.ITERATING.value,
+                    ServiceExecutionOwnership.token == self._owner.token,
+                    ServiceExecutionOwnership.operation_id == self._owner.operation_id,
+                    ServiceExecutionOwnership.owner_id == self._owner.owner_id,
+                    ServiceExecutionOwnership.feature == "agent",
+                    ServiceExecutionOwnership.user_id == self._billing.user_id,
+                    ServiceExecutionOwnership.state == "running",
+                    ServiceExecutionOwnership.expires_at > now_utc(),
+                )
+            )
+        if not workspace:
+            return False
+        try:
+            return (
+                execution_workspace_key(workspace, self._runner.workspace_service)
+                == self._runner.workspace_key
+            )
+        except ValueError:
+            return False
+
+    async def _require_live(self) -> None:
+        if get_billing_context() != self._billing or not await self._live():
+            raise ReviewCancelledError("Managed provider execution ownership was lost")
+
+    async def _request(
+        self, method: str, path: str, payload=None, *, session=None
+    ) -> dict:
+        token = None
+        if session is not None:
+            if (
+                session.request_id != self._request_id
+                or not _TOKEN.fullmatch(session.session_token)
+                or session.lease_fingerprint != self._fingerprint
+            ):
+                raise CodexResponsesRejected("Managed provider session does not match")
+            path = f"{_BASE}/{session.request_id}/{path}"
+            token = session.session_token
+        reply = await self._runner._request(
+            method, path, payload, managed_session_token=token
+        )
+        data = reply.get("data")
+        if not isinstance(data, dict):
+            raise CodexResponsesRejected("Managed provider control response is invalid")
+        return data
+
+    async def open(self) -> RegisteredCodexSession:
+        await self._require_live()
+        request_id = self._request_id
+        data = await self._request(
+            "POST",
+            f"{_BASE}/registered",
+            {
+                "backend": "codex_app_server",
+                "request_id": request_id,
+                "workspace_key": self._runner.workspace_key,
+                "task_id": self._task_id,
+                "execution_round": self._round,
+                "lease_fingerprint": self._fingerprint,
+                "image_digest": self._image,
+                "model_id": self._candidate.model.model_id,
+                "read_idle_seconds": self._read_idle,
+            },
+        )
+        token = data.get("session_token")
+        if (
+            data.get("backend") != "codex_app_server"
+            or data.get("request_id") != request_id
+            or not isinstance(token, str)
+            or not _TOKEN.fullmatch(token)
+        ):
+            raise CodexResponsesRejected(
+                "Managed provider registration response is invalid"
+            )
+        session = RegisteredCodexSession(request_id, self._fingerprint, token)
+        try:
+            await self._require_live()
+        except BaseException:
+            with suppress(Exception):
+                await self.close(session)
+            raise
+        return session
+
+    async def close(self, session: RegisteredCodexSession) -> None:
+        # Cleanup remains authorized after the database lease is revoked.
+        await self._request("POST", "cancel", session=session)
+
+    async def relay_once(
+        self, session: RegisteredCodexSession, *, provider_client: httpx.AsyncClient
+    ) -> None:
+        try:
+            await self._relay_once(session, provider_client=provider_client)
+        except _ExistingProviderRelay:
+            # A duplicate control attachment must not stop its live owner.
+            # An unattached uncertain stream will expire under its own lease.
+            raise
+        except BaseException:
+            with suppress(Exception):
+                await self.close(session)
+            raise
+
+    async def _relay_once(
+        self, session: RegisteredCodexSession, *, provider_client: httpx.AsyncClient
+    ) -> None:
+        while True:
+            await self._require_live()
+            data = await self._request("GET", "provider/request", session=session)
+            if data.get("state") == "finished":
+                return
+            if data.get("state") != "pending":
+                break
+            await asyncio.sleep(self._poll)
+        call_id = data.get("call_id")
+        payload = data.get("payload")
+        if (
+            data.get("state") != "ready"
+            or not isinstance(call_id, str)
+            or not _IDENTIFIER.fullmatch(call_id)
+            or not isinstance(payload, dict)
+            or payload.get("model") != self._candidate.model.model_id
+            or type(data.get("next_sequence")) is not int
+            or data["next_sequence"] < 0
+        ):
+            raise CodexResponsesRejected("Managed provider response does not match")
+        if data["next_sequence"] != 0:
+            raise _ExistingProviderRelay("Managed provider replay cannot be resumed")
+        identity = CodexResponsesIdentity(
+            self._task_id, session.request_id, call_id, self._candidate.model.model_id
+        )
+        cancel = asyncio.Event()
+        meter = CodexResponsesCall(
+            identity,
+            billing=self._billing,
+            provider_id=self._candidate.provider.id,
+            account_id=self._candidate.account_id,
+            check_live=self._live,
+            cancel_event=cancel,
+            read_timeout=self._read_idle,
+        )
+        sequence = 0
+
+        async def publish(kind: str, event: dict | None = None) -> None:
+            nonlocal sequence
+            payload = {
+                "call_id": call_id,
+                "sequence": sequence,
+                "kind": kind,
+                "event": event,
+            }
+            async with asyncio.timeout(self._read_idle):
+                while True:
+                    await self._require_live()
+                    result = await self._request(
+                        "POST", "provider/frame", payload, session=session
+                    )
+                    if result.get("sequence") != sequence:
+                        break
+                    if result.get("state") == "accepted":
+                        sequence += 1
+                        return
+                    if result.get("state") != "pending":
+                        break
+                    await asyncio.sleep(self._poll)
+            raise CodexResponsesRejected("Managed provider frame was not accepted")
+
+        async def monitor() -> None:
+            while not cancel.is_set():
+                try:
+                    await self._require_live()
+                    status = await self._request(
+                        "GET", "provider/status", session=session
+                    )
+                    if status.get("state") != "ready":
+                        raise CodexResponsesRejected(
+                            "Managed provider stream was revoked"
+                        )
+                except Exception:
+                    cancel.set()
+                    return
+                await asyncio.sleep(self._poll)
+
+        watcher = asyncio.create_task(monitor())
+        try:
+            await meter.run_provider(
+                identity,
+                candidate=self._candidate,
+                client=provider_client,
+                payload=payload,
+                emit=lambda event: publish("event", event),
+                emit_read_progress=lambda: publish("progress"),
+            )
+            await publish("completed")
+        except BillingError as exc:
+            if exc.code == "duplicate_actual_request":
+                raise _ExistingProviderRelay(
+                    "Managed provider attempt was already admitted"
+                ) from exc
+            raise
+        finally:
+            watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await watcher
