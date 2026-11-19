@@ -103,11 +103,22 @@ Chat 与云端任务共享分支、Issue、PR、Check Run、Actions run/job 和 
 
 管理员可通过 `GET /api/v1/agent/runtime` 查询 Codex CLI 适配状态。协议客户端目前通过模拟 JSONL 双工通道验证握手、消息流、取消和空闲会话恢复。每次恢复都核对原线程身份及空闲状态，历史输入由线程持有，恢复请求不提交新任务。适配器拒绝提升权限、读取凭据及未接入的平台工具请求。 [Codex App Server](https://learn.chatgpt.com/docs/app-server)
 
-Codex CLI 当前不可路由。sandboxd 的一次性执行端点在命令结束后返回结果，尚无经过验证的双工进程会话和持久线程存储。正式接入还需核验外部进程与自带工具的隔离，以及真实供应商调用与计费记录的对应关系。`thread/tokenUsage/updated` 仅用于识别原生用量事件，任务结算仍使用平台已有的真实计量路径。已编排的任务继续使用已验证的运行时。 [Codex 工具配置](https://learn.chatgpt.com/docs/config-file/config-basic)
+Codex CLI 当前不可路由。受管会话服务已通过内存夹具验证，默认 Docker 适配器仍未启用双工启动。正式接入需要验证 Docker 进程与工作区隔离、持久线程归属、内置工具限制，以及真实供应商调用与计费记录的对应关系。`thread/tokenUsage/updated` 仅用于识别原生用量事件。已编排的任务继续使用已验证的运行时。 [Codex 工具配置](https://learn.chatgpt.com/docs/config-file/config-basic)
+
+### sandboxd 受管双工协议
+
+受管端点与一次性执行端点共享由 daemon 保护的 Unix socket 和受信运行时适配器。启动请求只提供后端标识、请求 ID 与工作区 key。镜像来自已校验的不可变 daemon 配置，Codex argv、只读模式及网络配置由服务端固定。工作区身份变化会撤销会话。
+
+- `POST /v1/runtime-sessions` 返回一次性的会话令牌和帧上限。
+- `POST /v1/runtime-sessions/{id}/stdin/{seq}` 写入一行 JSONL。仅接受获准的握手、只读 turn、interrupt 和拒绝权限的响应。
+- `GET /v1/runtime-sessions/{id}/stdout/{seq}` 返回一帧或等待状态。收发序号从 0 开始，同一序号的最近一次结果可以重试。
+- `POST /v1/runtime-sessions/{id}/cancel` 停止会话并收尾。各会话操作通过 `X-Sakura-Session-Token` 核对归属。
+
+轮询与重放不延长会话，实际输入或输出进度续期。未知写入结果会关闭会话，清理结果不明时工作区保持锁定。受管通道等待持久线程所有权验证后再开放 resume。
 
 ## English summary
 
-The administrator runtime endpoint reports Codex CLI as unavailable for routing. An injected JSONL fixture verifies protocol framing, turn cancellation and idle-thread recovery. Production admission requires independently verified sandbox duplex transport, native tool isolation and provider billing evidence. The adapter has no process-launch or credential path.
+The administrator runtime endpoint reports Codex CLI as unavailable for routing. An injected JSONL fixture verifies protocol framing, turn cancellation and idle-thread recovery. A staged sandboxd channel validates scoped tokens, immutable launch settings, workspace snapshots and replay-safe sequences against a simulated runtime. Its idle lease advances only on native I/O progress. Docker integration, persistent thread ownership, native tool isolation and provider billing still require verification.
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 
