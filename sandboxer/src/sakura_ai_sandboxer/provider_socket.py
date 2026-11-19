@@ -114,17 +114,51 @@ _NATIVE_FUNCTIONS = frozenset(
 )
 
 
+# The pinned binary offers this fixed group for fallback model metadata.
+# It is recognized only as an envelope declaration and removed before egress.
+_NATIVE_COLLAB_DECLARATIONS = frozenset(
+    {
+        "close_agent",
+        "resume_agent",
+        "send_input",
+        "spawn_agent",
+        "wait_agent",
+    }
+)
+
+
+def _is_native_function_declaration(tool: object, names: frozenset[str]) -> bool:
+    return (
+        isinstance(tool, dict)
+        and set(tool) == {"type", "name", "description", "parameters", "strict"}
+        and tool["type"] == "function"
+        and isinstance(tool["name"], str)
+        and tool["name"] in names
+        and isinstance(tool["description"], str)
+        and isinstance(tool["parameters"], dict)
+        and type(tool["strict"]) is bool
+    )
+
+
 def _is_native_declaration(tool: object) -> bool:
     if not isinstance(tool, dict) or not isinstance(tool.get("description"), str):
         return False
     kind = tool.get("type")
     if kind == "function":
+        return _is_native_function_declaration(tool, _NATIVE_FUNCTIONS)
+    if kind == "namespace":
+        declarations = tool.get("tools")
         return (
-            set(tool) == {"type", "name", "description", "parameters", "strict"}
-            and isinstance(tool["name"], str)
-            and tool["name"] in _NATIVE_FUNCTIONS
-            and isinstance(tool["parameters"], dict)
-            and type(tool["strict"]) is bool
+            set(tool) == {"type", "name", "description", "tools"}
+            and tool["name"] == "multi_agent_v1"
+            and isinstance(declarations, list)
+            and len(declarations) == len(_NATIVE_COLLAB_DECLARATIONS)
+            and all(
+                _is_native_function_declaration(member, _NATIVE_COLLAB_DECLARATIONS)
+                for member in declarations
+            )
+            and {member["name"] for member in declarations}
+            == _NATIVE_COLLAB_DECLARATIONS
         )
     if kind == "custom":
         return (

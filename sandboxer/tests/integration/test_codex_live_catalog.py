@@ -171,7 +171,19 @@ async def test_configured_test_error_does_not_publish_provider_details(
     with pytest.raises(pytest.fail.Exception) as failure:
         await fixture.test_pinned_codex_text_turn_with_configured_provider(None)
     assert str(failure.value) == "Configured native smoke did not complete"
-    assert calls == [True] and capsys.readouterr() == ("", "")
+    captured = capsys.readouterr()
+    output = json.loads(captured.out)["native_diagnostics"]
+    assert calls == [True] and captured.err == ""
+    assert output["counts"] == {}
+    assert all(
+        value not in captured.out
+        for value in (
+            "opaque-fixture-value",
+            "example.test",
+            "opaque-header",
+            "fixture prompt",
+        )
+    )
 
 
 @pytest.mark.asyncio

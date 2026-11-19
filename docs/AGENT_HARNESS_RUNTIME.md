@@ -190,6 +190,10 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 若授权验收的同一 HTTPS 网关已验证支持 Responses，而已有角色仍配置为 OpenAI-compatible，可在上述单次验收命令中显式增加 `SAKURA_CODEX_TEXT_PROJECT_RESPONSES=1`。夹具保留解析后的账号、模型、凭据与 HTTPS 基础路径，只通过现有端点解析器选择 `responses` 操作。该投影仅存在于验收进程，未设置时仍要求账号已明确配置 Responses。
 
+验收失败时仍输出 `native_diagnostics`。它只包含控制、套接字、供应商发送和账本的阶段计数，已知字段的名称和类型，以及固定的错误类别/状态码。未知字段只计数。App Server 的错误描述、请求和响应正文、配置值与凭据不会出现在该输出里。
+
+固定版 v0.170.0 对内置目录之外的模型可能附加 `multi_agent_v1` 声明。纯文本适配层只识别这个已观测命名空间及其固定的五条声明形状，并在计量发送前整体丢弃，输出 `tools: []`。工具调用、工具结果、附件和其他命名空间仍被拒绝。
+
 ## English summary
 
 The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The pinned v0.170.0 amd64 runner completed a native text turn through both Unix IPC boundaries and the billing ledger with a synthetic Responses provider. The separate opt-in live smoke reads one already configured Responses account and writes only to an isolated SQLite audit ledger. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)

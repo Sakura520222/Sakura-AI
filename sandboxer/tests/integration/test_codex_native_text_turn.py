@@ -17,6 +17,9 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from sandboxer.tests.integration.codex_fixture_diagnostics import (
+    NativeFixtureDiagnostics,
+)
 from sandboxer.tests.integration.codex_live_catalog import (
     NativeFixtureError,
     configured_route,
@@ -35,7 +38,7 @@ from tests.test_billing_usage_attribution import sql_runtime as runtime_fixture
 sql_runtime = runtime_fixture
 
 
-def _upstream_frames():
+def _upstream_frames(model_id):
     part = {"type": "output_text", "text": _MARKER, "annotations": [], "logprobs": []}
     message = {
         "type": "message",
@@ -49,7 +52,7 @@ def _upstream_frames():
         "object": "response",
         "created_at": 0,
         "status": "in_progress",
-        "model": _MODEL,
+        "model": model_id,
         "output": [],
     }
     coordinate = {"item_id": "msg_fixture", "output_index": 0, "content_index": 0}
@@ -104,14 +107,18 @@ def _upstream_frames():
 
 
 class SyntheticSSE(httpx.AsyncByteStream):
+    def __init__(self, model_id):
+        self.model_id = model_id
+
     async def __aiter__(self):
-        for frame in _upstream_frames():
+        for frame in _upstream_frames(self.model_id):
             yield frame
 
 
 class Wire:
-    def __init__(self, control, session, client):
+    def __init__(self, control, session, client, diagnostics):
         self.control, self.session, self.client = control, session, client
+        self.diagnostics = diagnostics
         self.path = f"{_BASE}/{session.request_id}"
         self.headers = {"x-sakura-session-token": session.session_token}
         self.written = self.read = 0
@@ -123,6 +130,7 @@ class Wire:
         method = frame.get("method")
         assert method in {"initialize", "initialized", "thread/start", "turn/start"}
         self.methods.append(method)
+        self.diagnostics.rpc(method)
         response = await self.client.post(
             f"{self.path}/stdin/{self.written}", content=data, headers=self.headers
         )
@@ -134,11 +142,8 @@ class Wire:
             response = await self.client.get(
                 f"{self.path}/stdout/{self.read}", headers=self.headers
             )
-            assert response.status_code == 200, (
-                self.read,
-                self.events,
-                response.json(),
-            )
+            if response.status_code != 200:
+                raise NativeFixtureError("Native control read failed")
             data = response.json()["data"]
             if data["state"] == "pending":
                 continue
@@ -151,14 +156,58 @@ class Wire:
             if frame.get("id") == 1 and "result" in frame:
                 assert "0.170.0" in frame["result"]["userAgent"]
                 assert frame["result"]["platformOs"] == "linux"
-            if method:
+            self.diagnostics.rpc(method)
+            if method == "turn/completed":
                 self.events.append(method)
+            if "id" in frame and method is not None:
+                self.diagnostics.bump("approval_notice")
             if method == "error" or "error" in frame:
+                params = frame.get("params")
+                details = params.get("error") if isinstance(params, dict) else None
+                self.diagnostics.record_error(frame.get("error", details))
                 raise NativeFixtureError("Native App Server reported a turn error")
             return line
 
     async def aclose(self):
         await self.control.close(self.session)
+
+
+def _install_provider_socket_probe(path: Path) -> None:
+    # This fixture process owns the socket and runs a single native session.
+    # The production socket has no diagnostic output or alternate admission.
+    from sakura_ai_sandboxer import provider_socket
+    from sakura_ai_sandboxer.errors import InvalidRequestError
+
+    diagnostics = NativeFixtureDiagnostics()
+    original_read = provider_socket.ProviderSocket._read_request
+    original_normalize = provider_socket.normalize_provider_request
+
+    def normalize(body, model_id):
+        diagnostics.bump("native_json_seen")
+        diagnostics.record_body(body, model_id)
+        try:
+            result = original_normalize(body, model_id)
+        except InvalidRequestError:
+            diagnostics.bump("native_json_rejected")
+            raise
+        diagnostics.bump("native_json_admitted")
+        return result
+
+    async def read(relay, reader):
+        diagnostics.bump("provider_socket_read")
+        try:
+            return await original_read(relay, reader)
+        except InvalidRequestError as exc:
+            diagnostics.reject_socket(detail=exc.detail)
+            raise
+        except TimeoutError:
+            diagnostics.reject_socket(idle=True)
+            raise
+        finally:
+            diagnostics.save_socket_snapshot(path)
+
+    provider_socket.normalize_provider_request = normalize
+    provider_socket.ProviderSocket._read_request = read
 
 
 async def _serve_daemon(root, instance, image):
@@ -173,6 +222,7 @@ async def _serve_daemon(root, instance, image):
         validate_socket_filesystem,
     )
 
+    _install_provider_socket_probe(root / "daemon" / "probe.json")
     config = SandboxdConfig(
         socket_path=str(root / "daemon" / "control.sock"),
         socket_owner=0,
@@ -225,9 +275,10 @@ async def _wait_ready(client, daemon):
 
 
 class _SingleSend(httpx.AsyncBaseTransport):
-    def __init__(self, transport, inspect_request):
+    def __init__(self, transport, inspect_request, diagnostics=None):
         self.transport = transport
         self.inspect_request = inspect_request
+        self.diagnostics = diagnostics
         self.sent = 0
 
     async def handle_async_request(self, request):
@@ -237,7 +288,13 @@ class _SingleSend(httpx.AsyncBaseTransport):
             )
         self.inspect_request(request)
         self.sent += 1
-        return await self.transport.handle_async_request(request)
+        if self.diagnostics is not None:
+            self.diagnostics.bump("provider_transport_send")
+        response = await self.transport.handle_async_request(request)
+        if self.diagnostics is not None:
+            self.diagnostics.bump("provider_http_result")
+            self.diagnostics.provider_http_status = response.status_code
+        return response
 
     async def aclose(self):
         await self.transport.aclose()
@@ -253,20 +310,32 @@ _DOCKER_FIXTURE_UNAVAILABLE = (
     reason="Set SAKURA_CODEX_TEXT_FIXTURE_IMAGE to a pinned local Linux image ID and run the isolated Docker fixture as root",
 )
 @pytest.mark.asyncio
-async def test_pinned_codex_text_turn_through_unix_ipc_and_ledger(sql_runtime):
+@pytest.mark.parametrize("model_id", [_MODEL, "spark-x2.6"])
+async def test_pinned_codex_text_turn_through_unix_ipc_and_ledger(
+    sql_runtime, model_id
+):
     from backend.core.ai_protocol.models import ProtocolFamily
     from tests.test_unified_client_fallback import _candidate
 
     candidate = _candidate(
         ProtocolFamily.OPENAI_RESPONSES,
-        _MODEL,
+        model_id,
         account_id="fixture-account",
         credential="",
     )
     candidate = replace(
         candidate, endpoint=replace(candidate.endpoint, chat_path="responses")
     )
-    result = await _run_native_text_turn(sql_runtime, candidate, live=False)
+    diagnostics = NativeFixtureDiagnostics()
+    try:
+        result = await _run_native_text_turn(
+            sql_runtime,
+            candidate,
+            live=False,
+            diagnostics=diagnostics,
+        )
+    finally:
+        print(json.dumps({"native_diagnostics": diagnostics.report()}))
     assert result["exact_marker"] and result["native_turn"] == "completed"
     assert (
         result["ledger_state"] == "usage_known" and result["isolated_charge_recorded"]
@@ -292,6 +361,7 @@ async def test_pinned_codex_text_turn_with_configured_provider(sql_runtime):
     library_levels = {name: logging.getLogger(name).level for name in library_names}
     for name in library_names:
         logging.getLogger(name).setLevel(logging.CRITICAL + 1)
+    diagnostics = NativeFixtureDiagnostics()
     try:
         projection = responses_projection_enabled(
             os.getenv("SAKURA_CODEX_TEXT_PROJECT_RESPONSES", "")
@@ -306,7 +376,11 @@ async def test_pinned_codex_text_turn_with_configured_provider(sql_runtime):
             *candidate.endpoint.extra_headers.values(),
         ):
             evidence = await _run_native_text_turn(
-                sql_runtime, candidate, live=True, read_idle=route.read_idle
+                sql_runtime,
+                candidate,
+                live=True,
+                read_idle=route.read_idle,
+                diagnostics=diagnostics,
             )
             print(
                 json.dumps(
@@ -329,13 +403,19 @@ async def test_pinned_codex_text_turn_with_configured_provider(sql_runtime):
     except Exception:
         pytest.fail("Configured native smoke did not complete", pytrace=False)
     finally:
+        print(json.dumps({"native_diagnostics": diagnostics.report()}))
         logger.enable("backend")
         for name, level in library_levels.items():
             logging.getLogger(name).setLevel(level)
 
 
 async def _run_native_text_turn(
-    sql_runtime, candidate, *, live: bool, read_idle: float = 8.0
+    sql_runtime,
+    candidate,
+    *,
+    live: bool,
+    diagnostics: NativeFixtureDiagnostics,
+    read_idle: float = 8.0,
 ):
     from sqlalchemy import select
     from sqlalchemy.orm import Session
@@ -453,6 +533,28 @@ async def _run_native_text_turn(
                         expected_runner_image_digest=_IMAGE,
                         deploy_mode="source",
                     )
+                    original_request = runner._request
+
+                    async def counted_request(method, path, payload=None, **options):
+                        result = await original_request(
+                            method, path, payload, **options
+                        )
+                        data = result.get("data", {})
+                        if path == f"{_BASE}/registered":
+                            diagnostics.bump("registration_accepted")
+                        if (
+                            path.endswith("/provider/request")
+                            and data.get("state") == "ready"
+                        ):
+                            diagnostics.bump("provider_request_ready")
+                        if (
+                            path.endswith("/provider/frame")
+                            and data.get("state") == "accepted"
+                        ):
+                            diagnostics.bump("provider_frame_accepted")
+                        return result
+
+                    runner._request = counted_request
                     with bind_billing_context(context):
                         control = CodexProviderControl(
                             runner,
@@ -465,7 +567,7 @@ async def _run_native_text_turn(
                             authority=authority,
                         )
                         managed = await control.open()
-                        wire = Wire(control, managed, client)
+                        wire = Wire(control, managed, client, diagnostics)
                         native = CodexAppServerSession(wire)
                         expected_url = httpx.URL(
                             candidate.endpoint.base_url + candidate.endpoint.chat_path
@@ -509,7 +611,7 @@ async def _run_native_text_turn(
                             )
                             return httpx.Response(
                                 200,
-                                stream=SyntheticSSE(),
+                                stream=SyntheticSSE(model_id),
                                 headers={"Content-Type": "text/event-stream"},
                             )
 
@@ -518,6 +620,7 @@ async def _run_native_text_turn(
                             if live
                             else httpx.MockTransport(mock),
                             inspect_request,
+                            diagnostics,
                         )
 
                         async def renew_fixture_lease():
@@ -676,6 +779,16 @@ async def _run_native_text_turn(
                     except TimeoutError:
                         daemon.kill()
                         await daemon.wait()
+                diagnostics.merge_socket_snapshot(root / "daemon" / "probe.json")
+                with Session(engine) as transaction:
+                    diagnostics.set_count(
+                        "ledger_attempts",
+                        len(transaction.scalars(select(BillingCallAttempt)).all()),
+                    )
+                    diagnostics.set_count(
+                        "ledger_usage_rows",
+                        len(transaction.scalars(select(AIUsageRecord)).all()),
+                    )
                 assert not (
                     await asyncio.to_thread(
                         subprocess.check_output,

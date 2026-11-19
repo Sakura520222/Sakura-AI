@@ -416,3 +416,71 @@ async def test_native_projection_refuses_tools_attachments_and_other_extensions(
         await relay._read_request(
             await reader_for(request_bytes(body={**_NATIVE_REQUEST, **override}))
         )
+
+
+_FALLBACK_NAMESPACE = {
+    "type": "namespace",
+    "name": "multi_agent_v1",
+    "description": "Pinned fallback fixture declarations",
+    "tools": [
+        {
+            "type": "function",
+            "name": label,
+            "description": "fixture declaration",
+            "parameters": {"type": "object"},
+            "strict": False,
+        }
+        for label in (
+            "close_agent",
+            "resume_agent",
+            "send_input",
+            "spawn_agent",
+            "wait_agent",
+        )
+    ],
+}
+
+
+@pytest.mark.asyncio
+async def test_pinned_unlisted_model_namespace_is_discarded_before_egress(tmp_path):
+    relay = relay_for(tmp_path)
+    raw = {**_NATIVE_REQUEST, "tools": [*_NATIVE_REQUEST["tools"], _FALLBACK_NAMESPACE]}
+    projected = await relay._read_request(await reader_for(request_bytes(body=raw)))
+    assert projected["tools"] == []
+    assert not any(key in projected for key in ("parallel_tool_calls", "tool_choice"))
+    assert "multi_agent_v1" not in json.dumps(projected)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "remote_fixture"},
+        {"tools": _FALLBACK_NAMESPACE["tools"][:1]},
+        {
+            "tools": [
+                *_FALLBACK_NAMESPACE["tools"][:-1],
+                _FALLBACK_NAMESPACE["tools"][0],
+            ]
+        },
+        {
+            "tools": [
+                *_FALLBACK_NAMESPACE["tools"][:-1],
+                {**_FALLBACK_NAMESPACE["tools"][-1], "arguments": {}},
+            ]
+        },
+        {
+            "tools": [
+                *_FALLBACK_NAMESPACE["tools"][:-1],
+                {**_FALLBACK_NAMESPACE["tools"][-1], "name": "remote_operation"},
+            ]
+        },
+    ],
+)
+@pytest.mark.asyncio
+async def test_unrecognized_namespace_and_invocation_fields_are_denied(
+    tmp_path, change
+):
+    relay = relay_for(tmp_path)
+    raw = {**_NATIVE_REQUEST, "tools": [{**_FALLBACK_NAMESPACE, **change}]}
+    with pytest.raises(InvalidRequestError):
+        await relay._read_request(await reader_for(request_bytes(body=raw)))
