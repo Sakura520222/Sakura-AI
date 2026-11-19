@@ -26,8 +26,13 @@ from backend.core.log_sanitizer import sanitize_text
 from backend.core.time_service import now_utc
 from backend.models import database
 from backend.models.agent_team_models import AgentTeamTask
-from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
-from backend.services import chat_tools
+from backend.models.chat_models import (
+    ChatAction,
+    ChatConversation,
+    ChatFollowup,
+    ChatTurn,
+)
+from backend.services import chat_followups, chat_tools
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import BillingContext, bind_billing_context
@@ -58,6 +63,7 @@ _TURN_LEASE_SECONDS = 270
 _IMAGE_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 _MAX_IMAGE_BYTES = 768 * 1024
 _MAX_ANSWER = 64_000
+_CHAT_MAX_MODEL_TURNS = 8
 ApprovalMode = Literal["ask", "auto", "bypass"]
 ReasoningEffort = Literal["low", "medium", "high"]
 _REASONING_EFFORTS = ("low", "medium", "high")
@@ -142,9 +148,12 @@ def _owned(conversation_id: str, owner_id: int):
 
 
 async def get_conversation(
-    db: AsyncSession, conversation_id: str, owner_id: int
+    db: AsyncSession, conversation_id: str, owner_id: int, *, locked: bool = False
 ) -> ChatConversation:
-    conversation = await db.scalar(_owned(conversation_id, owner_id))
+    query = _owned(conversation_id, owner_id)
+    if locked:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    conversation = await db.scalar(query)
     if conversation is None:
         raise ChatError(404, "chat_conversation_missing")
     return conversation
@@ -202,6 +211,15 @@ def turn_history_matches(db: AsyncSession, query: str):
     matches = [
         ChatTurn.message.icontains(query, autoescape=True),
         ChatTurn.answer.icontains(query, autoescape=True),
+        select(1)
+        .where(
+            ChatFollowup.turn_id == ChatTurn.id,
+            ChatFollowup.delivery == "steer",
+            ChatFollowup.state == "delivered",
+            ChatFollowup.message.icontains(query, autoescape=True),
+        )
+        .correlate(ChatTurn)
+        .exists(),
     ]
     tool_query = " ".join(query.replace("_", " ").split())
     dialect = db.get_bind().dialect.name
@@ -327,9 +345,10 @@ async def admit_turn(
     model_option_id: str | None = None,
     reasoning_effort: ReasoningEffort | None = None,
     approval_mode: ApprovalMode = "ask",
+    queued_followup: ChatFollowup | None = None,
 ) -> TurnAdmission:
     owner_id = user["user_id"]
-    conversation = await get_conversation(db, conversation_id, owner_id)
+    conversation = await get_conversation(db, conversation_id, owner_id, locked=True)
     repository, repository_id = conversation.repository, conversation.repository_id
     if conversation.archived_at is not None:
         raise ChatError(409, "chat_conversation_archived")
@@ -357,6 +376,17 @@ async def admit_turn(
             [],
             True,
         )
+    if (
+        queued_followup is None
+        and await db.scalar(
+            select(ChatFollowup.id).where(
+                ChatFollowup.conversation_id == conversation_id,
+                ChatFollowup.request_id == request_id,
+            )
+        )
+        is not None
+    ):
+        raise ChatError(409, "chat_request_conflict")
 
     runtime = get_platform_runtime()
     if not runtime.available():
@@ -428,6 +458,7 @@ async def admit_turn(
     if updated.rowcount != 1:
         raise ChatError(409, "chat_turn_in_progress")
     if previous_turn:
+        await chat_followups.promote_pending_guidance(db, previous_turn)
         await db.execute(
             update(ChatTurn)
             .where(ChatTurn.id == previous_turn, ChatTurn.status == "running")
@@ -464,16 +495,20 @@ async def admit_turn(
         else None,
     )
     db.add(turn)
+    if queued_followup is not None:
+        await db.flush()
+        queued_followup.state = "delivered"
+        queued_followup.turn_id = turn_id
     # Older images remain in the visible transcript. Sending only the current
     # attachment bounds the number of binary parts added per invocation.
     history = []
+    guidance = await chat_followups.delivered_guidance(db, [item.id for item in latest])
     for item in reversed(latest):
+        history.append({"role": "user", "content": item.message})
         history.extend(
-            (
-                {"role": "user", "content": item.message},
-                {"role": "assistant", "content": item.answer},
-            )
+            {"role": "user", "content": text} for text in guidance.get(item.id, ())
         )
+        history.append({"role": "assistant", "content": item.answer})
     history.append(_message(turn))
     await db.commit()
     return TurnAdmission(
@@ -531,6 +566,7 @@ async def _finish_turn(
             .values(active_turn_id=None, active_until=None, updated_at=now)
         )
         if released.rowcount == 1:
+            await chat_followups.promote_pending_guidance(db, admission.id)
             finished = await db.execute(
                 update(ChatTurn)
                 .where(ChatTurn.id == admission.id, ChatTurn.status == "running")
@@ -677,7 +713,18 @@ async def _run_chat(
     async def refresh_tools():
         return [*base_tools, *await mcp.definitions()]
 
+    async def read_guidance():
+        guidance = await chat_followups.take_guidance(admission)
+        if guidance is None:
+            return None
+        await emit({"type": "steering", **guidance})
+        return {"role": "user", "content": guidance["message"]}
+
+    model_turns = 0
+
     async def invoke_model(messages, tools):
+        nonlocal model_turns
+        model_turns += 1
         first_delta = True
 
         async def emit_text(text):
@@ -713,6 +760,9 @@ async def _run_chat(
                 "reasoning_content": response.reasoning_content,
             },
             stop_reason=response.stop_reason.value,
+            continue_with=await read_guidance()
+            if model_turns < _CHAT_MAX_MODEL_TURNS
+            else None,
         )
 
     async def invoke_tool(call):
@@ -798,7 +848,8 @@ async def _run_chat(
             tools=base_tools,
             invoke_model=invoke_model,
             invoke_tool=invoke_tool,
-            max_turns=8,
+            before_model=read_guidance,
+            max_turns=_CHAT_MAX_MODEL_TURNS,
             **({"refresh_tools": refresh_tools} if mcp is not None else {}),
         )
     finally:

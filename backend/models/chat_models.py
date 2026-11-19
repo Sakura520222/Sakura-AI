@@ -88,6 +88,34 @@ class ChatTurn(Base):
     memory_error_code = Column(String(40), nullable=True)
 
 
+class ChatFollowup(Base):
+    __tablename__ = "chat_followups"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "request_id"),
+        Index(
+            "ix_chat_followups_pending", "conversation_id", "state", "created_at", "id"
+        ),
+    )
+
+    id = Column(String(36), primary_key=True)
+    conversation_id = Column(
+        String(36),
+        ForeignKey("chat_conversations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    request_id = Column(String(36), nullable=False)
+    intent_digest = Column(String(64), nullable=False)
+    message = Column(Text, nullable=False)
+    delivery = Column(String(8), nullable=False)
+    state = Column(String(10), nullable=False, default="pending")
+    turn_id = Column(
+        String(36), ForeignKey("chat_turns.id", ondelete="SET NULL"), nullable=True
+    )
+    model_option_id = Column(String(64), nullable=True)
+    reasoning_effort = Column(String(8), nullable=True)
+    created_at = Column(UTCDateTime, default=now_utc, nullable=False)
+
+
 class UserMemory(Base):
     """A private memory explicitly captured from one owned user message."""
 

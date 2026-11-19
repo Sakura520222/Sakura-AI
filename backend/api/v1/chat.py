@@ -19,7 +19,7 @@ from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
 from backend.core.time_service import format_rfc3339, now_utc
 from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
-from backend.services import chat_service, chat_tools
+from backend.services import chat_followups, chat_service, chat_tools
 from backend.services.chat_mcp import chat_mcp_reads_granted
 from backend.services.platform_runtime import get_platform_runtime
 from backend.webui.deps import get_db, require_csrf_header
@@ -66,6 +66,27 @@ class SendTurn(ChatInput):
 
 class DecideAction(ChatInput):
     approve: bool = Field(strict=True)
+
+
+class FollowupInput(ChatInput):
+    request_id: UUID
+    message: str = Field(min_length=1, max_length=20_000)
+    delivery: chat_followups.FollowupDelivery = "steer"
+    model_option_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    reasoning_effort: chat_service.ReasoningEffort | None = None
+
+
+class FollowupView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    message: str
+    delivery: chat_followups.FollowupDelivery
+    state: Literal["pending", "delivered", "cancelled"]
+
+
+class FollowupsView(BaseModel):
+    items: list[FollowupView]
 
 
 class ChatModelOption(BaseModel):
@@ -301,6 +322,9 @@ async def conversation(
             .order_by(ChatAction.created_at, ChatAction.id)
         )
     ).all()
+    guidance = await chat_followups.delivered_guidance(
+        db, [turn.id for turn in turns[:50]]
+    )
     return {
         **_conversation(row),
         "mcp_reads_granted": not row.archived_at
@@ -309,7 +333,10 @@ async def conversation(
             repository=row.repository,
             repository_id=row.repository_id,
         ),
-        "turns": [_turn(turn, row) for turn in reversed(turns[:50])],
+        "turns": [
+            {**_turn(turn, row), "guidance": guidance.get(turn.id, [])}
+            for turn in reversed(turns[:50])
+        ],
         "actions": [_action(action) for action in actions],
         "next": offset + 50 if len(turns) > 50 else None,
     }
@@ -382,6 +409,87 @@ async def send_turn(
         raise HTTPException(exc.status, exc.code) from exc
 
     return _ChatTurnStream(admission)
+
+
+@router.post(
+    "/conversations/{conversation_id}/followups",
+    status_code=202,
+    response_model=FollowupView,
+    dependencies=[Depends(require_csrf_header)],
+)
+async def add_followup(
+    conversation_id: UUID,
+    body: FollowupInput,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        return await chat_followups.enqueue(
+            db,
+            conversation_id=str(conversation_id),
+            owner_id=user["user_id"],
+            request_id=str(body.request_id),
+            message=body.message,
+            delivery=body.delivery,
+            model_option_id=body.model_option_id,
+            reasoning_effort=body.reasoning_effort,
+        )
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+
+
+@router.get("/conversations/{conversation_id}/followups", response_model=FollowupsView)
+async def list_followups(
+    conversation_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        items = await chat_followups.list_pending(
+            db, str(conversation_id), user["user_id"]
+        )
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    return {"items": items}
+
+
+@router.post(
+    "/conversations/{conversation_id}/followups/{followup_id}/start",
+    dependencies=[Depends(require_csrf_header)],
+)
+async def start_followup(
+    conversation_id: UUID,
+    followup_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        admission = await chat_followups.start_queued(
+            db, str(conversation_id), str(followup_id), user
+        )
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    return _ChatTurnStream(admission)
+
+
+@router.delete(
+    "/conversations/{conversation_id}/followups/{followup_id}",
+    status_code=204,
+    dependencies=[Depends(require_csrf_header)],
+)
+async def cancel_followup(
+    conversation_id: UUID,
+    followup_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_api_auth),
+):
+    try:
+        await chat_followups.cancel_pending(
+            db, str(conversation_id), str(followup_id), user["user_id"]
+        )
+    except chat_service.ChatError as exc:
+        raise HTTPException(exc.status, exc.code) from exc
+    return Response(status_code=204)
 
 
 @router.get("/conversations/{conversation_id}/turns/{turn_id}/image")

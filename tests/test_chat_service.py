@@ -29,6 +29,7 @@ from backend.models import database
 from backend.models.chat_models import (
     ChatAction,
     ChatConversation,
+    ChatFollowup,
     ChatTurn,
     UserMemory,
     UserMemoryRevision,
@@ -40,7 +41,12 @@ from backend.models.global_memory_models import (
 )
 from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.models.telegram_models import TelegramUser
-from backend.services import chat_service, chat_tools, github_write_service
+from backend.services import (
+    chat_followups,
+    chat_service,
+    chat_tools,
+    github_write_service,
+)
 from backend.services.billing_context import get_billing_context
 from backend.services.global_memory_service import (
     add_global_experience,
@@ -70,6 +76,7 @@ async def chat_db(monkeypatch):
             TelegramUser,
             ChatConversation,
             ChatTurn,
+            ChatFollowup,
             ChatAction,
             UserMemory,
             UserMemoryRevision,
@@ -226,6 +233,116 @@ async def admit(factory, conversation, message="Hello", *, request_id=None, user
             request_id=request_id or str(uuid.uuid4()),
             message=message,
         )
+
+
+@pytest.mark.asyncio
+async def test_chat_steers_at_the_pi_boundary_and_claims_queued_messages_in_order(
+    chat_db, monkeypatch
+):
+    if not chat_service.get_platform_runtime().available():
+        pytest.skip("Pinned Pi runtime is unavailable in this source checkout")
+    dialog = await create(chat_db)
+    first = await admit(chat_db, dialog, message="Start here")
+    provider_waiting = asyncio.Event()
+    allow_completion = asyncio.Event()
+    requests = []
+
+    async def stream(_self, messages, **_kwargs):
+        requests.append(messages)
+        index = len(requests)
+
+        async def chunks():
+            if index == 1:
+                yield UnifiedStreamEvent(type="text_delta", text="Initial response")
+                provider_waiting.set()
+                await allow_completion.wait()
+            else:
+                yield UnifiedStreamEvent(type="text_delta", text="Guided response")
+            yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
+
+        return chunks()
+
+    async def add(message, delivery, request=None):
+        async with chat_db() as db:
+            return await chat_followups.enqueue(
+                db,
+                conversation_id=dialog,
+                owner_id=USER["user_id"],
+                request_id=request or str(uuid.uuid4()),
+                message=message,
+                delivery=delivery,
+            )
+
+    async def consume():
+        return [event async for event in chat_service.stream_turn(first)]
+
+    monkeypatch.setattr(chat_service.AIApiClient, "stream_with_retry", stream)
+    consumer = asyncio.create_task(consume())
+    try:
+        await asyncio.wait_for(provider_waiting.wait(), timeout=10)
+        guide = await add("Use a different approach", "steer")
+        one = await add("Queued first", "queue")
+        two = await add("Queued second", "queue")
+        assert (await add(guide.message, "steer", guide.request_id)).id == guide.id
+        async with chat_db() as db:
+            with pytest.raises(chat_service.ChatError, match="chat_turn_in_progress"):
+                await chat_followups.start_queued(db, dialog, one.id, USER)
+    finally:
+        allow_completion.set()
+        frames = await asyncio.wait_for(consumer, timeout=15)
+    assert frames[-1]["status"] == "completed"
+    assert [
+        (frame["id"], frame["message"])
+        for frame in frames
+        if frame["type"] == "steering"
+    ] == [(guide.id, guide.message)]
+    assert requests[1][-1] == {"role": "user", "content": guide.message}
+    async with chat_db() as db:
+        detail = await chat_detail(
+            uuid.UUID(dialog), offset=0, q="different approach", db=db, user=USER
+        )
+        assert detail["turns"][0]["guidance"] == [guide.message]
+        with pytest.raises(chat_service.ChatError, match="chat_followup_queue_order"):
+            await chat_followups.start_queued(db, dialog, two.id, USER)
+    async with chat_db() as db:
+        with pytest.raises(chat_service.ChatError, match="chat_conversation_missing"):
+            await chat_followups.start_queued(db, dialog, one.id, OTHER)
+    async with chat_db() as db:
+        first_queued = await chat_followups.start_queued(db, dialog, one.id, USER)
+        assert first_queued.messages[-1] == {"role": "user", "content": one.message}
+    async with chat_db() as db:
+        assert (await chat_followups.start_queued(db, dialog, one.id, USER)).replayed
+        assert [
+            item["id"]
+            for item in await chat_followups.list_pending(db, dialog, USER["user_id"])
+        ] == [two.id]
+
+
+@pytest.mark.asyncio
+async def test_pending_guide_is_recoverable_after_turn_end_and_can_be_removed(chat_db):
+    dialog = await create(chat_db)
+    active = await admit(chat_db, dialog)
+    request = str(uuid.uuid4())
+    async with chat_db() as db:
+        guide = await chat_followups.enqueue(
+            db,
+            conversation_id=dialog,
+            owner_id=USER["user_id"],
+            request_id=request,
+            message="Late instruction",
+            delivery="steer",
+        )
+    assert await chat_service._finish_turn(active, "completed", "Done", None)
+    async with chat_db() as db:
+        items = await chat_followups.list_pending(db, dialog, USER["user_id"])
+        assert [(item["id"], item["delivery"]) for item in items] == [
+            (guide.id, "queue")
+        ]
+        await chat_followups.cancel_pending(db, dialog, guide.id, USER["user_id"])
+    async with chat_db() as db:
+        assert await chat_followups.list_pending(db, dialog, USER["user_id"]) == []
+        with pytest.raises(chat_service.ChatError, match="chat_followup_cancelled"):
+            await chat_followups.start_queued(db, dialog, guide.id, USER)
 
 
 @pytest.mark.asyncio

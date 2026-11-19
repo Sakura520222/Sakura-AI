@@ -46,6 +46,7 @@ from backend.models.agent_team_models import (
 from backend.models.chat_models import (
     ChatAction,
     ChatConversation,
+    ChatFollowup,
     ChatTurn,
     UserMemory,
     UserMemoryMerge,
@@ -249,6 +250,7 @@ async def browser_lifespan(application):
                         GlobalExperienceMerge.__table__,
                         ChatConversation.__table__,
                         ChatTurn.__table__,
+                        ChatFollowup.__table__,
                         UserMemory.__table__,
                         UserMemoryRevision.__table__,
                         UserMemoryMerge.__table__,

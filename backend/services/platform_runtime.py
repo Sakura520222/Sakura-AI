@@ -72,6 +72,7 @@ class PlatformRuntime(Protocol):
             [list[Message], list[ToolDefinition]], Awaitable[Message | RuntimeReply]
         ],
         invoke_tool: Callable[[Message], Awaitable[Message | RuntimeToolReply]],
+        before_model: Callable[[], Awaitable[Message | None]] | None = None,
         max_turns: int | None = None,
         on_event: EventSink | None = None,
         refresh_tools: Callable[[], Awaitable[list[ToolDefinition]]] | None = None,
@@ -186,6 +187,7 @@ class PiRuntime:
             [list[Message], list[ToolDefinition]], Awaitable[Message | RuntimeReply]
         ],
         invoke_tool: Callable[[Message], Awaitable[Message | RuntimeToolReply]],
+        before_model: Callable[[], Awaitable[Message | None]] | None = None,
         max_turns: int | None = None,
         on_event: EventSink | None = None,
         refresh_tools: Callable[[], Awaitable[list[ToolDefinition]]] | None = None,
@@ -216,6 +218,7 @@ class PiRuntime:
                 tools=list(tools),
                 invoke_model=invoke_model,
                 invoke_tool=invoke_tool,
+                before_model=before_model,
                 max_turns=max_turns,
                 on_event=on_event,
                 refresh_tools=refresh_tools,
@@ -258,6 +261,7 @@ class PiRuntime:
         tools,
         invoke_model,
         invoke_tool,
+        before_model,
         max_turns,
         on_event,
         refresh_tools,
@@ -306,6 +310,7 @@ class PiRuntime:
         }
         active_names = {tool["function"]["name"] for tool in tools}
         turns = 0
+        continuation = None
         while True:
             event = await _read_frame(reader)
             kind = event["type"]
@@ -318,6 +323,13 @@ class PiRuntime:
             elif kind == "model":
                 if pending or (max_turns is not None and turns >= max_turns):
                     raise PlatformRuntimeError("Pi requested an unadmitted model turn")
+                if continuation is not None:
+                    messages.append(continuation)
+                    continuation = None
+                if before_model is not None:
+                    guidance = await before_model()
+                    if guidance is not None:
+                        messages.append(guidance)
                 turns += 1
                 await _emit(on_event, {"type": "model_started", "turn": turns})
                 reply = await invoke_model(list(messages), list(tools))
@@ -336,8 +348,7 @@ class PiRuntime:
                     pending[ident] = call
                 messages.append(message)
                 produced.append(message)
-                if reply.continue_with is not None:
-                    messages.append(reply.continue_with)
+                continuation = reply.continue_with
                 await _emit(on_event, {"type": "assistant", "message": message})
                 await _write_frame(
                     writer,
