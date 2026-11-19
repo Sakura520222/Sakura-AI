@@ -250,6 +250,10 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 生产登记目前限制为一个带独立用量证据的 Responses 文本请求。sandboxd 输入策略拒绝实验握手、动态工具声明和工具结果回复。provider 网关剔除 CLI 内置工具声明，并拒绝额外函数、函数输出和工具流事件。该冻结范围还缺少下一次 Responses 请求的独立计量身份和可信工具结果来源校验，所以只读工具与完整任务调度仍关闭。 [Responses 函数调用](https://developers.openai.com/api/docs/guides/function-calling)
 
+原生夹具在第二次合成响应之前校验首段的原始消息前缀、模型和工具声明、线程与轮次元数据。续接只允许追加已观察到的那条函数调用，以及同一 `call_id` 下此前批准的确切文本结果。原生生成的 `fco_…` 仅作线协议字段。测试覆盖重复提交、篡改及撤权。
+
+生产续接还需在当前任务租约下，以平台生成的独立请求 ID 原子登记第二段，绑定第一段已持久化的 provider 终态、用量证据、工具调用与结果，并冻结正确账号的价格。对结果不确定的发送保留核对记录，取消后停止新请求和工具执行。夹具的单次准入仅驻留内存。
+
 有本地校验过的官方 amd64 镜像时，可在 Linux 隔离主机通过 `SAKURA_CODEX_DYNAMIC_FIXTURE_IMAGE=sha256:…` 运行 `sandboxer/tests/integration/test_codex_native_dynamic_tool_contract.py`。该测试使用合成响应，并验证容器结束。
 
 ## 替代运行时版本目录

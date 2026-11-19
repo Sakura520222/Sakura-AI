@@ -17,6 +17,11 @@ from uuid import uuid4
 
 import pytest
 
+from sandboxer.tests.codex_continuation_contract import (
+    SingleToolContinuation,
+    decode_object,
+)
+
 _MODEL = "gpt-5.5"
 _TOOL = "sakura_fixture_lookup_symbol"
 _ARGUMENTS = {"symbol": "fixture_add"}
@@ -24,6 +29,14 @@ _CALL_ID = "call_fixture_lookup"
 _OUTPUT = "fixture_add is defined in scratch arithmetic.py"
 _ANSWER = "SCRATCH_LOOKUP_OK"
 _USER_PROMPT = "Find the harmless fixture_add symbol using the provided fixture lookup."
+_PROVIDER_CALL = {
+    "type": "function_call",
+    "id": "fc_fixture",
+    "call_id": _CALL_ID,
+    "name": _TOOL,
+    "arguments": json.dumps(_ARGUMENTS),
+    "status": "completed",
+}
 _TOOL_SPEC = {
     "type": "function",
     "name": _TOOL,
@@ -48,14 +61,7 @@ def _sse(index):
     }
     events = [{"type": "response.created", "response": response}]
     if index == 1:
-        item = {
-            "type": "function_call",
-            "id": "fc_fixture",
-            "call_id": _CALL_ID,
-            "name": _TOOL,
-            "arguments": json.dumps(_ARGUMENTS),
-            "status": "completed",
-        }
+        item = _PROVIDER_CALL
         events.extend(
             [
                 {
@@ -152,6 +158,7 @@ class _FixtureProvider:
     def __init__(self):
         self.requests = []
         self.failures = []
+        self.continuation: SingleToolContinuation | None = None
 
     async def serve(self, reader, writer):
         try:
@@ -174,15 +181,20 @@ class _FixtureProvider:
                 }
                 length = int(headers[b"content-length"])
                 assert 0 < length <= 1024 * 1024 and b"authorization" not in headers
-                data = json.loads(await reader.readexactly(length))
+                data = decode_object(await reader.readexactly(length))
                 assert (
                     data["model"] == _MODEL
                     and data["stream"] is True
                     and data["store"] is False
                 )
-                self.requests.append(data)
-                index = len(self.requests)
+                index = len(self.requests) + 1
                 assert index in (1, 2)
+                if index == 2:
+                    assert self.continuation is not None, (
+                        "Fixture received continuation before tool observation"
+                    )
+                    self.continuation.admit_request(data)
+                self.requests.append(data)
                 body = _sse(index)
                 writer.write(
                     b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: "
@@ -266,6 +278,8 @@ async def test_pinned_codex_dispatches_one_dynamic_symbol_lookup_and_continues()
             try:
                 await _exercise_rpc(process, fixture)
             finally:
+                if fixture.continuation is not None:
+                    fixture.continuation.revoke()
                 process.stdin.close()
                 try:
                     await asyncio.wait_for(process.wait(), 5)
@@ -293,7 +307,7 @@ async def _exercise_rpc(process, fixture):
     async def read():
         frame = await process.stdout.readline()
         assert frame, "Native App Server ended before the fixture completed"
-        return json.loads(frame)
+        return decode_object(frame)
 
     async def result(request_id, method, params, *, early=None):
         await send({"id": request_id, "method": method, "params": params})
@@ -360,25 +374,28 @@ async def _exercise_rpc(process, fixture):
             params = frame.get("params", {})
             if "id" in frame:
                 assert method == "item/tool/call" and received_calls == 0
-                assert type(frame["id"]) in (int, str)
-                assert params["threadId"] == thread and params["turnId"] == turn
-                assert params["callId"] == _CALL_ID and params["tool"] == _TOOL
-                assert (
-                    params.get("namespace") is None
-                    and params["arguments"] == _ARGUMENTS
+                assert len(fixture.requests) == 1
+                fixture.continuation = SingleToolContinuation(
+                    fixture.requests[0],
+                    model=_MODEL,
+                    tool=_TOOL,
+                    thread_id=thread,
+                    turn_id=turn,
+                    provider_call=_PROVIDER_CALL,
+                    native_call=frame,
                 )
                 received_calls += 1
                 # A fixed fixture table returns one approved symbol. No shell,
                 # filesystem path, repository access or credentials are available.
-                await send(
-                    {
-                        "id": frame["id"],
-                        "result": {
-                            "success": True,
-                            "contentItems": [{"type": "inputText", "text": _OUTPUT}],
-                        },
-                    }
-                )
+                reply = {
+                    "id": frame["id"],
+                    "result": {
+                        "success": True,
+                        "contentItems": [{"type": "inputText", "text": _OUTPUT}],
+                    },
+                }
+                fixture.continuation.admit_reply(reply)
+                await send(reply)
             elif (
                 method in ("item/started", "item/completed")
                 and params.get("item", {}).get("type") == "dynamicToolCall"
@@ -399,17 +416,3 @@ async def _exercise_rpc(process, fixture):
             ("item/completed", "completed"),
         ]
         assert not fixture.failures and len(fixture.requests) == 2
-        assert any(tool.get("name") == _TOOL for tool in fixture.requests[0]["tools"])
-        supplied = fixture.requests[1]["input"]
-        assert any(
-            item.get("type") == "function_call" and item.get("call_id") == _CALL_ID
-            for item in supplied
-        )
-        outputs = [
-            item for item in supplied if item.get("type") == "function_call_output"
-        ]
-        assert len(outputs) == 1 and outputs[0]["call_id"] == _CALL_ID
-        assert outputs[0]["output"] in (
-            _OUTPUT,
-            [{"type": "input_text", "text": _OUTPUT}],
-        )
