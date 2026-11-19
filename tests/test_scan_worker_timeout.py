@@ -29,6 +29,7 @@ async def test_scan_clone_uses_bound_git_credential_and_cleans_up(
         runner.run_args.return_value = SimpleNamespace(
             returncode=0 if outcome == "cloned" else 1, stderr="fixture error"
         )
+
     def make_runner(path, service):
         assert path == service.get_base_workspace_path("owner", "project")
         return runner
@@ -232,21 +233,7 @@ def _prepare_scan_worker(monkeypatch, api_client, tool_handler, *, config_value=
     class _FakeReviewer:
         def __init__(self):
             self.api_client = api_client
-
-            async def _get_enabled_tools(_repo_name):
-                return [{"type": "function", "function": {"name": "read_file"}}]
-
-            self.tool_manager = SimpleNamespace(
-                get_enabled_tools=_get_enabled_tools,
-            )
             self.tool_handler = SimpleNamespace(handle_tool_call=tool_handler)
-            self.model_context_mgr = SimpleNamespace(
-                calculate_safe_context=lambda *_args: 80_000,
-            )
-            self.enable_compression = False
-            self.context_compressor = SimpleNamespace(
-                estimate_messages_tokens=lambda _messages: 1,
-            )
 
     worker = ScanWorker.__new__(ScanWorker)
     worker.github_app = SimpleNamespace(
@@ -264,6 +251,7 @@ def _prepare_scan_worker(monkeypatch, api_client, tool_handler, *, config_value=
         "PinnedRepoAdapter",
         lambda *_args: SimpleNamespace(),
     )
+
     async def _empty_sakura_context(*_args, **_kwargs):
         return {}
 
@@ -450,7 +438,26 @@ async def test_process_scan_delegates_without_elapsed_budget(monkeypatch):
 @pytest.mark.asyncio
 async def test_scan_normal_tool_call_path_remains_executable(monkeypatch, tmp_path):
     """未到 deadline 时，扫描仍执行工具并把正常结果交给下一轮。"""
-    from backend.services import global_memory_service
+    from backend.services import global_memory_service, platform_runtime
+
+    async def run(*, messages, tools, invoke_model, invoke_tool, on_event):
+        assert [tool["function"]["name"] for tool in tools] == [
+            "read_file",
+            "list_directory",
+            "search_in_files",
+        ]
+        first = (await invoke_model(list(messages), tools)).message
+        await on_event({"type": "assistant", "message": first})
+        [call] = first["tool_calls"]
+        reply = (await invoke_tool(call)).message
+        await on_event({"type": "tool_result", "message": reply, "call": call})
+        final = (await invoke_model([*messages, first, reply], tools)).message
+        await on_event({"type": "assistant", "message": final})
+        return platform_runtime.RuntimeResult([first, reply, final], "stop")
+
+    monkeypatch.setattr(
+        platform_runtime, "get_platform_runtime", lambda: SimpleNamespace(run=run)
+    )
 
     load_experience = AsyncMock(return_value="published general scan reference")
     monkeypatch.setattr(

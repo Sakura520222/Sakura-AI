@@ -273,6 +273,8 @@ sandboxd；如果要在源码环境启用 OS 沙箱，请由管理员显式执�
 
 > 源码开发平台：Windows 11 x86_64、Linux x86_64/arm64（glibc ≥ 2.28，非 musl；Alpine 不支持）或 Apple Silicon macOS 14+；Intel Mac、macOS ≤13、musl/Alpine 与 glibc <2.28 因上游 onnxruntime 未发布对应 Python 3.14 wheel（且无 sdist）无法安装依赖，pip 方式同样受限。
 
+直接运行 Python 源码并使用 AI 工作流时，请按[本地开发指南](development.md#安装与启动)安装 Node.js 和锁定版本的 Pi 依赖。使用 Docker 部署时，运行时随镜像提供。
+
 uv 方式（推荐）：
 
 ```bash
