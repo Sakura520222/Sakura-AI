@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -11,11 +12,14 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from backend.core import bootstrap
+from backend.core.ai_protocol.models import ProtocolFamily
 from backend.models import database
 from backend.models.database import AppConfig, ConfigRevision
 from sandboxer.tests.integration.codex_live_catalog import (
     NativeFixtureError,
     configured_route,
+    project_compatible_responses,
+    responses_projection_enabled,
 )
 from sandboxer.tests.integration.test_codex_native_text_turn import _SingleSend
 
@@ -141,7 +145,7 @@ async def test_configured_test_error_does_not_publish_provider_details(
 
     from sandboxer.tests.integration import test_codex_native_text_turn as fixture
 
-    async def resolve(_role):
+    async def resolve(_role, *, allow_compatible_projection=False):
         return SimpleNamespace(
             candidate=SimpleNamespace(
                 credential="opaque-fixture-value",
@@ -153,14 +157,155 @@ async def test_configured_test_error_does_not_publish_provider_details(
             read_idle=2.0,
         )
 
+    calls = []
+
     async def unavailable(*args, **kwargs):
+        calls.append(True)
         raise RuntimeError(
             "opaque-fixture-value https://example.test/v1/ opaque-header fixture prompt body"
         )
 
+    monkeypatch.delenv("SAKURA_CODEX_TEXT_PROJECT_RESPONSES", raising=False)
     monkeypatch.setattr(fixture, "configured_route", resolve)
     monkeypatch.setattr(fixture, "_run_native_text_turn", unavailable)
     with pytest.raises(pytest.fail.Exception) as failure:
         await fixture.test_pinned_codex_text_turn_with_configured_provider(None)
     assert str(failure.value) == "Configured native smoke did not complete"
-    assert capsys.readouterr() == ("", "")
+    assert calls == [True] and capsys.readouterr() == ("", "")
+
+
+@pytest.mark.asyncio
+async def test_compatible_catalog_requires_opt_in_and_preserves_encrypted_account(
+    catalog,
+):
+    with Session(catalog) as db:
+        row = db.scalars(
+            select(AppConfig).where(AppConfig.key_name == "ai_account.fixture")
+        ).one()
+        content = json.loads(row.key_value)
+        content["protocol"] = "openai-compatible"
+        content["api_base"] = "https://gateway.example.test:8443/scoped/v1/"
+        original = row.key_value = json.dumps(content)
+        db.commit()
+
+    with pytest.raises(NativeFixtureError, match="metered Responses"):
+        await configured_route("agent_team")
+    route = await configured_route("agent_team", allow_compatible_projection=True)
+    assert route.compatible_projection
+    assert route.candidate.account_id == "fixture"
+    assert route.candidate.model.model_id == "gpt-5.5"
+    assert route.candidate.credential == "synthetic-only"
+    assert route.candidate.effective_protocol is ProtocolFamily.OPENAI_RESPONSES
+    assert (
+        route.candidate.endpoint.base_url
+        == "https://gateway.example.test:8443/scoped/v1/"
+    )
+    assert route.candidate.endpoint.chat_path == "responses"
+    with Session(catalog) as db:
+        assert (
+            db.scalars(
+                select(AppConfig.key_value).where(
+                    AppConfig.key_name == "ai_account.fixture"
+                )
+            ).one()
+            == original
+        )
+
+
+@pytest.mark.parametrize("value", ["true", "yes", "2", " 1 "])
+def test_fixture_option_requires_literal_opt_in(value):
+    with pytest.raises(NativeFixtureError, match="0 or 1"):
+        responses_projection_enabled(value)
+    assert responses_projection_enabled("1")
+    assert not responses_projection_enabled("") and not responses_projection_enabled(
+        "0"
+    )
+
+
+@pytest.fixture
+def compatible():
+    from tests.test_unified_client_fallback import _candidate
+
+    base = _candidate(
+        ProtocolFamily.OPENAI_COMPATIBLE,
+        "gpt-5.5",
+        account_id="fixture",
+        credential="opaque-synthetic",
+    )
+    declaration = replace(base.provider, id="custom")
+    endpoint = replace(
+        base.endpoint, base_url="https://gateway.example.test:8443/scoped/v1/"
+    )
+    return replace(base, provider=declaration, endpoint=endpoint)
+
+
+def test_projection_retains_everything_except_the_protocol_and_operation(compatible):
+    projected = project_compatible_responses(compatible)
+    assert projected == replace(
+        compatible,
+        protocol=ProtocolFamily.OPENAI_RESPONSES,
+        endpoint=replace(compatible.endpoint, chat_path="responses"),
+    )
+    assert (
+        projected.model is compatible.model
+        and projected.provider is compatible.provider
+    )
+    assert compatible.effective_protocol is ProtocolFamily.OPENAI_COMPATIBLE
+    assert compatible.endpoint.chat_path == "chat/completions"
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "http://gateway.example.test/v1/",
+        "https://fake:fake@gateway.example.test/v1/",
+        "https://gateway.example.test/v1/?fixture=1",
+        "https://gateway.example.test/v1/#fixture",
+        "https://gateway.example.test:0/v1/",
+    ],
+)
+def test_projection_rejects_unsafe_source_even_if_resolved(compatible, base):
+    candidate = replace(
+        compatible, endpoint=replace(compatible.endpoint, base_url=base)
+    )
+    with pytest.raises(NativeFixtureError, match="safe HTTPS endpoint"):
+        project_compatible_responses(candidate)
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "https://other.example.test:8443/scoped/v1/",
+        "https://gateway.example.test:8444/scoped/v1/",
+        "https://gateway.example.test:8443/another/v1/",
+    ],
+)
+def test_projection_rejects_resolver_changing_origin_or_base_path(
+    compatible, monkeypatch, base
+):
+    from sandboxer.tests.integration import codex_live_catalog as catalog_module
+
+    monkeypatch.setattr(
+        catalog_module,
+        "resolve_account_endpoint",
+        lambda *args, **kwargs: replace(
+            compatible.endpoint, base_url=base, chat_path="responses"
+        ),
+    )
+    with pytest.raises(NativeFixtureError, match="would change"):
+        project_compatible_responses(compatible)
+
+
+def test_projection_rejects_noncompatible_scope_or_routing_headers(compatible):
+    for candidate in (
+        replace(compatible, protocol=ProtocolFamily.ANTHROPIC_NATIVE),
+        replace(compatible, endpoint=replace(compatible.endpoint, chat_path="other")),
+        replace(
+            compatible,
+            endpoint=replace(
+                compatible.endpoint, extra_headers={"Host": "other.example.test"}
+            ),
+        ),
+    ):
+        with pytest.raises(NativeFixtureError, match="resolved compatible account"):
+            project_compatible_responses(candidate)

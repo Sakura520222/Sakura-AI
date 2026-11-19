@@ -188,6 +188,8 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
   sandboxer/tests/integration/test_codex_native_text_turn.py::test_pinned_codex_text_turn_with_configured_provider
 ```
 
+若授权验收的同一 HTTPS 网关已验证支持 Responses，而已有角色仍配置为 OpenAI-compatible，可在上述单次验收命令中显式增加 `SAKURA_CODEX_TEXT_PROJECT_RESPONSES=1`。夹具保留解析后的账号、模型、凭据与 HTTPS 基础路径，只通过现有端点解析器选择 `responses` 操作。该投影仅存在于验收进程，未设置时仍要求账号已明确配置 Responses。
+
 ## English summary
 
 The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The pinned v0.170.0 amd64 runner completed a native text turn through both Unix IPC boundaries and the billing ledger with a synthetic Responses provider. The separate opt-in live smoke reads one already configured Responses account and writes only to an isolated SQLite audit ledger. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)

@@ -20,6 +20,7 @@ import pytest
 from sandboxer.tests.integration.codex_live_catalog import (
     NativeFixtureError,
     configured_route,
+    responses_projection_enabled,
 )
 
 _MODEL = "gpt-5.5"
@@ -292,7 +293,12 @@ async def test_pinned_codex_text_turn_with_configured_provider(sql_runtime):
     for name in library_names:
         logging.getLogger(name).setLevel(logging.CRITICAL + 1)
     try:
-        route = await configured_route(_LIVE_ROLE)
+        projection = responses_projection_enabled(
+            os.getenv("SAKURA_CODEX_TEXT_PROJECT_RESPONSES", "")
+        )
+        route = await configured_route(
+            _LIVE_ROLE, allow_compatible_projection=projection
+        )
         candidate = route.candidate
         with sensitive_log_scope(
             candidate.credential,
@@ -302,7 +308,11 @@ async def test_pinned_codex_text_turn_with_configured_provider(sql_runtime):
             evidence = await _run_native_text_turn(
                 sql_runtime, candidate, live=True, read_idle=route.read_idle
             )
-            print(json.dumps(evidence))
+            print(
+                json.dumps(
+                    {**evidence, "compatible_projection": route.compatible_projection}
+                )
+            )
             if not evidence["exact_marker"] or evidence["native_turn"] != "completed":
                 raise NativeFixtureError(
                     "Native text marker or completion could not be verified"
