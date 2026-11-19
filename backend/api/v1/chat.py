@@ -51,6 +51,9 @@ class SendTurn(ChatInput):
         default=None, min_length=1, max_length=1_048_576, repr=False
     )
     image_mime_type: Literal["image/png", "image/jpeg", "image/webp"] | None = None
+    model_option_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    reasoning_effort: chat_service.ReasoningEffort | None = None
+    approval_mode: chat_service.ApprovalMode = "ask"
 
     @model_validator(mode="after")
     def require_content(self):
@@ -63,6 +66,25 @@ class SendTurn(ChatInput):
 
 class DecideAction(ChatInput):
     approve: bool = Field(strict=True)
+
+
+class ChatModelOption(BaseModel):
+    id: str
+    label: str
+    provider: str
+    vision: bool
+    efforts: tuple[str, ...]
+
+
+class ChatApprovalModeOption(BaseModel):
+    id: chat_service.ApprovalMode
+    available: bool
+
+
+class ChatOptions(BaseModel):
+    models: list[ChatModelOption]
+    approval_modes: list[ChatApprovalModeOption]
+    default_approval_mode: chat_service.ApprovalMode
 
 
 class _ChatTurnStream(StreamingResponse):
@@ -167,6 +189,30 @@ async def capabilities(user: dict = Depends(require_api_auth)):
         "image_input": bool(candidates)
         and all(candidate.model.capabilities.vision for candidate in candidates),
     }
+
+
+@router.get("/options", response_model=ChatOptions)
+async def chat_options(_user: dict = Depends(require_api_auth)):
+    chain = await resolve_role_from_config(ROLE_MAIN)
+    models = {}
+    for candidate in chain.candidates if chain else ():
+        option_id = chat_service.chat_model_option_id(candidate)
+        models[option_id] = ChatModelOption(
+            id=option_id,
+            label=candidate.model.display_name or candidate.model.model_id,
+            provider=candidate.provider.label,
+            vision=candidate.model.capabilities.vision,
+            efforts=chat_service.chat_model_efforts(candidate),
+        )
+    return ChatOptions(
+        models=list(models.values()),
+        approval_modes=[
+            ChatApprovalModeOption(id="ask", available=True),
+            ChatApprovalModeOption(id="auto", available=False),
+            ChatApprovalModeOption(id="bypass", available=False),
+        ],
+        default_approval_mode="ask",
+    )
 
 
 @router.get("/conversations")
@@ -328,6 +374,9 @@ async def send_turn(
             message=body.message,
             image=body.image,
             image_mime_type=body.image_mime_type,
+            model_option_id=body.model_option_id,
+            reasoning_effort=body.reasoning_effort,
+            approval_mode=body.approval_mode,
         )
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc

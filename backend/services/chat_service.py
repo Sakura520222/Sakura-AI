@@ -6,9 +6,10 @@ import hashlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import closing, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from io import BytesIO
+from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
@@ -18,6 +19,7 @@ from PIL import Image, UnidentifiedImageError
 from sqlalchemy import case, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.ai_protocol.models import ResolvedModel
 from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
 from backend.core.ai_protocol.stream_response import collect_stream_response
 from backend.core.log_sanitizer import sanitize_text
@@ -56,6 +58,24 @@ _TURN_LEASE_SECONDS = 270
 _IMAGE_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 _MAX_IMAGE_BYTES = 768 * 1024
 _MAX_ANSWER = 64_000
+ApprovalMode = Literal["ask", "auto", "bypass"]
+ReasoningEffort = Literal["low", "medium", "high"]
+_REASONING_EFFORTS = ("low", "medium", "high")
+
+
+def chat_model_option_id(candidate: ResolvedModel) -> str:
+    """Address a configured route without sending credentials or endpoint details."""
+    identity = (
+        candidate.account_id,
+        candidate.provider.id,
+        candidate.model.model_id,
+        candidate.effective_protocol.value,
+    )
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def chat_model_efforts(candidate: ResolvedModel) -> tuple[str, ...]:
+    return _REASONING_EFFORTS if candidate.model.capabilities.effort else ()
 
 
 class ChatError(RuntimeError):
@@ -87,6 +107,8 @@ class TurnAdmission:
     messages: list[dict]
     replayed: bool = False
     mcp_reads_enabled: bool = False
+    model_candidate: ResolvedModel | None = field(default=None, repr=False)
+    reasoning_effort: ReasoningEffort | None = None
 
 
 def validate_image(image: str, media_type: str) -> None:
@@ -302,15 +324,21 @@ async def admit_turn(
     message: str,
     image: str | None = None,
     image_mime_type: str | None = None,
+    model_option_id: str | None = None,
+    reasoning_effort: ReasoningEffort | None = None,
+    approval_mode: ApprovalMode = "ask",
 ) -> TurnAdmission:
     owner_id = user["user_id"]
     conversation = await get_conversation(db, conversation_id, owner_id)
     repository, repository_id = conversation.repository, conversation.repository_id
     if conversation.archived_at is not None:
         raise ChatError(409, "chat_conversation_archived")
-    digest = hashlib.sha256(
-        json.dumps((message, image, image_mime_type), ensure_ascii=False).encode()
-    ).hexdigest()
+    if approval_mode != "ask":
+        raise ChatError(422, "chat_approval_mode_unavailable")
+    intent = (message, image, image_mime_type)
+    if model_option_id is not None or reasoning_effort is not None:
+        intent += (model_option_id, reasoning_effort)
+    digest = hashlib.sha256(json.dumps(intent, ensure_ascii=False).encode()).hexdigest()
     lookup = select(ChatTurn).where(
         ChatTurn.conversation_id == conversation_id,
         ChatTurn.request_id == request_id,
@@ -336,10 +364,27 @@ async def admit_turn(
     role = await resolve_role_from_config(ROLE_MAIN)
     if not role or not role.candidates:
         raise ChatError(503, "chat_model_unavailable")
+    candidate = None
+    if model_option_id is not None:
+        candidate = next(
+            (
+                item
+                for item in role.candidates
+                if chat_model_option_id(item) == model_option_id
+            ),
+            None,
+        )
+        if candidate is None:
+            raise ChatError(422, "chat_model_option_unavailable")
+    if reasoning_effort is not None:
+        candidate = candidate or role.candidates[0]
+        if reasoning_effort not in chat_model_efforts(candidate):
+            raise ChatError(422, "chat_reasoning_effort_unavailable")
     if image:
         validate_image(image, image_mime_type or "")
         if not all(
-            candidate.model.capabilities.vision for candidate in role.candidates
+            item.model.capabilities.vision
+            for item in ([candidate] if candidate else role.candidates)
         ):
             raise ChatError(422, "chat_vision_unavailable")
 
@@ -440,6 +485,8 @@ async def admit_turn(
         repository_id,
         history,
         mcp_reads_enabled=conversation.mcp_reads_enabled,
+        model_candidate=candidate,
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -642,8 +689,13 @@ async def _run_chat(
             first_delta = False
             has_preview = True
 
+        options = {}
+        if admission.model_candidate is not None:
+            options["candidates"] = [admission.model_candidate]
+        if admission.reasoning_effort is not None:
+            options["effort"] = admission.reasoning_effort
         stream = await client.stream_with_retry(
-            messages, role=ROLE_MAIN, tools=tools, output_token_cap=4096
+            messages, role=ROLE_MAIN, tools=tools, output_token_cap=4096, **options
         )
         response = await collect_stream_response(stream, on_text=emit_text)
         return RuntimeReply(

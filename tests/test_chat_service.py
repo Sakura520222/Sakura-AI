@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.requests import ClientDisconnect
 
 from backend.api.v1.chat import SendTurn, send_turn
+from backend.api.v1.chat import chat_options as available_chat_options
 from backend.api.v1.chat import conversation as chat_detail
 from backend.core.ai_protocol.models import (
     StopReason,
@@ -225,6 +226,76 @@ async def admit(factory, conversation, message="Hello", *, request_id=None, user
             request_id=request_id or str(uuid.uuid4()),
             message=message,
         )
+
+
+@pytest.mark.asyncio
+async def test_chat_model_selection_pins_the_configured_account_and_effort(
+    chat_db, monkeypatch
+):
+    first, selected = [
+        SimpleNamespace(
+            account_id=account_id,
+            provider=SimpleNamespace(id="provider", label="Provider"),
+            model=SimpleNamespace(
+                model_id="same-model",
+                display_name="Shared model",
+                capabilities=SimpleNamespace(vision=False, effort=effort),
+            ),
+            effective_protocol=SimpleNamespace(value="openai_compatible"),
+            credential="credential-fixture",
+        )
+        for account_id, effort in [("first", False), ("second", True)]
+    ]
+    role = AsyncMock(return_value=SimpleNamespace(candidates=[first, selected]))
+    monkeypatch.setattr(chat_service, "resolve_role_from_config", role)
+    monkeypatch.setattr("backend.api.v1.chat.resolve_role_from_config", role)
+    options = await available_chat_options(USER)
+    assert len({item.id for item in options.models}) == 2
+    assert options.models[0].efforts == ()
+    assert options.models[1].efforts == ("low", "medium", "high")
+    assert "credential-fixture" not in options.model_dump_json()
+    assert [mode.id for mode in options.approval_modes if mode.available] == ["ask"]
+    conversation = await create(chat_db)
+    request_id = str(uuid.uuid4())
+    async with chat_db() as db:
+        for overrides, error_code in (
+            ({"model_option_id": "d" * 64}, "chat_model_option_unavailable"),
+            ({"reasoning_effort": "high"}, "chat_reasoning_effort_unavailable"),
+            ({"approval_mode": "auto"}, "chat_approval_mode_unavailable"),
+        ):
+            with pytest.raises(chat_service.ChatError) as refused:
+                await chat_service.admit_turn(
+                    db,
+                    conversation_id=conversation,
+                    user=USER,
+                    request_id=request_id,
+                    message="Fixture",
+                    **overrides,
+                )
+            assert refused.value.code == error_code
+        admitted = await chat_service.admit_turn(
+            db,
+            conversation_id=conversation,
+            user=USER,
+            request_id=request_id,
+            message="Fixture",
+            model_option_id=options.models[1].id,
+            reasoning_effort="high",
+        )
+        assert (
+            admitted.model_candidate is selected and admitted.reasoning_effort == "high"
+        )
+        assert "credential-fixture" not in repr(admitted)
+        with pytest.raises(chat_service.ChatError, match="chat_request_conflict"):
+            await chat_service.admit_turn(
+                db,
+                conversation_id=conversation,
+                user=USER,
+                request_id=request_id,
+                message="Fixture",
+                model_option_id=options.models[1].id,
+                reasoning_effort="low",
+            )
 
 
 @pytest.mark.asyncio

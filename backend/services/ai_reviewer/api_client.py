@@ -24,6 +24,8 @@ from backend.services.activity_observability.contracts import (
 if TYPE_CHECKING:
     import asyncio
 
+    from backend.core.ai_protocol.models import ResolvedModel
+
 
 class AIEmptyResponseError(Exception):
     """AI 返回空响应时抛出的异常 / Raised when AI returns an empty response."""
@@ -144,6 +146,8 @@ class AIApiClient:
         max_tokens: int | None = None,
         output_token_cap: int | None = None,
         timeout: float | None = None,
+        effort: str | None = None,
+        candidates: list[ResolvedModel] | None = None,
         context: InvocationContext | None = None,
         observer: Any = None,
         logical_call_factory: Any = uuid4,
@@ -151,8 +155,12 @@ class AIApiClient:
         """Stream through the resolved role chain and observed provider boundary."""
         if not role:
             raise ValueError("AI 调用必须显式指定 role")
-        chain = await self._resolve_role_chain(role)
-        if chain is None or not getattr(chain, "candidates", None):
+        chain = (
+            await self._resolve_role_chain(role) if candidates is None else candidates
+        )
+        if not (
+            getattr(chain, "candidates", None) if candidates is None else candidates
+        ):
             raise AllCandidatesFailedError(f"角色 {role} 无可用 AI 候选模型")
         return self._get_unified_client().stream_with_retry(
             chain,
@@ -167,6 +175,7 @@ class AIApiClient:
             context=context or self._context,
             observer=observer or self._observer,
             logical_call_factory=logical_call_factory,
+            **({"effort": effort} if effort is not None else {}),
         )
 
     async def _call_via_unified(

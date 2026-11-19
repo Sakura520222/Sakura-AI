@@ -4726,6 +4726,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chat Options */
+        get: operations["chat_options_api_v1_chat_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/conversations": {
         parameters: {
             query?: never;
@@ -5504,6 +5521,16 @@ export interface components {
             /** Next Before */
             next_before: number | null;
         };
+        /** ChatApprovalModeOption */
+        ChatApprovalModeOption: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "ask" | "auto" | "bypass";
+            /** Available */
+            available: boolean;
+        };
         /** ChatConversationDetailResponse */
         ChatConversationDetailResponse: {
             /** Id */
@@ -5534,6 +5561,31 @@ export interface components {
             }[];
             /** Next */
             next: number | null;
+        };
+        /** ChatModelOption */
+        ChatModelOption: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Provider */
+            provider: string;
+            /** Vision */
+            vision: boolean;
+            /** Efforts */
+            efforts: string[];
+        };
+        /** ChatOptions */
+        ChatOptions: {
+            /** Models */
+            models: components["schemas"]["ChatModelOption"][];
+            /** Approval Modes */
+            approval_modes: components["schemas"]["ChatApprovalModeOption"][];
+            /**
+             * Default Approval Mode
+             * @enum {string}
+             */
+            default_approval_mode: "ask" | "auto" | "bypass";
         };
         /**
          * CompleteSetupRequest
@@ -6732,6 +6784,16 @@ export interface components {
             image?: string | null;
             /** Image Mime Type */
             image_mime_type?: ("image/png" | "image/jpeg" | "image/webp") | null;
+            /** Model Option Id */
+            model_option_id?: string | null;
+            /** Reasoning Effort */
+            reasoning_effort?: ("low" | "medium" | "high") | null;
+            /**
+             * Approval Mode
+             * @default ask
+             * @enum {string}
+             */
+            approval_mode: "ask" | "auto" | "bypass";
         };
         /** SkillList */
         SkillList: {
@@ -16013,6 +16075,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    chat_options_api_v1_chat_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatOptions"];
                 };
             };
         };

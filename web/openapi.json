@@ -13097,6 +13097,27 @@
         }
       }
     },
+    "/api/v1/chat/options": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Chat Options",
+        "operationId": "chat_options_api_v1_chat_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/chat/conversations": {
       "get": {
         "tags": [
@@ -15656,6 +15677,29 @@
         ],
         "title": "CatalogView"
       },
+      "ChatApprovalModeOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "auto",
+              "bypass"
+            ],
+            "title": "Id"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "available"
+        ],
+        "title": "ChatApprovalModeOption"
+      },
       "ChatConversationDetailResponse": {
         "properties": {
           "id": {
@@ -15759,6 +15803,76 @@
           "next"
         ],
         "title": "ChatConversationDetailResponse"
+      },
+      "ChatModelOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "vision": {
+            "type": "boolean",
+            "title": "Vision"
+          },
+          "efforts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Efforts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "provider",
+          "vision",
+          "efforts"
+        ],
+        "title": "ChatModelOption"
+      },
+      "ChatOptions": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ChatModelOption"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "approval_modes": {
+            "items": {
+              "$ref": "#/components/schemas/ChatApprovalModeOption"
+            },
+            "type": "array",
+            "title": "Approval Modes"
+          },
+          "default_approval_mode": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "auto",
+              "bypass"
+            ],
+            "title": "Default Approval Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "models",
+          "approval_modes",
+          "default_approval_mode"
+        ],
+        "title": "ChatOptions"
       },
       "CompleteSetupRequest": {
         "properties": {
@@ -19029,6 +19143,44 @@
               }
             ],
             "title": "Image Mime Type"
+          },
+          "model_option_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Option Id"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "approval_mode": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "auto",
+              "bypass"
+            ],
+            "title": "Approval Mode",
+            "default": "ask"
           }
         },
         "additionalProperties": false,
