@@ -6,9 +6,10 @@ import asyncio
 import json
 import math
 from collections.abc import Awaitable, Callable
-from contextlib import aclosing
-from typing import TYPE_CHECKING
+from contextlib import aclosing, asynccontextmanager
 from uuid import NAMESPACE_URL, UUID, uuid5
+
+import httpx
 
 from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.core.ai_protocol.models import (
@@ -24,9 +25,6 @@ from backend.services.ai_usage_service import ProviderUsageMeter
 from backend.services.billing_context import BillingContext, get_billing_context
 from backend.services.opencode_acp_contract import OPENCODE_RELAY_MODEL, OpenCodeError
 
-if TYPE_CHECKING:
-    import httpx
-
 _ALIAS = OPENCODE_RELAY_MODEL.split("/", 1)[1]
 _TOKEN_FIELDS = frozenset({"input_tokens", "output_tokens"})
 _MAX_MESSAGE_BYTES = 512 * 1024
@@ -35,6 +33,36 @@ _FINISH_REASONS = {
     StopReason.MAX_TOKENS: "length",
     StopReason.REFUSAL: "content_filter",
 }
+
+
+class _ReadObservedStream(httpx.AsyncByteStream):
+    def __init__(self, source: httpx.AsyncByteStream, on_read):
+        self._source = source
+        self._on_read = on_read
+
+    async def __aiter__(self):
+        async for chunk in self._source:
+            if chunk:
+                await self._on_read()
+            yield chunk
+
+    async def aclose(self):
+        await self._source.aclose()
+
+
+class _ReadObservedClient:
+    """Observe wire reads before an adapter buffers or filters SSE lines."""
+
+    def __init__(self, client: httpx.AsyncClient, on_read):
+        self._client = client
+        self._on_read = on_read
+
+    @asynccontextmanager
+    async def stream(self, *args, **kwargs):
+        async with self._client.stream(*args, **kwargs) as response:
+            if isinstance(response.stream, httpx.AsyncByteStream):
+                response.stream = _ReadObservedStream(response.stream, self._on_read)
+            yield response
 
 
 def _text_message(value: object) -> UnifiedMessage:
@@ -154,6 +182,7 @@ class OpenCodeProviderCall:
         *,
         client: httpx.AsyncClient,
         emit: Callable[[bytes], Awaitable[None]],
+        emit_read_progress: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         candidate = self._candidate
         request = _admit_request(payload, candidate)
@@ -163,6 +192,17 @@ class OpenCodeProviderCall:
         self._used = True
         family = candidate.effective_protocol
         adapter = get_adapter(family)
+
+        async def on_read() -> None:
+            assert emit_read_progress is not None
+            await self._require_live()
+            await emit_read_progress()
+
+        upstream = (
+            _ReadObservedClient(client, on_read)
+            if emit_read_progress is not None
+            else client
+        )
 
         async def chunk(choices: list, **extra) -> None:
             await self._require_live()
@@ -198,7 +238,7 @@ class OpenCodeProviderCall:
                     await self._require_live()
                     async with aclosing(
                         adapter.stream(
-                            client,
+                            upstream,
                             candidate.endpoint,
                             candidate.credential,
                             request,

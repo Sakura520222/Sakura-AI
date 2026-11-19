@@ -14,7 +14,11 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sakura_ai_sandboxer.provider_socket import ProviderSocket, ProviderSocketBinding
+from sakura_ai_sandboxer.provider_socket import (
+    PROVIDER_READ_PROGRESS_FRAME,
+    ProviderSocket,
+    ProviderSocketBinding,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -171,7 +175,14 @@ async def test_managed_opencode_launcher_streams_through_durable_app_meter(sql_r
 
                 async def produce():
                     try:
-                        await call.run(body, client=client, emit=queue.put)
+                        await call.run(
+                            body,
+                            client=client,
+                            emit=queue.put,
+                            emit_read_progress=lambda: queue.put(
+                                PROVIDER_READ_PROGRESS_FRAME
+                            ),
+                        )
                     finally:
                         await queue.put(None)
 

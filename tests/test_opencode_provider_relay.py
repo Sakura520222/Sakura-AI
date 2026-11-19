@@ -42,6 +42,7 @@ class _Stream(httpx.AsyncByteStream):
         self.include_usage = include_usage
 
     async def __aiter__(self):
+        yield b": model progress without a semantic event\n\n"
         envelopes = [{"choices": [{"delta": {"content": "Symbol found"}}]}]
         envelopes.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
         if self.include_usage:
@@ -113,6 +114,7 @@ async def test_provider_attempt_is_durable_before_terminal_and_never_replayed(
     invocation = uuid4()
     call = _call(candidate, invocation)
     observed = []
+    progress = []
     sends = 0
 
     def upstream(request):
@@ -151,9 +153,12 @@ async def test_provider_attempt_is_durable_before_terminal_and_never_replayed(
             assert usage.usage_complete is reported
             assert usage.input_tokens == (19 if reported else None)
 
+    async def on_read():
+        progress.append(len(observed))
+
     with bind_billing_context(_CONTEXT):
         async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as http:
-            await call.run(_PROMPT, client=http, emit=emit)
+            await call.run(_PROMPT, client=http, emit=emit, emit_read_progress=on_read)
             with pytest.raises(
                 OpenCodeError, match="opencode_provider_call_already_used"
             ):
@@ -163,6 +168,8 @@ async def test_provider_attempt_is_durable_before_terminal_and_never_replayed(
                 await restarted.run(_PROMPT, client=http, emit=emit)
     assert duplicate.value.code == "duplicate_actual_request"
     assert sends == 1
+    assert progress[:2] == [0, 0]
+    assert len(progress) == (5 if reported else 4)
     assert observed[0].startswith(b"data: ") and b"Symbol found" in observed[0]
     assert observed[-1] == b"data: [DONE]\n\n"
     assert any(b"prompt_tokens" in frame for frame in observed) is reported
