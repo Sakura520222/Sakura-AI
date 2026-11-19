@@ -53,6 +53,7 @@
 - Web 随后滚动更新至 `d5d54970`，默认模型直接呈现其推理强度选项。运行状态正常，原引导和排队回合在此次重建后仍保存在 PostgreSQL，操作序号依次为 1、2。完整 Playwright 再跑通过 43 项，涵盖默认模型的推理强度、活跃回合中的切换、中文输入法、触屏和重连恢复。
 - `8fd8e85a` 在 `127.0.0.1:18054` 用全新 PostgreSQL 完成 Setup。真实 Pi 和供应商在自动审批模式下从 `736d9fe2` 创建测试分支 `sakura-745/pi-auto-acceptance-250a583c`，记录一条执行回执。自动审批使用 Pi 原生工具前置钩子，仅自动批准精确基准上的新分支和草稿 PR。其余写入等待确认。
 - Web 滚动更新至 `52581419` 后，真实 Pi 以完全访问模式直接执行，从同一提交创建 `sakura-745/pi-bypass-acceptance-f4305459`，仅产生一条直接执行回执。默认分支提交保持 `736d9fe2`。69 项后端专项和 45 项完整 Playwright 回归通过。完全访问跳过提案和审批入口，执行仍核对当前用户、仓库 ID 与会话执行租约。排队保留发送时选择的模式，活动回合的引导沿用本轮模式。[测试分支](https://github.com/Sakura520222/sakura-ai-test/tree/sakura-745/pi-bypass-acceptance-f4305459)
+- Web 与 sandboxd 均更新至 `d024f871` 并通过健康检查。同一 PostgreSQL 实例中的真实 Pi 完全访问再次直接创建分支 `sakura-745/pi-bypass-acceptance-a6df8d3b`，只有一条执行回执，默认分支提交仍为 `736d9fe2`。此版本的 6 项 Chat 浏览器复测通过，合入后的 Codex 定向回归通过 184 项，在本机跳过 13 项需其他运行环境的测试。[测试分支](https://github.com/Sakura520222/sakura-ai-test/tree/sakura-745/pi-bypass-acceptance-a6df8d3b)
 
 ## 存储和执行契约
 
