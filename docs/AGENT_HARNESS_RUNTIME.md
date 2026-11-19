@@ -132,6 +132,19 @@ Codex App Server 的模型请求走独立的 Responses SSE 接口。JSON-RPC 通
 
 内部计量契约绑定 Agent 任务、会话、服务端分配的调用身份及已选账号和模型，先持久化实际调用记录，再开始读取提供商事件。同一调用不可重发。读空闲窗口随事件推进，撤销权限或取消会停止事件转发。仅使用 `response.created` 和 `response.completed` 相互对应的提供商响应计量，缺失或不完整用量进入待对账。此契约目前通过 SQLite 和进程内提供商夹具验证。 [Responses 流式事件](https://developers.openai.com/api/reference/resources/responses/streaming-events)
 
+### Codex 专用 runner 制品
+
+构建脚本固定 Codex v0.170.0。它先将压缩发布资产复制到私有目录，校验发布页面给出的 SHA256 和大小，再提取预期架构的静态 ELF。随后用本地 Go 工具链离线编译启动器并产出 scratch 根文件系统。应将制品导入为专用镜像并记录对应镜像 ID。 [OpenAI Codex v0.170.0 官方发布](https://github.com/openai/codex/releases/tag/rust-v0.170.0)
+
+```sh
+python sandboxer/scripts/build_codex_runner.py --platform linux/amd64 \
+  --asset codex-x86_64-unknown-linux-musl.tar.gz --output codex-runner.tar
+docker image import --platform linux/amd64 codex-runner.tar sakura-codex-runner:0.170.0
+docker image inspect --format '{{.Id}}' sakura-codex-runner:0.170.0
+```
+
+Linux amd64 隔离容器已用官方二进制和平台协议客户端验证 `initialize`、`initialized` 和关闭退出。握手中 `CODEX_HOME` 指向已存在的空 `/home/agent` tmpfs。容器无网络、以 UID 65532 运行、工作区和根文件系统只读，未挂载宿主文件或传入凭据。真实任务、原生工具、联合计量和 arm64 真机运行仍待验证。 [App Server 初始化](https://learn.chatgpt.com/docs/app-server#initialization)
+
 ## OpenCode ACP 协议验证
 
 OpenCode 的测试适配固定官方不可变版本 `1.19.6` 与 ACP v1。它使用标准 JSON-RPC 请求和流事件，校验隔离实例身份、会话 ID、模型与只读模式，客户端不声明文件或终端能力，启动配置拒绝全部工具。接收的权限请求会明确取消。可见文本之外的分片、命令清单与汇总用量不会成为任务输出或结算证据。 [OpenCode 1.19.6](https://github.com/anomalyco/opencode/releases/tag/v1.19.6) [ACP v1 提示轮次](https://agentclientprotocol.com/protocol/v1/prompt-turn)
@@ -142,7 +155,7 @@ OpenCode 的测试适配固定官方不可变版本 `1.19.6` 与 ACP v1。它使
 
 ## English summary
 
-The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. Production still needs a packaged, dedicated image and a trusted enrollment path to the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The offline builder produces a pinned runner, verified for the native amd64 handshake. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 

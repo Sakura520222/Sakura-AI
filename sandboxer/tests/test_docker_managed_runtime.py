@@ -135,7 +135,7 @@ async def test_managed_start_uses_verified_image_fixed_offline_argv_and_bounded_
         "--ulimit",
         "--tmpfs",
         "no-new-privileges:true",
-        "CODEX_HOME=/home/agent/.codex",
+        "CODEX_HOME=/home/agent",
     } <= set(create)
     assert "--tty" not in create and "--privileged" not in create
     for flag, value in (

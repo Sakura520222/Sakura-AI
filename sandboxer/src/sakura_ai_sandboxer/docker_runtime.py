@@ -692,7 +692,9 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 "GIT_OPTIONAL_LOCKS=0",
             )
         if managed:
-            environment += (f"CODEX_HOME={CONTAINER_HOME}/.codex",)
+            # Codex requires an explicit home to already exist. The
+            # dedicated, empty tmpfs exists before the process starts.
+            environment += (f"CODEX_HOME={CONTAINER_HOME}",)
         if provider_socket is not None:
             environment += (f"SAKURA_PROVIDER_READ_IDLE_MS={provider_socket.read_idle_ms}",)
         for item in environment:

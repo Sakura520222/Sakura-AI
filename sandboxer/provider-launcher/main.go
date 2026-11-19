@@ -58,7 +58,7 @@ func childCommand(ctx context.Context, idle time.Duration) *exec.Cmd {
 	cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
 	// Nil stderr maps to the null device. Only App Server stdout is JSONL.
 	cmd.Env = []string{
-		"HOME=/home/agent", "CODEX_HOME=/home/agent/.codex",
+		"HOME=/home/agent", "CODEX_HOME=/home/agent",
 		"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "CI=true", "TERM=dumb",
 	}
 	return cmd

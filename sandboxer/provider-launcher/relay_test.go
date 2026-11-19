@@ -203,6 +203,9 @@ func TestChildGetsOnlyFixedProtocolArgvAndEnvironment(t *testing.T) {
 			t.Fatal("missing fixed provider setting")
 		}
 	}
+	if !slices.Contains(cmd.Env, "CODEX_HOME=/home/agent") {
+		t.Fatal("launcher requires the existing dedicated tmpfs as Codex home")
+	}
 	if strings.Contains(strings.Join(cmd.Env, " "), "synthetic-unforwarded") || strings.Contains(strings.Join(cmd.Env, " "), "HTTP_PROXY") {
 		t.Fatal("launcher inherited host auth or proxy")
 	}
