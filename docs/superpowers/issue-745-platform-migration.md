@@ -29,6 +29,8 @@
 - `start.sh` 的 Linux 脚本、伪终端和部署回归通过 198 项。真实 TTY 测试覆盖语言选择、保存、显式覆盖、管道安装、彩色输出和 `NO_COLOR`。CI 和普通重定向不等待语言输入，Setup Token 仍使用私有文件交接。
 - 最新安装器另通过 63 项 Linux 终端与生命周期测试及 41 项独立 Shell 断言，覆盖拒绝退役的网络键且保留原文件。
 - 同一 PostgreSQL 和 Redis 下运行两个 Web 副本。三次同时请求中有两个独立请求 ID 和一个重复提交。实际模型执行了两轮，各有一条计量尝试和一笔扣费。跨实例再重放不收费。`06e48a84` 的 sandboxd 允许六个不同工作区的真实 Docker runner 同时运行，六个都退出 0 并已清理。
+- `06e48a84` 在没有依赖出口的 PostgreSQL 实例中，以默认自动安装设置完成 Cloud Task #2。任务记录了跳过在线安装，随后在精简 Docker runner 内使用已有工具，`pytest` 通过 10 项，12 次真实供应商调用及 14 个工具结果均已记录。草稿正文首行为 `## Summary`，只新增指定文档，`main` SHA 未变化。首次提交遇到验收配置传入不合格的裸镜像 ID，改用该候选镜像的仓库摘要后重试了原任务。[草稿 PR #35](https://github.com/Sakura520222/sakura-ai-test/pull/35)
+- `40463731` 使用另一组全新 PostgreSQL 卷和默认依赖出口部署于 `127.0.0.1:18050`，真实 AI 校验通过后完成 Setup。数据库包含 `ci_failures.webhook_observed` 与 `ci_failures.api_observation_json`，空库之前的实例独立保留。
 
 ### CI 事件补偿
 
