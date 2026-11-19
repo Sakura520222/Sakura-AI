@@ -32,8 +32,8 @@ from backend.services.codex_responses_meter import (
     CodexResponsesRejected,
 )
 from backend.services.service_execution_capacity import ExecutionOwnership
+from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import codex_provider_call_id
 
-_IDENTIFIER = re.compile(r"[a-f0-9]{32}")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _IMAGE = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._/-]{0,254}@)?sha256:[a-f0-9]{64}")
 _BASE = "/v1/runtime-sessions"
@@ -248,12 +248,11 @@ class CodexProviderControl:
             if data.get("state") != "pending":
                 break
             await asyncio.sleep(self._poll)
-        call_id = data.get("call_id")
+        call_id = codex_provider_call_id(self._task_id, self._round, session.request_id)
         payload = data.get("payload")
         if (
             data.get("state") != "ready"
-            or not isinstance(call_id, str)
-            or not _IDENTIFIER.fullmatch(call_id)
+            or data.get("call_id") != call_id
             or not isinstance(payload, dict)
             or payload.get("model") != self._candidate.model.model_id
             or type(data.get("next_sequence")) is not int

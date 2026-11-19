@@ -50,7 +50,7 @@ _TOOL_SPEC = {
 }
 
 
-def _sse(index):
+def _response_events(index):
     response = {
         "id": f"resp_fixture_{index}",
         "object": "response",
@@ -146,19 +146,56 @@ def _sse(index):
             },
         ]
     )
-    return b"".join(
-        b"data: "
-        + json.dumps({**event, "sequence_number": sequence}).encode()
-        + b"\n\n"
-        for sequence, event in enumerate(events)
-    )
+    return [
+        {**event, "sequence_number": sequence} for sequence, event in enumerate(events)
+    ]
 
 
 class _FixtureProvider:
     def __init__(self):
         self.requests = []
         self.failures = []
+        self.tool_call = None
         self.continuation: SingleToolContinuation | None = None
+
+    async def responses(self, index):
+        return _response_events(index)
+
+    async def exchange(self, data):
+        assert (
+            data["model"] == _MODEL
+            and data["stream"] is True
+            and data["store"] is False
+        )
+        index = len(self.requests) + 1
+        assert index in (1, 2)
+        if index == 2:
+            assert self.continuation is not None, (
+                "Fixture received continuation before tool observation"
+            )
+            self.continuation.admit_request(data)
+        self.requests.append(data)
+        events = await self.responses(index)
+        assert events[-1]["type"] == "response.completed"
+        output = events[-1]["response"]["output"]
+        if index == 1:
+            assert len(output) == 1 and output[0]["type"] == "function_call"
+            self.tool_call = output[0]
+        else:
+            assert len(output) == 1 and output[0]["type"] == "message"
+        return events
+
+    def observe_tool_call(self, *, thread, turn, frame):
+        assert len(self.requests) == 1 and self.tool_call is not None
+        self.continuation = SingleToolContinuation(
+            self.requests[0],
+            model=_MODEL,
+            tool=_TOOL,
+            thread_id=thread,
+            turn_id=turn,
+            provider_call=self.tool_call,
+            native_call=frame,
+        )
 
     async def serve(self, reader, writer):
         try:
@@ -182,20 +219,10 @@ class _FixtureProvider:
                 length = int(headers[b"content-length"])
                 assert 0 < length <= 1024 * 1024 and b"authorization" not in headers
                 data = decode_object(await reader.readexactly(length))
-                assert (
-                    data["model"] == _MODEL
-                    and data["stream"] is True
-                    and data["store"] is False
+                events = await self.exchange(data)
+                body = b"".join(
+                    b"data: " + json.dumps(event).encode() + b"\n\n" for event in events
                 )
-                index = len(self.requests) + 1
-                assert index in (1, 2)
-                if index == 2:
-                    assert self.continuation is not None, (
-                        "Fixture received continuation before tool observation"
-                    )
-                    self.continuation.admit_request(data)
-                self.requests.append(data)
-                body = _sse(index)
                 writer.write(
                     b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: "
                     + str(len(body)).encode()
@@ -212,13 +239,16 @@ class _FixtureProvider:
 
 @pytest.mark.asyncio
 async def test_pinned_codex_dispatches_one_dynamic_symbol_lookup_and_continues():
+    await exercise_pinned_codex_dynamic_fixture(_FixtureProvider())
+
+
+async def exercise_pinned_codex_dynamic_fixture(fixture):
     image = os.environ.get("SAKURA_CODEX_DYNAMIC_FIXTURE_IMAGE", "")
     if not image or sys.platform != "linux" or os.geteuid() != 0:
         pytest.skip(
             "Set a pinned official fixture image on an isolated Linux Docker test host"
         )
     assert re.fullmatch(r"sha256:[a-f0-9]{64}", image)
-    fixture = _FixtureProvider()
     container = f"s745-dynamic-rpc-{uuid4().hex[:12]}"
     with tempfile.TemporaryDirectory(prefix="s745-dynamic-", dir="/tmp") as path:
         directory = Path(path) / "provider"
@@ -374,16 +404,7 @@ async def _exercise_rpc(process, fixture):
             params = frame.get("params", {})
             if "id" in frame:
                 assert method == "item/tool/call" and received_calls == 0
-                assert len(fixture.requests) == 1
-                fixture.continuation = SingleToolContinuation(
-                    fixture.requests[0],
-                    model=_MODEL,
-                    tool=_TOOL,
-                    thread_id=thread,
-                    turn_id=turn,
-                    provider_call=_PROVIDER_CALL,
-                    native_call=frame,
-                )
+                fixture.observe_tool_call(thread=thread, turn=turn, frame=frame)
                 received_calls += 1
                 # A fixed fixture table returns one approved symbol. No shell,
                 # filesystem path, repository access or credentials are available.

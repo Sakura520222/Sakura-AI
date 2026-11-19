@@ -7,10 +7,10 @@ import hashlib
 import json
 from collections.abc import AsyncGenerator, Callable
 from typing import Literal
-from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import Field, StrictFloat, StrictInt, StrictStr, model_validator
 
+from .codex_enrollment import codex_provider_call_id
 from .errors import InvalidRequestError, RequestConflictError, RuntimeUnavailableError
 from .managed_protocol import ManagedBackendStart
 from .models import StrictModel
@@ -128,11 +128,9 @@ class ProviderBroker:
         on_progress: Callable[[], None],
     ) -> None:
         self.registration = registration
-        self.call_id = uuid5(
-            NAMESPACE_URL,
-            f"sakura:codex-call:{registration.task_id}:{registration.execution_round}"
-            f":{registration.request_id}",
-        ).hex
+        self.call_id = codex_provider_call_id(
+            registration.task_id, registration.execution_round, registration.request_id
+        )
         self._maximum_request_bytes = maximum_request_bytes
         self._progress = on_progress
         self._wake = asyncio.Event()

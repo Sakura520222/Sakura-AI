@@ -10,6 +10,7 @@ import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 MANIFEST_NAME = "codex-enrollment.json"
 AUTHORITY_DIRECTORY = "codex-authority"
@@ -32,6 +33,13 @@ _FIELDS = {
     "socket_group",
 }
 _IDENTITY_FIELDS = ("app_uid", "app_gid", "daemon_uid", "daemon_gid", "socket_group")
+
+
+def codex_provider_call_id(task_id: int, execution_round: int, session_id: str) -> str:
+    """Name the App-owned text slot independently of any guest identifier."""
+    return uuid5(
+        NAMESPACE_URL, f"sakura:codex-call:{task_id}:{execution_round}:{session_id}"
+    ).hex
 
 
 class EnrollmentUnavailable(RuntimeError):
