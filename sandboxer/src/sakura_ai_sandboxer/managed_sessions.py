@@ -101,6 +101,7 @@ class _Session:
     last_line: str | None = None
     expires_at: float | None = None
     provider: ProviderBroker | None = None
+    registration_task: asyncio.Task | None = None
 
 
 def _now() -> float:
@@ -254,6 +255,11 @@ class ManagedBackendSessions:
         record.state = "active"
         self._progress(record)
         _detach_task(asyncio.create_task(self._watch_idle(record)))
+        if record.provider is not None:
+            record.registration_task = asyncio.create_task(
+                self._watch_provider_registration(record)
+            )
+            _detach_task(record.registration_task)
         return {
             "backend": BACKEND,
             "request_id": request.request_id,
@@ -428,6 +434,26 @@ class ManagedBackendSessions:
             except TimeoutError:
                 pass
 
+    async def _watch_provider_registration(self, record: _Session) -> None:
+        assert self._authorize_provider is not None and record.provider is not None
+        while record.state == "active":
+            try:
+                async with asyncio.timeout(self._config.cleanup_margin_seconds):
+                    allowed = await self._authorize_provider(
+                        record.provider.registration
+                    )
+            except Exception:
+                allowed = False
+            if allowed is not True:
+                self._schedule_close(record)
+                return
+            try:
+                await asyncio.wait_for(
+                    record.cancel_event.wait(), min(1.0, self._poll_seconds)
+                )
+            except TimeoutError:
+                pass
+
     def _schedule_close(self, record: _Session) -> asyncio.Task:
         if record.close_task is None:
             record.state = "closing"
@@ -444,7 +470,12 @@ class ManagedBackendSessions:
         deadline = _now() + self._config.cleanup_margin_seconds
         tasks = [
             task
-            for task in (record.open_task, record.write_task, record.read_task)
+            for task in (
+                record.open_task,
+                record.write_task,
+                record.read_task,
+                record.registration_task,
+            )
             if task is not None
         ]
         for task in tasks:
@@ -481,6 +512,7 @@ class ManagedBackendSessions:
         record.last_line = None
         record.write_digest = None
         record.open_task = record.write_task = record.read_task = None
+        record.registration_task = None
         record.expires_at = _now() + self._config.request_ledger_ttl_seconds
 
     async def shutdown(self) -> None:

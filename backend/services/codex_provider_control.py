@@ -25,6 +25,7 @@ from backend.services.agent_team.execution import execution_workspace_key
 from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
 from backend.services.billing_context import get_billing_context
 from backend.services.billing_service import BillingError
+from backend.services.codex_registration_authority import CodexRegistrationAuthority
 from backend.services.codex_responses_meter import (
     CodexResponsesCall,
     CodexResponsesIdentity,
@@ -63,6 +64,7 @@ class CodexProviderControl:
         read_idle: float | None = None,
         session_factory=None,
         poll_seconds: float = 0.2,
+        authority: CodexRegistrationAuthority | None = None,
     ) -> None:
         billing = get_billing_context()
         image = runner.config.expected_runner_image_digest
@@ -102,7 +104,9 @@ class CodexProviderControl:
             NAMESPACE_URL,
             f"sakura:codex-session:{billing.operation_id}:{task_id}:{execution_round}",
         ).hex
-        self._read_idle = read_idle
+        self._read_idle = float(read_idle)
+        self._authority = authority
+        self._grant = None
         self._poll = poll_seconds
         self._factory = session_factory or database.async_session
 
@@ -149,12 +153,7 @@ class CodexProviderControl:
     ) -> dict:
         token = None
         if session is not None:
-            if (
-                session.request_id != self._request_id
-                or not _TOKEN.fullmatch(session.session_token)
-                or session.lease_fingerprint != self._fingerprint
-            ):
-                raise CodexResponsesRejected("Managed provider session does not match")
+            self._check_session(session)
             path = f"{_BASE}/{session.request_id}/{path}"
             token = session.session_token
         reply = await self._runner._request(
@@ -165,44 +164,62 @@ class CodexProviderControl:
             raise CodexResponsesRejected("Managed provider control response is invalid")
         return data
 
+    def _check_session(self, session: RegisteredCodexSession) -> None:
+        if (
+            session.request_id != self._request_id
+            or not _TOKEN.fullmatch(session.session_token)
+            or session.lease_fingerprint != self._fingerprint
+        ):
+            raise CodexResponsesRejected("Managed provider session does not match")
+
+    def _revoke_registration(self) -> None:
+        if self._authority is not None and self._grant is not None:
+            self._authority.revoke(self._grant)
+            self._grant = None
+
     async def open(self) -> RegisteredCodexSession:
         await self._require_live()
         request_id = self._request_id
-        data = await self._request(
-            "POST",
-            f"{_BASE}/registered",
-            {
-                "backend": "codex_app_server",
-                "request_id": request_id,
-                "workspace_key": self._runner.workspace_key,
-                "task_id": self._task_id,
-                "execution_round": self._round,
-                "lease_fingerprint": self._fingerprint,
-                "image_digest": self._image,
-                "model_id": self._candidate.model.model_id,
-                "read_idle_seconds": self._read_idle,
-            },
-        )
-        token = data.get("session_token")
-        if (
-            data.get("backend") != "codex_app_server"
-            or data.get("request_id") != request_id
-            or not isinstance(token, str)
-            or not _TOKEN.fullmatch(token)
-        ):
-            raise CodexResponsesRejected(
-                "Managed provider registration response is invalid"
-            )
-        session = RegisteredCodexSession(request_id, self._fingerprint, token)
+        scope = {
+            "backend": "codex_app_server",
+            "request_id": request_id,
+            "workspace_key": self._runner.workspace_key,
+            "task_id": self._task_id,
+            "execution_round": self._round,
+            "lease_fingerprint": self._fingerprint,
+            "image_digest": self._image,
+            "model_id": self._candidate.model.model_id,
+            "read_idle_seconds": self._read_idle,
+        }
+        if self._authority is not None:
+            self._grant = self._authority.issue(scope, self._live)
         try:
-            await self._require_live()
+            data = await self._request("POST", f"{_BASE}/registered", scope)
+            token = data.get("session_token")
+            if (
+                data.get("backend") != "codex_app_server"
+                or data.get("request_id") != request_id
+                or not isinstance(token, str)
+                or not _TOKEN.fullmatch(token)
+            ):
+                raise CodexResponsesRejected(
+                    "Managed provider registration response is invalid"
+                )
+            session = RegisteredCodexSession(request_id, self._fingerprint, token)
+            try:
+                await self._require_live()
+            except BaseException:
+                with suppress(Exception):
+                    await self.close(session)
+                raise
         except BaseException:
-            with suppress(Exception):
-                await self.close(session)
+            self._revoke_registration()
             raise
         return session
 
     async def close(self, session: RegisteredCodexSession) -> None:
+        self._check_session(session)
+        self._revoke_registration()
         # Cleanup remains authorized after the database lease is revoked.
         await self._request("POST", "cancel", session=session)
 

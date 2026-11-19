@@ -14,7 +14,11 @@ from pydantic import Field, StrictFloat, StrictInt, StrictStr, model_validator
 from .errors import InvalidRequestError, RequestConflictError, RuntimeUnavailableError
 from .managed_protocol import ManagedBackendStart
 from .models import StrictModel
-from .provider_socket import PROVIDER_READ_PROGRESS_FRAME, ProviderSocketBinding
+from .provider_socket import (
+    PROVIDER_READ_PROGRESS_FRAME,
+    ProviderSocketBinding,
+    validate_provider_request,
+)
 
 MAX_FRAME_BYTES = 256 * 1024
 _TEXT_EVENTS = frozenset(
@@ -232,16 +236,14 @@ class ProviderBroker:
                 "managed provider request is no longer available"
             )
         self._used = True
+        validate_provider_request(request, self.registration.model_id)
         if (
-            request.get("model") != self.registration.model_id
-            or request.get("stream") is not True
-            or request.get("store") is not False
-            or not isinstance(request.get("input"), str)
-            or set(request) != {"model", "stream", "store", "input"}
-            or len(json.dumps(request, ensure_ascii=True).encode())
+            len(json.dumps(request, ensure_ascii=True).encode())
             > self._maximum_request_bytes
         ):
-            raise InvalidRequestError("managed provider request is not admitted")
+            raise InvalidRequestError(
+                "managed provider request exceeds its control limit"
+            )
         self._request = request.copy()
         self._progress()
         try:

@@ -77,6 +77,21 @@ def _text_input(value: object) -> bool:
     return True
 
 
+def validate_provider_request(request: dict, model_id: str) -> None:
+    if (
+        set(request) - {"model", "input", "instructions", "stream", "store", "tools"}
+        or request.get("model") != model_id
+        or request.get("stream") is not True
+        or request.get("store") is not False
+        or not isinstance(request.get("instructions", ""), str)
+        or request.get("tools", []) != []
+        or not _text_input(request.get("input"))
+    ):
+        raise InvalidRequestError(
+            "managed provider model or request fields are not admitted"
+        )
+
+
 def _identity(metadata: os.stat_result) -> tuple[int, int]:
     return metadata.st_dev, metadata.st_ino
 
@@ -326,19 +341,7 @@ class ProviderSocket:
                 raise InvalidRequestError("managed provider body is incomplete")
             body.extend(chunk)
         request = parse_line(bytes(body) + b"\n", _BODY_LIMIT + 1)
-        if (
-            set(request)
-            - {"model", "input", "instructions", "stream", "store", "tools"}
-            or request.get("model") != self._binding.model_id
-            or request.get("stream") is not True
-            or request.get("store") is not False
-            or not isinstance(request.get("instructions", ""), str)
-            or request.get("tools", []) != []
-            or not _text_input(request.get("input"))
-        ):
-            raise InvalidRequestError(
-                "managed provider model or request fields are not admitted"
-            )
+        validate_provider_request(request, self._binding.model_id)
         return request
 
     async def _write(self, writer: asyncio.StreamWriter, payload: bytes) -> None:

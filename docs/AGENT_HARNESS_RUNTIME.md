@@ -134,6 +134,17 @@ Codex App Server 的模型请求走独立的 Responses SSE 接口。JSON-RPC 通
 
 跨进程登记夹具通过现有 App 到 sandboxd 的私有 Unix 控制协议交换单次请求和有序 SSE 帧。App 先核对 SQL 中仍存活的 Agent 租约、任务执行轮次和工作区，再提交固定镜像摘要与冻结模型。sandboxd 需要注入独立登记授权器，并用同一会话令牌核对后续读写。原生进程只拥有其私有 provider socket。会话和调用 ID 在同一任务执行轮次内保持稳定。已持有令牌的控制端可重读当前请求，也可重试最近一帧的相同回执。daemon 重启会终止旧会话。账本继续拦截已有或结果未知的发送，保留待对账证据。正式入口当前未安装登记授权器与控制路由。
 
+登记授权由 App 通过独立 Unix socket 委托给 sandboxd。App 主动发放与同一任务租约、镜像和模型绑定的承诺，sandboxd 定期复核。双端核对 Linux `SO_PEERCRED`、文件 UID/GID 与模式，sandboxd 钉住已连接授权端点的 inode。授权端点消失、租约撤回或身份变化会关闭已有会话。容器只看到自己的 provider socket。普通 App 和 sandboxd 工厂都不创建这条授权链。
+
+可复现的 Linux 验证入口使用 Python 3.14 及已安装的 sandboxer 测试依赖。测试监督器以 root 启动仓库内夹具的两个独立无特权 UID，运行期间无供应商连接。它验证结构化文本、调用重放、租约撤销及 App 授权进程失联时的断流。
+
+```sh
+sudo env "PYTHONPATH=$PWD:$PWD/sandboxer/src" "$VIRTUAL_ENV/bin/python" -m pytest -q \
+  sandboxer/tests/integration/test_provider_registration_ipc.py
+```
+
+隔离接入需要 App 在部署指定的私有目录中显式启动 `CodexRegistrationAuthority.serve()`，将同一授权对象交给 `CodexProviderControl`。sandboxd 在授权器就绪后用 `UnixProviderAuthorizer` 钉住该目录，并将其交给 `create_app(authorize_provider_registration=...)`。目录和 socket 分别要求 `0750` 和 `0660`，双方使用部署固定的 UID 与共同组。App 重启后旧的 inode 与授权不复用，已有调用仍受持久账本去重约束。
+
 ### Codex 专用 runner 制品
 
 构建脚本固定 Codex v0.170.0。它先将压缩发布资产复制到私有目录，校验发布页面给出的 SHA256 和大小，再提取预期架构的静态 ELF。随后用本地 Go 工具链离线编译启动器并产出 scratch 根文件系统。应将制品导入为专用镜像并记录对应镜像 ID。 [OpenAI Codex v0.170.0 官方发布](https://github.com/openai/codex/releases/tag/rust-v0.170.0)

@@ -32,6 +32,7 @@ from backend.services.agent_team.workspace_service import AgentTeamWorkspaceServ
 from backend.services.billing_context import bind_billing_context
 from backend.services.billing_service import BillingError
 from backend.services.codex_provider_control import CodexProviderControl
+from backend.services.codex_registration_authority import CodexRegistrationAuthority
 from backend.services.codex_responses_meter import CodexResponsesRejected
 from backend.services.service_execution_capacity import ExecutionOwnership
 from sandboxer.tests.test_managed_sessions import FakeBackend
@@ -53,7 +54,14 @@ _BASE = "/v1/runtime-sessions"
 _LEASE = ExecutionOwnership(
     "e" * 32, _CONTEXT.operation_id, "agent", "fixture-owner", 50
 )
-_INPUT = {"model": _SCOPE.model_id, "input": "fixture", "stream": True, "store": False}
+_INPUT = {
+    "model": _SCOPE.model_id,
+    "input": [{"role": "user", "content": [{"type": "input_text", "text": "fixture"}]}],
+    "instructions": "Fixture text.",
+    "stream": True,
+    "store": False,
+    "tools": [],
+}
 
 
 class ControlError(RuntimeError):
@@ -137,11 +145,18 @@ class Boundary:
     @asynccontextmanager
     async def daemon(self, *, registered=True):
         runtime = FakeBackend()
+        authority = CodexRegistrationAuthority()
+
+        async def authorize(scope):
+            return await self.authorizer(scope) and await authority.authorize(
+                scope.model_dump(mode="json")
+            )
+
         app = create_app(
             SandboxdConfig(workspace_root=str(self.root), runner_image_digest=_DIGEST),
             runtime=runtime,
             managed_models=frozenset({_SCOPE.model_id, "other-model"}),
-            authorize_provider_registration=self.authorizer if registered else None,
+            authorize_provider_registration=authorize if registered else None,
         )
         try:
             async with httpx.AsyncClient(
@@ -157,6 +172,7 @@ class Boundary:
                     session_factory=self.factory,
                     read_idle=2,
                     poll_seconds=0.003,
+                    authority=authority,
                 )
                 yield runtime, runner, control
         finally:
@@ -272,6 +288,7 @@ async def test_registered_boundary_streams_one_durable_billed_call_and_default_i
 
             def provider(request):
                 calls.append(request)
+                assert json.loads(request.content) == _INPUT
                 assert (
                     len(boundary.attempts()) == 1
                     and boundary.attempts()[0].state == "started"
