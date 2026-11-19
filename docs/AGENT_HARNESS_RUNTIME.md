@@ -174,9 +174,23 @@ sudo env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
   "$VIRTUAL_ENV/bin/python" -m pytest -q -s sandboxer/tests/integration/test_codex_native_text_turn.py
 ```
 
+### 显式真实 Responses 上游验收
+
+同一夹具另有独立的真实上游验收入口。普通测试保持合成上游。真实验收在授权的独立 Linux 源码环境中运行，从现有 App 连接配置以只读会话解析指定角色的首个有效候选。进程内恢复现有账号解密设置与读取空闲配置，只向该冻结账号发起一次无工具文本请求。用量、尝试和收费凭证写入 pytest 的临时 SQLite 审计账本。服务实例、角色配置和正式账本不参与写入。
+
+使用已经核验摘要的 v0.170.0 本地镜像，在正常可读的 App 连接配置与解密环境中调用下列单个用例。`SAKURA_CONNECTION_CONFIG_PATH` 仅在需要指定已有连接文件时设置为该文件路径。命令不接收供应商密钥或地址。用例只输出验证状态、请求次数与测试用量，不输出原始回复、请求正文或端点资料。
+
+```sh
+env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
+  "SAKURA_CODEX_TEXT_FIXTURE_IMAGE=$(docker image inspect --format '{{.Id}}' sakura-codex-runner:0.170.0)" \
+  SAKURA_CODEX_TEXT_LIVE_ROLE=agent_team \
+  "$VIRTUAL_ENV/bin/python" -m pytest -q -s --tb=no --show-capture=no \
+  sandboxer/tests/integration/test_codex_native_text_turn.py::test_pinned_codex_text_turn_with_configured_provider
+```
+
 ## English summary
 
-The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The pinned v0.170.0 amd64 runner completed a native text turn through both Unix IPC boundaries and the billing ledger with a synthetic Responses provider. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+The administrator runtime endpoint reports Codex CLI as unavailable for routing. The staged Docker duplex adapter requires explicit trusted admission, verifies the immutable local image, and attaches non-TTY STDIO to an offline, read-only workspace. It shares workspace leases and cleanup with one-shot execution. The deployed sandboxd entrypoint leaves the managed endpoints disabled. Persistent thread ownership, native tool isolation and provider billing for real Codex calls still require verification. An internal metering contract fences one trusted Responses stream through the existing billing ledger. A fixture-only Docker mount exposes one peer-checked Responses socket without enabling external networking. The fixed launcher uses an offline loopback gateway and preserves App Server stdio. The pinned v0.170.0 amd64 runner completed a native text turn through both Unix IPC boundaries and the billing ledger with a synthetic Responses provider. The separate opt-in live smoke reads one already configured Responses account and writes only to an isolated SQLite audit ledger. Production requires trusted enrollment of that image and the application's metered transport. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 

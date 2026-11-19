@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -16,9 +17,15 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from sandboxer.tests.integration.codex_live_catalog import (
+    NativeFixtureError,
+    configured_route,
+)
+
 _MODEL = "gpt-5.5"
 _MARKER = "SAKURA_NATIVE_FIXTURE_OK"
 _IMAGE = os.getenv("SAKURA_CODEX_TEXT_FIXTURE_IMAGE")
+_LIVE_ROLE = os.getenv("SAKURA_CODEX_TEXT_LIVE_ROLE", "").strip()
 _ROOT = Path(__file__).resolve().parents[3]
 _BASE = "/v1/runtime-sessions"
 
@@ -146,8 +153,7 @@ class Wire:
             if method:
                 self.events.append(method)
             if method == "error" or "error" in frame:
-                value = frame.get("error") or frame.get("params", {}).get("error")
-                pytest.fail(f"native synthetic turn failed: {value}")
+                raise NativeFixtureError("Native App Server reported a turn error")
             return line
 
     async def aclose(self):
@@ -155,6 +161,7 @@ class Wire:
 
 
 async def _serve_daemon(root, instance, image):
+    model_id = os.environ.get("SAKURA_CODEX_FIXTURE_MODEL", _MODEL)
     import uvicorn
     from sakura_ai_sandboxer.app import create_app
     from sakura_ai_sandboxer.config import SandboxdConfig
@@ -179,7 +186,7 @@ async def _serve_daemon(root, instance, image):
     app = create_app(
         config,
         runtime=DockerRuntimeAdapter(config, enable_managed_backend=True),
-        managed_models=frozenset({_MODEL}),
+        managed_models=frozenset({model_id}),
         authorize_provider_registration=UnixProviderAuthorizer(
             root / "authority",
             app_uid=0,
@@ -216,16 +223,113 @@ async def _wait_ready(client, daemon):
             await asyncio.sleep(0.025)
 
 
+class _SingleSend(httpx.AsyncBaseTransport):
+    def __init__(self, transport, inspect_request):
+        self.transport = transport
+        self.inspect_request = inspect_request
+        self.sent = 0
+
+    async def handle_async_request(self, request):
+        if self.sent:
+            raise NativeFixtureError(
+                "The native fixture admitted more than one provider request"
+            )
+        self.inspect_request(request)
+        self.sent += 1
+        return await self.transport.handle_async_request(request)
+
+    async def aclose(self):
+        await self.transport.aclose()
+
+
+_DOCKER_FIXTURE_UNAVAILABLE = (
+    not _IMAGE or sys.platform != "linux" or getattr(os, "geteuid", lambda: -1)() != 0
+)
+
+
 @pytest.mark.skipif(
-    not _IMAGE or sys.platform != "linux" or getattr(os, "geteuid", lambda: -1)() != 0,
+    _DOCKER_FIXTURE_UNAVAILABLE,
     reason="Set SAKURA_CODEX_TEXT_FIXTURE_IMAGE to a pinned local Linux image ID and run the isolated Docker fixture as root",
 )
 @pytest.mark.asyncio
 async def test_pinned_codex_text_turn_through_unix_ipc_and_ledger(sql_runtime):
+    from backend.core.ai_protocol.models import ProtocolFamily
+    from tests.test_unified_client_fallback import _candidate
+
+    candidate = _candidate(
+        ProtocolFamily.OPENAI_RESPONSES,
+        _MODEL,
+        account_id="fixture-account",
+        credential="",
+    )
+    candidate = replace(
+        candidate, endpoint=replace(candidate.endpoint, chat_path="responses")
+    )
+    result = await _run_native_text_turn(sql_runtime, candidate, live=False)
+    assert result["exact_marker"] and result["native_turn"] == "completed"
+    assert (
+        result["ledger_state"] == "usage_known" and result["isolated_charge_recorded"]
+    )
+    assert (result["ledger_input"], result["ledger_output"]) == (17, 5)
+    print(json.dumps(result))
+
+
+@pytest.mark.skipif(
+    _DOCKER_FIXTURE_UNAVAILABLE or not _LIVE_ROLE,
+    reason="Live smoke requires explicit SAKURA_CODEX_TEXT_LIVE_ROLE and the pinned local Linux image",
+)
+@pytest.mark.asyncio
+async def test_pinned_codex_text_turn_with_configured_provider(sql_runtime):
+    from loguru import logger
+
+    from backend.core.log_sanitizer import sanitize_exception_text, sensitive_log_scope
+
+    # This opt-in process emits only the fixture's bounded evidence. Existing
+    # application, SDK and SQL logs do not need to expose its live traffic.
+    logger.disable("backend")
+    library_names = ("httpx", "httpcore", "sqlalchemy.engine")
+    library_levels = {name: logging.getLogger(name).level for name in library_names}
+    for name in library_names:
+        logging.getLogger(name).setLevel(logging.CRITICAL + 1)
+    try:
+        route = await configured_route(_LIVE_ROLE)
+        candidate = route.candidate
+        with sensitive_log_scope(
+            candidate.credential,
+            candidate.endpoint.base_url,
+            *candidate.endpoint.extra_headers.values(),
+        ):
+            evidence = await _run_native_text_turn(
+                sql_runtime, candidate, live=True, read_idle=route.read_idle
+            )
+            print(json.dumps(evidence))
+            if not evidence["exact_marker"] or evidence["native_turn"] != "completed":
+                raise NativeFixtureError(
+                    "Native text marker or completion could not be verified"
+                )
+            if (
+                evidence["ledger_state"] != "usage_known"
+                or not evidence["isolated_charge_recorded"]
+            ):
+                raise NativeFixtureError(
+                    "Reported provider Usage could not be verified in the isolated ledger"
+                )
+    except NativeFixtureError as exc:
+        pytest.fail(sanitize_exception_text(exc), pytrace=False)
+    except Exception:
+        pytest.fail("Configured native smoke did not complete", pytrace=False)
+    finally:
+        logger.enable("backend")
+        for name, level in library_levels.items():
+            logging.getLogger(name).setLevel(level)
+
+
+async def _run_native_text_turn(
+    sql_runtime, candidate, *, live: bool, read_idle: float = 8.0
+):
     from sqlalchemy import select
     from sqlalchemy.orm import Session
 
-    from backend.core.ai_protocol.models import ProtocolFamily
     from backend.core.time_service import now_utc
     from backend.models.agent_team_models import AgentTeamTask
     from backend.models.ai_usage_models import AIUsageRecord
@@ -238,25 +342,19 @@ async def test_pinned_codex_text_turn_through_unix_ipc_and_ledger(sql_runtime):
     from backend.services.codex_app_server import CodexAppServerSession
     from backend.services.codex_provider_control import CodexProviderControl
     from backend.services.codex_registration_authority import CodexRegistrationAuthority
+    from backend.services.execution_lease import run_with_lease
     from backend.services.service_execution_capacity import ExecutionOwnership
     from tests.test_billing_usage_attribution import fund_and_price
-    from tests.test_unified_client_fallback import _candidate
 
     factory, engine, _ = sql_runtime
-    candidate = _candidate(
-        ProtocolFamily.OPENAI_RESPONSES,
-        _MODEL,
-        account_id="fixture-account",
-        credential="",
+    model_id = candidate.model.model_id
+    price = await fund_and_price(
+        factory, provider=candidate.provider.id, model=model_id
     )
-    candidate = replace(
-        candidate, endpoint=replace(candidate.endpoint, chat_path="responses")
-    )
-    price = await fund_and_price(factory, provider=candidate.provider.id, model=_MODEL)
     async with factory() as db:
         await BillingService(db).publish_price(
             candidate.provider.id,
-            _MODEL,
+            model_id,
             "chat",
             price,
             actor_id=1,
@@ -321,6 +419,7 @@ async def test_pinned_codex_text_turn_through_unix_ipc_and_ledger(sql_runtime):
                 env={
                     "PATH": "/usr/bin:/bin",
                     "PYTHONDONTWRITEBYTECODE": "1",
+                    "SAKURA_CODEX_FIXTURE_MODEL": model_id,
                     "PYTHONPATH": os.pathsep.join(
                         (str(_ROOT), str(_ROOT / "sandboxer" / "src"))
                     ),
@@ -351,49 +450,79 @@ async def test_pinned_codex_text_turn_through_unix_ipc_and_ledger(sql_runtime):
                             execution_round=1,
                             owner=owner,
                             candidate=candidate,
-                            read_idle=8,
+                            read_idle=read_idle,
                             session_factory=factory,
                             authority=authority,
                         )
                         managed = await control.open()
                         wire = Wire(control, managed, client)
                         native = CodexAppServerSession(wire)
-                        calls = []
+                        expected_url = httpx.URL(
+                            candidate.endpoint.base_url + candidate.endpoint.chat_path
+                        )
 
-                        async def mock(request):
-                            calls.append(request)
-                            assert request.url.host == "example.test"
-                            assert (
-                                "authorization" not in request.headers
-                                and "x-api-key" not in request.headers
-                            )
+                        def inspect_request(request):
                             body = json.loads(request.content)
-                            assert (
-                                body["model"] == _MODEL
-                                and body["tools"] == []
-                                and body["store"] is False
-                            )
-                            assert set(body) <= {
-                                "model",
-                                "input",
-                                "instructions",
-                                "stream",
-                                "store",
-                                "tools",
-                            }
+                            if (
+                                request.method != "POST"
+                                or request.url != expected_url
+                                or body.get("model") != model_id
+                                or body.get("tools") != []
+                                or body.get("store") is not False
+                                or body.get("stream") is not True
+                                or set(body)
+                                - {
+                                    "model",
+                                    "input",
+                                    "instructions",
+                                    "stream",
+                                    "store",
+                                    "tools",
+                                }
+                            ):
+                                raise NativeFixtureError(
+                                    "The upstream request left the frozen text scope"
+                                )
                             with Session(engine) as transaction:
                                 attempts = transaction.scalars(
                                     select(BillingCallAttempt)
                                 ).all()
-                                assert (
-                                    len(attempts) == 1
-                                    and attempts[0].state == "started"
-                                )
+                                if len(attempts) != 1 or attempts[0].state != "started":
+                                    raise NativeFixtureError(
+                                        "The native call was not admitted to the isolated ledger"
+                                    )
+
+                        def mock(request):
+                            assert (
+                                "authorization" not in request.headers
+                                and "x-api-key" not in request.headers
+                            )
                             return httpx.Response(
                                 200,
                                 stream=SyntheticSSE(),
                                 headers={"Content-Type": "text/event-stream"},
                             )
+
+                        transport = _SingleSend(
+                            httpx.AsyncHTTPTransport(retries=0, trust_env=False)
+                            if live
+                            else httpx.MockTransport(mock),
+                            inspect_request,
+                        )
+
+                        async def renew_fixture_lease():
+                            with Session(engine) as transaction:
+                                row = transaction.get(
+                                    ServiceExecutionOwnership, owner.token
+                                )
+                                if row is None or row.state != "running":
+                                    return False
+                                row.renewed_at = now_utc()
+                                row.expires_at = row.renewed_at + timedelta(
+                                    seconds=owner.duration_seconds
+                                )
+                                transaction.commit()
+                                return True
 
                         try:
                             identifiers = (
@@ -440,17 +569,21 @@ async def test_pinned_codex_text_turn_through_unix_ipc_and_ledger(sql_runtime):
                                 text.append(delta)
 
                             await asyncio.wait_for(native.initialize(), 10)
-                            await asyncio.wait_for(native.open_thread(model=_MODEL), 10)
-                            async with httpx.AsyncClient(
-                                transport=httpx.MockTransport(mock)
-                            ) as provider:
+                            await asyncio.wait_for(
+                                native.open_thread(model=model_id), 10
+                            )
+
+                            async def run():
                                 async with (
-                                    asyncio.timeout(20),
+                                    httpx.AsyncClient(
+                                        transport=transport, trust_env=False
+                                    ) as provider,
+                                    asyncio.timeout(None if live else 20),
                                     asyncio.TaskGroup() as group,
                                 ):
                                     turn = group.create_task(
                                         native.run_turn(
-                                            "Return the synthetic fixture marker only.",
+                                            f"Return exactly {_MARKER} and nothing else.",
                                             on_delta=append,
                                         )
                                     )
@@ -459,52 +592,70 @@ async def test_pinned_codex_text_turn_through_unix_ipc_and_ledger(sql_runtime):
                                             managed, provider_client=provider
                                         )
                                     )
-                            assert (
-                                turn.result().status == "completed"
-                                and "".join(text) == _MARKER
+                                return turn.result()
+
+                            result = await run_with_lease(
+                                run,
+                                renew_fixture_lease,
+                                lease_seconds=owner.duration_seconds,
                             )
-                            assert (
-                                len(calls) == 1
-                                and wire.events.count("turn/completed") == 1
-                            )
-                            assert wire.methods == [
-                                "initialize",
-                                "initialized",
-                                "thread/start",
-                                "turn/start",
-                            ]
+                            if (
+                                transport.sent != 1
+                                or wire.events.count("turn/completed") != 1
+                                or wire.methods
+                                != [
+                                    "initialize",
+                                    "initialized",
+                                    "thread/start",
+                                    "turn/start",
+                                ]
+                            ):
+                                raise NativeFixtureError(
+                                    "Native smoke did not complete exactly one provider lifecycle"
+                                )
                             with Session(engine) as transaction:
                                 attempt = transaction.scalars(
                                     select(BillingCallAttempt)
                                 ).one()
-                                usage = transaction.scalars(select(AIUsageRecord)).one()
+                                usage = transaction.scalars(
+                                    select(AIUsageRecord)
+                                ).one_or_none()
                                 charge = transaction.scalars(
                                     select(BillingUsageCharge)
-                                ).one()
-                                assert (
-                                    attempt.state == "usage_known"
-                                    and attempt.account_id == "fixture-account"
-                                )
-                                assert (
-                                    usage.input_tokens == 17
-                                    and usage.output_tokens == 5
+                                ).one_or_none()
+                                if attempt.account_id != candidate.account_id:
+                                    raise NativeFixtureError(
+                                        "The isolated ledger recorded a different account"
+                                    )
+                                complete_usage = (
+                                    usage is not None
                                     and usage.usage_complete
+                                    and usage.input_tokens is not None
+                                    and usage.output_tokens is not None
                                 )
-                                assert charge.usage_record_key == usage.record_key
-                            print(
-                                json.dumps(
-                                    {
-                                        "native_turn": "completed",
-                                        "exact_marker": True,
-                                        "provider_calls": 1,
-                                        "ledger_input": 17,
-                                        "ledger_output": 5,
-                                        "native_usage_diagnostic": turn.result().usage_event_observed,
-                                        "network_none": True,
-                                        "no_repository": True,
-                                    }
-                                )
-                            )
+                                return {
+                                    "native_turn": result.status,
+                                    "exact_marker": "".join(text).strip() == _MARKER,
+                                    "provider_calls": transport.sent,
+                                    "provider_mode": "configured"
+                                    if live
+                                    else "synthetic",
+                                    "ledger_state": attempt.state,
+                                    "ledger_input": usage.input_tokens
+                                    if complete_usage
+                                    else None,
+                                    "ledger_output": usage.output_tokens
+                                    if complete_usage
+                                    else None,
+                                    "isolated_charge_recorded": bool(
+                                        complete_usage
+                                        and charge is not None
+                                        and charge.usage_record_key == usage.record_key
+                                    ),
+                                    "native_usage_diagnostic": result.usage_event_observed,
+                                    "network_none": True,
+                                    "no_repository": True,
+                                }
                         finally:
                             await native.aclose()
             finally:
