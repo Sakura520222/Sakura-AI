@@ -87,8 +87,8 @@ def _invalid_number(_value):
     raise ValueError("nonfinite number")
 
 
-def tool_arguments(value: object) -> dict:
-    if not isinstance(value, str) or len(value) > _ARG_LIMIT:
+def tool_arguments(value: object, *, limit: int = _ARG_LIMIT) -> dict:
+    if not isinstance(value, str) or len(value) > limit:
         raise ToolWireRejected("managed tool arguments are invalid")
     try:
         parsed = json.loads(

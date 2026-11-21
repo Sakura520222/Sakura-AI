@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import math
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
@@ -23,6 +22,8 @@ from backend.services.codex_responses_meter import (
     _provider_usage,
 )
 from backend.services.codex_responses_upstream import (
+    _MAX_FRAME_BYTES,
+    _MAX_REQUEST_BYTES,
     _TEXT_EVENT_TYPES,
     _text_output_item,
     _text_part,
@@ -53,6 +54,67 @@ _HELD_BYTES = 1024 * 1024
 WorkspaceUsageHandler = Callable[[str, UnifiedUsage | None], Awaitable[None]]
 
 
+def _patch_function(tool: dict) -> dict:
+    return {
+        "type": "function",
+        "name": tool["name"],
+        "description": tool["description"],
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "patch": {
+                    "type": "string",
+                    "description": "Patch text from *** Begin Patch through *** End Patch.",
+                }
+            },
+            "required": ["patch"],
+            "additionalProperties": False,
+        },
+    }
+
+
+def _provider_input(item: dict) -> dict:
+    if item["type"] == "custom_tool_call":
+        return {
+            **{key: value for key, value in item.items() if key != "input"},
+            "type": "function_call",
+            "arguments": canonical({"patch": item["input"]}),
+        }
+    if item["type"] == "custom_tool_call_output":
+        return {**item, "type": "function_call_output"}
+    return item
+
+
+def _is_patch_function(item: object) -> bool:
+    return (
+        isinstance(item, dict)
+        and item.get("type") == "function_call"
+        and item.get("name") == "apply_patch"
+    )
+
+
+def _patch_text(value: object) -> str:
+    arguments = tool_arguments(value, limit=_MAX_FRAME_BYTES)
+    if set(arguments) != {"patch"} or not isinstance(arguments["patch"], str):
+        raise ToolWireRejected("Workspace patch function arguments are invalid")
+    return arguments["patch"]
+
+
+def _native_item(item: dict, *, complete: bool) -> dict:
+    if not _is_patch_function(item):
+        return item
+    if item.keys() != {"type", "id", "call_id", "name", "status", "arguments"}:
+        raise ToolWireRejected("Workspace patch function identity is invalid")
+    if not complete and item["arguments"] != "":
+        raise ToolWireRejected("Workspace patch started with unverified input")
+    return {
+        **{key: value for key, value in item.items() if key != "arguments"},
+        "type": "custom_tool_call",
+        "input": _patch_text(item["arguments"]) if complete else "",
+    }
+
+
 def _call_digest(item: dict) -> bytes:
     kind = item["type"]
     value = item[TOOL_INPUT[kind]]
@@ -72,13 +134,24 @@ class _ToolItem:
 
 class _WorkspaceResponse:
     def __init__(self, tools: list[dict], previous_calls: dict[str, bytes]):
-        self._declarations = tools
+        self._native_tools = tools
+        self._declarations = [
+            _patch_function(tool) if tool["name"] == "apply_patch" else tool
+            for tool in tools
+        ]
         self._names = frozenset(tool["name"] for tool in tools)
         self._previous_calls = previous_calls
         self._items: dict[int, _ToolItem] = {}
         self._text_indexes: set[int] = set()
         self._held: list[dict] = []
         self._held_size = 0
+
+    def provider_request(self, body: dict) -> dict:
+        return {
+            **body,
+            "tools": self._declarations,
+            "input": [_provider_input(item) for item in body["input"]],
+        }
 
     def check(self, event: dict) -> None:
         kind = event.get("type")
@@ -112,7 +185,12 @@ class _WorkspaceResponse:
             self._text_indexes.add(index)
             return
         try:
-            validate_workspace_tool_call(item, self._names, complete=complete)
+            if isinstance(item, dict) and item.get("type") == "custom_tool_call":
+                raise ToolWireRejected(
+                    "Workspace provider returned an undeclared tool format"
+                )
+            projected = _native_item(item, complete=complete)
+            validate_workspace_tool_call(projected, self._names, complete=complete)
         except ToolWireRejected as exc:
             raise CodexResponsesRejected(str(exc)) from None
         if not complete:
@@ -208,9 +286,10 @@ class _WorkspaceResponse:
         if event["type"] == "response.completed":
             # CodexResponsesCall emits the terminal only after the SQL receipt.
             for frame in self._held:
-                await publish(frame)
+                native = self._native_event(frame)
+                if native is not None:
+                    await publish(native)
             self._held.clear()
-            await publish(event)
         elif self._items:
             self._held_size += len(canonical(event))
             if self._held_size > _HELD_BYTES:
@@ -218,15 +297,48 @@ class _WorkspaceResponse:
                     "Workspace tool stream exceeds its receipt buffer"
                 )
             self._held.append(event)
-        else:
-            await publish(event)
+            return
+        native = self._native_event(event)
+        if native is not None:
+            await publish(native)
+
+    def _native_event(self, event: dict) -> dict | None:
+        kind = event["type"]
+        if kind in {"response.output_item.added", "response.output_item.done"}:
+            return {
+                **event,
+                "item": _native_item(event["item"], complete=kind.endswith(".done")),
+            }
+        if kind in _TOOL_EVENTS:
+            pending = self._items[event["output_index"]]
+            if _is_patch_function(pending.started):
+                if kind.endswith(".delta"):
+                    # The checked JSON fragments have no native counterpart until complete.
+                    return None
+                return {
+                    **{
+                        key: value for key, value in event.items() if key != "arguments"
+                    },
+                    "type": "response.custom_tool_call_input.done",
+                    "input": _patch_text(event["arguments"]),
+                    "name": "apply_patch",
+                }
+        if kind in {"response.created", "response.completed"}:
+            response = event["response"].copy()
+            if response.get("tools"):
+                response["tools"] = self._native_tools
+            if response.get("output"):
+                response["output"] = [
+                    _native_item(item, complete=True) for item in response["output"]
+                ]
+            return {**event, "response": response}
+        return event
 
     def remember_calls(self) -> None:
         for pending in self._items.values():
             assert pending.finished is not None
-            self._previous_calls[pending.finished["call_id"]] = _call_digest(
-                pending.finished
-            )
+            item = _native_item(pending.finished, complete=True)
+            self._previous_calls[item["call_id"]] = _call_digest(item)
 
 
 class CodexWorkspaceResponsesRelay:
@@ -327,6 +439,9 @@ class CodexWorkspaceResponsesRelay:
                         "Workspace input references an unverified provider tool call"
                     )
             response = _WorkspaceResponse(body["tools"], self._previous_calls)
+            upstream_body = canonical(response.provider_request(body)).encode()
+            if len(upstream_body) > _MAX_REQUEST_BYTES:
+                raise CodexResponsesRejected("Managed workspace request is too large")
             identity = CodexResponsesIdentity(
                 self._task_id,
                 self._session_id,
@@ -363,7 +478,7 @@ class CodexWorkspaceResponsesRelay:
                     open_frames=lambda: open_codex_responses(
                         client,
                         candidate,
-                        json.dumps(body, allow_nan=False).encode(),
+                        upstream_body,
                         read_timeout=self._read_timeout,
                         check_event=response.check,
                     ),

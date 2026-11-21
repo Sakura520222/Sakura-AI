@@ -15,7 +15,11 @@ from backend.services.billing_service import BillingError, BillingService
 from backend.services.codex_responses_meter import CodexResponsesRejected
 from backend.services.codex_workspace_responses import CodexWorkspaceResponsesRelay
 from sandboxer.src.sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
-from sandboxer.src.sakura_ai_sandboxer.codex_workspace_wire import _REVIEWER_FORMAT
+from sandboxer.src.sakura_ai_sandboxer.codex_tool_policy import ToolWireRejected
+from sandboxer.src.sakura_ai_sandboxer.codex_workspace_wire import (
+    _REVIEWER_FORMAT,
+    project_workspace_request,
+)
 from sandboxer.src.sakura_ai_sandboxer.errors import RequestConflictError
 from sandboxer.src.sakura_ai_sandboxer.managed_provider_broker import (
     ProviderBroker,
@@ -45,6 +49,12 @@ CALL = {
     "name": "exec_command",
     "arguments": '{"cmd":"printf fixture"}',
     "status": "completed",
+}
+PATCH_TOOL = {
+    "type": "custom",
+    "name": "apply_patch",
+    "description": "Apply a patch to a fixture file",
+    "format": {"type": "text"},
 }
 
 
@@ -84,6 +94,29 @@ def request(*, reviewer=False, continuation=False):
             else {}
         ),
     }
+
+
+def test_workspace_continuation_accepts_opaque_reasoning_and_completed_text_ids():
+    payload = request(continuation=True)
+    reasoning = {"type": "reasoning", "id": "rs:fixture/1", "summary": []}
+    text = {
+        "type": "message",
+        "id": "msg:fixture/2",
+        "status": "completed",
+        "role": "assistant",
+        "content": [{"type": "output_text", "text": "Updating the file."}],
+    }
+    payload["input"][1:1] = [reasoning, text]
+    tools = frozenset({"exec_command"})
+    result = project_workspace_request(payload, MODEL, CodexApprovalMode.BYPASS, tools)
+    assert result["input"][1] == reasoning
+    assert result["input"][2] == {
+        key: value for key, value in text.items() if key not in {"id", "status"}
+    }
+    assert result["input"][3:] == payload["input"][3:]
+    reasoning["id"] = "rs\nfixture"
+    with pytest.raises(ToolWireRejected, match="input is invalid"):
+        project_workspace_request(payload, MODEL, CodexApprovalMode.BYPASS, tools)
 
 
 @pytest.mark.asyncio
@@ -137,7 +170,7 @@ async def test_broker_exposes_only_an_admitted_workspace_stream_replacement(stee
             await successor
 
 
-def events(ordinal, *, corrupt=False):
+def events(ordinal, *, corrupt=False, call=CALL):
     root = {
         "model": MODEL,
         "id": f"resp-{ordinal}",
@@ -150,22 +183,22 @@ def events(ordinal, *, corrupt=False):
         yield {
             "type": "response.output_item.added",
             **position,
-            "item": {**CALL, "arguments": "", "status": "in_progress"},
+            "item": {**call, "arguments": "", "status": "in_progress"},
         }
         yield {
             "type": "response.function_call_arguments.delta",
             **position,
-            "item_id": CALL["id"],
-            "delta": CALL["arguments"],
+            "item_id": call["id"],
+            "delta": call["arguments"],
         }
         yield {
             "type": "response.function_call_arguments.done",
             **position,
-            "item_id": CALL["id"],
-            "arguments": CALL["arguments"],
+            "item_id": call["id"],
+            "arguments": call["arguments"],
         }
-        yield {"type": "response.output_item.done", **position, "item": CALL}
-        output = [{**CALL, "arguments": "{}"} if corrupt else CALL]
+        yield {"type": "response.output_item.done", **position, "item": call}
+        output = [{**call, "arguments": "{}"} if corrupt else call]
     else:
         text = '{"outcome":"allow"}' if ordinal == 1 else "Fixture completed."
         yield {"type": "response.output_text.delta", "delta": text}
@@ -191,7 +224,7 @@ class _Stream(httpx.AsyncByteStream):
             yield b"data: " + json.dumps(frame).encode() + b"\n\n"
 
 
-def relay():
+def relay(tool_name="exec_command"):
     async def allowed():
         return True
 
@@ -200,7 +233,7 @@ def relay():
         execution_round=2,
         session_id="workspace_fixture",
         mode=CodexApprovalMode.AUTO,
-        allowed_tools=frozenset({"exec_command"}),
+        allowed_tools=frozenset({tool_name}),
         candidate=_upstream_candidate(),
         billing=_CONTEXT,
         check_live=allowed,
@@ -296,17 +329,31 @@ async def test_workspace_reviewer_and_continuation_each_settle_and_never_resend(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["exec_command", "apply_patch"])
 async def test_unverified_workspace_tool_frames_never_reach_the_native_executor(
-    sql_runtime,
+    sql_runtime, tool_name
 ):
     await _price(sql_runtime)
     emitted = []
+    payload = request()
+    call = CALL
+    if tool_name == "apply_patch":
+        payload["tools"] = [PATCH_TOOL]
+        call = {
+            **CALL,
+            "name": tool_name,
+            "arguments": json.dumps(
+                {
+                    "patch": "*** Begin Patch\n*** Add File: fixture.md\n+Fixture\n*** End Patch"
+                }
+            ),
+        }
 
     def upstream(_):
         return httpx.Response(
             200,
             headers={"Content-Type": "text/event-stream"},
-            stream=_Stream(events(0, corrupt=True)),
+            stream=_Stream(events(0, corrupt=True, call=call)),
         )
 
     async def publish(event):
@@ -314,9 +361,9 @@ async def test_unverified_workspace_tool_frames_never_reach_the_native_executor(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
         with bind_billing_context(_CONTEXT):
-            worker = relay()
+            worker = relay(tool_name)
             with pytest.raises(CodexResponsesRejected, match="terminal effect"):
-                await worker.forward(0, request(), client=client, emit=publish)
+                await worker.forward(0, payload, client=client, emit=publish)
             with pytest.raises(CodexResponsesRejected, match="sequence"):
                 await worker.forward(
                     1, request(continuation=True), client=client, emit=publish

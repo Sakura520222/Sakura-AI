@@ -588,7 +588,9 @@ async def test_enrolled_workspace_uses_native_file_approval(
             ).one()
             assert attempt.account_id == candidate.account_id
         assert "format" not in body.get("text", {})
-        assert [tool["name"] for tool in body["tools"]] == ["apply_patch"]
+        assert [(tool["name"], tool["type"]) for tool in body["tools"]] == [
+            ("apply_patch", "function")
+        ]
         if steer and len(sent) == 1:
             return httpx.Response(
                 200,
@@ -601,11 +603,11 @@ async def test_enrolled_workspace_uses_native_file_approval(
             events = _response_events(
                 1,
                 {
-                    "type": "custom_tool_call",
-                    "id": "ctc_workspace_fixture",
+                    "type": "function_call",
+                    "id": "fc_workspace_patch_fixture",
                     "call_id": _CALL_ID,
                     "name": "apply_patch",
-                    "input": _PATCH,
+                    "arguments": json.dumps({"patch": _PATCH}),
                     "status": "completed",
                 },
                 model=model_id,
@@ -615,9 +617,7 @@ async def test_enrolled_workspace_uses_native_file_approval(
             if steer:
                 assert guidance in json.dumps(body["input"])
             outputs = [
-                item
-                for item in body["input"]
-                if item["type"] == "custom_tool_call_output"
+                item for item in body["input"] if item["type"] == "function_call_output"
             ]
             assert [item["call_id"] for item in outputs] == [_CALL_ID]
             events = _response_events(2, model=model_id)

@@ -191,23 +191,42 @@ def _normalized_input(value: object, approved_tools: frozenset[str]) -> list[dic
     pending = {}
     seen = set()
     for item in value:
-        if not isinstance(item, dict) or (
-            item.get("id") is not None and not _identifier(item["id"])
-        ):
+        if not isinstance(item, dict):
             raise ToolWireRejected("Workspace Responses input is invalid")
         kind = item.get("type")
+        identity = item.get("id")
+        if identity is not None:
+            # Responses gateways can use opaque text item IDs. Tool receipts
+            # continue to require the stricter identifiers used by Codex RPC.
+            if kind in ("message", "reasoning"):
+                valid_id = (
+                    isinstance(identity, str)
+                    and 0 < len(identity) <= 255
+                    and identity.isprintable()
+                )
+            else:
+                valid_id = _identifier(identity)
+            if not valid_id:
+                raise ToolWireRejected("Workspace Responses input is invalid")
         if kind == "message":
             content = item.get("content")
             if (
-                item.keys() - {"id", "type", "role", "content", "phase"}
+                item.keys() - {"id", "type", "role", "content", "phase", "status"}
                 or item.get("role") not in ("user", "assistant", "system", "developer")
+                or item.get("status") not in (None, "completed")
                 or not (
                     isinstance(content, str)
                     or _text_parts(content, ("input_text", "output_text"))
                 )
             ):
                 raise ToolWireRejected("Workspace message is not plain text")
-            items.append({key: value for key, value in item.items() if key != "id"})
+            items.append(
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key not in {"id", "status"}
+                }
+            )
             continue
         if kind == "reasoning" and _reasoning_item(item):
             items.append(item)

@@ -184,6 +184,7 @@
 - `e348829a` 的 Web 和 sandboxd 已切换到 SSH 测试实例 `127.0.0.1:18057`，两者通过健康检查。审批 API 拒绝未认证的查询，原有 PostgreSQL 中的三轮 OpenCode 对话、三次用量和一笔扣费通过前后核对。审批权限及过期租约两例另在全新的 PostgreSQL 17 隔离库通过。
 - `3c00a263` 的 Web 和 sandboxd 在同一 PostgreSQL 实例通过健康检查，OpenCode 对话和账单证据通过部署前后核对。定向回归验证 Pi 从请求批准或自动审批切到完全访问后直接执行下一次写操作。后端定向回归通过 186 项，Chromium 通过 50 项，Vitest 通过 129 项。
 - 自定义模型名在 Codex 0.170.0 的通用模型元数据中缺少 `apply_patch`。sandboxd 现在按已绑定的模型 ID 生成私有、只读的原生模型档案，保持原路由和用量身份。55 项 Linux 回归覆盖自定义模型名的真实文件写入、已有原生审批、引导和配置文件隔离，模型响应使用合成夹具。真实 Spark X2.6 网关返回了带用量的文本补丁，本次响应没有触发原生文件写入。[Codex 0.170.0 模型目录协议](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/protocol/src/openai_models.rs)
+- Responses 中继使用标准函数调用承载补丁，并将已核验的工具回执交给原生 Codex。续接兼容真实网关的推理和助理消息标识。使用真实 Spark X2.6 和测试仓库 `736d9fe2` 的隔离 worktree 复验通过。完全访问直接新增唯一的 `acceptance.md`。原生轮次完成，两次实际供应商调用共记录 6,626 输入与 208 输出 Token，隔离账本结算一次。宿主 Git 核对文件内容、工作树和基准提交。GitHub 发布仍待联合验收。[测试仓库快照](https://github.com/Sakura520222/sakura-ai-test/tree/736d9fe21e53f19fa34e566143fc7e8df03f7225)
 
 ## 尚待端到端验收的里程碑
 
