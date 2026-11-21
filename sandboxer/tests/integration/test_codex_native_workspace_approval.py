@@ -4,12 +4,15 @@ import asyncio
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
@@ -24,11 +27,16 @@ from backend.models.agent_team_models import AgentTeamSession, AgentTeamTask
 from backend.models.ai_usage_models import AIUsageRecord
 from backend.models.billing_models import BillingCallAttempt, BillingTransaction
 from backend.models.service_execution_models import ServiceExecutionOwnership
+from backend.services.agent_team import codex_cloud
+from backend.services.agent_team.capability_policy import PolicySnapshot
+from backend.services.agent_team.codex_cloud import CloudCodexAgent, CloudCodexSelection
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
     NativeExecutionAdmission,
+    RuntimeBindingConflict,
 )
 from backend.services.agent_team.execution import execution_workspace_key
+from backend.services.agent_team.iteration_loop import IterationLoopService
 from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.billing_context import bind_billing_context
@@ -498,7 +506,12 @@ async def test_native_review_meter_releases_each_verified_response_once(
 
 
 @pytest.mark.asyncio
-async def test_enrolled_workspace_bypass_writes_without_approval(sql_runtime):
+@pytest.mark.parametrize(
+    "linked_worktree", [False, True], ids=["snapshot", "git-worktree"]
+)
+async def test_enrolled_workspace_bypass_writes_without_approval(
+    sql_runtime, monkeypatch, linked_worktree
+):
     image = os.environ.get("SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE", "")
     if not image or sys.platform != "linux" or os.geteuid() != 0:
         pytest.skip("Requires the pinned managed Codex workspace fixture on Linux")
@@ -570,8 +583,48 @@ async def test_enrolled_workspace_bypass_writes_without_approval(sql_runtime):
     with tempfile.TemporaryDirectory(prefix="s745-codex-ws-", dir="/tmp") as directory:
         root = Path(directory)
         workspaces = root / "workspaces"
-        workspace = workspaces / "owner" / "repo" / "task"
-        workspace.mkdir(parents=True)
+        repo = workspaces / "owner" / "repo"
+        workspace = repo / "worktrees" / "task" if linked_worktree else repo / "task"
+
+        def git(cwd, *args):
+            return subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    f"safe.directory={cwd}",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-C",
+                    str(cwd),
+                    *args,
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        if linked_worktree:
+            base = repo / "base"
+            base.mkdir(parents=True)
+            git(base, "init", "--quiet")
+            (base / "README.md").write_text("Isolated Codex workspace fixture.\n")
+            git(base, "add", "README.md")
+            git(
+                base,
+                "-c",
+                "user.name=Sakura Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "--quiet",
+                "-m",
+                "Fixture",
+            )
+            git(base, "worktree", "add", "--quiet", "--detach", str(workspace), "HEAD")
+            original_pointer = (workspace / ".git").read_bytes()
+            original_head = git(workspace, "rev-parse", "HEAD")
+        else:
+            workspace.mkdir(parents=True)
         runtime = root / "daemon"
         authority = runtime / "codex-authority"
         authority.mkdir(parents=True)
@@ -633,7 +686,7 @@ async def test_enrolled_workspace_bypass_writes_without_approval(sql_runtime):
             db.add(
                 AgentTeamTask(
                     id=task_id,
-                    source_type="manual",
+                    source_type="cloud" if linked_worktree else "manual",
                     title="Enrolled Codex fixture",
                     repo_full_name="owner/repo",
                     repo_owner="owner",
@@ -644,11 +697,12 @@ async def test_enrolled_workspace_bypass_writes_without_approval(sql_runtime):
                     billing_operation_id=owner.operation_id,
                 )
             )
-            db.add(
-                AgentTeamSession(
-                    id=1, task_id=task_id, iteration_number=1, role_name="agent"
+            if not linked_worktree:
+                db.add(
+                    AgentTeamSession(
+                        id=1, task_id=task_id, iteration_number=1, role_name="agent"
+                    )
                 )
-            )
             db.add(
                 ServiceExecutionOwnership(
                     token=owner.token,
@@ -707,35 +761,100 @@ async def test_enrolled_workspace_bypass_writes_without_approval(sql_runtime):
             ):
                 assert enrollment is not None
                 with bind_billing_context(_CONTEXT):
-                    control = enrollment.create_control(
-                        runner,
-                        task_id=task_id,
-                        execution_round=1,
-                        owner=owner,
-                        candidate=candidate,
-                        read_idle=10.0,
-                        session_factory=factory,
-                        workspace_mode=CodexApprovalMode.BYPASS,
-                    )
-                    async with asyncio.timeout(45):
-                        result = await control.run_workspace_turn(
-                            "Write the isolated acceptance document.",
-                            provider_client=client,
-                            on_started=started,
-                            on_effect=observe_effect,
-                            on_delta=observe_delta,
+                    if linked_worktree:
+                        selection = CloudCodexSelection(
+                            backend="codex_app_server",
+                            approval_mode="bypass",
+                            pin=pin,
+                            model_route_id="a" * 64,
                         )
-                    with pytest.raises(CodexResponsesRejected, match="already started"):
-                        await control.run_workspace_turn(
-                            "Replay the isolated acceptance document.",
-                            provider_client=client,
-                            on_started=started,
+                        runtime_route = SimpleNamespace(
+                            enrollment=enrollment,
+                            resolve=AsyncMock(return_value=candidate),
                         )
-            assert result.status == "completed" and "".join(deltas) == _ANSWER
-            assert len(effects) == 1 and effects[0].status == "completed"
+                        monkeypatch.setattr(
+                            codex_cloud,
+                            "load_runtime_policy",
+                            AsyncMock(
+                                return_value=PolicySnapshot("autonomous", "offline")
+                            ),
+                        )
+                        monkeypatch.setattr(
+                            codex_cloud,
+                            "AsyncClient",
+                            partial(
+                                httpx.AsyncClient,
+                                transport=httpx.MockTransport(upstream),
+                            ),
+                        )
+                        loop = IterationLoopService(
+                            workspace,
+                            workspace_service=runner.workspace_service,
+                            task_id=task_id,
+                            checkpoint=service,
+                            execution_runner=runner,
+                            native_agent_factory=partial(
+                                CloudCodexAgent,
+                                runtime=runtime_route,
+                                selection=selection,
+                            ),
+                        )
+                        async with asyncio.timeout(45):
+                            outcome = await loop.run(
+                                "Isolated acceptance",
+                                "Write acceptance.md.",
+                                source_type="cloud",
+                            )
+                        assert outcome.success and outcome.modified_files == [
+                            "acceptance.md"
+                        ]
+                        assert (
+                            outcome.prompt_tokens == 28
+                            and outcome.completion_tokens == 12
+                        )
+                        assert outcome.total_tool_calls == 1
+                        runtime_route.resolve.assert_awaited_once_with(selection)
+                        with pytest.raises(RuntimeBindingConflict, match="saved turn"):
+                            await service.get_resume_cursor()
+                    else:
+                        control = enrollment.create_control(
+                            runner,
+                            task_id=task_id,
+                            execution_round=1,
+                            owner=owner,
+                            candidate=candidate,
+                            read_idle=10.0,
+                            session_factory=factory,
+                            workspace_mode=CodexApprovalMode.BYPASS,
+                        )
+                        async with asyncio.timeout(45):
+                            result = await control.run_workspace_turn(
+                                "Write the isolated acceptance document.",
+                                provider_client=client,
+                                on_started=started,
+                                on_effect=observe_effect,
+                                on_delta=observe_delta,
+                            )
+                        with pytest.raises(
+                            CodexResponsesRejected, match="already started"
+                        ):
+                            await control.run_workspace_turn(
+                                "Replay the isolated acceptance document.",
+                                provider_client=client,
+                                on_started=started,
+                            )
+                        assert (
+                            result.status == "completed" and "".join(deltas) == _ANSWER
+                        )
+                        assert len(effects) == 1 and effects[0].status == "completed"
             assert (
                 workspace / "acceptance.md"
             ).read_text() == "Verified native workspace edit.\n"
+            if linked_worktree:
+                assert (workspace / ".git").read_bytes() == original_pointer
+                assert git(workspace, "rev-parse", "HEAD") == original_head
+                assert git(workspace, "status", "--porcelain") == "?? acceptance.md"
+                assert git(base, "status", "--porcelain") == ""
             assert not list((runtime / "provider").iterdir())
         finally:
             daemon.should_exit = True

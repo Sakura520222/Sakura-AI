@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from backend.core.ai_protocol.models import ResolvedModel
+from backend.core.ai_protocol.models import ResolvedModel, UnifiedUsage
 from backend.core.config import get_settings
 from backend.core.log_sanitizer import sensitive_log_scope
 from backend.services.billing_context import BillingContext
@@ -20,6 +20,7 @@ from backend.services.codex_responses_meter import (
     CodexResponsesCall,
     CodexResponsesIdentity,
     CodexResponsesRejected,
+    _provider_usage,
 )
 from backend.services.codex_responses_upstream import (
     _TEXT_EVENT_TYPES,
@@ -49,6 +50,7 @@ _TOOL_EVENTS = {
     "response.custom_tool_call_input.done": ("custom_tool_call", True),
 }
 _HELD_BYTES = 1024 * 1024
+WorkspaceUsageHandler = Callable[[str, UnifiedUsage | None], Awaitable[None]]
 
 
 def _call_digest(item: dict) -> bytes:
@@ -243,6 +245,7 @@ class CodexWorkspaceResponsesRelay:
         check_live: Callable[[], Awaitable[bool]],
         cancel_event: asyncio.Event,
         read_timeout: float | None = None,
+        on_usage: WorkspaceUsageHandler | None = None,
     ):
         validate_codex_responses_endpoint(candidate)
         if read_timeout is None:
@@ -274,6 +277,7 @@ class CodexWorkspaceResponsesRelay:
         self._check_live = check_live
         self._cancel = cancel_event
         self._read_timeout = read_timeout
+        self._on_usage = on_usage
         self._next_ordinal = 0
         self._active = False
         self._failed = False
@@ -336,6 +340,13 @@ class CodexWorkspaceResponsesRelay:
                 cancel_event=self._cancel,
                 read_timeout=self._read_timeout,
             )
+
+            async def forward_event(event: dict) -> None:
+                if self._on_usage is not None and event["type"] == "response.completed":
+                    usage, _ = _provider_usage(event["response"].get("usage"))
+                    await self._on_usage(identity.request_id, usage)
+                await response.emit(event, emit)
+
             with sensitive_log_scope(
                 candidate.credential, *candidate.endpoint.extra_headers.values()
             ):
@@ -348,7 +359,7 @@ class CodexWorkspaceResponsesRelay:
                         read_timeout=self._read_timeout,
                         check_event=response.check,
                     ),
-                    emit=lambda event: response.emit(event, emit),
+                    emit=forward_event,
                     emit_read_progress=emit_read_progress,
                 )
             response.remember_calls()

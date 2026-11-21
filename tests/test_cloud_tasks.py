@@ -1,6 +1,7 @@
 """Cloud admission, ownership and recovery use the persisted Agent carrier."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -19,12 +20,17 @@ from backend.models.agent_team_models import (
 from backend.models.billing_models import BillingOperation
 from backend.models.webhook_execution_models import WebhookExecutionReceipt
 from backend.services.agent_team import cloud_publication, cloud_tasks
+from backend.services.agent_team.codex_cloud import (
+    CloudCodexOptions,
+    CloudCodexSelection,
+)
 from backend.services.agent_team.manual_dispatch import (
     claim_manual_agent_dispatch,
     manual_dispatch_receipt_id,
 )
 from backend.services.agent_team.pr_service import PRCreationResult
 from backend.services.billing_service import BillingService
+from backend.services.runtime_catalog import ArtifactIdentity, RuntimePin
 from backend.webui.auth import WEBUI_TOKEN_COOKIE_NAME
 from tests.billing_webui_fixtures import pricing_app as pricing_fixture
 from tests.test_billing_usage_attribution import sql_runtime as runtime_fixture
@@ -51,8 +57,9 @@ def source(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("native_selection", [False, True])
 async def test_cloud_submission_replays_without_a_second_task_or_charge(
-    pricing_app, source
+    pricing_app, source, native_selection
 ):
     app, factory, csrf = pricing_app
     app.include_router(router, prefix="/api/v1")
@@ -66,12 +73,45 @@ async def test_cloud_submission_replays_without_a_second_task_or_charge(
         "goal": "Repair the parser's handling of empty input.",
         "base_branch": "main",
     }
+    selection = None
+    if native_selection:
+        body["runtime"] = {"backend": "codex_app_server", "approval_mode": "bypass"}
+        selection = CloudCodexSelection(
+            **body["runtime"],
+            pin=RuntimePin(
+                artifact_id=1,
+                identity=ArtifactIdentity(
+                    backend="codex_app_server",
+                    version="0.170.0",
+                    protocol="jsonl",
+                    digest="sha256:" + "a" * 64,
+                ),
+                admitted_revision=2,
+            ),
+            model_route_id="c" * 64,
+        )
+        app.state.cloud_codex_runtime = SimpleNamespace(
+            admit=AsyncMock(return_value=selection),
+            options=AsyncMock(
+                return_value=CloudCodexOptions(
+                    version=selection.pin.identity.version,
+                    approval_modes=["auto", "bypass"],
+                )
+            ),
+        )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="http://test",
         cookies={WEBUI_TOKEN_COOKIE_NAME: "isolated"},
     ) as client:
         path = "/api/v1/agent/cloud-tasks"
+        options = await client.get(f"{path}/runtime-options")
+        assert options.status_code == 200
+        assert options.json()["codex"] == (
+            {"version": "0.170.0", "approval_modes": ["auto", "bypass"]}
+            if native_selection
+            else None
+        )
         rejected = await client.post(
             path, json=body, headers={"X-CSRF-Token": "invalid"}
         )
@@ -79,13 +119,20 @@ async def test_cloud_submission_replays_without_a_second_task_or_charge(
         headers = {"X-CSRF-Token": csrf}
         first = await client.post(path, json=body, headers=headers)
         repeated = await client.post(path, json=body, headers=headers)
+        different_intent = (
+            {"runtime": {**body["runtime"], "approval_mode": "auto"}}
+            if native_selection
+            else {"goal": "Change the other file."}
+        )
         conflicted = await client.post(
-            path, json={**body, "goal": "Change the other file."}, headers=headers
+            path, json={**body, **different_intent}, headers=headers
         )
 
     assert first.status_code == repeated.status_code == 202
     assert first.json() == repeated.json()
     assert conflicted.status_code == 409
+    if native_selection:
+        app.state.cloud_codex_runtime.admit.assert_awaited_once()
     source.assert_called_once_with("Owner1/Project", "main", 5)
     async with factory() as db:
         task = await db.get(AgentTeamTask, first.json()["task_id"])
@@ -93,6 +140,11 @@ async def test_cloud_submission_replays_without_a_second_task_or_charge(
         assert task.started_by == "owner1"
         assert task.base_commit_sha == "a" * 40
         assert task.source_issue_number == 5
+        assert (
+            CloudCodexSelection.model_validate_json(task.ai_config_snapshot)
+            if task.ai_config_snapshot
+            else None
+        ) == selection
         assert await db.scalar(select(func.count()).select_from(BillingOperation)) == 1
         submission = await db.scalar(select(AgentCloudSubmission))
         assert submission.reference_context == "Issue evidence"

@@ -2141,7 +2141,7 @@ class TrustedGitRunner(LocalExecutionRunner):
             return
         config_args = (
             str(self.git_path),
-            *_git_config_arguments(hooks_dir),
+            *_git_config_arguments(hooks_dir, self.workspace),
             "config",
             "--local",
             "--null",
@@ -2188,7 +2188,7 @@ class TrustedGitRunner(LocalExecutionRunner):
                 ),
                 argv=(
                     str(self.git_path),
-                    *_git_config_arguments(hooks_dir),
+                    *_git_config_arguments(hooks_dir, self.workspace),
                     "config",
                     "--local",
                     "--no-includes",
@@ -2216,7 +2216,7 @@ class TrustedGitRunner(LocalExecutionRunner):
         if any(arg in {"-c", "--config-env", "--ext-diff", "--textconv"} for arg in rest):
             raise ExecutionError("Git argv 包含不可覆盖的配置或 diff 选项")
         safe_args: list[str] = [str(self.git_path)]
-        safe_args.extend(_git_config_arguments(hooks_dir))
+        safe_args.extend(_git_config_arguments(hooks_dir, self.workspace))
         if rest and rest[0].lower() == "diff":
             safe_args.extend((rest[0], "--no-ext-diff", "--no-textconv", *rest[1:]))
         else:
@@ -2471,7 +2471,7 @@ class TrustedGitRunner(LocalExecutionRunner):
                 ),
                 argv=(
                     str(self.git_path),
-                    *_git_config_arguments(hooks_dir),
+                    *_git_config_arguments(hooks_dir, self.workspace),
                     "config",
                     "--local",
                     "--no-includes",
@@ -2922,7 +2922,7 @@ def _looks_like_scp_remote(value: str) -> bool:
     return bool(host_path and ":" in host_path and "/" not in value[:at_index])
 
 
-def _git_config_arguments(hooks_dir: Path) -> tuple[str, ...]:
+def _git_config_arguments(hooks_dir: Path, workspace: Path) -> tuple[str, ...]:
     """生成不可由工作区配置覆盖的 Git 配置参数。"""
 
     # 即使工作区没有声明 core.hooksPath，也必须把真实仓库 hooks 隔离到
@@ -2931,6 +2931,15 @@ def _git_config_arguments(hooks_dir: Path) -> tuple[str, ...]:
     arguments: list[str] = ["-c", f"core.hooksPath={hooks_dir}"]
     for key, value in _GIT_SAFE_CONFIG:
         arguments.extend(("-c", f"{key}={value}"))
+    # The trusted workspace and Git metadata were checked by the caller. A
+    # sandbox handoff can change owner without changing this admitted path.
+    directory = workspace.as_posix()
+    if (
+        os.name == "posix"
+        and workspace.lstat().st_uid != os.geteuid()
+        and not directory.endswith("/*")
+    ):
+        arguments.extend(("-c", f"safe.directory={directory}"))
     return tuple(arguments)
 
 

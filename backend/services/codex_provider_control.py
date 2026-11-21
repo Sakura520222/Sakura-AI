@@ -38,7 +38,10 @@ from backend.services.codex_responses_meter import (
     CodexResponsesRejected,
 )
 from backend.services.codex_workspace_approval import CodexWorkspaceReceipt
-from backend.services.codex_workspace_responses import CodexWorkspaceResponsesRelay
+from backend.services.codex_workspace_responses import (
+    CodexWorkspaceResponsesRelay,
+    WorkspaceUsageHandler,
+)
 from backend.services.managed_agent_scope import managed_agent_task_is_live
 from backend.services.service_execution_capacity import ExecutionOwnership
 from sandboxer.src.sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
@@ -151,6 +154,7 @@ class CodexProviderControl:
         read_tool: CodexReadToolSpec | None = None,
         approved_image_digest: str | None = None,
         workspace_mode: CodexApprovalMode | None = None,
+        workspace_allowed: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         billing = get_billing_context()
         image = (
@@ -193,6 +197,10 @@ class CodexProviderControl:
             or billing is None
             or (approved_image_digest is not None and authority is None)
             or billing.operation_id != owner.operation_id
+            or (
+                workspace_allowed is not None
+                and (workspace_mode is None or not callable(workspace_allowed))
+            )
             or candidate.effective_protocol is not ProtocolFamily.OPENAI_RESPONSES
             or not candidate.account_id
             or not candidate.model.capabilities.token_usage
@@ -220,6 +228,7 @@ class CodexProviderControl:
             raise CodexResponsesRejected("Managed provider admission is invalid")
         self._runner = runner
         self._workspace_mode = workspace_mode
+        self._workspace_allowed = workspace_allowed
         self._task_id = task_id
         self._round = execution_round
         self._chat = chat
@@ -257,6 +266,8 @@ class CodexProviderControl:
         self._workspace_started = False
 
     async def _live(self) -> bool:
+        if self._workspace_allowed is not None and not await self._workspace_allowed():
+            return False
         if self._chat is None:
             assert self._task_id is not None and self._round is not None
             return await managed_agent_task_is_live(
@@ -635,6 +646,7 @@ class CodexProviderControl:
         on_approval: WorkspaceApprovalHandler | None = None,
         on_effect: Callable[[CodexWorkspaceReceipt], Awaitable[None]] | None = None,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
+        on_usage: WorkspaceUsageHandler | None = None,
     ) -> CodexTurnResult:
         """Run an enrolled snapshot with separately metered native Responses requests."""
         if self._workspace_started:
@@ -660,6 +672,7 @@ class CodexProviderControl:
             check_live=self._live,
             cancel_event=asyncio.Event(),
             read_timeout=self._read_idle,
+            on_usage=on_usage,
         )
         self._workspace_started = True
         session = await self.open()

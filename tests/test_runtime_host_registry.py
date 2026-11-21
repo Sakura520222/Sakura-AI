@@ -10,6 +10,7 @@ import pytest
 
 from backend.services import runtime_catalog
 from backend.services import runtime_host_registry as host
+from sandboxer.src.sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
 
 _LOCAL_ID = "sha256:" + "a" * 64
 _OCI = "sha256:" + "b" * 64
@@ -149,6 +150,18 @@ async def test_codex_inventory_uses_the_apps_enrollment_for_this_socket(artifact
     (codex,) = await registry.diagnostics("codex_app_server")
     assert codex.protocol == "jsonl" and codex.local_config_digest == _LOCAL_ID
     assert not codex.protocol_verified
+    artifacts.policy.image_digest = "example.test/codex@" + _OCI
+    artifacts.policy.workspace_modes = frozenset({CodexApprovalMode.ASK})
+    artifacts.proof["manifest_digest"] = _OCI
+    (candidate,) = await registry.list_candidates("codex_app_server")
+    assert not await runtime_catalog.can_select(registry, candidate)
+    artifacts.policy.workspace_modes = frozenset({CodexApprovalMode.BYPASS})
+    assert await runtime_catalog.can_select(registry, candidate)
+    assert not await runtime_catalog.can_select(
+        registry, candidate.model_copy(update={"digest": _LOCAL_ID})
+    )
+    artifacts.policy.current = lambda: False
+    assert not await runtime_catalog.can_select(registry, candidate)
 
 
 @pytest.mark.asyncio

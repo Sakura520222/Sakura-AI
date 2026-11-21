@@ -14,7 +14,7 @@ import asyncio
 import json
 import re
 from datetime import UTC, datetime
-from functools import wraps
+from functools import partial, wraps
 from pathlib import Path
 
 from loguru import logger
@@ -37,12 +37,21 @@ from backend.models.database import utc_now as _utc_now
 from backend.services.agent_team.billing_admission import (
     current_cloud_delivery_generation,
 )
+from backend.services.agent_team.codex_cloud import (
+    CloudCodexAgent,
+    CloudCodexRuntime,
+    CloudCodexSelection,
+)
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
     NativeExecutionAdmission,
     RuntimeBindingConflict,
 )
-from backend.services.agent_team.execution import ExecutionRunner, LocalExecutionRunner
+from backend.services.agent_team.execution import (
+    ExecutionRunner,
+    LocalExecutionRunner,
+    TrustedGitRunner,
+)
 from backend.services.agent_team.git_workspace_service import (
     AgentTeamGitWorkspaceService,
     StalePRHeadError,
@@ -56,6 +65,7 @@ from backend.services.agent_team.submission_context import (
     load_sakura_memory,
     load_skills_context,
 )
+from backend.services.agent_team.tool_scheduler import workspace_barrier
 from backend.services.billing_context import billable_record, get_billing_context
 from backend.services.service_execution_capacity import (
     current_service_execution_ownership,
@@ -224,6 +234,8 @@ def _build_github_pr_url(repo_full_name: str, pr_number: int | None) -> str | No
 class AgentTeamWorker:
     """Agent 专家团队任务处理器 - 完整状态机。"""
 
+    cloud_codex_runtime: CloudCodexRuntime | None = None
+
     async def _create_agent_execution_runner(
         self,
         workspace: Path,
@@ -373,6 +385,7 @@ class AgentTeamWorker:
             task = await self._load_task(task_id)
             is_cloud = task.source_type == AgentTeamSourceType.CLOUD.value
             cloud_reference = None
+            native_agent_factory = None
             if is_cloud:
                 from backend.services.agent_team.cloud_tasks import (
                     require_cloud_task_scope,
@@ -383,6 +396,13 @@ class AgentTeamWorker:
                     watch_cloud_task_control(task, cancel_event)
                 )
                 cloud_reference = await require_cloud_task_scope(task)
+                if snapshot := getattr(task, "ai_config_snapshot", None):
+                    selection = CloudCodexSelection.model_validate_json(snapshot)
+                    if self.cloud_codex_runtime is None:
+                        raise RuntimeBindingConflict("Cloud Codex deployment is unavailable")
+                    native_agent_factory = partial(
+                        CloudCodexAgent, runtime=self.cloud_codex_runtime, selection=selection
+                    )
                 if task.pr_number is not None:
                     from backend.services.agent_team.cloud_ci_repair import (
                         load_ci_repair_rule,
@@ -525,6 +545,9 @@ class AgentTeamWorker:
 
             checkpoint = _native_checkpoint(task, str(workspace), fresh=not resume, cloning=True)
             resume_cursor = await checkpoint.get_resume_cursor() if resume else None
+            native_options = (
+                {"native_agent_factory": native_agent_factory} if native_agent_factory else {}
+            )
             loop_service = IterationLoopService(
                 workspace,
                 workspace_service=git_service.workspace_service,
@@ -533,6 +556,7 @@ class AgentTeamWorker:
                 resume_cursor=resume_cursor,
                 resume_index=task.resume_count or 0,
                 execution_runner=execution_runner,
+                **native_options,
             )
             outcome = await loop_service.run(
                 task_title=task.title,
@@ -639,6 +663,12 @@ class AgentTeamWorker:
                         pr_service,
                         cancel_event,
                     )
+                elif native_agent_factory is not None:
+                    trusted_git = TrustedGitRunner(workspace, git_service.workspace_service)
+                    async with workspace_barrier(str(workspace)).hold(True):
+                        verified_changes = await pr_service._collect_changes_for_api_commit(trusted_git)
+                    if {change.path for change in verified_changes} != set(outcome.modified_files):
+                        raise RuntimeBindingConflict("Native workspace changes differ from the Git receipts")
 
                 # ── Phase 4: PUSHING ──
                 await self._update_task(
@@ -697,12 +727,13 @@ class AgentTeamWorker:
                         cloud_publishing = True
 
                     push_kwargs["before_reference_write"] = before_reference_write
+                    if verified_changes is not None:
+                        push_kwargs["verified_changes"] = verified_changes
                     if ci_rule is not None:
                         from backend.services.agent_team.cloud_ci_repair import (
                             _validate_change_scope,
                         )
 
-                        push_kwargs["verified_changes"] = verified_changes
                         push_kwargs["validate_paths"] = lambda paths: (
                             _validate_change_scope(ci_rule, paths)
                         )

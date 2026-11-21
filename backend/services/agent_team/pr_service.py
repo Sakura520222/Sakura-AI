@@ -115,9 +115,8 @@ class AgentTeamPRService:
         if not push_branch_name:
             raise ValueError("提交目标分支不能为空")
 
-        # Legacy tasks retain their workspace ignore setup. Scoped CI repair
-        # publishes only the change set the policy and verification admitted.
-        if validate_paths is None:
+        # A verified change set must survive publication byte for byte.
+        if validate_paths is None and verified_changes is None:
             await self._ensure_gitignore(executor)
 
         # expected_head_sha 是 direct PR 的 CAS 基线。必须在任何 no-op early
@@ -138,6 +137,8 @@ class AgentTeamPRService:
         # 检查是否有变更
         status_result = await executor.run_args(["git", "status", "--porcelain"])
         if not status_result.stdout.strip():
+            if verified_changes:
+                raise RuntimeError("Workspace changed after verification")
             logger.info("工作区没有变更，跳过 commit")
             if expected_head_sha:
                 await self._verify_expected_remote_head(
@@ -150,7 +151,7 @@ class AgentTeamPRService:
 
         changes = await self._collect_changes_for_api_commit(executor)
         if verified_changes is not None and changes != verified_changes:
-            raise RuntimeError("CI repair workspace changed after verification")
+            raise RuntimeError("Workspace changed after verification")
         if not changes:
             logger.info("工作区没有可通过 API 提交的文件，跳过 commit")
             if expected_head_sha:

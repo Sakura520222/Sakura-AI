@@ -64,3 +64,48 @@ test("cloud tasks retain the same GitHub intent across a submission retry", asyn
     goal: "Fix empty input in the example parser.",
   });
 });
+
+test("the cloud task submits the selected Codex mode", async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
+  await page.route("**/api/v1/agent/cloud-tasks/runtime-options", (route) =>
+    route.fulfill({
+      json: { codex: { version: "0.170.0", approval_modes: ["auto", "bypass"] } },
+    }),
+  );
+  const bodies: { request_id: string; runtime: object }[] = [];
+  await page.route("**/api/v1/agent/cloud-tasks", async (route) => {
+    bodies.push(route.request().postDataJSON());
+    await route.fulfill(
+      bodies.length === 1
+        ? { status: 409, json: { detail: "cloud_task_codex_unavailable" } }
+        : { status: 202, json: { success: true, task_id: 745 } },
+    );
+  });
+  await page.setViewportSize({ width: 390, height: 880 });
+  await page.goto("/app/cloud-tasks");
+  const runtime = page.getByRole("combobox", { name: "Runtime", exact: true });
+  const approval = page.getByRole("combobox", { name: "Approval mode", exact: true });
+  await expect(runtime).toHaveValue("pi");
+  await runtime.selectOption("codex_app_server");
+  await expect(approval).toHaveValue("auto");
+  await approval.selectOption("bypass");
+  await page.getByLabel("GitHub repository").fill("owner/repository");
+  await page.getByLabel("Task goal").fill("Update README.md.");
+  await expect(page.getByText("Codex edits files directly within the task scope.")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: testInfo.outputPath("cloud-codex-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.screenshot({ path: testInfo.outputPath("cloud-codex-desktop.png") });
+  const start = page.getByRole("button", { name: "Start cloud task" });
+  await start.click();
+  await expect(page.getByRole("alert")).toContainText("The Codex workspace configuration changed");
+  await expect(approval).toHaveValue("bypass");
+  await approval.selectOption("auto");
+  await start.click();
+  await expect(page).toHaveURL(/\/app\/agent\/745$/);
+  expect(bodies.map((body) => body.runtime)).toEqual([
+    { backend: "codex_app_server", approval_mode: "bypass" },
+    { backend: "codex_app_server", approval_mode: "auto" },
+  ]);
+  expect(bodies[0].request_id).not.toEqual(bodies[1].request_id);
+});

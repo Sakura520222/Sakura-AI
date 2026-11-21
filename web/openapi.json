@@ -9600,6 +9600,27 @@
         }
       }
     },
+    "/api/v1/agent/cloud-tasks/runtime-options": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Cloud Task Runtime Options",
+        "operationId": "cloud_task_runtime_options_api_v1_agent_cloud_tasks_runtime_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudTaskRuntimeOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent/tasks/from-candidate": {
       "post": {
         "tags": [
@@ -16373,6 +16394,71 @@
         ],
         "title": "ChatOptions"
       },
+      "CloudCodexOptions": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "approval_modes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "bypass"
+              ]
+            },
+            "type": "array",
+            "title": "Approval Modes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "approval_modes"
+        ],
+        "title": "CloudCodexOptions"
+      },
+      "CloudCodexRequest": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "const": "codex_app_server",
+            "title": "Backend"
+          },
+          "approval_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "bypass"
+            ],
+            "title": "Approval Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "backend",
+          "approval_mode"
+        ],
+        "title": "CloudCodexRequest"
+      },
+      "CloudTaskRuntimeOptions": {
+        "properties": {
+          "codex": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudCodexOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "CloudTaskRuntimeOptions"
+      },
       "CodexApprovalMode": {
         "type": "string",
         "enum": [
@@ -16940,6 +17026,16 @@
               }
             ],
             "title": "Issue Number"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudCodexRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,

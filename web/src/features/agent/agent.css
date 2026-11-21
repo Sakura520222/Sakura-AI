@@ -64,6 +64,17 @@
   grid-template-columns: 2fr 1fr 1fr;
   gap: 14px;
 }
+.cloud-task-runtime {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+}
+.cloud-task-runtime p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
 .cloud-task-form label {
   display: grid;
   gap: 7px;
@@ -71,6 +82,7 @@
   font-weight: 550;
 }
 .cloud-task-form input,
+.cloud-task-form select,
 .cloud-task-form textarea {
   width: 100%;
   min-width: 0;

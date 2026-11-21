@@ -2708,7 +2708,9 @@ webui_v2:
   m_1bd9fd9af2d7: Saving…
   m_1c206cff7458: Personal delivery channels & subscriptions
   m_1c2561ded2b9: repositories
+  m_1c7b954d81ae: Codex edits files directly within the task scope.
   m_1c80b00b861c: Continue with GitHub
+  m_1c8d54726aaa: Choose approval mode
   m_1d1733f7f96f: Version pages
   m_1d38050b5b77: Effective limit
   m_1d7fa8a78eec: Queue
@@ -3029,7 +3031,9 @@ webui_v2:
   m_42b377818478: All repositories
   m_42f73cc8da84: Supported
   m_4300d8c2afac: View data table
+  m_430293c22b0b: Codex is unavailable. Choose an available runtime.
   m_4312416ea113: Full analysis
+  m_4320970c9fd3: The Codex workspace configuration changed. Choose an available runtime.
   m_4342da4b13b5: Not set
   m_437c98af7e59: Operation charges
   m_43906f2fcc39: Feasibility
@@ -3090,6 +3094,7 @@ webui_v2:
   m_4a6d17c96f57: Triage, priorities and next steps
   m_4a942fd98407: Save account
   m_4a9889a02cfc: Set model price
+  m_4a989a8d220b: Codex uses native file editing and approvals.
   m_4ae76d182cc7: Set the minimum relevance score for retaining reranked results.
   m_4af05344a3bb: Clear protected content
   m_4af6a4122086: records
@@ -3790,6 +3795,7 @@ webui_v2:
   m_a290d5147baf: This removes local worktrees not used by active tasks, including uncommitted files.
   m_a2d3e6ea626d: Authenticator disabled
   m_a2e626bae524: Primary {0}/{1} · Fallback [{2}]
+  m_a324eaf95fb0: Approval mode
   m_a33b2db3c941: This changes the account verification methods and records a security audit event.
   m_a344d59dfba9: Operation ID
   m_a3677e5375e6: Needs verification

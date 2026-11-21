@@ -31,6 +31,7 @@ from sandboxer.src.sakura_ai_sandboxer.claude_enrollment import (
     ClaudeEnrollment,
     load_claude_enrollment,
 )
+from sandboxer.src.sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
 from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import (
     PINNED_RELEASE,
     CodexEnrollment,
@@ -219,6 +220,19 @@ class SandboxRuntimeHostRegistry:
         return None
 
     async def can_route(self, identity: ArtifactIdentity) -> bool:
+        if identity.backend == "codex_app_server":
+            policy = self._codex
+            if policy is None or not policy.workspace_modes.intersection(
+                {CodexApprovalMode.AUTO, CodexApprovalMode.BYPASS}
+            ):
+                return False
+            _, separator, manifest = policy.image_digest.partition("@")
+            return bool(
+                separator
+                and identity.digest == manifest
+                and (identity.version, identity.protocol) == _IDENTITIES["codex_app_server"]
+                and policy.current()
+            )
         if identity.backend != "opencode" or self._opencode_factory is None:
             return False
         policy = self._opencode_factory.policy

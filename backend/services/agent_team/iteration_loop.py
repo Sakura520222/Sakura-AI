@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from loguru import logger
 
@@ -41,6 +42,9 @@ from backend.services.agent_team.prompt_config import (
 from backend.services.agent_team.tool_scheduler import workspace_barrier
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.ai_reviewer.token_tracker import TokenTracker
+
+if TYPE_CHECKING:
+    from backend.services.agent_team.codex_cloud import CloudCodexAgent
 
 
 @dataclass
@@ -86,6 +90,7 @@ class IterationLoopService:
         resume_cursor: ResumeCursor | None = None,
         resume_index: int = 0,
         execution_runner: ExecutionRunner | None = None,
+        native_agent_factory: Callable[..., CloudCodexAgent] | None = None,
     ):
         self.workspace_service = workspace_service or AgentTeamWorkspaceService()
         self.workspace = self.workspace_service.resolve_inside_workspace(workspace)
@@ -98,8 +103,9 @@ class IterationLoopService:
         self.resume_cursor = resume_cursor
         self.resume_index = resume_index
         self.execution_runner = execution_runner
+        self.native_agent_factory = native_agent_factory
         self.conversation_context = AgentTeamConversationContextService(task_id)
-        self._active_agent: FullStackExpertAgent | None = None
+        self._active_agent: FullStackExpertAgent | CloudCodexAgent | None = None
 
     async def run(
         self,
@@ -178,7 +184,7 @@ class IterationLoopService:
             "agent",
             run_number,
             resume_cursor,
-            FullStackExpertAgent,
+            self.native_agent_factory or FullStackExpertAgent,
             initial_user_message=(
                 initial_user_message
                 if resume_cursor and resume_cursor.role_name == "fullstack"
@@ -197,24 +203,30 @@ class IterationLoopService:
                     )
                 except Exception as exc:
                     logger.warning("保存 Agent 依赖安装诊断失败: {}", exc)
-            result = await agent.execute(
-                task_title=task_title,
-                task_summary=task_summary,
-                source_type=source_type,
-                source_issue_number=source_issue_number,
-                sakura_memory=sakura_memory,
-                skills_summary=skills_summary,
-                skills_context=skills_context,
-                reference_context=reference_context,
-                feedback=initial_feedback,
-                handoff_context=execution_context,
-                role_memory_context="",
-                iteration=run_number,
-                cancel_check=cancel_check,
-                guidance_callback=self._consume_pending_prompts,
-                guidance_ack_callback=self._ack_pending_prompts,
-                cancel_event=cancel_event,
+            workspace_lock = (
+                workspace_barrier(str(self.workspace)).hold(True)
+                if self.native_agent_factory is not None
+                else nullcontext()
             )
+            async with workspace_lock:
+                result = await agent.execute(
+                    task_title=task_title,
+                    task_summary=task_summary,
+                    source_type=source_type,
+                    source_issue_number=source_issue_number,
+                    sakura_memory=sakura_memory,
+                    skills_summary=skills_summary,
+                    skills_context=skills_context,
+                    reference_context=reference_context,
+                    feedback=initial_feedback,
+                    handoff_context=execution_context,
+                    role_memory_context="",
+                    iteration=run_number,
+                    cancel_check=cancel_check,
+                    guidance_callback=self._consume_pending_prompts,
+                    guidance_ack_callback=self._ack_pending_prompts,
+                    cancel_event=cancel_event,
+                )
             if (
                 result.success
                 and not (cancel_event and cancel_event.is_set())
@@ -231,9 +243,15 @@ class IterationLoopService:
                         "Agent completion Git accounting failed: {}", type(exc).__name__
                     )
                     raise RuntimeError("agent_workspace_changes_unavailable") from None
-                result.modified_files = sorted(
-                    set(result.modified_files) | set(changes)
-                )
+                if self.native_agent_factory is None:
+                    result.modified_files = sorted(set(result.modified_files) | set(changes))
+                elif set(changes) <= set(result.modified_files):
+                    result.modified_files = sorted(changes)
+                else:
+                    result = replace(
+                        result, success=False, modified_files=sorted(changes),
+                        error="reconciliation_required",
+                    )
             if cancel_event and cancel_event.is_set():
                 result = replace(
                     result, success=False, summary="任务已取消", error="cancelled"
@@ -378,9 +396,9 @@ class IterationLoopService:
         role_name: str,
         iteration: int,
         resume_cursor: ResumeCursor | None,
-        agent_class: type[FullStackExpertAgent] = FullStackExpertAgent,
+        agent_class: Callable[..., FullStackExpertAgent | CloudCodexAgent] = FullStackExpertAgent,
         initial_user_message: str | None = None,
-    ) -> FullStackExpertAgent:
+    ) -> FullStackExpertAgent | CloudCodexAgent:
         """Create/resume the single Agent session.
 
         ``fullstack`` and ``reviewer`` cursors are historical input only. They

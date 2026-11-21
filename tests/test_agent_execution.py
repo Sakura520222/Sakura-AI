@@ -349,10 +349,11 @@ async def test_trusted_git_rejects_executable_local_config_before_token(
     tmp_path, monkeypatch, config_text
 ):
     service, workspace = _workspace(tmp_path)
-    git_dir = workspace / ".git"
-    git_dir.mkdir()
-    (git_dir / "config").write_text(config_text, encoding="utf-8")
     runner = TrustedGitRunner(workspace, service)
+    await runner.run_args(["git", "init"])
+    git_config = workspace / ".git" / "config"
+    with git_config.open("a", encoding="utf-8") as handle:
+        handle.write("\n" + config_text)
 
     def token_must_not_be_created(_token):
         raise AssertionError("unsafe local config must fail before askpass")
@@ -360,7 +361,7 @@ async def test_trusted_git_rejects_executable_local_config_before_token(
     monkeypatch.setattr(runner, "_create_askpass", token_must_not_be_created)
     with pytest.raises(ExecutionError, match="Git 配置"):
         await runner.run_args(
-            ["git", "fetch"],
+            ["git", "fetch", "origin"],
             credential_token="secret-token",
             trusted_expected_remote="https://github.com/owner/repo.git",
         )
@@ -444,7 +445,7 @@ async def test_trusted_git_rejects_metadata_symlink_without_token(tmp_path):
     with pytest.raises(ExecutionError, match="symlink/reparse"):
         await runner.execute(
             ExecutionRequest(
-                workspace_key=str(workspace),
+                workspace_key=execution_module.execution_workspace_key(workspace, service),
                 argv=("git", "rev-parse", "HEAD"),
                 profile=ExecutionProfile.TRUSTED_CONTROL,
             )
@@ -465,7 +466,7 @@ async def test_trusted_git_rejects_object_alternates_without_token(tmp_path):
     with pytest.raises(ExecutionError, match="alternates"):
         await runner.execute(
             ExecutionRequest(
-                workspace_key=str(workspace),
+                workspace_key=execution_module.execution_workspace_key(workspace, service),
                 argv=("git", "diff", "--stat"),
                 profile=ExecutionProfile.TRUSTED_CONTROL,
             )

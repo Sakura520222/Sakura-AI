@@ -656,6 +656,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         managed: bool = False,
         provider_socket: ProviderSocket | None = None,
         init_backend: str | None = None,
+        hide_git_pointer: bool = False,
     ) -> tuple[str, ...]:
         if init_backend is not None and (not managed or not read_only or network != "none"):
             raise InvalidRequestError("runtime initialization requires the offline read-only profile")
@@ -749,6 +750,12 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 # keeping the propagation policy explicit.
                 f"type=bind,src={source},dst={CONTAINER_WORKSPACE},{workspace_flags}bind-propagation=rprivate",
             ))
+            if hide_git_pointer:
+                argv.extend((
+                    "--mount",
+                    f"type=bind,src=/dev/null,dst={CONTAINER_WORKSPACE}/.git,"
+                    "readonly,bind-propagation=rprivate",
+                ))
         elif (
             not managed
             or git_mount_plan is not None
@@ -1154,10 +1161,20 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         await self._acquire_workspace_lease(request_id, snapshot, exclusive=True)
         try:
             self._verify_managed_snapshot(snapshot, cancel_event)
-            if workspace_edit and any(
-                os.path.lexists(snapshot.path / name) for name in (".git", ".codex")
-            ):
-                raise RuntimeUnavailableError("managed Codex requires a prepared editable snapshot")
+            hide_git_pointer = False
+            if workspace_edit:
+                if os.path.lexists(snapshot.path / ".codex"):
+                    raise RuntimeUnavailableError("managed Codex requires a workspace without project runtime configuration")
+                if os.path.lexists(snapshot.path / ".git"):
+                    try:
+                        worktree = self._resolve_git_mount_plan(snapshot.path)
+                    except WorkspaceResolutionError as exc:
+                        raise RuntimeUnavailableError("managed Codex requires an admitted Git worktree") from exc
+                    if worktree is None:
+                        raise RuntimeUnavailableError("managed Codex requires an admitted Git worktree")
+                    # The App owns Git publication. Mask the linked worktree
+                    # pointer and leave all Git metadata outside the mount.
+                    hide_git_pointer = True
             image = await self._inspect_managed_image(reference, deadline, backend=backend)
             mount_workspace = (
                 workspace_edit
@@ -1209,6 +1226,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 managed=True,
                 provider_socket=provider_socket,
                 init_backend=backend if initialization else None,
+                hide_git_pointer=hide_git_pointer,
             )
             self._verify_managed_snapshot(snapshot, cancel_event)
             if init_enrollment is not None and not init_enrollment.current():

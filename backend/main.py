@@ -231,6 +231,7 @@ async def lifespan(app: FastAPI):
         quota_reset_scheduler = None
         star_aid_scheduler = None
         update_checker = None
+        cloud_dispatch_enabled = False
 
         bootstrap_mode = is_bootstrap_mode()
         if not bootstrap_mode:
@@ -371,9 +372,6 @@ async def lifespan(app: FastAPI):
                     create_registered_background_task(
                         config_runtime_sync.run(), "configuration_sync"
                     )
-                    from backend.services.agent_team.cloud_tasks import (
-                        run_cloud_task_dispatcher,
-                    )
                     from backend.services.repository_memory_service import (
                         recover_repository_memory,
                     )
@@ -386,9 +384,7 @@ async def lifespan(app: FastAPI):
                             resume_queued_deliveries(), "webhook.review_recovery"
                         )
                     )
-                    create_registered_background_task(
-                        run_cloud_task_dispatcher(), "agent.cloud_dispatch"
-                    )
+                    cloud_dispatch_enabled = True
                     create_registered_background_task(
                         recover_repository_memory(), "memory.repository_recovery"
                     )
@@ -604,9 +600,12 @@ async def lifespan(app: FastAPI):
             _format_duration(_startup_duration),
         )
 
+        from backend.services.agent_team.cloud_tasks import run_cloud_task_dispatcher
+        from backend.services.agent_team.codex_cloud import CloudCodexRuntime
         from backend.services.codex_deployment import app_codex_enrollment
         from backend.services.opencode_deployment import app_opencode_enrollment
         from backend.services.runtime_host_registry import create_runtime_host_registry
+        from backend.workers.agent_team_worker import get_worker
 
         socket_path = (
             None if bootstrap_mode else getattr(settings, "agent_team_sandbox_socket", None)
@@ -617,12 +616,29 @@ async def lifespan(app: FastAPI):
         ):
             app.state.codex_enrollment = codex_enrollment
             app.state.opencode_enrollment = opencode_enrollment
-            app.state.runtime_host_registry = create_runtime_host_registry(
+            registry = create_runtime_host_registry(
                 socket_path, codex_enrollment, opencode_enrollment
             )
+            app.state.runtime_host_registry = registry
+            cloud_codex = (
+                CloudCodexRuntime(codex_enrollment, registry)
+                if codex_enrollment is not None and registry is not None
+                else None
+            )
+            app.state.cloud_codex_runtime = cloud_codex
+            worker = get_worker() if cloud_codex is not None else None
+            if worker is not None:
+                worker.cloud_codex_runtime = cloud_codex
             try:
+                if cloud_dispatch_enabled:
+                    create_registered_background_task(
+                        run_cloud_task_dispatcher(), "agent.cloud_dispatch"
+                    )
                 yield
             finally:
+                if worker is not None:
+                    worker.cloud_codex_runtime = None
+                app.state.cloud_codex_runtime = None
                 app.state.codex_enrollment = None
                 app.state.opencode_enrollment = None
                 app.state.runtime_host_registry = None

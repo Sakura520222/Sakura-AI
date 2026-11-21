@@ -32,6 +32,7 @@ from backend.models.agent_team_models import (
 from backend.models.billing_models import BillingOperation
 from backend.models.telegram_models import TelegramUser
 from backend.models.webhook_execution_models import WebhookExecutionReceipt
+from backend.services.agent_team.codex_cloud import CloudCodexRequest, CloudCodexRuntime
 from backend.services.agent_team.manual_dispatch import stage_manual_agent_dispatch
 from backend.services.agent_team.submission_context import build_issue_context_markdown
 from backend.services.billing_service import BillingError, BillingService
@@ -41,6 +42,7 @@ from backend.services.database_reset_runtime_service import (
 from backend.services.github_user_authorization_service import (
     GitHubUserAuthorizationService,
 )
+from backend.services.runtime_catalog import CatalogError
 from backend.services.service_execution_capacity import (
     has_live_service_execution_ownership,
 )
@@ -280,6 +282,8 @@ async def create_cloud_task(
     goal: str,
     base_branch: str | None = None,
     issue_number: int | None = None,
+    runtime: CloudCodexRequest | None = None,
+    codex_runtime: CloudCodexRuntime | None = None,
 ) -> int:
     """Persist the task, billing admission and dispatch handoff together."""
     from backend.services.agent_team.api_operations import (
@@ -300,11 +304,10 @@ async def create_cloud_task(
 
     actor_id = int(user["user_id"])
     request_key = hashlib.sha256(f"{actor_id}:{request_id}".encode()).hexdigest()
-    digest = hashlib.sha256(
-        json.dumps(
-            (repo_full_name.casefold(), base_branch, issue_number, goal)
-        ).encode()
-    ).hexdigest()
+    intent = (repo_full_name.casefold(), base_branch, issue_number, goal)
+    if runtime is not None:
+        intent += (runtime.model_dump(mode="json"),)
+    digest = hashlib.sha256(json.dumps(intent).encode()).hexdigest()
     existing = await _existing_submission(db, request_key, digest, actor_id)
     if existing is not None:
         return existing
@@ -334,6 +337,18 @@ async def create_cloud_task(
         billing_platform_reason="administrator_agent_task" if admin else None,
     )
     try:
+        if runtime is not None:
+            if codex_runtime is None:
+                raise CloudTaskError(409, "cloud_task_codex_unavailable")
+            try:
+                selection = await codex_runtime.admit(db, runtime)
+            except CatalogError as exc:
+                code = (
+                    exc.code if exc.code.startswith("cloud_task_codex_")
+                    else "cloud_task_codex_unavailable"
+                )
+                raise CloudTaskError(exc.status, code) from exc
+            task.ai_config_snapshot = selection.model_dump_json()
         db.add(task)
         await db.flush()
         db.add(

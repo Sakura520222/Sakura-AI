@@ -3581,6 +3581,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/cloud-tasks/runtime-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cloud Task Runtime Options */
+        get: operations["cloud_task_runtime_options_api_v1_agent_cloud_tasks_runtime_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/tasks/from-candidate": {
         parameters: {
             query?: never;
@@ -5724,6 +5741,30 @@ export interface components {
              */
             default_approval_mode: "ask" | "auto" | "bypass";
         };
+        /** CloudCodexOptions */
+        CloudCodexOptions: {
+            /** Version */
+            version: string;
+            /** Approval Modes */
+            approval_modes: ("auto" | "bypass")[];
+        };
+        /** CloudCodexRequest */
+        CloudCodexRequest: {
+            /**
+             * Backend
+             * @constant
+             */
+            backend: "codex_app_server";
+            /**
+             * Approval Mode
+             * @enum {string}
+             */
+            approval_mode: "auto" | "bypass";
+        };
+        /** CloudTaskRuntimeOptions */
+        CloudTaskRuntimeOptions: {
+            codex?: components["schemas"]["CloudCodexOptions"] | null;
+        };
         /**
          * CodexApprovalMode
          * @enum {string}
@@ -5931,6 +5972,7 @@ export interface components {
             base_branch?: string | null;
             /** Issue Number */
             issue_number?: number | null;
+            runtime?: components["schemas"]["CloudCodexRequest"] | null;
         };
         /** CreateCloudTaskResponse */
         CreateCloudTaskResponse: {
@@ -14010,6 +14052,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cloud_task_runtime_options_api_v1_agent_cloud_tasks_runtime_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudTaskRuntimeOptions"];
                 };
             };
         };

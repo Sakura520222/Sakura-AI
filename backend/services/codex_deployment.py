@@ -38,6 +38,7 @@ class AppCodexEnrollment:
         session_factory=None,
         read_tool=None,
         workspace_mode: CodexApprovalMode | None = None,
+        workspace_allowed=None,
     ):
         from backend.services.codex_provider_control import CodexProviderControl
 
@@ -71,6 +72,7 @@ class AppCodexEnrollment:
             read_tool=read_tool,
             approved_image_digest=image,
             workspace_mode=workspace_mode,
+            workspace_allowed=workspace_allowed,
         )
 
 

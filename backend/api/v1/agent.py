@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,7 @@ from backend.services.agent_team.cloud_tasks import (
     create_cloud_task,
     pause_cloud_task,
 )
+from backend.services.agent_team.codex_cloud import CloudCodexOptions, CloudCodexRequest
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
 )
@@ -166,6 +167,7 @@ class CreateCloudTask(BaseModel):
     goal: str = Field(min_length=1, max_length=12000)
     base_branch: str | None = Field(default=None, max_length=255)
     issue_number: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
+    runtime: CloudCodexRequest | None = None
 
 
 class CreateCloudTaskResponse(BaseModel):
@@ -368,14 +370,33 @@ async def create_issue_task(
 )
 async def submit_cloud_task(
     body: CreateCloudTask,
+    request: Request,
     user: dict = Depends(require_api_auth),
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        task_id = await create_cloud_task(db, user, **body.model_dump())
+        task_id = await create_cloud_task(
+            db, user, **body.model_dump(exclude={"runtime"}),
+            runtime=body.runtime,
+            codex_runtime=getattr(request.app.state, "cloud_codex_runtime", None),
+        )
     except CloudTaskError as exc:
         raise HTTPException(exc.status, exc.code) from exc
     return CreateCloudTaskResponse(task_id=task_id)
+
+
+class CloudTaskRuntimeOptions(BaseModel):
+    codex: CloudCodexOptions | None = None
+
+
+@router.get("/cloud-tasks/runtime-options", response_model=CloudTaskRuntimeOptions)
+async def cloud_task_runtime_options(
+    request: Request,
+    user: dict = Depends(require_api_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    runtime = getattr(request.app.state, "cloud_codex_runtime", None)
+    return CloudTaskRuntimeOptions(codex=await runtime.options(db) if runtime else None)
 
 
 @router.post("/tasks/from-candidate")
