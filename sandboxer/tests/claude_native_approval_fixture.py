@@ -174,8 +174,9 @@ def _result_shape(value, depth=0):
 
 
 class _Scenario:
-    def __init__(self, allow):
+    def __init__(self, allow, *, ask=True):
         self.allow = allow
+        self.ask = ask
         self.approvals = 0
         self.granted = False
         self.host_calls = 0
@@ -199,7 +200,8 @@ class _Scenario:
             require(not calls and not results, "unexpected_first_leg_tool_history")
         else:
             require(
-                len(calls) == len(results) == self.approvals == 1
+                len(calls) == len(results) == 1
+                and self.approvals == int(self.ask)
                 and self.host_calls == int(self.allow),
                 "unexpected_tool_history",
             )
@@ -272,7 +274,7 @@ class _Scenario:
             await writer.wait_closed()
 
 
-async def _exercise(allow):
+async def _exercise(allow, *, mode="default"):
     from claude_agent_sdk import (
         AssistantMessage,
         ClaudeAgentOptions,
@@ -287,7 +289,8 @@ async def _exercise(allow):
         tool,
     )
 
-    case = _Scenario(allow)
+    ask = mode == "default"
+    case = _Scenario(allow, ask=ask)
     session_id = str(uuid4())
     phase = "initialization"
     usage = []
@@ -296,7 +299,8 @@ async def _exercise(allow):
     async def permission(name, arguments, context):
         case.approvals += 1
         require(
-            case.requests == 1
+            ask
+            and case.requests == 1
             and case.approvals == 1
             and case.host_calls == 0
             and name == _TOOL
@@ -318,7 +322,10 @@ async def _exercise(allow):
     async def add(arguments):
         case.host_calls += 1
         require(
-            case.granted and case.host_calls == 1 and arguments == _INPUT,
+            case.requests == 1
+            and case.host_calls == 1
+            and arguments == _INPUT
+            and (case.granted if ask else case.approvals == 0),
             "unapproved_host_tool_call",
         )
         case.granted = False
@@ -337,14 +344,17 @@ async def _exercise(allow):
             system_prompt="Call the single bundled fixture tool.",
             model=_MODEL,
             session_id=session_id,
-            permission_mode="default",
+            permission_mode=mode,
             can_use_tool=permission,
             tools=[],
             allowed_tools=[],
             setting_sources=[],
             mcp_servers={_SERVER: create_sdk_mcp_server(_SERVER, tools=[add])},
             settings=json.dumps(
-                {"disableAllHooks": True, "permissions": {"ask": [_TOOL]}}
+                {
+                    "disableAllHooks": True,
+                    **({"permissions": {"ask": [_TOOL]}} if ask else {}),
+                }
             ),
             extra_args={
                 "strict-mcp-config": None,
@@ -367,8 +377,8 @@ async def _exercise(allow):
                 info = await client.get_server_info()
                 require(
                     isinstance(info, dict)
-                    and info.get("current_permission_mode") == "default",
-                    "native_ask_mode_unverified",
+                    and info.get("current_permission_mode") == mode,
+                    "native_permission_mode_unverified",
                 )
                 phase = "turn"
                 await client.query(_PROMPT, session_id=session_id)
@@ -379,7 +389,7 @@ async def _exercise(allow):
                         require(
                             not init_seen
                             and message.data.get("session_id") == session_id
-                            and message.data.get("permissionMode") == "default"
+                            and message.data.get("permissionMode") == mode
                             and message.data.get("claude_code_version") == "2.1.328"
                             and message.data.get("tools") == [_TOOL],
                             "native_init_scope",
@@ -426,7 +436,7 @@ async def _exercise(allow):
         "native_per_request_usage",
     )
     require(
-        (case.approvals, case.host_calls, case.requests) == (1, int(allow), 2),
+        (case.approvals, case.host_calls, case.requests) == (int(ask), int(allow), 2),
         "unexpected_permission_counts",
     )
     return {
@@ -454,7 +464,11 @@ async def _main():
     require(__version__ == "0.2.185", "native_sdk_version")
     print(
         json.dumps(
-            {"approved": await _exercise(True), "denied": await _exercise(False)}
+            {
+                "approved": await _exercise(True),
+                "denied": await _exercise(False),
+                "bypass": await _exercise(True, mode="bypassPermissions"),
+            }
         )
     )
 

@@ -22,6 +22,8 @@ PR 审查同样使用 Pi 调度模型和工具轮次。每轮模型调用继续�
 
 受管诊断可以初始化官方 Claude Agent SDK 0.2.185 wheel 内的 Claude Code CLI 2.1.328。可选的 `claude-enrollment.json` 沿用 OpenCode 控制目录、身份和字段约束，`schema` 为 `sakura-claude-code-init-v1`，`release` 为 `0.2.185`。探针持有已授权工作区的租约，镜像内使用空的 `/workspace` 和独立配置目录。sandboxd 只接受一次固定初始化并核对清理结果。隔离测试验证了只读根文件系统、禁用网络、非 root 和无挂载。
 
+断网 SDK 夹具提供单个 MCP 工具。`default` 场景验证人工批准执行一次、人工拒绝时执行零次。`bypassPermissions` 场景直接执行一次，审批回调触发零次。三种场景都核对原生模式回执、工具调用 ID、参数和用量，模型流由夹具提供。[Claude Agent SDK 审批模式](https://code.claude.com/docs/en/agent-sdk/permissions)
+
 当前宿主目录可以验证制品，显式探针可以验证 SDK 控制握手。完整任务调度仍需要模型入口、计费证据和工具能力验证。
 
 ## 完成、并发与取消

@@ -185,6 +185,8 @@
 - `3c00a263` 的 Web 和 sandboxd 在同一 PostgreSQL 实例通过健康检查，OpenCode 对话和账单证据通过部署前后核对。定向回归验证 Pi 从请求批准或自动审批切到完全访问后直接执行下一次写操作。后端定向回归通过 186 项，Chromium 通过 50 项，Vitest 通过 129 项。
 - 自定义模型名在 Codex 0.170.0 的通用模型元数据中缺少 `apply_patch`。sandboxd 现在按已绑定的模型 ID 生成私有、只读的原生模型档案，保持原路由和用量身份。55 项 Linux 回归覆盖自定义模型名的真实文件写入、已有原生审批、引导和配置文件隔离，模型响应使用合成夹具。真实 Spark X2.6 网关返回了带用量的文本补丁，本次响应没有触发原生文件写入。[Codex 0.170.0 模型目录协议](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/protocol/src/openai_models.rs)
 - Responses 中继使用标准函数调用承载补丁，并将已核验的工具回执交给原生 Codex。续接兼容真实网关的推理和助理消息标识。使用真实 Spark X2.6 和测试仓库 `736d9fe2` 的隔离 worktree 复验通过。完全访问直接新增唯一的 `acceptance.md`。原生轮次完成，两次实际供应商调用共记录 6,626 输入与 208 输出 Token，隔离账本结算一次。宿主 Git 核对文件内容、工作树和基准提交。GitHub 发布仍待联合验收。[测试仓库快照](https://github.com/Sakura520222/sakura-ai-test/tree/736d9fe21e53f19fa34e566143fc7e8df03f7225)
+- `cbcc7f97` 的 Web 和 sandboxd 部署到 `ssh server` 的 PostgreSQL 隔离实例 `127.0.0.1:18057`。镜像均核对提交标识，启动探针和运行时权限检查通过。部署前后保留同一组三轮 OpenCode 对话、三条用量回执和一笔 90,600 微 Credits 扣费。此版本通过 55 项 Linux 原生回归与 109 项后端定向回归，后者有 1 项按环境条件跳过。
+- 断网容器用官方 Claude Agent SDK 0.2.185 与 Claude Code 2.1.328 验证一个固定 MCP 工具。`default` 经批准执行一次、拒绝后不执行，`bypassPermissions` 直接执行一次且无审批回调。14 项回归通过，模型响应为合成夹具。Claude Code 的产品调度仍待接入。[Claude Agent SDK 审批模式](https://code.claude.com/docs/en/agent-sdk/permissions)
 
 ## 尚待端到端验收的里程碑
 

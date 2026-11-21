@@ -111,7 +111,7 @@ def test_claude_fixture_checks_denial_and_resists_a_third_messages_request():
     not _IMAGE or not _WHEEL or sys.platform != "linux" or not shutil.which("docker"),
     reason="Set an existing Sakura app image ID and pinned Linux Claude SDK wheel",
 )
-def test_pinned_claude_ask_approval_runs_one_exact_tool_and_denial_runs_none():
+def test_pinned_claude_honors_manual_decisions_and_runs_directly_with_bypass():
     assert re.fullmatch(r"sha256:[a-f0-9]{64}", _IMAGE)
     platform = subprocess.check_output(
         ["docker", "image", "inspect", "--format={{.Os}}/{{.Architecture}}", _IMAGE],
@@ -188,10 +188,14 @@ def test_pinned_claude_ask_approval_runs_one_exact_tool_and_denial_runs_none():
         pytest.fail(f"Native Claude permission fixture failed at {safe}", pytrace=False)
     assert evidence == {
         decision: {
-            "approval_callbacks": 1,
+            "approval_callbacks": approvals,
             "host_calls": expected,
             "messages_requests": 2,
             "synthetic_usage": [[13, 3], [21, 4]],
         }
-        for decision, expected in (("approved", 1), ("denied", 0))
+        for decision, approvals, expected in (
+            ("approved", 1, 1),
+            ("denied", 1, 0),
+            ("bypass", 0, 1),
+        )
     }
