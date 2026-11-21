@@ -116,7 +116,7 @@ class LifecycleHooks:
         plan=None,
         workspace_locked=False,
         audit_only=False,
-    ):
+    ) -> tuple[str, ...]:
         await self.audit(
             {
                 "kind": "lifecycle",
@@ -130,6 +130,7 @@ class LifecycleHooks:
         if plan is not None and hooks != tuple(h for h in plan if h.event == event):
             raise HookFailure("hook_configuration_changed")
         failures = []
+        passed_commands = []
         for hook in hooks:
             if audit_only and hook.kind == "command":
                 continue
@@ -184,8 +185,11 @@ class LifecycleHooks:
                     f"{hook.id}: {reason}"
                     + (f"\nUntrusted hook output:\n{evidence}" if evidence else "")
                 )
+            if hook.kind == "command" and not reason:
+                passed_commands.append(hook.id)
         if failures:
             raise HookFailure("\n".join(failures))
+        return tuple(passed_commands)
 
     async def _command(self, hook, ctx, tool_call_id):
         decision = await self.capabilities.check(

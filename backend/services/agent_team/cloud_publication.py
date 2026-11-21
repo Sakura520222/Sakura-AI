@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import timedelta
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from github import GithubException
@@ -20,10 +21,22 @@ from backend.models.agent_team_models import (
     AgentTeamTask,
     AgentTeamTaskStatus,
 )
+from backend.services.agent_team.conversation_checkpoint import (
+    ConversationCheckpointService,
+    RuntimeBindingConflict,
+)
+from backend.services.agent_team.execution import TrustedGitRunner
+from backend.services.agent_team.harness_runtime import create_harness_runtime
+from backend.services.agent_team.lifecycle_hooks import HookFailure
 from backend.services.agent_team.pr_service import AgentTeamPRService, PRCreationResult
+from backend.services.agent_team.tool_scheduler import workspace_barrier
+from backend.services.agent_team.tools.base import ToolContext
 from backend.services.service_execution_capacity import (
     has_live_service_execution_ownership,
 )
+
+if TYPE_CHECKING:
+    from backend.services.agent_team.pr_service import _ApiCommitChange
 
 _ATTEMPTS = 3
 _CLAIM_SECONDS = 180
@@ -31,6 +44,42 @@ _CLAIM_SECONDS = 180
 
 def cloud_publication_marker(task: AgentTeamTask) -> str:
     return f"<!-- sakura-cloud-task:{task.id}:{task.resume_count or 0} -->"
+
+
+async def verify_native_workspace_before_publication(
+    task: AgentTeamTask,
+    publisher: AgentTeamPRService,
+    context: ToolContext,
+    modified_files: list[str],
+) -> tuple[list[_ApiCommitChange], tuple[str, ...]]:
+    """Check native file receipts and run the shared completion checks on that snapshot."""
+    git = TrustedGitRunner(context.workspace, context.workspace_service)
+    checkpoint = ConversationCheckpointService(task.id)
+    harness = create_harness_runtime(
+        audit=checkpoint.record_control_event, task_id=task.id
+    )
+    try:
+        async with workspace_barrier(context.workspace).hold(True):
+            changes = await publisher._collect_changes_for_api_commit(git)
+            if {change.path for change in changes} != set(modified_files):
+                raise RuntimeBindingConflict(
+                    "Native workspace changes differ from the Git receipts"
+                )
+            plan = await harness.hooks.plan()
+            passed = await harness.hooks.emit(
+                "before_finish", context, plan=plan, workspace_locked=True
+            )
+            if any(
+                item.event == "before_finish" and item.kind == "command"
+                for item in plan
+            ):
+                if await publisher._collect_changes_for_api_commit(git) != changes:
+                    raise HookFailure(
+                        "Workspace verification changed files prepared for publication"
+                    )
+        return changes, passed
+    finally:
+        await harness.close()
 
 
 async def record_cloud_reference_intent(task: AgentTeamTask, sha: str) -> None:

@@ -31,12 +31,16 @@ from backend.services.agent_team.codex_cloud import (
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
     NativeExecutionAdmission,
+    RuntimeBindingConflict,
 )
+from backend.services.agent_team.lifecycle_hooks import HookConfig, HookFailure
 from backend.services.agent_team.manual_dispatch import (
     claim_manual_agent_dispatch,
     manual_dispatch_receipt_id,
 )
 from backend.services.agent_team.pr_service import PRCreationResult
+from backend.services.agent_team.tools.base import ToolContext
+from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.billing_service import BillingService
 from backend.services.codex_workspace_approval import (
     CodexApprovalDecision,
@@ -52,6 +56,66 @@ from tests.test_billing_usage_attribution import sql_runtime as runtime_fixture
 
 pricing_app = pricing_fixture
 sql_runtime = runtime_fixture
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["passed", "failed", "changed", "unreceipted"])
+async def test_native_publication_checks_bind_the_verified_snapshot(
+    monkeypatch, tmp_path, case
+):
+    check = HookConfig(
+        id="python-tests", event="before_finish", argv=("python", "-m", "pytest")
+    )
+    plan = (check,)
+    hooks = SimpleNamespace(
+        plan=AsyncMock(return_value=plan),
+        emit=AsyncMock(
+            return_value=(check.id,),
+            side_effect=HookFailure("python-tests: hook_command_failed")
+            if case == "failed"
+            else None,
+        ),
+    )
+    harness = SimpleNamespace(hooks=hooks, close=AsyncMock())
+    monkeypatch.setattr(
+        cloud_publication, "create_harness_runtime", Mock(return_value=harness)
+    )
+    original = SimpleNamespace(path="docs/smoke.md", content="verified")
+    after = (
+        SimpleNamespace(path=original.path, content="modified while testing")
+        if case == "changed"
+        else original
+    )
+    publisher = SimpleNamespace(
+        _collect_changes_for_api_commit=AsyncMock(side_effect=[[original], [after]])
+    )
+    task = SimpleNamespace(id=19)
+    workspace = tmp_path / "owner" / "repo"
+    workspace.mkdir(parents=True)
+    context = ToolContext(str(workspace), AgentTeamWorkspaceService(tmp_path))
+    files = ["other.md"] if case == "unreceipted" else [original.path]
+    verify = cloud_publication.verify_native_workspace_before_publication
+    if case == "passed":
+        assert await verify(task, publisher, context, files) == (
+            [original],
+            (check.id,),
+        )
+    elif case == "unreceipted":
+        with pytest.raises(RuntimeBindingConflict, match="Git receipts"):
+            await verify(task, publisher, context, files)
+    else:
+        with pytest.raises(
+            HookFailure,
+            match="changed files" if case == "changed" else "hook_command_failed",
+        ):
+            await verify(task, publisher, context, files)
+    if case == "unreceipted":
+        hooks.emit.assert_not_awaited()
+    else:
+        hooks.emit.assert_awaited_once_with(
+            "before_finish", context, plan=plan, workspace_locked=True
+        )
+    harness.close.assert_awaited_once()
 
 
 @pytest.mark.asyncio

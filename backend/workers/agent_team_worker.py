@@ -50,13 +50,13 @@ from backend.services.agent_team.conversation_checkpoint import (
 from backend.services.agent_team.execution import (
     ExecutionRunner,
     LocalExecutionRunner,
-    TrustedGitRunner,
 )
 from backend.services.agent_team.git_workspace_service import (
     AgentTeamGitWorkspaceService,
     StalePRHeadError,
 )
 from backend.services.agent_team.iteration_loop import IterationLoopService
+from backend.services.agent_team.lifecycle_hooks import HookFailure
 from backend.services.agent_team.pr_service import AgentTeamPRService
 from backend.services.agent_team.sandbox_client import create_ready_execution_runner
 from backend.services.agent_team.submission_context import (
@@ -65,7 +65,7 @@ from backend.services.agent_team.submission_context import (
     load_sakura_memory,
     load_skills_context,
 )
-from backend.services.agent_team.tool_scheduler import workspace_barrier
+from backend.services.agent_team.tools.base import ToolContext
 from backend.services.billing_context import billable_record, get_billing_context
 from backend.services.service_execution_capacity import (
     current_service_execution_ownership,
@@ -646,6 +646,7 @@ class AgentTeamWorker:
 
                 pr_service = AgentTeamPRService()
                 verified_changes = None
+                passed_workspace_checks = ()
                 if ci_rule is not None:
                     from backend.services.agent_team.cloud_ci_repair import (
                         run_ci_repair_verification,
@@ -664,11 +665,35 @@ class AgentTeamWorker:
                         cancel_event,
                     )
                 elif native_agent_factory is not None:
-                    trusted_git = TrustedGitRunner(workspace, git_service.workspace_service)
-                    async with workspace_barrier(str(workspace)).hold(True):
-                        verified_changes = await pr_service._collect_changes_for_api_commit(trusted_git)
-                    if {change.path for change in verified_changes} != set(outcome.modified_files):
-                        raise RuntimeBindingConflict("Native workspace changes differ from the Git receipts")
+                    from backend.services.agent_team.cloud_publication import (
+                        verify_native_workspace_before_publication,
+                    )
+
+                    await require_cloud_task_scope(task)
+                    context = ToolContext(
+                        str(workspace),
+                        git_service.workspace_service,
+                        execution_runner=execution_runner,
+                        cancel_event=cancel_event,
+                    )
+                    try:
+                        verified_changes, passed_workspace_checks = (
+                            await verify_native_workspace_before_publication(
+                                task, pr_service, context, outcome.modified_files
+                            )
+                        )
+                    except HookFailure as exc:
+                        await self._update_task(
+                            task_id,
+                            status=AgentTeamTaskStatus.WAITING_HUMAN.value,
+                            current_phase="waiting_human",
+                            failed_phase="validating",
+                            error_message=sanitize_exception_text(exc)[:2000],
+                            estimated_cost=estimated_cost,
+                        )
+                        return task_id
+                    if cancel_event.is_set():
+                        raise asyncio.CancelledError
 
                 # ── Phase 4: PUSHING ──
                 await self._update_task(
@@ -800,12 +825,22 @@ class AgentTeamWorker:
                     logger.warning("获取 diff summary 失败: {}", exc)
 
                 # 预计算 fallback body（AI 生成失败时使用）
+                fullstack_analysis = (
+                    outcome.fullstack_result.summary if outcome.fullstack_result else ""
+                )
+                check_summary = ""
+                if passed_workspace_checks:
+                    identifiers = ", ".join(
+                        f"`{hook_id}`" for hook_id in passed_workspace_checks
+                    )
+                    check_summary = f"Verified workspace checks passed: {identifiers}."
+                    fullstack_analysis = "\n\n".join(
+                        part for part in (fullstack_analysis, check_summary) if part
+                    )
                 fallback_body = pr_service.build_pr_body(
                     task_title=task.title,
                     task_summary=task.summary or "",
-                    fullstack_analysis=outcome.fullstack_result.summary
-                    if outcome.fullstack_result
-                    else "",
+                    fullstack_analysis=fullstack_analysis,
                     fullstack_plan="",
                     review_summary=outcome.review_result.summary
                     if outcome.review_result
@@ -819,9 +854,7 @@ class AgentTeamWorker:
                 pr_body = await pr_service.generate_pr_body(
                     task_title=task.title,
                     task_summary=task.summary or "",
-                    fullstack_analysis=outcome.fullstack_result.summary
-                    if outcome.fullstack_result
-                    else "",
+                    fullstack_analysis=fullstack_analysis,
                     review_summary=outcome.review_result.summary
                     if outcome.review_result
                     else "",
@@ -867,15 +900,13 @@ class AgentTeamWorker:
                     report = sanitize_text(
                         getattr(outcome.fullstack_result, "test_result", "") or ""
                     ).strip()
-                    pr_body += (
-                        "\n\n### Validation\n"
-                        + (
-                            f"Agent-reported tests: {report[:2000]}"
-                            if report
-                            else "No test result was reported."
-                        )
-                        + f"\n\nCloud task #{task_id} · base `{task.base_commit_sha}`."
-                    )
+                    validation = [check_summary] if check_summary else []
+                    if report:
+                        validation.append(f"Agent-reported tests: {report[:2000]}")
+                    if not validation:
+                        validation.append("No test result was reported.")
+                    pr_body += "\n\n### Validation\n" + "\n\n".join(validation)
+                    pr_body += f"\n\nCloud task #{task_id} · base `{task.base_commit_sha}`."
                     if task.source_issue_number:
                         pr_body += f"\n\nRefs #{task.source_issue_number}"
                     pr_body += f"\n\n{cloud_publication_marker(task)}"
