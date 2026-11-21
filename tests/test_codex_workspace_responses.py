@@ -104,19 +104,49 @@ def test_workspace_continuation_accepts_opaque_reasoning_and_completed_text_ids(
         "id": "msg:fixture/2",
         "status": "completed",
         "role": "assistant",
-        "content": [{"type": "output_text", "text": "Updating the file."}],
+        "content": [
+            {
+                "type": "output_text",
+                "text": "Updating the file.",
+                "annotations": [],
+                "logprobs": [],
+            }
+        ],
     }
     payload["input"][1:1] = [reasoning, text]
     tools = frozenset({"exec_command"})
     result = project_workspace_request(payload, MODEL, CodexApprovalMode.BYPASS, tools)
     assert result["input"][1] == reasoning
     assert result["input"][2] == {
-        key: value for key, value in text.items() if key not in {"id", "status"}
+        "type": "message",
+        "role": "assistant",
+        "content": [{"type": "output_text", "text": "Updating the file."}],
     }
     assert result["input"][3:] == payload["input"][3:]
     reasoning["id"] = "rs\nfixture"
     with pytest.raises(ToolWireRejected, match="input is invalid"):
         project_workspace_request(payload, MODEL, CodexApprovalMode.BYPASS, tools)
+
+
+def test_workspace_continuation_rejects_nonempty_output_annotations():
+    payload = request(continuation=True)
+    payload["input"][1:1] = [
+        {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "output_text",
+                    "text": "Fixture.",
+                    "annotations": [{"type": "url_citation"}],
+                }
+            ],
+        }
+    ]
+    with pytest.raises(ToolWireRejected, match="message is not plain text"):
+        project_workspace_request(
+            payload, MODEL, CodexApprovalMode.ASK, frozenset({"exec_command"})
+        )
 
 
 @pytest.mark.asyncio

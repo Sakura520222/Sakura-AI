@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 import shlex
@@ -167,6 +168,7 @@ class AgentTeamGitWorkspaceService(DependencyVenvLifecycleMixin):
         source_branch: str | None = None,
         source_commit_sha: str | None = None,
         pinned_base_sha: str | None = None,
+        cloud_operation_id: str | None = None,
     ) -> GitWorkspaceInfo:
         """准备仓库 checkout，并为当前 task 创建独立 worktree。
 
@@ -215,7 +217,8 @@ class AgentTeamGitWorkspaceService(DependencyVenvLifecycleMixin):
             branch_name = self.make_local_branch_name(task_id)
         else:
             branch_name = self.make_branch_name(
-                task_id, source_issue_number, source_id, source_type
+                task_id, source_issue_number, source_id, source_type,
+                cloud_operation_id=cloud_operation_id,
             )
         repo_root = self.workspace_service.get_repo_root_path(
             workspace_repo_owner, workspace_repo_name
@@ -828,8 +831,10 @@ class AgentTeamGitWorkspaceService(DependencyVenvLifecycleMixin):
         source_issue_number: int | None = None,
         source_id: int | None = None,
         source_type: str | None = None,
+        *,
+        cloud_operation_id: str | None = None,
     ) -> str:
-        """生成 Agent 分支名。task_id 保证同仓库并发任务不碰撞。"""
+        """Name the branch using the task and, for Cloud Tasks, its durable operation."""
         if task_id and task_id > 0:
             prefix = f"task-{task_id}"
         else:
@@ -844,7 +849,11 @@ class AgentTeamGitWorkspaceService(DependencyVenvLifecycleMixin):
             source = f"source-{source_id}"
         else:
             source = "manual"
-        return f"{self.BRANCH_PREFIX}/{prefix}-{source}"
+        branch = f"{self.BRANCH_PREFIX}/{prefix}-{source}"
+        if cloud_operation_id:
+            suffix = hashlib.sha256(cloud_operation_id.encode()).hexdigest()[:20]
+            return f"{branch}-{suffix}"
+        return branch
 
     def make_local_branch_name(self, task_id: int) -> str:
         """生成仅供本地 worktree 使用的 task 分支名。"""

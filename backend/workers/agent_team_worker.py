@@ -473,6 +473,7 @@ class AgentTeamWorker:
                     }
                 elif is_cloud:
                     prepare_kwargs["pinned_base_sha"] = task.base_commit_sha
+                    prepare_kwargs["cloud_operation_id"] = task.billing_operation_id
                 workspace_info = await git_service.prepare_workspace(
                     task.repo_owner,
                     task.repo_name,

@@ -271,7 +271,7 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 在登记文件中使用本地已安装的 `仓库@sha256:摘要`，然后在管理员运行时目录登记并激活该制品。为 Agent 角色配置与登记匹配的 OpenAI Responses 模型，保留流式响应、工具和 Token 用量能力。部署的执行后端需为 Docker sandboxd，权限策略需允许工作区读写。创建云端任务时可以选择 Codex，并从部署提供的「请求批准」「替我批准」和「完全访问」中选择。优先选中可用的「请求批准」。提交会固定制品摘要、审批模式、模型路由和仓库基准提交。
 
-sandboxd 使用已绑定的模型 ID 和上下文大小，为每个工作区轮次生成只读 Codex 启动档案。自定义模型名也能在原生客户端声明 `apply_patch`。中继向 Responses 供应商发送标准 JSON 函数定义，核对完整参数和用量后才向 Codex 转发原生补丁事件。续接请求带上已执行函数的结果，保留网关提供的不透明推理标识。账本按实际请求中的模型 ID 核对用量。[Codex 0.170.0 启动配置](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/config/src/config_toml.rs)
+sandboxd 使用已绑定的模型 ID 和上下文大小，为每个工作区轮次生成只读 Codex 启动档案。自定义模型名也能在原生客户端声明 `apply_patch`。中继向 Responses 供应商发送标准 JSON 函数定义，核对完整参数和用量后才向 Codex 转发原生补丁事件。续接请求带上已执行函数的结果，保留网关提供的不透明推理标识。Codex 保留的空文本注释会被清理，续接中的非空注释仍会被拒绝。账本按实际请求中的模型 ID 核对用量。[Codex 0.170.0 启动配置](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/config/src/config_toml.rs)
 
 「请求批准」让 Codex 从只读策略开始。文件写入触发它的原生审批请求，任务拥有者或管理员可以在任务详情审阅补丁，批准一次、拒绝或取消本轮。决定只对当前轮次和仍有效的执行租约生效。等待用户决定期间，模型流空闲超时不会结束该审批。
 
@@ -279,7 +279,7 @@ sandboxd 使用已绑定的模型 ID 和上下文大小，为每个工作区轮�
 
 Docker 以固定非 root UID 断网运行，根文件系统只读，挂载任务的独立 Git worktree。容器中的 `.git` 指针被只读遮盖，Git 校验、提交和草稿 PR 发布由宿主任务处理。每次 Responses 请求分别计量，确认用量回执后才放行原生工具事件。发布会核对变更路径与原生回执，以及准备好的 Git 变更内容。当前云端 Codex 工具为原生 `apply_patch`。命令工具仍需接入。未核验的原生轮次留待核对。
 
-发布前，Codex 任务通过现有隔离执行器运行管理员配置的 `before_finish` 验证钩子。仓库和模型内容无法选择这些命令。必需检查失败或检查改变了待提交内容时，任务进入等待反馈。通过的命令钩子写入草稿 PR 的验证段落，记录关联到同一个任务的审计时间线。
+发布前，Codex 任务通过现有隔离执行器运行管理员配置的 `before_finish` 验证钩子。仓库和模型内容无法选择这些命令。必需检查失败或检查改变了待提交内容时，任务进入等待反馈。通过的命令钩子写入草稿 PR 的验证段落，记录关联到同一个任务的审计时间线。新云端任务的分支名包含持久化操作标识的摘要，独立部署创建相同任务编号时也能各自发布。
 
 Linux 隔离夹具通过真实 App、sandboxd 和固定 Codex 镜像执行补丁。用 `SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE=sha256:…` 指定带工作区标签的镜像，运行 `sandboxer/tests/integration/test_codex_native_workspace_approval.py::test_enrolled_workspace_uses_native_file_approval`。该用例使用合成 Responses，核对批准、拒绝、直接文件写入及实时引导，并验证实际轮次与用量回执。
 

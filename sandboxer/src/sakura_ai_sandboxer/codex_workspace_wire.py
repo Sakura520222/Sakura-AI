@@ -113,9 +113,17 @@ def _identifier(value: object) -> bool:
 def _text_parts(value: object, kinds: tuple[str, ...]) -> bool:
     return isinstance(value, list) and all(
         isinstance(part, dict)
-        and part.keys() == {"type", "text"}
-        and part["type"] in kinds
-        and isinstance(part["text"], str)
+        and part.get("type") in kinds
+        and isinstance(part.get("text"), str)
+        and (
+            part.keys() == {"type", "text"}
+            or (
+                part["type"] == "output_text"
+                and not part.keys() - {"type", "text", "annotations", "logprobs"}
+                and part.get("annotations", []) == []
+                and part.get("logprobs", []) == []
+            )
+        )
         for part in value
     )
 
@@ -220,13 +228,15 @@ def _normalized_input(value: object, approved_tools: frozenset[str]) -> list[dic
                 )
             ):
                 raise ToolWireRejected("Workspace message is not plain text")
-            items.append(
-                {
-                    key: value
-                    for key, value in item.items()
-                    if key not in {"id", "status"}
-                }
-            )
+            message = {
+                key: value for key, value in item.items() if key not in {"id", "status"}
+            }
+            if isinstance(content, list):
+                # The native continuation can retain empty output-text metadata.
+                message["content"] = [
+                    {"type": part["type"], "text": part["text"]} for part in content
+                ]
+            items.append(message)
             continue
         if kind == "reasoning" and _reasoning_item(item):
             items.append(item)

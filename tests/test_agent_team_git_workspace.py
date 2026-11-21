@@ -55,6 +55,21 @@ def test_make_branch_name_uses_task_id_to_avoid_same_second_collision():
     )
 
 
+def test_cloud_branch_disambiguates_fresh_deployments_with_the_same_task_id():
+    service = AgentTeamGitWorkspaceService(
+        github_app=object(), workspace_service=object()
+    )
+    arguments = {"task_id": 1, "source_issue_number": 26, "source_type": "cloud"}
+    first = service.make_branch_name(**arguments, cloud_operation_id="operation-a")
+    assert first.startswith("sakura-agent/task-1-issue-26-")
+    assert first == service.make_branch_name(
+        **arguments, cloud_operation_id="operation-a"
+    )
+    assert first != service.make_branch_name(
+        **arguments, cloud_operation_id="operation-b"
+    )
+
+
 def test_quote_escapes_single_quote():
     service = AgentTeamGitWorkspaceService(
         github_app=object(), workspace_service=object()
