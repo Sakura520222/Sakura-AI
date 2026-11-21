@@ -105,6 +105,7 @@ COPY sandboxer/src/sakura_ai_sandboxer/claude_enrollment.py \
      sandboxer/src/sakura_ai_sandboxer/codex_approvals.py \
      sandboxer/src/sakura_ai_sandboxer/codex_enrollment.py \
      sandboxer/src/sakura_ai_sandboxer/codex_tool_policy.py \
+     sandboxer/src/sakura_ai_sandboxer/codex_workspace_wire.py \
      sandboxer/src/sakura_ai_sandboxer/image_reference.py \
      sandboxer/src/sakura_ai_sandboxer/opencode_enrollment.py \
      sandboxer/src/sakura_ai_sandboxer/opencode_profile.py ./sandboxer/src/sakura_ai_sandboxer/

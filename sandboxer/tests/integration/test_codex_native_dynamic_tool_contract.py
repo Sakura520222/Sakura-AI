@@ -63,24 +63,29 @@ def _response_events(index, first_item=_PROVIDER_CALL, *, answer=_ANSWER):
     events = [{"type": "response.created", "response": response}]
     if index == 1:
         item = first_item
+        input_key, input_event = (
+            ("input", "custom_tool_call_input")
+            if item["type"] == "custom_tool_call"
+            else ("arguments", "function_call_arguments")
+        )
         events.extend(
             [
                 {
                     "type": "response.output_item.added",
                     "output_index": 0,
-                    "item": {**item, "arguments": "", "status": "in_progress"},
+                    "item": {**item, input_key: "", "status": "in_progress"},
                 },
                 {
-                    "type": "response.function_call_arguments.delta",
+                    "type": f"response.{input_event}.delta",
                     "item_id": item["id"],
                     "output_index": 0,
-                    "delta": item["arguments"],
+                    "delta": item[input_key],
                 },
                 {
-                    "type": "response.function_call_arguments.done",
+                    "type": f"response.{input_event}.done",
                     "item_id": item["id"],
                     "output_index": 0,
-                    "arguments": item["arguments"],
+                    input_key: item[input_key],
                     "name": item["name"],
                 },
             ]
@@ -260,7 +265,6 @@ async def exercise_pinned_codex_dynamic_fixture(fixture):
 
 @asynccontextmanager
 async def _native_process(image, fixture, *, workspace: Path | None = None):
-    container = f"s745-native-rpc-{uuid4().hex[:12]}"
     with tempfile.TemporaryDirectory(prefix="s745-dynamic-", dir="/tmp") as path:
         directory = Path(path) / "provider"
         directory.mkdir()
@@ -272,79 +276,88 @@ async def _native_process(image, fixture, *, workspace: Path | None = None):
         )
         os.chown(endpoint, 0, 65532)
         endpoint.chmod(0o660)
-        workspace_mount = (
-            (
-                "--mount",
-                f"type=bind,src={workspace},dst=/workspace,bind-recursive=disabled,bind-propagation=rprivate",
-            )
-            if workspace is not None
-            else ()
+        async with (
+            server,
+            _native_container(image, directory, workspace=workspace) as process,
+        ):
+            yield process
+
+
+@asynccontextmanager
+async def _native_container(image, directory: Path, *, workspace: Path | None = None):
+    container = f"s745-native-rpc-{uuid4().hex[:12]}"
+    workspace_mount = (
+        (
+            "--mount",
+            f"type=bind,src={workspace},dst=/workspace,bind-recursive=disabled,bind-propagation=rprivate",
         )
-        async with server:
-            process = await asyncio.create_subprocess_exec(
+        if workspace is not None
+        else ()
+    )
+    process = await asyncio.create_subprocess_exec(
+        "docker",
+        "run",
+        "--rm",
+        "--pull=never",
+        "-i",
+        "--name",
+        container,
+        "--network",
+        "none",
+        "--read-only",
+        "--user",
+        "65532:65532",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--no-healthcheck",
+        "--log-driver=none",
+        "--memory=768m",
+        "--memory-swap=768m",
+        "--cpus=2",
+        "--pids-limit=128",
+        "--ipc",
+        "private",
+        "--workdir",
+        "/workspace",
+        "--tmpfs",
+        "/home/agent:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=32m",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=16m",
+        "--mount",
+        f"type=bind,src={directory},dst=/run/sakura-provider,readonly,bind-recursive=disabled,bind-propagation=rprivate",
+        *workspace_mount,
+        "--env",
+        "SAKURA_PROVIDER_READ_IDLE_MS=10000",
+        "--entrypoint",
+        "/usr/local/bin/sakura-provider-launcher",
+        image,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        limit=256 * 1024,
+    )
+    try:
+        yield process
+    finally:
+        process.stdin.close()
+        try:
+            await asyncio.wait_for(process.wait(), 5)
+        except TimeoutError:
+            cleanup = await asyncio.create_subprocess_exec(
                 "docker",
-                "run",
-                "--rm",
-                "--pull=never",
-                "-i",
-                "--name",
+                "rm",
+                "-f",
                 container,
-                "--network",
-                "none",
-                "--read-only",
-                "--user",
-                "65532:65532",
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges:true",
-                "--no-healthcheck",
-                "--log-driver=none",
-                "--memory=768m",
-                "--memory-swap=768m",
-                "--cpus=2",
-                "--pids-limit=128",
-                "--ipc",
-                "private",
-                "--workdir",
-                "/workspace",
-                "--tmpfs",
-                "/home/agent:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=32m",
-                "--tmpfs",
-                "/tmp:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700,size=16m",
-                "--mount",
-                f"type=bind,src={directory},dst=/run/sakura-provider,readonly,bind-recursive=disabled,bind-propagation=rprivate",
-                *workspace_mount,
-                "--env",
-                "SAKURA_PROVIDER_READ_IDLE_MS=10000",
-                "--entrypoint",
-                "/usr/local/bin/sakura-provider-launcher",
-                image,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
-                limit=256 * 1024,
             )
-            try:
-                yield process
-            finally:
-                process.stdin.close()
-                try:
-                    await asyncio.wait_for(process.wait(), 5)
-                except TimeoutError:
-                    cleanup = await asyncio.create_subprocess_exec(
-                        "docker",
-                        "rm",
-                        "-f",
-                        container,
-                        stdout=asyncio.subprocess.DEVNULL,
-                        stderr=asyncio.subprocess.DEVNULL,
-                    )
-                    await asyncio.wait_for(cleanup.wait(), 10)
-                    await asyncio.wait_for(process.wait(), 5)
-                    raise AssertionError(
-                        "Native fixture did not stop when its input closed"
-                    ) from None
+            await asyncio.wait_for(cleanup.wait(), 10)
+            await asyncio.wait_for(process.wait(), 5)
+            raise AssertionError(
+                "Native fixture did not stop when its input closed"
+            ) from None
 
 
 async def _exercise_rpc(process, fixture):

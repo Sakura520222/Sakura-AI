@@ -28,6 +28,7 @@ from .codex_enrollment import (
     PINNED_RELEASE,
     RELEASE_LABEL,
     SCHEMA_LABEL,
+    WORKSPACE_IMAGE_SCHEMA,
     CodexEnrollment,
 )
 from .config import SandboxdConfig, is_immutable_image_reference
@@ -1084,6 +1085,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
     ) -> _DockerBackendChannel:
         backend = launch.backend
         binding = launch.provider_binding
+        workspace_mode = binding.workspace_mode if binding is not None else None
+        workspace_edit = workspace_mode is not None
         metered_opencode = backend == OPENCODE_BACKEND and binding is not None
         initialization = backend in _INIT_ENVIRONMENTS and not metered_opencode
         enrollment = self._managed_enrollment if backend == BACKEND else None
@@ -1107,6 +1110,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             or not launch.read_only
             or launch.network_mode != "none"
             or (initialization and launch.provider_binding is not None)
+            or (workspace_edit and (backend != BACKEND or enrollment is None))
             or (init_enrollment is not None and not init_enrollment.current())
         ):
             raise RuntimeUnavailableError("managed backend launch is not admitted")
@@ -1139,7 +1143,10 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             raise RuntimeUnavailableError("managed OpenCode enrollment is unavailable")
         if enrollment is not None and (
             binding is None
-            or not enrollment.admits(image_digest=launch.image_digest, model_id=binding.model_id)
+            or not enrollment.admits(
+                image_digest=launch.image_digest, model_id=binding.model_id,
+                workspace_mode=workspace_mode,
+            )
         ):
             raise RuntimeUnavailableError("managed deployment enrollment is unavailable")
         workspace_key = _workspace_key_for_relative_identity(snapshot.relative_identity)
@@ -1147,9 +1154,14 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         await self._acquire_workspace_lease(request_id, snapshot, exclusive=True)
         try:
             self._verify_managed_snapshot(snapshot, cancel_event)
+            if workspace_edit and any(
+                os.path.lexists(snapshot.path / name) for name in (".git", ".codex")
+            ):
+                raise RuntimeUnavailableError("managed Codex requires a prepared editable snapshot")
             image = await self._inspect_managed_image(reference, deadline, backend=backend)
             mount_workspace = (
-                enrollment is None and backend != CLAUDE_BACKEND and not metered_opencode
+                workspace_edit
+                or (enrollment is None and backend != CLAUDE_BACKEND and not metered_opencode)
             )
             if mount_workspace and self._command_runner is None:
                 try:
@@ -1190,7 +1202,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 container_name=self._container_name(request_id),
                 workdir=".",
                 network="none",
-                read_only=True,
+                read_only=not workspace_edit,
                 git_mount_plan=None,
                 image=image,
                 command=argv,
@@ -1292,7 +1304,9 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             if (
                 not isinstance(labels, dict)
                 or labels.get(RELEASE_LABEL) != PINNED_RELEASE
-                or labels.get(SCHEMA_LABEL) != ENROLLMENT_SCHEMA
+                or labels.get(SCHEMA_LABEL) != (
+                    WORKSPACE_IMAGE_SCHEMA if self._managed_enrollment.workspace_modes else ENROLLMENT_SCHEMA
+                )
             ):
                 raise ImageUnavailableError()
         elif backend == OPENCODE_BACKEND and self._managed_opencode_enrollment is not None:

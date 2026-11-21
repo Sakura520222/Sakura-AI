@@ -17,7 +17,13 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .codex_tool_policy import CodexReadToolSpec, ToolWireRejected, canonical
+from .codex_approvals import CodexApprovalMode
+from .codex_tool_policy import (
+    CodexReadToolSpec,
+    ToolWireRejected,
+    canonical,
+    is_native_declaration,
+)
 from .errors import (
     CleanupFailedError,
     InvalidRequestError,
@@ -60,9 +66,12 @@ class ProviderSocketBinding:
     read_idle_seconds: float
     read_tool: bool = False
     opencode_profile: bytes | None = field(default=None, repr=False)
+    workspace_mode: CodexApprovalMode | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         profile = self.opencode_profile
+        if self.workspace_mode is not None and (self.read_tool or profile is not None):
+            raise InvalidRequestError("invalid workspace provider binding")
         if profile is not None:
             if (
                 self.read_tool
@@ -125,77 +134,6 @@ _NATIVE_METADATA = frozenset(
         "session_id",
     }
 )
-_NATIVE_FUNCTIONS = frozenset(
-    {
-        "exec_command",
-        "write_stdin",
-        "request_user_input",
-        "view_image",
-        "get_goal",
-        "create_goal",
-        "update_goal",
-    }
-)
-
-
-# The pinned binary offers this fixed group for fallback model metadata.
-# It is recognized only as an envelope declaration and removed before egress.
-_NATIVE_COLLAB_DECLARATIONS = frozenset(
-    {
-        "close_agent",
-        "resume_agent",
-        "send_input",
-        "spawn_agent",
-        "wait_agent",
-    }
-)
-
-
-def _is_native_function_declaration(tool: object, names: frozenset[str]) -> bool:
-    return (
-        isinstance(tool, dict)
-        and set(tool) == {"type", "name", "description", "parameters", "strict"}
-        and tool["type"] == "function"
-        and isinstance(tool["name"], str)
-        and tool["name"] in names
-        and isinstance(tool["description"], str)
-        and isinstance(tool["parameters"], dict)
-        and type(tool["strict"]) is bool
-    )
-
-
-def _is_native_declaration(tool: object) -> bool:
-    if not isinstance(tool, dict) or not isinstance(tool.get("description"), str):
-        return False
-    kind = tool.get("type")
-    if kind == "function":
-        return _is_native_function_declaration(tool, _NATIVE_FUNCTIONS)
-    if kind == "namespace":
-        declarations = tool.get("tools")
-        return (
-            set(tool) == {"type", "name", "description", "tools"}
-            and tool["name"] == "multi_agent_v1"
-            and isinstance(declarations, list)
-            and len(declarations) == len(_NATIVE_COLLAB_DECLARATIONS)
-            and all(
-                _is_native_function_declaration(member, _NATIVE_COLLAB_DECLARATIONS)
-                for member in declarations
-            )
-            and {member["name"] for member in declarations}
-            == _NATIVE_COLLAB_DECLARATIONS
-        )
-    if kind == "custom":
-        return (
-            set(tool) == {"type", "name", "description", "format"}
-            and tool["name"] == "apply_patch"
-            and isinstance(tool["format"], dict)
-        )
-    return (
-        kind == "tool_search"
-        and set(tool) == {"type", "description", "execution", "parameters"}
-        and isinstance(tool["execution"], str)
-        and isinstance(tool["parameters"], dict)
-    )
 
 
 def _discard_native_fields(
@@ -222,7 +160,7 @@ def _discard_native_fields(
         or not isinstance(tools, list)
         or len(tools) > 16
         or not all(
-            _is_native_declaration(item)
+            is_native_declaration(item)
             or (expected is not None and canonical(item) == expected)
             for item in tools
         )
@@ -362,7 +300,8 @@ class ProviderSocket:
         self._close_lock = asyncio.Lock()
         self._connections: dict[asyncio.Task, asyncio.StreamWriter] = {}
         self._text_claimed = False
-        self._connection_limit = 2 if binding.read_tool else 1
+        self._multiple_requests = binding.read_tool or binding.workspace_mode is not None
+        self._connection_limit = 2 if self._multiple_requests else 1
         self._revoked = False
         self._cleaned = False
 
@@ -550,7 +489,7 @@ class ProviderSocket:
                     b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                 )
                 return
-            if self._revoked or (not self._binding.read_tool and self._text_claimed):
+            if self._revoked or (not self._multiple_requests and self._text_claimed):
                 await self._write(
                     writer,
                     b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -559,7 +498,7 @@ class ProviderSocket:
             self.verify()
             # Only the broker can distinguish the two authorized tool call legs
             # from duplicate or premature connections.
-            if not self._binding.read_tool:
+            if not self._multiple_requests:
                 self._text_claimed = True
             stream = asyncio.create_task(self._send_stream(request, writer))
             peer = asyncio.create_task(reader.read(1))
@@ -622,7 +561,7 @@ class ProviderSocket:
                 raise InvalidRequestError("managed provider body is incomplete")
             body.extend(chunk)
         request = parse_line(bytes(body) + b"\n", _BODY_LIMIT + 1)
-        if self._binding.read_tool or self._binding.opencode_profile is not None:
+        if self._multiple_requests or self._binding.opencode_profile is not None:
             # The registered App relay verifies this backend's request before egress.
             return request
         return normalize_provider_request(request, self._binding.model_id)

@@ -11,6 +11,7 @@ from loguru import logger
 
 from backend.services.agent_team.sandbox_client import _canonicalize_socket_path
 from backend.services.codex_registration_authority import CodexRegistrationAuthority
+from sandboxer.src.sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
 from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import (
     CodexEnrollment,
     EnrollmentUnavailable,
@@ -36,6 +37,7 @@ class AppCodexEnrollment:
         read_idle=None,
         session_factory=None,
         read_tool=None,
+        workspace_mode: CodexApprovalMode | None = None,
     ):
         from backend.services.codex_provider_control import CodexProviderControl
 
@@ -43,7 +45,7 @@ class AppCodexEnrollment:
         # separate native image comes from the protected Codex enrollment.
         image = (
             self.policy.image_digest
-            if chat is not None
+            if chat is not None or workspace_mode is not None
             else runner.config.expected_runner_image_digest
         )
         if runner.config.socket_path != self.socket_path or not self.policy.admits(
@@ -51,6 +53,7 @@ class AppCodexEnrollment:
             model_id=candidate.model.model_id,
             read_tool_requested=read_tool is not None,
             chat_requested=chat is not None,
+            workspace_mode=workspace_mode,
         ):
             raise EnrollmentUnavailable(
                 "Codex control is outside the deployment enrollment"
@@ -67,6 +70,7 @@ class AppCodexEnrollment:
             authority=self.authority,
             read_tool=read_tool,
             approved_image_digest=image,
+            workspace_mode=workspace_mode,
         )
 
 
@@ -91,6 +95,7 @@ async def app_codex_enrollment(socket_path: str | None):
                             model_id=scope.get("model_id"),
                             read_tool_requested=scope.get("read_tool") is not None,
                             chat_requested=scope.get("chat") is not None,
+                            workspace_mode=scope.get("workspace_mode"),
                         )
 
                     authority = CodexRegistrationAuthority(admit_scope=admit_scope)

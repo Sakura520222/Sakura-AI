@@ -12,6 +12,7 @@ from uuid import UUID
 
 from pydantic import Field, StrictFloat, StrictInt, StrictStr, model_validator
 
+from .codex_approvals import CodexApprovalMode
 from .codex_enrollment import codex_chat_provider_call_id, codex_provider_call_id
 from .codex_tool_policy import (
     CHAT_EVIDENCE_TOOL,
@@ -20,6 +21,13 @@ from .codex_tool_policy import (
     CodexToolExchange,
     ToolWireRejected,
     canonical,
+)
+from .codex_workspace_wire import (
+    MANAGED_WORKSPACE_TOOLS,
+    WORKSPACE_TOOLS,
+    codex_workspace_call_id,
+    project_workspace_request,
+    validate_workspace_tool_call,
 )
 from .errors import (
     InvalidRequestError,
@@ -73,6 +81,10 @@ _TEXT_EVENTS = frozenset(
 _TOOL_ARGUMENT_EVENTS = frozenset(
     {"response.function_call_arguments.delta", "response.function_call_arguments.done"}
 )
+_WORKSPACE_ARGUMENT_EVENTS = _TOOL_ARGUMENT_EVENTS | {
+    "response.custom_tool_call_input.delta",
+    "response.custom_tool_call_input.done",
+}
 
 
 def _text_part(part: object) -> bool:
@@ -102,7 +114,7 @@ def _reasoning_text(parts: object, *, kind: str) -> bool:
     )
 
 
-def _text_output_item(item: object) -> bool:
+def _text_output_item(item: object, *, allow_encrypted: bool = False) -> bool:
     if not isinstance(item, dict):
         return False
     if item.get("type") == "message":
@@ -117,7 +129,10 @@ def _text_output_item(item: object) -> bool:
         item.get("type") == "reasoning"
         and not set(item)
         - {"type", "id", "status", "summary", "content", "encrypted_content"}
-        and item.get("encrypted_content") is None
+        and (
+            item.get("encrypted_content") is None
+            or (allow_encrypted and isinstance(item["encrypted_content"], str))
+        )
         and _reasoning_text(item.get("summary", []), kind="summary_text")
         and (
             item.get("content") is None
@@ -153,6 +168,7 @@ class RegisteredProviderStart(ManagedBackendStart):
     read_tool: CodexReadToolSpec | None = None
     chat: CodexChatScope | None = None
     opencode_limits: OpenCodeModelLimits | None = None
+    workspace_mode: CodexApprovalMode | None = None
 
     @model_validator(mode="after")
     def one_execution_carrier(self):
@@ -162,7 +178,12 @@ class RegisteredProviderStart(ManagedBackendStart):
             and self.task_id is None
             and self.execution_round is None
         )
-        if self.backend == OPENCODE_BACKEND:
+        if self.workspace_mode is not None:
+            valid = (
+                task and self.backend == BACKEND and self.chat is None
+                and self.read_tool is None and self.opencode_limits is None
+            )
+        elif self.backend == OPENCODE_BACKEND:
             valid = (
                 ((task and self.chat is None) or chat)
                 and self.read_tool is None
@@ -232,9 +253,30 @@ class _ProviderCall:
         maximum_request_bytes: int,
         on_progress: Callable[[], None],
         continuation: bool = False,
+        workspace_mode: CodexApprovalMode | None = None,
+        workspace_tools: frozenset[str] = frozenset(),
+        ordinal: int = 0,
     ) -> None:
         self.registration = registration
-        self.call_id = registration.provider_call_id(continuation=continuation)
+        self._workspace_mode = workspace_mode
+        self._workspace_tools = workspace_tools
+        self.ordinal = ordinal
+        self._declarations: list[dict] = []
+        self._declared_names: frozenset[str] = frozenset()
+        assert workspace_mode is None or (
+            registration.task_id is not None
+            and registration.execution_round is not None
+        )
+        self.call_id = (
+            codex_workspace_call_id(
+                registration.task_id,
+                registration.execution_round,
+                registration.request_id,
+                ordinal,
+            )
+            if workspace_mode is not None
+            else registration.provider_call_id(continuation=continuation)
+        )
         self._maximum_request_bytes = maximum_request_bytes
         self._progress = on_progress
         self._wake = asyncio.Event()
@@ -280,6 +322,7 @@ class _ProviderCall:
             "call_id": self.call_id,
             "payload": self._request,
             "next_sequence": self._next_sequence,
+            **({"ordinal": self.ordinal} if self._workspace_mode is not None else {}),
         }
 
     def publish(self, frame: ProviderFrame) -> dict:
@@ -407,6 +450,7 @@ class _ProviderCall:
             or not isinstance(kind, str)
             or kind not in _TEXT_EVENTS
             and (self.exchange is None or kind not in _TOOL_ARGUMENT_EVENTS)
+            and (self._workspace_mode is None or kind not in _WORKSPACE_ARGUMENT_EVENTS)
         ):
             raise InvalidRequestError("managed provider event is not admitted")
         if kind != "response.created" and self._response_id is None:
@@ -419,12 +463,21 @@ class _ProviderCall:
                 and item.get("type") == "function_call"
             ):
                 self.exchange.check_provider_item(item, complete=kind.endswith(".done"))
-            elif not _text_output_item(item):
+            elif (
+                self._workspace_mode is not None
+                and isinstance(item, dict)
+                and item.get("type") in ("function_call", "custom_tool_call")
+            ):
+                validate_workspace_tool_call(
+                    item, self._declared_names, complete=kind.endswith(".done")
+                )
+            elif not _text_output_item(
+                item, allow_encrypted=self._workspace_mode is not None
+            ):
                 raise InvalidRequestError(
                     "managed provider tool output is not admitted"
                 )
-        if kind in _TOOL_ARGUMENT_EVENTS:
-            assert self.exchange is not None
+        if kind in _TOOL_ARGUMENT_EVENTS and self.exchange is not None:
             self.exchange.check_provider_arguments(event)
         if kind in {"response.content_part.added", "response.content_part.done"}:
             part = event.get("part")
@@ -440,26 +493,39 @@ class _ProviderCall:
             identity, output = response.get("id"), response.get("output", [])
             tools = response.get("tools", [])
             tool_output = self.exchange.call if self.exchange is not None else None
+            declarations = (
+                self._declarations
+                if self._workspace_mode is not None
+                else [self.exchange.tool.provider()]
+                if self.exchange is not None
+                else []
+            )
             if (
                 not isinstance(identity, str)
                 or not identity
                 or len(identity) > 255
-                or tools != []
-                and (
-                    self.exchange is None
-                    or canonical(tools) != canonical([self.exchange.tool.provider()])
-                )
+                or (tools != [] and canonical(tools) != canonical(declarations))
                 or not isinstance(output, list)
                 or "attachments" in response
-                or not all(
-                    _text_output_item(item)
-                    or (tool_output is not None and item == tool_output)
-                    for item in output
-                )
             ):
                 raise InvalidRequestError("managed provider response is not admitted")
+            for item in output:
+                if _text_output_item(
+                    item, allow_encrypted=self._workspace_mode is not None
+                ):
+                    continue
+                if self._workspace_mode is not None and kind == "response.completed":
+                    validate_workspace_tool_call(
+                        item, self._declared_names, complete=True
+                    )
+                elif tool_output is None or item != tool_output:
+                    raise InvalidRequestError(
+                        "managed provider response contains an unapproved item"
+                    )
             if kind == "response.created" and self._response_id is None:
-                if self.exchange is not None and output:
+                if (
+                    self.exchange is not None or self._workspace_mode is not None
+                ) and output:
                     raise InvalidRequestError("first provider event already has output")
                 self._response_id = identity
                 return
@@ -489,7 +555,18 @@ class _ProviderCall:
             )
         if self._used:
             raise RequestConflictError("managed provider request is already used")
-        if not projected_tool and self.registration.backend == BACKEND:
+        if self._workspace_mode is not None:
+            projected = project_workspace_request(
+                request,
+                self.registration.model_id,
+                self._workspace_mode,
+                self._workspace_tools,
+            )
+            self._declarations = projected["tools"]
+            self._declared_names = frozenset(
+                tool["name"] for tool in self._declarations
+            )
+        elif not projected_tool and self.registration.backend == BACKEND:
             validate_provider_request(request, self.registration.model_id)
         if (
             len(json.dumps(request, ensure_ascii=True).encode())
@@ -535,7 +612,7 @@ class _ProviderCall:
 
 
 class ProviderBroker:
-    """Admit a single text request or one tool-backed turn with a fenced second call."""
+    """Admit the ordered provider requests of one registered native session."""
 
     def __init__(
         self,
@@ -543,12 +620,32 @@ class ProviderBroker:
         *,
         maximum_request_bytes: int,
         on_progress: Callable[[], None],
+        workspace_mode: CodexApprovalMode | None = None,
+        workspace_tools: frozenset[str] = frozenset(),
     ) -> None:
         self.registration = registration
+        if registration.workspace_mode is not None:
+            workspace_mode = registration.workspace_mode
+            workspace_tools = MANAGED_WORKSPACE_TOOLS
+        if workspace_mode is not None and (
+            not isinstance(workspace_mode, CodexApprovalMode)
+            or registration.backend != BACKEND
+            or registration.chat is not None
+            or registration.read_tool is not None
+            or not workspace_tools
+            or not workspace_tools <= WORKSPACE_TOOLS
+        ):
+            raise InvalidRequestError("workspace provider scope is invalid")
+        self._workspace_mode = workspace_mode
+        self._workspace_tools = workspace_tools
+        self._maximum_request_bytes = maximum_request_bytes
+        self._on_progress = on_progress
         self._first = _ProviderCall(
             registration,
             maximum_request_bytes=maximum_request_bytes,
             on_progress=on_progress,
+            workspace_mode=workspace_mode,
+            workspace_tools=workspace_tools,
         )
         self._second = (
             _ProviderCall(
@@ -560,6 +657,8 @@ class ProviderBroker:
             if registration.read_tool is not None
             else None
         )
+        self._workspace_current = self._first
+        self._workspace_previous: _ProviderCall | None = None
         self._revoked = False
 
     @property
@@ -575,6 +674,7 @@ class ProviderBroker:
             self.registration.read_idle_seconds,
             read_tool=self._second is not None,
             opencode_profile=limits.provider_profile() if limits is not None else None,
+            workspace_mode=self._workspace_mode,
         )
 
     def revoke(self) -> None:
@@ -582,10 +682,16 @@ class ProviderBroker:
         self._first.revoke()
         if self._second is not None:
             self._second.revoke()
+        if self._workspace_mode is not None:
+            self._workspace_current.revoke()
+            if self._workspace_previous is not None:
+                self._workspace_previous.revoke()
 
     def _current(self) -> _ProviderCall:
         if self._revoked:
             raise RequestConflictError("managed provider stream is revoked")
+        if self._workspace_mode is not None:
+            return self._workspace_current
         exchange = self._first.exchange
         if (
             self._second is not None
@@ -604,6 +710,11 @@ class ProviderBroker:
 
     def publish(self, frame: ProviderFrame) -> dict:
         current = self._current()
+        if self._workspace_mode is not None:
+            previous = self._workspace_previous
+            if previous is not None and frame.call_id == previous.call_id:
+                return previous.publish(frame)
+            return current.publish(frame)
         if current is not self._first and frame.call_id == self._first.call_id:
             # Still acknowledge an identical retry of the first terminal receipt.
             return self._first.publish(frame)
@@ -635,6 +746,17 @@ class ProviderBroker:
 
     async def open_stream(self, request: dict) -> AsyncGenerator[bytes]:
         current = self._current()
+        if self._workspace_mode is not None and current.finished:
+            self._workspace_previous = current
+            current = _ProviderCall(
+                self.registration,
+                maximum_request_bytes=self._maximum_request_bytes,
+                on_progress=self._on_progress,
+                workspace_mode=self._workspace_mode,
+                workspace_tools=self._workspace_tools,
+                ordinal=current.ordinal + 1,
+            )
+            self._workspace_current = current
         tool = self.registration.read_tool
         first_exchange = None
         if tool is not None:

@@ -29,6 +29,7 @@ from backend.services.codex_app_server import (
     CodexReadOnlyCall,
     CodexReadOnlyTool,
     CodexTurnResult,
+    WorkspaceApprovalHandler,
 )
 from backend.services.codex_registration_authority import CodexRegistrationAuthority
 from backend.services.codex_responses_meter import (
@@ -36,8 +37,11 @@ from backend.services.codex_responses_meter import (
     CodexResponsesIdentity,
     CodexResponsesRejected,
 )
+from backend.services.codex_workspace_approval import CodexWorkspaceReceipt
+from backend.services.codex_workspace_responses import CodexWorkspaceResponsesRelay
 from backend.services.managed_agent_scope import managed_agent_task_is_live
 from backend.services.service_execution_capacity import ExecutionOwnership
+from sandboxer.src.sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
 from sandboxer.src.sakura_ai_sandboxer.codex_enrollment import (
     codex_chat_provider_call_id,
     codex_provider_call_id,
@@ -48,6 +52,10 @@ from sandboxer.src.sakura_ai_sandboxer.codex_tool_policy import (
     CodexReadToolSpec,
     canonical,
     tool_arguments,
+)
+from sandboxer.src.sakura_ai_sandboxer.codex_workspace_wire import (
+    MANAGED_WORKSPACE_TOOLS,
+    codex_workspace_call_id,
 )
 from sandboxer.src.sakura_ai_sandboxer.image_reference import (
     is_immutable_image_reference,
@@ -142,6 +150,7 @@ class CodexProviderControl:
         authority: CodexRegistrationAuthority | None = None,
         read_tool: CodexReadToolSpec | None = None,
         approved_image_digest: str | None = None,
+        workspace_mode: CodexApprovalMode | None = None,
     ) -> None:
         billing = get_billing_context()
         image = (
@@ -187,6 +196,14 @@ class CodexProviderControl:
             or candidate.effective_protocol is not ProtocolFamily.OPENAI_RESPONSES
             or not candidate.account_id
             or not candidate.model.capabilities.token_usage
+            or workspace_mode is not None
+            and (
+                not isinstance(workspace_mode, CodexApprovalMode)
+                or authority is None
+                or chat is not None
+                or read_tool is not None
+                or not candidate.model.capabilities.tools
+            )
             or read_tool is not None
             and (
                 authority is None
@@ -202,6 +219,7 @@ class CodexProviderControl:
         ):
             raise CodexResponsesRejected("Managed provider admission is invalid")
         self._runner = runner
+        self._workspace_mode = workspace_mode
         self._task_id = task_id
         self._round = execution_round
         self._chat = chat
@@ -236,6 +254,7 @@ class CodexProviderControl:
         self._read_call: dict | None = None
         self._read_started = False
         self._read_result: str | None = None
+        self._workspace_started = False
 
     async def _live(self) -> bool:
         if self._chat is None:
@@ -323,6 +342,8 @@ class CodexProviderControl:
             scope.update(task_id=self._task_id, execution_round=self._round)
         if self._read_tool is not None:
             scope["read_tool"] = self._read_tool.model_dump(mode="json")
+        if self._workspace_mode is not None:
+            scope["workspace_mode"] = self._workspace_mode.value
         if self._authority is not None:
             self._grant = self._authority.issue(scope, self._live)
         try:
@@ -358,7 +379,7 @@ class CodexProviderControl:
     async def relay_once(
         self, session: RegisteredCodexSession, *, provider_client: httpx.AsyncClient
     ) -> None:
-        if self._read_tool is not None:
+        if self._read_tool is not None or self._workspace_mode is not None:
             raise CodexResponsesRejected(
                 "The managed tool lane requires its native tool controller"
             )
@@ -379,16 +400,40 @@ class CodexProviderControl:
         *,
         provider_client: httpx.AsyncClient,
         continuation: bool = False,
+        workspace: CodexWorkspaceResponsesRelay | None = None,
+        ordinal: int = 0,
     ) -> bool:
         while True:
             await self._require_live()
             data = await self._request("GET", "provider/request", session=session)
             if data.get("state") == "finished":
-                return False
+                if workspace is None:
+                    return False
+                await asyncio.sleep(self._poll)
+                continue
+            if (
+                workspace is not None
+                and data.get("state") == "ready"
+                and ordinal > 0
+                and data.get("ordinal") == ordinal - 1
+                and type(data.get("next_sequence")) is int
+                and data["next_sequence"] > 0
+            ):
+                await asyncio.sleep(self._poll)
+                continue
             if data.get("state") != "pending":
                 break
             await asyncio.sleep(self._poll)
-        if self._chat_wire is not None:
+        if workspace is not None:
+            assert self._task_id is not None and self._round is not None
+            if type(data.get("ordinal")) is not int or data["ordinal"] != ordinal:
+                raise CodexResponsesRejected(
+                    "Managed workspace call order does not match"
+                )
+            call_id = codex_workspace_call_id(
+                self._task_id, self._round, session.request_id, ordinal
+            )
+        elif self._chat_wire is not None:
             call_id = codex_chat_provider_call_id(
                 self._chat_wire.conversation_id,
                 self._chat_wire.turn_id,
@@ -428,15 +473,6 @@ class CodexProviderControl:
             chat=self._chat_wire,
         )
         cancel = asyncio.Event()
-        meter = CodexResponsesCall(
-            identity,
-            billing=self._billing,
-            provider_id=self._candidate.provider.id,
-            account_id=self._candidate.account_id,
-            check_live=self._live,
-            cancel_event=cancel,
-            read_timeout=self._read_idle,
-        )
         sequence = 0
 
         async def publish(kind: str, event: dict | None = None) -> None:
@@ -483,22 +519,41 @@ class CodexProviderControl:
                         )
                 except Exception:
                     cancel.set()
+                    if workspace is not None:
+                        workspace.cancel()
                     return
                 await asyncio.sleep(self._poll)
 
         watcher = asyncio.create_task(monitor())
         try:
-            await meter.run_provider(
-                identity,
-                candidate=self._candidate,
-                client=provider_client,
-                payload=payload,
-                emit=lambda event: publish("event", event),
-                emit_read_progress=lambda: publish("progress"),
-                read_tool=self._read_tool,
-                prefix_count=prefix_count,
-            )
-            await publish("completed")
+            if workspace is None:
+                meter = CodexResponsesCall(
+                    identity,
+                    billing=self._billing,
+                    provider_id=self._candidate.provider.id,
+                    account_id=self._candidate.account_id,
+                    check_live=self._live,
+                    cancel_event=cancel,
+                    read_timeout=self._read_idle,
+                )
+                await meter.run_provider(
+                    identity,
+                    candidate=self._candidate,
+                    client=provider_client,
+                    payload=payload,
+                    emit=lambda event: publish("event", event),
+                    emit_read_progress=lambda: publish("progress"),
+                    read_tool=self._read_tool,
+                    prefix_count=prefix_count,
+                )
+            else:
+                await workspace.forward(
+                    ordinal,
+                    payload,
+                    client=provider_client,
+                    emit=lambda event: publish("event", event),
+                    emit_read_progress=lambda: publish("progress"),
+                )
         except BillingError as exc:
             if exc.code == "duplicate_actual_request":
                 raise _ExistingProviderRelay(
@@ -509,6 +564,7 @@ class CodexProviderControl:
             watcher.cancel()
             with suppress(asyncio.CancelledError):
                 await watcher
+        await publish("completed")
         return True
 
     def _record_read_tool_call(self, event: dict) -> None:
@@ -569,6 +625,81 @@ class CodexProviderControl:
                 "Managed continuation changed the authorized result"
             )
         return len(first_inputs)
+
+    async def run_workspace_turn(
+        self,
+        text: str,
+        *,
+        provider_client: httpx.AsyncClient,
+        on_started: Callable[[str, str], Awaitable[None]],
+        on_approval: WorkspaceApprovalHandler | None = None,
+        on_effect: Callable[[CodexWorkspaceReceipt], Awaitable[None]] | None = None,
+        on_delta: Callable[[str], Awaitable[None]] | None = None,
+    ) -> CodexTurnResult:
+        """Run an enrolled snapshot with separately metered native Responses requests."""
+        if self._workspace_started:
+            raise CodexResponsesRejected("Managed workspace turn was already started")
+        mode = self._workspace_mode
+        if (
+            mode is None
+            or self._task_id is None
+            or self._round is None
+            or not callable(on_started)
+            or (mode == CodexApprovalMode.ASK) != (on_approval is not None)
+            or (on_approval is not None and not callable(on_approval))
+        ):
+            raise CodexResponsesRejected("Managed workspace was not admitted")
+        workspace = CodexWorkspaceResponsesRelay(
+            task_id=self._task_id,
+            execution_round=self._round,
+            session_id=self._request_id,
+            mode=mode,
+            allowed_tools=MANAGED_WORKSPACE_TOOLS,
+            candidate=self._candidate,
+            billing=self._billing,
+            check_live=self._live,
+            cancel_event=asyncio.Event(),
+            read_timeout=self._read_idle,
+        )
+        self._workspace_started = True
+        session = await self.open()
+        native = CodexAppServerSession(_RegisteredTransport(self, session))
+        started = asyncio.Event()
+
+        async def bind_started(thread_id: str, turn_id: str) -> None:
+            await self._require_live()
+            await on_started(thread_id, turn_id)
+            started.set()
+
+        async def relay() -> None:
+            await started.wait()
+            ordinal = 0
+            while await self._relay_once(
+                session,
+                provider_client=provider_client,
+                workspace=workspace,
+                ordinal=ordinal,
+            ):
+                ordinal += 1
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                provider_task = group.create_task(relay())
+                await native.open_workspace_thread(
+                    model=self._candidate.model.model_id,
+                    approval_mode=mode,
+                )
+                result = await native.run_workspace_turn(
+                    text,
+                    on_started=bind_started,
+                    on_approval=on_approval,
+                    on_effect=on_effect,
+                    on_delta=on_delta,
+                )
+                provider_task.cancel()
+            return result
+        finally:
+            await native.aclose()
 
     async def run_read_tool_turn(
         self,

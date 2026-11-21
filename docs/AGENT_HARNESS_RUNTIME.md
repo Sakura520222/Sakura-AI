@@ -255,13 +255,19 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 固定的 `codex-cli 0.170.0` 已通过独立断网夹具验证实验型 `dynamicTools`。夹具使用空的容器工作目录，只挂载合成 provider 的 Unix 套接字。原生服务器发出 `item/started`、`item/tool/call` 和 `item/completed`。夹具按相同线程、轮次和 `callId` 返回单个固定符号查询结果，随后收到了带原 `call_id` 的 `function_call`、`function_call_output` 及最终回复。这里的响应和用量来自合成 provider。 [Codex App Server 动态工具](https://learn.chatgpt.com/docs/app-server#dynamic-tool-calls-experimental)
 
-生产登记目前限制为一个带独立用量证据的 Responses 文本请求。sandboxd 输入策略拒绝实验握手、动态工具声明和工具结果回复。provider 网关剔除 CLI 内置工具声明，并拒绝额外函数、函数输出和工具流事件。该冻结范围还缺少下一次 Responses 请求的独立计量身份和可信工具结果来源校验，所以只读工具与完整任务调度仍关闭。 [Responses 函数调用](https://developers.openai.com/api/docs/guides/function-calling)
+生产文本通路的请求只包含文本。登记只读工具后可追加一次 Responses 请求，按已登记的函数、调用 ID、精确参数和已验证的工具结果复核续接。两段请求分别使用平台生成的身份和同一授权账号计量。 [Responses 函数调用](https://developers.openai.com/api/docs/guides/function-calling)
 
 原生夹具在第二次合成响应之前校验首段的原始消息前缀、模型和工具声明、线程与轮次元数据。续接只允许追加已观察到的那条函数调用，以及同一 `call_id` 下此前批准的确切文本结果。原生生成的 `fco_…` 仅作线协议字段。测试覆盖重复提交、篡改及撤权。
 
-生产续接还需在当前任务租约下，以平台生成的独立请求 ID 原子登记第二段，绑定第一段已持久化的 provider 终态、用量证据、工具调用与结果，并冻结正确账号的价格。对结果不确定的发送保留核对记录，取消后停止新请求和工具执行。夹具的单次准入仅驻留内存。
-
 有本地校验过的官方 amd64 镜像时，可在 Linux 隔离主机通过 `SAKURA_CODEX_DYNAMIC_FIXTURE_IMAGE=sha256:…` 运行 `sandboxer/tests/integration/test_codex_native_dynamic_tool_contract.py`。该测试使用合成响应，并验证容器结束。
+
+## Codex 原生工作区
+
+受管 App 与 sandboxd 可为已有 SQL 执行租约的任务登记原生工作区轮次。部署登记追加 `workspace_modes`，列出此镜像支持的 `ask`、`auto` 或 `bypass`，并使用带 `ai.sakura.codex.schema=sakura-codex-workspace-v1` 标签的已验证镜像。App 在首个模型请求前保存实际会话 ID、轮次 ID 和镜像绑定。请求批准交给原生 App Server，替我批准使用原生审查器，完全访问在登记的工具范围内直接执行。 [Codex App Server 审批协议](https://learn.chatgpt.com/docs/app-server#approvals)
+
+当前登记接口适用于仅包含普通文件的专用任务快照。Docker 以固定非 root UID 断网运行，根文件系统只读，只写入挂载的任务快照。现阶段工作区工具为原生 `apply_patch`，常规任务入口的后端选择和命令执行仍待接入。每次 Responses 请求分别记录上游用量。通过校验的工具事件在确认计量回执后才交给原生进程，同一登记不可重复启动。
+
+Linux 隔离夹具通过真实 App、sandboxd 和固定 Codex 镜像执行补丁。用 `SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE=sha256:…` 指定带工作区标签的镜像，运行 `sandboxer/tests/integration/test_codex_native_workspace_approval.py::test_enrolled_workspace_bypass_writes_without_approval`。该用例使用合成 Responses，核对无人工审批的文件变更、原生轮次绑定、两次计量和一次扣款。
 
 ## 替代运行时版本目录
 
@@ -276,6 +282,8 @@ OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollmen
 ## English summary
 
 Codex supports a scoped Chat query when the protected deployment manifest enables both `read_tools` and `chat_read_tools`. The main role needs a matching OpenAI Responses model with streaming, tools, and token usage. In a repository conversation, choose **Codex read-only** and ask for the published evidence of one of your Cloud Tasks. The runner uses a private provider socket in a networkless, read-only container. The App verifies the conversation owner and current repository access, and meters the initial request and tool continuation separately. Pi remains the default and handles general coding tasks. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
+
+The managed Codex workspace adapter validates a dedicated image, an active task lease and a prepared workspace. Full access runs admitted tools without an approval step. The current adapter supports native patches and meters each response before forwarding its tool events. The Linux integration test uses the real App Server and a synthetic upstream. General task routing is pending.
 
 The OpenCode 1.19.6 host profile supports ACP probes and metered text chat. To enable chat, set `image_digest` to the installed `repository@sha256:digest` and add the `model_id` of a matching configured main model. Create an `opencode-authority` directory with mode `0750`, owned by the registered App UID and socket group. In Docker, bind that subdirectory read-write inside the App's control directory. Restart the App and sandboxd, then register and activate the verified artifact in the administrator catalog. Disabling blocks new turns, and explicitly enabling the version verifies it again. OpenCode Chat supports text history, memory, streaming replies, and queued messages. Pi supports images and repository tools.
 

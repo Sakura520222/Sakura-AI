@@ -5,28 +5,79 @@ import json
 import os
 import re
 import sys
+import tempfile
+from dataclasses import replace
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
+import httpx
 import pytest
+import uvicorn
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from backend.core.time_service import now_utc
+from backend.models import database
+from backend.models.agent_team_models import AgentTeamSession, AgentTeamTask
+from backend.models.ai_usage_models import AIUsageRecord
+from backend.models.billing_models import BillingCallAttempt, BillingTransaction
+from backend.models.service_execution_models import ServiceExecutionOwnership
+from backend.services.agent_team.conversation_checkpoint import (
+    ConversationCheckpointService,
+    NativeExecutionAdmission,
+)
 from backend.services.agent_team.execution import execution_workspace_key
+from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
+from backend.services.billing_context import bind_billing_context
+from backend.services.billing_service import BillingService
 from backend.services.codex_app_server import CodexAppServerSession
+from backend.services.codex_deployment import app_codex_enrollment
+from backend.services.codex_responses_meter import CodexResponsesRejected
 from backend.services.codex_workspace_approval import CodexApprovalDecision
+from backend.services.codex_workspace_responses import CodexWorkspaceResponsesRelay
+from backend.services.managed_agent_scope import managed_agent_task_is_live
 from backend.services.runtime_catalog import ArtifactIdentity, RuntimePin
+from backend.services.service_execution_capacity import ExecutionOwnership
 from sandboxer.src.sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
+from sandboxer.src.sakura_ai_sandboxer.config import SandboxdConfig
+from sandboxer.src.sakura_ai_sandboxer.managed_provider_broker import (
+    ProviderBroker,
+    ProviderFrame,
+    RegisteredProviderStart,
+)
+from sandboxer.src.sakura_ai_sandboxer.provider_socket import ProviderSocket
+from sandboxer.src.sakura_ai_sandboxer.server import (
+    _bind_secure_socket,
+    create_deployment_app,
+)
 from sandboxer.tests.integration.test_codex_native_dynamic_tool_contract import (
     _ANSWER,
     _MODEL,
     _FixtureProvider,
+    _native_container,
     _native_process,
     _response_events,
 )
 from tests.test_agent_native_binding import binding_db as binding_fixture
 from tests.test_agent_native_binding import checkpoint, read_binding
+from tests.test_billing_usage_attribution import fund_and_price
+from tests.test_codex_responses_meter import _CONTEXT, _upstream_candidate
+from tests.test_codex_responses_meter import sql_runtime as workspace_billing_fixture
+from tests.test_codex_workspace_responses import _Stream
 
 _COMMAND = "printf '%s\\n' CODEX_APPROVAL_OK > approval-evidence.txt"
 _CALL_ID = "call_workspace_fixture"
+_PATCH = (
+    "*** Begin Patch\n"
+    "*** Add File: acceptance.md\n"
+    "+Verified native workspace edit.\n"
+    "*** End Patch"
+)
 binding_db = binding_fixture
+sql_runtime = workspace_billing_fixture
 
 
 class _Provider(_FixtureProvider):
@@ -202,3 +253,513 @@ async def test_pinned_codex_native_workspace_approval(
             1 if cancelled else 3 if review_outcome is not None else 2
         )
         assert not provider.failures
+
+
+@pytest.mark.asyncio
+async def test_native_review_meter_releases_each_verified_response_once(
+    tmp_path, sql_runtime
+):
+    image = os.environ.get("SAKURA_CODEX_WORKSPACE_FIXTURE_IMAGE", "")
+    if not image or sys.platform != "linux" or os.geteuid() != 0:
+        pytest.skip("Requires the pinned, isolated Codex workspace fixture on Linux")
+    assert re.fullmatch(r"sha256:[a-f0-9]{64}", image)
+    factory, engine, _ = sql_runtime
+    original = _upstream_candidate()
+    candidate = replace(original, model=replace(original.model, model_id=_MODEL))
+    price = await fund_and_price(factory, provider=candidate.provider.id, model=_MODEL)
+    async with factory() as db:
+        await BillingService(db).publish_price(
+            candidate.provider.id,
+            _MODEL,
+            "chat",
+            price,
+            actor_id=1,
+            account_id=candidate.account_id,
+        )
+        await db.commit()
+    workspace = tmp_path / "native"
+    workspace.mkdir(mode=0o700)
+    os.chown(workspace, 65532, 65532)
+    owner = ExecutionOwnership(
+        "workspace-fixture-lease", _CONTEXT.operation_id, "agent", "app-fixture", 60
+    )
+    workspaces = AgentTeamWorkspaceService(tmp_path)
+    runner = SimpleNamespace(
+        workspace_key=execution_workspace_key(workspace, workspaces),
+        workspace_service=workspaces,
+    )
+    task_id = _CONTEXT.source["agent_task_id"]
+    async with factory() as db:
+        db.add(
+            AgentTeamTask(
+                id=task_id,
+                source_type="manual",
+                title="Metered native review",
+                repo_full_name="owner/repo",
+                repo_owner="owner",
+                repo_name="repo",
+                status="editing",
+                workspace_path=str(workspace),
+                execution_round=1,
+                billing_operation_id=owner.operation_id,
+            )
+        )
+        db.add(
+            ServiceExecutionOwnership(
+                token=owner.token,
+                owner_id=owner.owner_id,
+                operation_id=owner.operation_id,
+                user_id=_CONTEXT.user_id,
+                feature="agent",
+                state="running",
+                expires_at=now_utc() + timedelta(minutes=2),
+            )
+        )
+        await db.commit()
+    actor = _Provider(CodexApprovalMode.AUTO, "allow")
+    upstream_calls = []
+
+    async def current():
+        return await managed_agent_task_is_live(
+            runner,
+            owner,
+            task_id=task_id,
+            execution_round=1,
+            user_id=_CONTEXT.user_id,
+            session_factory=factory,
+        )
+
+    request_id = "native-review-fixture"
+    allowed = frozenset({"exec_command", "write_stdin", "apply_patch"})
+    registration = RegisteredProviderStart(
+        backend="codex_app_server",
+        request_id=request_id,
+        workspace_key=runner.workspace_key,
+        task_id=task_id,
+        execution_round=1,
+        lease_fingerprint="e" * 64,
+        image_digest=image,
+        model_id=_MODEL,
+        read_idle_seconds=10.0,
+    )
+    broker = ProviderBroker(
+        registration,
+        maximum_request_bytes=1024 * 1024,
+        on_progress=lambda: None,
+        workspace_mode=CodexApprovalMode.AUTO,
+        workspace_tools=allowed,
+    )
+    relay = CodexWorkspaceResponsesRelay(
+        task_id=task_id,
+        execution_round=1,
+        session_id=request_id,
+        mode=CodexApprovalMode.AUTO,
+        allowed_tools=allowed,
+        candidate=candidate,
+        billing=_CONTEXT,
+        check_live=current,
+        cancel_event=asyncio.Event(),
+    )
+
+    async def upstream(incoming):
+        projected = json.loads(incoming.content)
+        assert (
+            "client_metadata" not in projected and "prompt_cache_key" not in projected
+        )
+        assert not {tool["name"] for tool in projected["tools"]} - {
+            "exec_command",
+            "write_stdin",
+            "apply_patch",
+        }
+        with Session(engine) as db:
+            started = db.scalars(
+                select(BillingCallAttempt).where(BillingCallAttempt.state == "started")
+            ).one()
+            assert started.account_id == candidate.account_id
+        upstream_calls.append(projected)
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            stream=_Stream(await actor.exchange(projected)),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+
+        async def serve():
+            for ordinal in range(3):
+                while True:
+                    pending = broker.request()
+                    if pending["state"] == "ready" and pending["ordinal"] == ordinal:
+                        break
+                    await asyncio.sleep(0.005)
+                assert pending["next_sequence"] == 0
+                sequence = 0
+
+                async def send(kind, event=None, *, call_id=pending["call_id"]):
+                    nonlocal sequence
+                    frame = ProviderFrame(
+                        call_id=call_id,
+                        sequence=sequence,
+                        kind=kind,
+                        event=event,
+                    )
+                    while broker.publish(frame)["state"] == "pending":
+                        await asyncio.sleep(0.005)
+                    sequence += 1
+
+                async def publish(event):
+                    if event.get("item", {}).get("type") == "function_call":
+                        with Session(engine) as db:
+                            assert (
+                                db.scalars(select(BillingCallAttempt)).one().state
+                                == "usage_known"
+                            )
+                    await send("event", event)
+
+                await relay.forward(
+                    ordinal,
+                    pending["payload"],
+                    client=client,
+                    emit=publish,
+                    emit_read_progress=lambda: send("progress"),
+                )
+                await send("completed")
+
+        with (
+            tempfile.TemporaryDirectory(
+                prefix="s745-review-socket-", dir="/tmp"
+            ) as path,
+            bind_billing_context(_CONTEXT),
+        ):
+            socket = await ProviderSocket.open(
+                Path(path),
+                broker.binding("native-review-fixture"),
+                uid=65532,
+                gid=65532,
+                read_idle=registration.read_idle_seconds,
+                max_response_bytes=8 * 1024 * 1024,
+            )
+            mediator = asyncio.create_task(serve())
+            try:
+                async with _native_container(
+                    image, socket.directory, workspace=workspace
+                ) as process:
+                    session = CodexAppServerSession(_NativeTransport(process))
+                    try:
+                        async with asyncio.timeout(35):
+                            await session.open_workspace_thread(
+                                model=_MODEL, approval_mode=CodexApprovalMode.AUTO
+                            )
+                            result = await session.run_workspace_turn(
+                                "Write the isolated fixture document."
+                            )
+                            await mediator
+                    finally:
+                        await session.aclose()
+            finally:
+                mediator.cancel()
+                await asyncio.gather(mediator, return_exceptions=True)
+                broker.revoke()
+                await socket.close(asyncio.get_running_loop().time() + 5)
+    assert result.status == "completed"
+    assert (workspace / "approval-evidence.txt").read_text() == "CODEX_APPROVAL_OK\n"
+    assert (
+        len(upstream_calls) == 3
+        and upstream_calls[1]["text"]["format"]["type"] == "json_schema"
+    )
+    async with factory() as db:
+        await BillingService(db).finish_operation(_CONTEXT.operation_id, "completed")
+        await db.commit()
+    with Session(engine) as db:
+        assert (
+            len(
+                db.scalars(
+                    select(BillingCallAttempt).where(
+                        BillingCallAttempt.state == "usage_known"
+                    )
+                ).all()
+            )
+            == 3
+        )
+        assert (
+            sum(item.input_tokens for item in db.scalars(select(AIUsageRecord)).all())
+            == 42
+        )
+        assert (
+            db.scalars(
+                select(BillingTransaction).where(
+                    BillingTransaction.kind == "consumption"
+                )
+            )
+            .one()
+            .delta_units
+            < 0
+        )
+
+
+@pytest.mark.asyncio
+async def test_enrolled_workspace_bypass_writes_without_approval(sql_runtime):
+    image = os.environ.get("SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE", "")
+    if not image or sys.platform != "linux" or os.geteuid() != 0:
+        pytest.skip("Requires the pinned managed Codex workspace fixture on Linux")
+    assert re.fullmatch(r"sha256:[a-f0-9]{64}", image)
+    factory, engine, _ = sql_runtime
+    original = _upstream_candidate()
+    candidate = replace(original, model=replace(original.model, model_id=_MODEL))
+    price = await fund_and_price(factory, provider=candidate.provider.id, model=_MODEL)
+    task_id = _CONTEXT.source["agent_task_id"]
+    owner = ExecutionOwnership(
+        uuid4().hex, _CONTEXT.operation_id, "agent", uuid4().hex, 60
+    )
+    pin = RuntimePin(
+        artifact_id=1,
+        identity=ArtifactIdentity(
+            backend="codex_app_server",
+            version="0.170.0",
+            protocol="jsonl",
+            digest=image,
+        ),
+        admitted_revision=1,
+    )
+    sent, effects, deltas = [], [], []
+
+    async def upstream(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        with Session(engine) as db:
+            raw_binding = db.scalar(
+                select(AgentTeamSession.result_payload).where(
+                    AgentTeamSession.task_id == task_id,
+                    AgentTeamSession.role_name == "harness_control",
+                )
+            )
+            binding = json.loads(raw_binding)
+            assert binding["runtime_pin"] == pin.model_dump(mode="json")
+            assert binding["native_session_id"] and binding["native_turn_id"]
+            attempt = db.scalars(
+                select(BillingCallAttempt).where(BillingCallAttempt.state == "started")
+            ).one()
+            assert attempt.account_id == candidate.account_id
+        assert "format" not in body.get("text", {})
+        assert [tool["name"] for tool in body["tools"]] == ["apply_patch"]
+        if len(sent) == 1:
+            events = _response_events(
+                1,
+                {
+                    "type": "custom_tool_call",
+                    "id": "ctc_workspace_fixture",
+                    "call_id": _CALL_ID,
+                    "name": "apply_patch",
+                    "input": _PATCH,
+                    "status": "completed",
+                },
+            )
+        else:
+            assert len(sent) == 2
+            outputs = [
+                item
+                for item in body["input"]
+                if item["type"] == "custom_tool_call_output"
+            ]
+            assert [item["call_id"] for item in outputs] == [_CALL_ID]
+            events = _response_events(2)
+        return httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, stream=_Stream(events)
+        )
+
+    with tempfile.TemporaryDirectory(prefix="s745-codex-ws-", dir="/tmp") as directory:
+        root = Path(directory)
+        workspaces = root / "workspaces"
+        workspace = workspaces / "owner" / "repo" / "task"
+        workspace.mkdir(parents=True)
+        runtime = root / "daemon"
+        authority = runtime / "codex-authority"
+        authority.mkdir(parents=True)
+        for path in (runtime, authority):
+            os.chown(path, 0, 9473)
+            path.chmod(0o750)
+        manifest = runtime / "codex-enrollment.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "schema": "sakura-codex-text-v1",
+                    "release": "0.170.0",
+                    "image_digest": image,
+                    "app_uid": 0,
+                    "app_gid": os.getegid(),
+                    "daemon_uid": 0,
+                    "daemon_gid": os.getegid(),
+                    "socket_group": 9473,
+                    "model_id": _MODEL,
+                    "workspace_modes": ["bypass"],
+                }
+            )
+        )
+        os.chown(manifest, 0, 9473)
+        manifest.chmod(0o640)
+        socket = runtime / "control.sock"
+        config = SandboxdConfig(
+            socket_path=str(socket),
+            socket_owner=0,
+            socket_group=9473,
+            workspace_root=str(workspaces),
+            runtime_name="docker",
+            runner_image_digest="sha256:" + "d" * 64,
+            instance_id=f"codex-workspace-fixture-{uuid4().hex[:12]}",
+        )
+        runner = SandboxExecutionRunner(
+            str(workspace),
+            AgentTeamWorkspaceService(workspaces),
+            socket_path=str(socket),
+            socket_root=str(runtime),
+            deploy_mode="source",
+            expected_runtime="docker",
+            expected_instance_id=config.instance_id,
+            expected_workspace_root=str(workspaces),
+            expected_runner_image_digest=config.runner_image_digest,
+            timeout_seconds=8,
+            cleanup_margin_seconds=10,
+            request_timeout_seconds=22,
+        )
+        async with factory() as db:
+            await BillingService(db).publish_price(
+                candidate.provider.id,
+                _MODEL,
+                "chat",
+                price,
+                actor_id=1,
+                account_id=candidate.account_id,
+            )
+            db.add(
+                AgentTeamTask(
+                    id=task_id,
+                    source_type="manual",
+                    title="Enrolled Codex fixture",
+                    repo_full_name="owner/repo",
+                    repo_owner="owner",
+                    repo_name="repo",
+                    status="editing",
+                    workspace_path=str(workspace),
+                    execution_round=1,
+                    billing_operation_id=owner.operation_id,
+                )
+            )
+            db.add(
+                AgentTeamSession(
+                    id=1, task_id=task_id, iteration_number=1, role_name="agent"
+                )
+            )
+            db.add(
+                ServiceExecutionOwnership(
+                    token=owner.token,
+                    owner_id=owner.owner_id,
+                    operation_id=owner.operation_id,
+                    user_id=_CONTEXT.user_id,
+                    feature="agent",
+                    state="running",
+                    expires_at=now_utc() + timedelta(minutes=3),
+                )
+            )
+            await db.commit()
+        assert database.async_session == factory
+        service = ConversationCheckpointService(
+            task_id,
+            native_admission=NativeExecutionAdmission(
+                1, 0, str(workspace), False, owner
+            ),
+        )
+
+        async def started(thread_id, turn_id):
+            await service.bind_native_turn(
+                1,
+                pin,
+                runner.workspace_key,
+                native_session_id=thread_id,
+                native_turn_id=turn_id,
+            )
+
+        async def observe_effect(effect):
+            effects.append(effect)
+
+        async def observe_delta(text):
+            deltas.append(text)
+
+        listener = _bind_secure_socket(config, socket)
+        daemon = uvicorn.Server(
+            uvicorn.Config(
+                create_deployment_app(config),
+                log_level="error",
+                timeout_graceful_shutdown=12,
+                access_log=False,
+            )
+        )
+        server = asyncio.create_task(daemon.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(15):
+                while not daemon.started:
+                    if server.done():
+                        await server
+                        pytest.fail("Codex sandboxd exited before it was ready")
+                    await asyncio.sleep(0.025)
+            async with (
+                app_codex_enrollment(str(socket)) as enrollment,
+                httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client,
+            ):
+                assert enrollment is not None
+                with bind_billing_context(_CONTEXT):
+                    control = enrollment.create_control(
+                        runner,
+                        task_id=task_id,
+                        execution_round=1,
+                        owner=owner,
+                        candidate=candidate,
+                        read_idle=10.0,
+                        session_factory=factory,
+                        workspace_mode=CodexApprovalMode.BYPASS,
+                    )
+                    async with asyncio.timeout(45):
+                        result = await control.run_workspace_turn(
+                            "Write the isolated acceptance document.",
+                            provider_client=client,
+                            on_started=started,
+                            on_effect=observe_effect,
+                            on_delta=observe_delta,
+                        )
+                    with pytest.raises(CodexResponsesRejected, match="already started"):
+                        await control.run_workspace_turn(
+                            "Replay the isolated acceptance document.",
+                            provider_client=client,
+                            on_started=started,
+                        )
+            assert result.status == "completed" and "".join(deltas) == _ANSWER
+            assert len(effects) == 1 and effects[0].status == "completed"
+            assert (
+                workspace / "acceptance.md"
+            ).read_text() == "Verified native workspace edit.\n"
+            assert not list((runtime / "provider").iterdir())
+        finally:
+            daemon.should_exit = True
+            await asyncio.wait_for(server, 15)
+            listener.close()
+    assert len(sent) == 2
+    async with factory() as db:
+        await BillingService(db).finish_operation(_CONTEXT.operation_id, "completed")
+        await db.commit()
+    with Session(engine) as db:
+        attempts = db.scalars(select(BillingCallAttempt)).all()
+        assert len(attempts) == 2 and {attempt.state for attempt in attempts} == {
+            "usage_known"
+        }
+        assert (
+            sum(item.input_tokens for item in db.scalars(select(AIUsageRecord))) == 28
+        )
+        assert (
+            db.scalars(
+                select(BillingTransaction).where(
+                    BillingTransaction.kind == "consumption"
+                )
+            )
+            .one()
+            .delta_units
+            < 0
+        )

@@ -230,6 +230,7 @@ async def test_chat_registration_requires_both_sql_leases_and_exact_scope(
             model_id=candidate.model.model_id,
             read_tool_requested=True,
             chat_requested=True,
+            workspace_mode=None,
         )
         registration = await control.open()
         assert sent[0]["image_digest"] == IMAGE
@@ -238,6 +239,7 @@ async def test_chat_registration_requires_both_sql_leases_and_exact_scope(
             "turn_id": turn_id,
         }
         assert "task_id" not in sent[0] and "execution_round" not in sent[0]
+        assert "workspace_mode" not in sent[0]
         assert "repository" not in sent[0]["chat"]
         async with chat_db() as db:
             if revoked in {"turn", "repo"}:

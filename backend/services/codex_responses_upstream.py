@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from urllib.parse import urlsplit
 
 import httpx
@@ -160,7 +160,7 @@ def _reasoning_text(parts: object, *, kind: str) -> bool:
     )
 
 
-def _text_output_item(item: object) -> bool:
+def _text_output_item(item: object, *, allow_encrypted: bool = False) -> bool:
     if not isinstance(item, dict):
         return False
     if item.get("type") == "message":
@@ -175,7 +175,10 @@ def _text_output_item(item: object) -> bool:
         item.get("type") == "reasoning"
         and not set(item)
         - {"type", "id", "status", "summary", "content", "encrypted_content"}
-        and item.get("encrypted_content") is None
+        and (
+            item.get("encrypted_content") is None
+            or (allow_encrypted and isinstance(item["encrypted_content"], str))
+        )
         and _reasoning_text(item.get("summary", []), kind="summary_text")
         and (
             item.get("content") is None
@@ -256,7 +259,10 @@ def _ensure_text_event(
 
 
 async def _event_frames(
-    chunks: AsyncIterator[bytes], *, read_tool: CodexReadToolSpec | None = None
+    chunks: AsyncIterator[bytes],
+    *,
+    read_tool: CodexReadToolSpec | None = None,
+    check_event: Callable[[dict], None] | None = None,
 ) -> AsyncGenerator[dict | None]:
     line = bytearray()
     data = bytearray()
@@ -291,18 +297,14 @@ async def _event_frames(
                 data.clear()
                 if not isinstance(event, dict):
                     raise CodexResponsesRejected("Malformed upstream Responses event")
-                _ensure_text_event(event, read_tool=read_tool)
+                if check_event is None:
+                    _ensure_text_event(event, read_tool=read_tool)
+                else:
+                    check_event(event)
                 yield event
 
 
-def prepare_codex_responses_request(
-    candidate: ResolvedModel,
-    payload: dict,
-    *,
-    read_tool: CodexReadToolSpec | None = None,
-    prefix_count: int | None = None,
-) -> bytes:
-    """Validate untrusted input before a provider attempt is admitted."""
+def validate_codex_responses_endpoint(candidate: ResolvedModel) -> None:
     endpoint = candidate.endpoint
     source = urlsplit(endpoint.base_url)
     if (
@@ -318,6 +320,16 @@ def prepare_codex_responses_request(
     ):
         raise CodexResponsesRejected("Managed Responses model endpoint is unavailable")
 
+
+def prepare_codex_responses_request(
+    candidate: ResolvedModel,
+    payload: dict,
+    *,
+    read_tool: CodexReadToolSpec | None = None,
+    prefix_count: int | None = None,
+) -> bytes:
+    """Validate untrusted input before a provider attempt is admitted."""
+    validate_codex_responses_endpoint(candidate)
     return _request_body(
         payload,
         candidate.model.model_id,
@@ -334,6 +346,7 @@ async def open_codex_responses(
     *,
     read_timeout: float,
     read_tool: CodexReadToolSpec | None = None,
+    check_event: Callable[[dict], None] | None = None,
 ) -> AsyncGenerator[dict | None]:
     """Send one validated request to the worker's already frozen model route."""
     endpoint = candidate.endpoint
@@ -360,5 +373,7 @@ async def open_codex_responses(
             raise CodexResponsesRejected(
                 "Managed Responses upstream did not return plain SSE"
             )
-        async for frame in _event_frames(response.aiter_raw(), read_tool=read_tool):
+        async for frame in _event_frames(
+            response.aiter_raw(), read_tool=read_tool, check_event=check_event
+        ):
             yield frame

@@ -13,6 +13,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from .claude_enrollment import CLAUDE_BACKEND
+from .codex_workspace_frames import MeteredCodexWorkspaceFrames
 from .config import SandboxdConfig, is_immutable_image_reference
 from .docker_runtime import WorkspaceResolver, WorkspaceSnapshot
 from .errors import (
@@ -115,6 +116,7 @@ class _Session:
     expires_at: float | None = None
     provider: ProviderBroker | None = None
     opencode: MeteredOpenCodeFrames | None = None
+    codex_workspace: MeteredCodexWorkspaceFrames | None = None
     registration_task: asyncio.Task | None = None
 
 
@@ -237,6 +239,10 @@ class ManagedBackendSessions:
                 ),
                 on_progress=lambda: self._progress(record),
             )
+            if registration.workspace_mode is not None:
+                record.codex_workspace = MeteredCodexWorkspaceFrames(
+                    registration.model_id, registration.workspace_mode
+                )
         if metered_opencode:
             record.opencode = MeteredOpenCodeFrames()
         async with self._lock:
@@ -366,7 +372,7 @@ class ManagedBackendSessions:
                 validate_opencode_initialize(line, self.max_line_bytes, sequence)
         elif record.request.backend == CLAUDE_BACKEND:
             validate_claude_initialize(line, self.max_line_bytes, sequence)
-        else:
+        elif record.codex_workspace is None:
             allowed_models = (
                 frozenset({record.provider.registration.model_id})
                 if record.provider is not None
@@ -385,6 +391,8 @@ class ManagedBackendSessions:
                 raise RequestConflictError("backend input sequence does not match")
             if record.opencode is not None:
                 record.opencode.admit_input(line, self.max_line_bytes, sequence)
+            if record.codex_workspace is not None:
+                record.codex_workspace.admit_input(line, self.max_line_bytes)
             if read_tool is not None:
                 frame = parse_line(line, self.max_line_bytes)
                 if is_read_tool_reply(frame):
@@ -458,6 +466,8 @@ class ManagedBackendSessions:
                     decoded = claude_initialize_response(frame)
                 else:
                     decoded = line.decode()
+                if record.codex_workspace is not None:
+                    record.codex_workspace.observe(frame)
                 if (
                     frame.get("method") == "item/tool/call"
                     and record.provider is not None
@@ -534,6 +544,15 @@ class ManagedBackendSessions:
             else self._idle_seconds
         )
         while record.state == "active":
+            if (
+                record.codex_workspace is not None
+                and record.codex_workspace.waiting_for_user
+            ):
+                # A decision is not an upstream read. Ownership is still
+                # checked by the registered provider watcher during the wait.
+                record.activity.clear()
+                await record.activity.wait()
+                continue
             remaining = record.last_activity + idle_seconds - _now()
             if remaining <= 0:
                 await asyncio.shield(self._schedule_close(record))

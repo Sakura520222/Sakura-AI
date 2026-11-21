@@ -124,6 +124,79 @@ def _matches_continued_item(provider: dict, native: object) -> bool:
     return canonical(expected) == canonical(native)
 
 
+_NATIVE_FUNCTIONS = frozenset(
+    {
+        "exec_command",
+        "write_stdin",
+        "request_user_input",
+        "view_image",
+        "get_goal",
+        "create_goal",
+        "update_goal",
+    }
+)
+
+
+# The pinned binary offers this fixed group for fallback model metadata.
+# It is recognized only as an envelope declaration and removed before egress.
+_NATIVE_COLLAB_DECLARATIONS = frozenset(
+    {
+        "close_agent",
+        "resume_agent",
+        "send_input",
+        "spawn_agent",
+        "wait_agent",
+    }
+)
+
+
+def _is_native_function_declaration(tool: object, names: frozenset[str]) -> bool:
+    return (
+        isinstance(tool, dict)
+        and set(tool) == {"type", "name", "description", "parameters", "strict"}
+        and tool["type"] == "function"
+        and isinstance(tool["name"], str)
+        and tool["name"] in names
+        and isinstance(tool["description"], str)
+        and isinstance(tool["parameters"], dict)
+        and type(tool["strict"]) is bool
+    )
+
+
+def is_native_declaration(tool: object) -> bool:
+    if not isinstance(tool, dict) or not isinstance(tool.get("description"), str):
+        return False
+    kind = tool.get("type")
+    if kind == "function":
+        return _is_native_function_declaration(tool, _NATIVE_FUNCTIONS)
+    if kind == "namespace":
+        declarations = tool.get("tools")
+        return (
+            set(tool) == {"type", "name", "description", "tools"}
+            and tool["name"] == "multi_agent_v1"
+            and isinstance(declarations, list)
+            and len(declarations) == len(_NATIVE_COLLAB_DECLARATIONS)
+            and all(
+                _is_native_function_declaration(member, _NATIVE_COLLAB_DECLARATIONS)
+                for member in declarations
+            )
+            and {member["name"] for member in declarations}
+            == _NATIVE_COLLAB_DECLARATIONS
+        )
+    if kind == "custom":
+        return (
+            set(tool) == {"type", "name", "description", "format"}
+            and tool["name"] == "apply_patch"
+            and isinstance(tool["format"], dict)
+        )
+    return (
+        kind == "tool_search"
+        and set(tool) == {"type", "description", "execution", "parameters"}
+        and isinstance(tool["execution"], str)
+        and isinstance(tool["parameters"], dict)
+    )
+
+
 class CodexToolExchange:
     """Fence a second request against the first response and the native RPC."""
 

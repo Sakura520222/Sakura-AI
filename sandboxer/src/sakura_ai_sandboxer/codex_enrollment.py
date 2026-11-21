@@ -12,11 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
+from .codex_approvals import CodexApprovalMode
 from .image_reference import is_immutable_image_reference
 
 MANIFEST_NAME = "codex-enrollment.json"
 AUTHORITY_DIRECTORY = "codex-authority"
 ENROLLMENT_SCHEMA = "sakura-codex-text-v1"
+WORKSPACE_IMAGE_SCHEMA = "sakura-codex-workspace-v1"
 PINNED_RELEASE = "0.170.0"
 RELEASE_LABEL = "ai.sakura.codex.release"
 SCHEMA_LABEL = "ai.sakura.codex.schema"
@@ -73,6 +75,7 @@ class CodexEnrollment:
     content_digest: bytes
     read_tools: bool = False
     chat_read_tools: bool = False
+    workspace_modes: frozenset[CodexApprovalMode] = frozenset()
 
     @property
     def authority_root(self) -> Path:
@@ -91,12 +94,21 @@ class CodexEnrollment:
         model_id: object,
         read_tool_requested: bool = False,
         chat_requested: bool = False,
+        workspace_mode: object = None,
     ) -> bool:
         return (
             image_digest == self.image_digest
             and model_id == self.model_id
             and (not read_tool_requested or self.read_tools)
             and (not chat_requested or (read_tool_requested and self.chat_read_tools))
+            and (
+                workspace_mode is None
+                or (
+                    isinstance(workspace_mode, str)
+                    and workspace_mode in self.workspace_modes
+                    and not (read_tool_requested or chat_requested)
+                )
+            )
             and self.current()
         )
 
@@ -110,8 +122,12 @@ def _strict_object(pairs):
 
 def _enrollment_fields(raw: bytes) -> dict:
     values = json.loads(raw, object_pairs_hook=_strict_object)
-    if not isinstance(values, dict) or set(values) - {"read_tools", "chat_read_tools"} != _FIELDS:
+    if (
+        not isinstance(values, dict)
+        or set(values) - {"read_tools", "chat_read_tools", "workspace_modes"} != _FIELDS
+    ):
         raise ValueError("Enrollment schema does not match")
+    modes = values.get("workspace_modes", [])
     if (
         values["schema"] != ENROLLMENT_SCHEMA
         or values["release"] != PINNED_RELEASE
@@ -121,7 +137,15 @@ def _enrollment_fields(raw: bytes) -> dict:
         or not _MODEL_ID.fullmatch(values["model_id"])
         or type(values.get("read_tools", False)) is not bool
         or type(values.get("chat_read_tools", False)) is not bool
-        or (values.get("chat_read_tools", False) and not values.get("read_tools", False))
+        or (
+            values.get("chat_read_tools", False) and not values.get("read_tools", False)
+        )
+        or not isinstance(modes, list)
+        or len(modes) > len(CodexApprovalMode)
+        or not all(
+            isinstance(mode, str) and mode in CodexApprovalMode for mode in modes
+        )
+        or len(set(modes)) != len(modes)
     ):
         raise ValueError("Enrollment runtime identity is invalid")
     _validate_process_identities(values)
@@ -222,6 +246,9 @@ def load_codex_enrollment(root: Path) -> CodexEnrollment | None:
             hashlib.sha256(raw).digest(),
             read_tools=values.get("read_tools", False),
             chat_read_tools=values.get("chat_read_tools", False),
+            workspace_modes=frozenset(
+                CodexApprovalMode(mode) for mode in values.get("workspace_modes", [])
+            ),
         )
     except OSError, ValueError, TypeError, RecursionError:
         raise EnrollmentUnavailable("Codex enrollment is unavailable") from None
