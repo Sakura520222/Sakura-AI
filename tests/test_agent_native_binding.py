@@ -17,8 +17,10 @@ from backend.models.agent_team_models import (
     AgentTeamTask,
     AgentTeamToolCall,
     AgentTeamUsage,
+    AgentTeamUserPrompt,
 )
 from backend.models.service_execution_models import ServiceExecutionOwnership
+from backend.services.agent_team.codex_guidance import deliver_guidance
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
     NativeExecutionAdmission,
@@ -42,6 +44,7 @@ async def binding_db(tmp_path, monkeypatch):
         AgentTeamMessage,
         AgentTeamToolCall,
         AgentTeamUsage,
+        AgentTeamUserPrompt,
         ServiceExecutionOwnership,
         database.AppConfig,
     ]
@@ -122,6 +125,76 @@ async def read_binding(sessions):
         return json.loads(control.result_payload) if control.result_payload else None, [
             json.loads(row.message_json)["metadata"]["harness_event"] for row in rows
         ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("acknowledged", [False, True])
+async def test_codex_guidance_is_checkpointed_only_after_native_ack(
+    binding_db, acknowledged
+):
+    factory, workspace = binding_db
+    service = checkpoint(workspace)
+    pin = RuntimePin(
+        artifact_id=1,
+        admitted_revision=1,
+        identity=ArtifactIdentity(
+            backend="codex_app_server",
+            protocol="jsonl",
+            version="0.170.0",
+            digest="sha256:" + "a" * 64,
+        ),
+    )
+    await service.bind_native_turn(
+        1,
+        pin,
+        "current-workspace",
+        native_session_id="thread_current",
+        native_turn_id="turn_current",
+    )
+    async with factory() as db:
+        db.add(
+            AgentTeamUserPrompt(id=1, task_id=1, content="Keep the original heading.")
+        )
+        await db.commit()
+
+    native = SimpleNamespace(workspace_turn_active=True, workspace_can_steer=True)
+
+    async def send(text, message_id):
+        assert text == "Keep the original heading." and len(message_id) == 32
+        async with factory() as db:
+            assert (await db.get(AgentTeamUserPrompt, 1)).status == "sending"
+        native.workspace_turn_active = False
+        return acknowledged
+
+    native.steer_workspace_turn = AsyncMock(side_effect=send)
+    await deliver_guidance(
+        service,
+        1,
+        native,
+        "thread_current",
+        "turn_current",
+        AsyncMock(return_value=True),
+    )
+    async with factory() as db:
+        prompt = await db.get(AgentTeamUserPrompt, 1)
+        assert prompt.status == ("consumed" if acknowledged else "unconfirmed")
+        message = await db.scalar(
+            select(AgentTeamMessage).where(AgentTeamMessage.session_id == 1)
+        )
+        if acknowledged:
+            assert json.loads(message.message_json)["metadata"]["guidance_ids"] == [1]
+        else:
+            assert message is None
+    native.workspace_turn_active = True
+    await deliver_guidance(
+        service,
+        1,
+        native,
+        "thread_current",
+        "turn_current",
+        AsyncMock(side_effect=[True, False]),
+    )
+    native.steer_workspace_turn.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -114,7 +114,9 @@ async def open_workspace_session(mode):
                 "cwd": "/workspace",
                 "model": "fixture-model",
                 "sandbox": {
-                    "type": "readOnly" if mode == CodexApprovalMode.ASK else "workspaceWrite",
+                    "type": "readOnly"
+                    if mode == CodexApprovalMode.ASK
+                    else "workspaceWrite",
                     "networkAccess": False,
                 },
                 **NATIVE_APPROVAL_PARAMETERS[mode].rpc_fields(),
@@ -126,6 +128,54 @@ async def open_workspace_session(mode):
 
 
 _WORKSPACE_TURN = {"threadId": "thread_fixture", "turnId": "turn_fixture"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply_turn", ["turn_fixture", "other_turn", None])
+async def test_native_guidance_requires_acknowledgement_from_the_current_turn(
+    reply_turn,
+):
+    session, wire = await open_workspace_session(CodexApprovalMode.BYPASS)
+    started = asyncio.Event()
+
+    async def observe_start(_thread_id, _turn_id):
+        started.set()
+
+    turn = asyncio.create_task(
+        session.run_workspace_turn("Test", on_started=observe_start)
+    )
+    start = await wire.next_sent()
+    wire.deliver({"id": start["id"], "result": {"turn": {"id": "turn_fixture"}}})
+    await started.wait()
+    steering = asyncio.create_task(
+        session.steer_workspace_turn("Keep the existing title.", "prompt_fixture")
+    )
+    request = await wire.next_sent()
+    assert request["method"] == "turn/steer"
+    assert request["params"] == {
+        "threadId": "thread_fixture",
+        "expectedTurnId": "turn_fixture",
+        "clientUserMessageId": "prompt_fixture",
+        "input": [{"type": "text", "text": "Keep the existing title."}],
+    }
+    if reply_turn is not None:
+        wire.deliver({"id": request["id"], "result": {"turnId": reply_turn}})
+    if reply_turn == "other_turn":
+        with pytest.raises(CodexProtocolError, match="another turn"):
+            await turn
+    else:
+        wire.deliver(
+            {
+                "method": "turn/completed",
+                "params": {
+                    "threadId": "thread_fixture",
+                    "turn": {"id": "turn_fixture", "status": "completed"},
+                },
+            }
+        )
+        assert (await turn).status == "completed"
+    assert await steering is (reply_turn == "turn_fixture")
+    assert await session.steer_workspace_turn("Late instruction.", "later") is None
 
 
 def command_approval_frames(wire, *, request_turn="turn_fixture"):
@@ -198,6 +248,7 @@ async def test_interrupt_cancels_a_waiting_workspace_approval():
     wire.deliver({"id": start["id"], "result": {"turn": {"id": "turn_fixture"}}})
     command_approval_frames(wire)
     await asyncio.wait_for(started.wait(), 2)
+    assert await session.steer_workspace_turn("Wait for the decision", "guide") is None
     assert await session.interrupt()
     interrupt = await wire.next_sent()
     assert interrupt["method"] == "turn/interrupt"
@@ -624,7 +675,9 @@ async def test_runtime_endpoint_reports_codex_blockers_without_probing_external_
         "persistent_thread_recovery_unavailable",
     }
     app.state.cloud_codex_runtime = SimpleNamespace(
-        options=AsyncMock(return_value=SimpleNamespace(approval_modes=["ask", "bypass"]))
+        options=AsyncMock(
+            return_value=SimpleNamespace(approval_modes=["ask", "bypass"])
+        )
     )
     monkeypatch.setattr(agent_management.database, "async_session", lambda: AsyncMock())
     verified = agent_management.AgentRuntimeStatus.model_validate(
@@ -632,6 +685,8 @@ async def test_runtime_endpoint_reports_codex_blockers_without_probing_external_
     ).external_backends[0]
     assert verified.state == "ready" and verified.routable is True
     assert verified.model_dump(mode="json")["approval_modes"] == {
-        "ask": True, "auto": False, "bypass": True,
+        "ask": True,
+        "auto": False,
+        "bypass": True,
     }
     assert verified.blockers == ["persistent_thread_recovery_unavailable"]

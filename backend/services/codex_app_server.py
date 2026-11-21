@@ -258,6 +258,67 @@ class CodexAppServerSession:
         self._approval_stopped = asyncio.Event()
         self._read_only_tool: _ToolDefinition | None = None
         self._workspace: CodexWorkspacePolicy | None = None
+        self._workspace_finished = False
+        self._approval_waiting = False
+        self._steer_ack: tuple[int, asyncio.Future[bool]] | None = None
+        self._steering_receipts: dict[int, asyncio.Future[bool]] = {}
+
+    @property
+    def workspace_turn_active(self) -> bool:
+        return (
+            self._workspace is not None
+            and self._state is _State.ACTIVE
+            and not self._workspace_finished
+            and self._interrupt_id is None
+        )
+
+    @property
+    def workspace_can_steer(self) -> bool:
+        return (
+            self.workspace_turn_active
+            and not self._approval_waiting
+            and self._steer_ack is None
+        )
+
+    def _resolve_steer(self, acknowledged: bool) -> None:
+        pending, self._steer_ack = self._steer_ack, None
+        if pending is not None and not pending[1].done():
+            pending[1].set_result(acknowledged)
+
+    async def confirm_stream_replacement(self, request_id: int) -> bool:
+        receipt = self._steering_receipts.pop(request_id, None)
+        return receipt is not None and await asyncio.shield(receipt)
+
+    async def steer_workspace_turn(self, text: str, message_id: str) -> bool | None:
+        """Return None when unsent, True for a matching native ACK, False otherwise."""
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Codex guidance text is required")
+        _identifier(message_id)
+        if not self.workspace_can_steer:
+            return None
+        request_id = self._reserve_id()
+        frame = {
+            "id": request_id,
+            "method": "turn/steer",
+            "params": {
+                "threadId": self._thread_id,
+                "expectedTurnId": self._turn_id,
+                "input": [{"type": "text", "text": text}],
+                "clientUserMessageId": message_id,
+            },
+        }
+        if len(self._encode_line(frame)) > _MAX_LINE_BYTES:
+            return False
+        ack = asyncio.get_running_loop().create_future()
+        self._steer_ack = (request_id, ack)
+        self._steering_receipts[request_id] = ack
+        try:
+            await self._send(frame, tool_reply=True)
+        except BaseException:
+            if self._steer_ack is not None and self._steer_ack[0] == request_id:
+                self._resolve_steer(False)
+            raise
+        return await ack
 
     def _require(self, expected: _State) -> None:
         if self._state is not expected:
@@ -271,11 +332,13 @@ class CodexAppServerSession:
         self._next_id += 1
         return self._next_id
 
+    @staticmethod
+    def _encode_line(frame: dict) -> bytes:
+        return json.dumps(frame, ensure_ascii=True, allow_nan=False).encode() + b"\n"
+
     async def _send(self, frame: dict, *, tool_reply: bool = False) -> None:
         try:
-            line = (
-                json.dumps(frame, ensure_ascii=True, allow_nan=False).encode() + b"\n"
-            )
+            line = self._encode_line(frame)
             if len(line) > _MAX_LINE_BYTES:
                 raise CodexProtocolError("Codex request exceeds the line limit")
             async with self._write_lock:
@@ -476,7 +539,8 @@ class CodexAppServerSession:
                     result.get("cwd") != "/workspace"
                     or result.get("model") != model
                     or sandbox.get("type") != sandbox_type
-                    or sandbox.get("networkAccess", False if asks else None) is not False
+                    or sandbox.get("networkAccess", False if asks else None)
+                    is not False
                     or any(result.get(key) != value for key, value in approvals.items())
                 ):
                     raise CodexProtocolError(
@@ -627,6 +691,9 @@ class CodexAppServerSession:
         except BaseException:
             self._mark_uncertain()
             raise
+        finally:
+            self._workspace_finished = True
+            self._resolve_steer(False)
         self._turn_id = None
         self._interrupt_id = None
         self._interrupt_acknowledged = False
@@ -738,7 +805,11 @@ class CodexAppServerSession:
                     )
                 except InvalidWorkspaceApproval as exc:
                     raise CodexProtocolError(str(exc)) from None
-                await self._answer_workspace_approval(request, on_approval)
+                self._approval_waiting = True
+                try:
+                    await self._answer_workspace_approval(request, on_approval)
+                finally:
+                    self._approval_waiting = False
                 continue
             if tool is not None and method == _TOOL_REQUEST:
                 if status is not None:
@@ -751,6 +822,22 @@ class CodexAppServerSession:
             if "id" in frame:
                 if method is not None:
                     await self._decline(frame)
+                elif (
+                    self._steer_ack is not None
+                    and type(frame.get("id")) is int
+                    and frame["id"] == self._steer_ack[0]
+                ):
+                    if "error" in frame:
+                        self._resolve_steer(False)
+                    elif (
+                        self._result(frame, self._steer_ack[0]).get("turnId")
+                        == self._turn_id
+                    ):
+                        self._resolve_steer(True)
+                    else:
+                        raise CodexProtocolError(
+                            "Codex acknowledged guidance for another turn"
+                        )
                 elif (
                     self._interrupt_id is not None and not self._interrupt_acknowledged
                 ):
@@ -805,6 +892,7 @@ class CodexAppServerSession:
                             "Codex sent conflicting terminal statuses"
                         )
                     status = terminal
+                    self._workspace_finished = True
                 continue
             if _identifier(params.get("turnId")) != self._turn_id:
                 continue
@@ -862,4 +950,5 @@ class CodexAppServerSession:
         if self._state is not _State.CLOSED:
             self._state = _State.CLOSED
             self._approval_stopped.set()
+            self._resolve_steer(False)
             await self._transport.aclose()

@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from loguru import logger
 from sqlalchemy import desc, select, update
@@ -301,6 +301,42 @@ class ConversationCheckpointService:
             "state": "current" if current else "historical",
         }
 
+    @classmethod
+    async def active_codex_workspace_binding(
+        cls, db: AsyncSession, task: AgentTeamTask | None
+    ) -> dict | None:
+        """Resolve the live worker and checkpoint behind a native control action."""
+        if (
+            task is None
+            or task.source_type != "cloud"
+            or task.status not in {"editing", "iterating"}
+        ):
+            return None
+        try:
+            binding = await cls._load_runtime_binding(db, task.id)
+        except RuntimeBindingConflict:
+            return None
+        if (
+            binding is None
+            or binding["backend"] != "codex_app_server"
+            or binding["execution_round"] != task.execution_round
+            or binding["resume_count"] != task.resume_count
+            or binding["operation_id"] != task.billing_operation_id
+            or not await cls._runtime_lease_live(
+                db, binding["ownership_token"], binding["operation_id"]
+            )
+        ):
+            return None
+        session = await db.get(AgentTeamSession, binding["checkpoint_session_id"])
+        if (
+            session is None
+            or session.task_id != task.id
+            or session.role_name != "agent"
+            or session.status != "running"
+        ):
+            return None
+        return binding
+
     @staticmethod
     async def _runtime_lease_live(
         db: AsyncSession, token: str, operation_id: str
@@ -586,6 +622,8 @@ class ConversationCheckpointService:
         session_id: int,
         message: dict[str, Any],
         prompt_ids: tuple[int, ...] | list[int],
+        *,
+        prompt_status: Literal["pending", "sending"] = "pending",
     ) -> int:
         """Persist a guidance user message and consume its queue atomically.
 
@@ -600,20 +638,30 @@ class ConversationCheckpointService:
                 session,
                 session_id=session_id,
                 message=message,
+                publish_event=False,
             )
             if ids:
-                result = await session.execute(
-                    select(AgentTeamUserPrompt).where(
+                consumed = await session.execute(
+                    update(AgentTeamUserPrompt)
+                    .where(
                         AgentTeamUserPrompt.task_id == self.task_id,
                         AgentTeamUserPrompt.id.in_(ids),
-                        AgentTeamUserPrompt.status == "pending",
+                        AgentTeamUserPrompt.status == prompt_status,
                     )
+                    .values(status="consumed", consumed_at=utc_now())
                 )
-                for prompt in result.scalars().all():
-                    prompt.status = "consumed"
-                    prompt.consumed_at = utc_now()
+                if prompt_status == "sending" and consumed.rowcount != len(ids):
+                    raise RuntimeBindingConflict("Codex guidance no longer owns its delivery")
+            event = {
+                "task_id": self.task_id,
+                "session_id": session_id,
+                "msg_id": msg.id,
+                "role": msg.role,
+                "seq": msg.seq,
+            }
             await session.commit()
-            return msg.id
+        await _publish("agent:message_added", event)
+        return event["msg_id"]
 
     async def append_message_in_session(
         self,

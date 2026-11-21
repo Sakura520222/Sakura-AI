@@ -16,6 +16,11 @@ from backend.services.codex_responses_meter import CodexResponsesRejected
 from backend.services.codex_workspace_responses import CodexWorkspaceResponsesRelay
 from sandboxer.src.sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
 from sandboxer.src.sakura_ai_sandboxer.codex_workspace_wire import _REVIEWER_FORMAT
+from sandboxer.src.sakura_ai_sandboxer.errors import RequestConflictError
+from sandboxer.src.sakura_ai_sandboxer.managed_provider_broker import (
+    ProviderBroker,
+    RegisteredProviderStart,
+)
 from tests.test_codex_responses_meter import (
     _CONTEXT,
     _USAGE,
@@ -79,6 +84,57 @@ def request(*, reviewer=False, continuation=False):
             else {}
         ),
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("steering", [False, True])
+async def test_broker_exposes_only_an_admitted_workspace_stream_replacement(steering):
+    broker = ProviderBroker(
+        RegisteredProviderStart(
+            backend="codex_app_server",
+            request_id="fixture-native",
+            workspace_key="fixture-workspace",
+            task_id=17,
+            execution_round=3,
+            lease_fingerprint="f" * 64,
+            image_digest="sha256:" + "f" * 64,
+            model_id=MODEL,
+            read_idle_seconds=10.0,
+        ),
+        maximum_request_bytes=1024 * 1024,
+        on_progress=lambda: None,
+        workspace_mode=CodexApprovalMode.BYPASS,
+        workspace_tools=frozenset({"exec_command"}),
+    )
+    consumer = asyncio.create_task(anext(broker.open_stream(request())))
+    await asyncio.sleep(0)
+    first = broker.request(0)
+    assert first["state"] == "ready"
+    if steering:
+        broker.expect_workspace_steering(42)
+    consumer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await consumer
+    if not steering:
+        with pytest.raises(RequestConflictError, match="revoked"):
+            broker.status(0)
+        return
+    assert broker.status(0) == {
+        "state": "superseded",
+        "ordinal": 0,
+        "call_id": first["call_id"],
+        "steer_id": 42,
+    }
+    successor = asyncio.create_task(anext(broker.open_stream(request())))
+    try:
+        await asyncio.sleep(0)
+        assert broker.request(1)["state"] == "ready"
+        assert broker.request(1)["call_id"] != first["call_id"]
+        assert broker.status(0)["steer_id"] == 42
+    finally:
+        successor.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await successor
 
 
 def events(ordinal, *, corrupt=False):

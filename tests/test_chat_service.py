@@ -868,6 +868,13 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
             "completed",
             False,
         ),
+        (
+            "bypass",
+            "propose_create_issue",
+            {"title": "Issue", "body": "Details"},
+            "failed",
+            True,
+        ),
     ],
 )
 async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
@@ -892,6 +899,10 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
     monkeypatch.setattr(chat_tools, "perform_github_write", performer)
     decisions = AsyncMock(wraps=chat_service.decide_action)
     monkeypatch.setattr(chat_service, "decide_action", decisions)
+    automatic_approval = Mock(wraps=chat_service._eligible_for_automatic_approval)
+    monkeypatch.setattr(
+        chat_service, "_eligible_for_automatic_approval", automatic_approval
+    )
 
     async def stream(_self, messages, **_kwargs):
         async def chunks():
@@ -933,6 +944,8 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
     tool = next(event for event in events if event["type"] == "tool")
     assert tool["status"] == expected
     decisions.assert_not_awaited()
+    if mode == "bypass":
+        automatic_approval.assert_not_called()
     async with chat_db() as db:
         action = await db.scalar(
             select(ChatAction).where(ChatAction.turn_id == turn.id)
@@ -962,8 +975,9 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("initial_mode", ["ask", "auto"])
 async def test_pi_switches_approval_during_one_turn_without_releasing_old_proposals(
-    chat_db, monkeypatch
+    chat_db, monkeypatch, initial_mode
 ):
     if not chat_service.get_platform_runtime().available():
         pytest.skip("Pinned Pi runtime is unavailable in this source checkout")
@@ -1014,6 +1028,7 @@ async def test_pi_switches_approval_during_one_turn_without_releasing_old_propos
             user=USER,
             request_id=request_id,
             message="Help",
+            approval_mode=initial_mode,
         )
         queued = await chat_followups.enqueue(
             db,
@@ -1039,7 +1054,7 @@ async def test_pi_switches_approval_during_one_turn_without_releasing_old_propos
     async with asyncio.timeout(15):
         async for event in chat_service.stream_turn(turn):
             if event["type"] == "admitted":
-                assert event["approval_mode"] == "ask"
+                assert event["approval_mode"] == initial_mode
             elif event["type"] == "tool":
                 statuses.append(event["status"])
                 if len(statuses) == 1:
@@ -1088,6 +1103,7 @@ async def test_pi_switches_approval_during_one_turn_without_releasing_old_propos
             user=USER,
             request_id=request_id,
             message="Help",
+            approval_mode=initial_mode,
         )
         assert replay.replayed
         followup = await chat_followups.start_queued(db, dialogue, queued.id, USER)

@@ -108,6 +108,19 @@ test("a Codex task shows the native patch and submits its decision", async ({ pa
     waiting = false;
     await route.fulfill({ status: 204 });
   });
+  await page.route(
+    (url) => url.pathname === "/api/v1/agent/tasks/74511/stream-data",
+    (route) => route.fulfill({
+      json: {
+        messages: [], tool_calls: [], has_more: false,
+        task_status: "editing", can_send_prompt: true,
+        prompts: [{
+          id: 8, status: "unconfirmed", submitted_by: "maintainer",
+          content: "Keep the original documentation heading.",
+        }],
+      },
+    }),
+  );
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto("/app/agent/74511");
   const heading = page.getByRole("heading", { name: "Codex requests approval" });
@@ -121,4 +134,6 @@ test("a Codex task shows the native patch and submits its decision", async ({ pa
   await page.getByRole("button", { name: "Approve once" }).click();
   await expect(heading).toHaveCount(0);
   expect(waiting).toBe(false);
+  await page.getByText("Your feedback", { exact: true }).click();
+  await expect(page.getByText("Delivery unconfirmed", { exact: true })).toBeVisible();
 });

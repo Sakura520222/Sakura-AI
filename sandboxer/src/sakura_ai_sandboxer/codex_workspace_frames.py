@@ -14,11 +14,23 @@ _INITIALIZE = {
 }
 
 
+def _single_text_input(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == 1
+        and isinstance(value[0], dict)
+        and value[0].keys() == {"type", "text"}
+        and value[0]["type"] == "text"
+        and isinstance(value[0]["text"], str)
+    )
+
+
 class MeteredCodexWorkspaceFrames:
     def __init__(self, model_id: str, mode: CodexApprovalMode):
         self._model_id = model_id
         self._policy = CodexWorkspacePolicy(mode)
         self._pending: tuple[int, str] | None = None
+        self._pending_steer: int | None = None
         self._initialized = False
         self._ready = False
         self._thread_id: str | None = None
@@ -33,7 +45,7 @@ class MeteredCodexWorkspaceFrames:
     def waiting_for_user(self) -> bool:
         return bool(self._approvals)
 
-    def admit_input(self, line: bytes, maximum_bytes: int) -> None:
+    def admit_input(self, line: bytes, maximum_bytes: int) -> int | None:
         frame = parse_line(line, maximum_bytes)
         method, params = frame.get("method"), frame.get("params")
         if method is None:
@@ -69,6 +81,7 @@ class MeteredCodexWorkspaceFrames:
             or not 0 < frame["id"] < 2**53
             or not isinstance(params, dict)
             or self._pending is not None
+            or frame["id"] == self._pending_steer
         ):
             raise PolicyDeniedError("workspace request is outside its sequence")
         if method == "initialize":
@@ -93,15 +106,28 @@ class MeteredCodexWorkspaceFrames:
                 and params.keys() == {"threadId", "input", *policy}
                 and params["threadId"] == self._thread_id
                 and all(params[key] == value for key, value in policy.items())
-                and isinstance(inputs, list)
-                and len(inputs) == 1
-                and isinstance(inputs[0], dict)
-                and inputs[0].keys() == {"type", "text"}
-                and inputs[0]["type"] == "text"
-                and isinstance(inputs[0]["text"], str)
+                and _single_text_input(inputs)
             )
             if allowed:
                 self._turn_started = True
+        elif method == "turn/steer":
+            if (
+                self._pending_steer is not None
+                or self._turn_id is None
+                or self._interrupted
+                or self._turn_finished
+                or params.keys()
+                != {"threadId", "expectedTurnId", "input", "clientUserMessageId"}
+                or params["threadId"] != self._thread_id
+                or params["expectedTurnId"] != self._turn_id
+                or not _identifier(params["clientUserMessageId"])
+                or not _single_text_input(params["input"])
+            ):
+                raise PolicyDeniedError(
+                    "workspace guidance does not match the active turn"
+                )
+            self._pending_steer = frame["id"]
+            return self._pending_steer
         elif method == "turn/interrupt":
             allowed = (
                 self._turn_id is not None
@@ -122,6 +148,16 @@ class MeteredCodexWorkspaceFrames:
 
     def observe(self, frame: dict) -> None:
         method, ident = frame.get("method"), frame.get("id")
+        if method is None and type(ident) is int and ident == self._pending_steer:
+            self._pending_steer = None
+            result = frame.get("result")
+            if "error" not in frame and (
+                not isinstance(result, dict) or result.get("turnId") != self._turn_id
+            ):
+                raise PolicyDeniedError(
+                    "workspace guidance acknowledgement changed turn"
+                )
+            return
         if (
             method is None
             and self._pending is not None

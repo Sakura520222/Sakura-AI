@@ -18,11 +18,7 @@ from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.core.log_sanitizer import sanitize_text
 from backend.core.time_service import now_utc
 from backend.models import database
-from backend.models.agent_team_models import (
-    AgentTeamSession,
-    AgentTeamTask,
-    AgentTeamToolCall,
-)
+from backend.models.agent_team_models import AgentTeamTask, AgentTeamToolCall
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
     RuntimeBindingConflict,
@@ -105,39 +101,6 @@ def _preview(request: CodexWorkspaceApproval) -> CodexApprovalPreview:
     )
 
 
-async def _binding(db: AsyncSession, task: AgentTeamTask | None) -> dict | None:
-    if (
-        task is None
-        or task.source_type != "cloud"
-        or task.status not in {"editing", "iterating"}
-    ):
-        return None
-    try:
-        binding = await ConversationCheckpointService._load_runtime_binding(db, task.id)
-    except RuntimeBindingConflict:
-        return None
-    if (
-        binding is None
-        or binding["backend"] != "codex_app_server"
-        or binding["execution_round"] != task.execution_round
-        or binding["resume_count"] != task.resume_count
-        or binding["operation_id"] != task.billing_operation_id
-        or not await ConversationCheckpointService._runtime_lease_live(
-            db, binding["ownership_token"], binding["operation_id"]
-        )
-    ):
-        return None
-    session = await db.get(AgentTeamSession, binding["checkpoint_session_id"])
-    if (
-        session is None
-        or session.task_id != task.id
-        or session.role_name != "agent"
-        or session.status != "running"
-    ):
-        return None
-    return binding
-
-
 def _digest(binding: dict) -> str:
     return hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
 
@@ -160,7 +123,9 @@ def _record(row: AgentTeamToolCall | None, binding: dict) -> _ApprovalRecord | N
 async def pending_approval(
     db: AsyncSession, task: AgentTeamTask
 ) -> CodexPendingApproval | None:
-    binding = await _binding(db, task)
+    binding = await ConversationCheckpointService.active_codex_workspace_binding(
+        db, task
+    )
     if binding is None:
         return None
     row = await db.scalar(
@@ -188,7 +153,9 @@ async def decide_approval(
     decision: CodexApprovalDecision,
     actor_id: int,
 ) -> None:
-    binding = await _binding(db, task)
+    binding = await ConversationCheckpointService.active_codex_workspace_binding(
+        db, task
+    )
     if binding is None:
         raise CodexApprovalConflict
     row = await db.get(
@@ -248,7 +215,7 @@ async def await_approval(
         raise ReviewCancelledError("Native file approval is outside the active task")
     async with database.async_session() as db:
         task = await db.get(AgentTeamTask, checkpoint.task_id, with_for_update=True)
-        binding = await _binding(db, task)
+        binding = await checkpoint.active_codex_workspace_binding(db, task)
         if (
             binding is None
             or binding["checkpoint_session_id"] != session_id
@@ -301,7 +268,7 @@ async def await_approval(
     try:
         while await allowed():
             async with database.async_session() as db:
-                binding = await _binding(
+                binding = await checkpoint.active_codex_workspace_binding(
                     db, await db.get(AgentTeamTask, checkpoint.task_id)
                 )
                 if binding is None or _digest(binding) != digest:

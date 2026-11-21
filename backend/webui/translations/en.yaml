@@ -260,7 +260,7 @@ config:
   agent_network_unavailable: "Unavailable"
   agent_network_not_applicable: "Not applicable"
   agent_network_policy: "Current policy"
-  agent_network_full_access_risk: "Full access allows Agent commands and dependency installation to reach the external network; confirm egress and supply-chain risk."
+  agent_network_full_access_risk: "Runner network access lets Agent commands and dependency installation reach the internet. Review egress and supply-chain risks."
   agent_network_local_risk: "Local runs in the host process and provides no network isolation; source development only."
   agent_network_status_failed: "Runtime status is unavailable; execution is treated as unavailable for safety."
   labels_recommendation_title: "AI Label Recommendation"
@@ -696,7 +696,7 @@ config:
     web_search_provider_tavily: "Tavily"
     agent_team_network_policy_offline: "Offline (isolated)"
     agent_team_network_policy_web_tools: "Web tools + temporary dependency egress (recommended)"
-    agent_team_network_policy_full_access: "Full access"
+    agent_team_network_policy_full_access: "Runner network access"
     ai_provider_openai: "OpenAI"
     ai_provider_deepseek: "DeepSeek"
     ai_provider_qwen: "Qwen / DashScope"
@@ -2487,6 +2487,7 @@ config_center:
 webui_v2:
   m_00047149fdd5: Host-verified images
   m_0030f688e38f: Bind personal email, Telegram or Webhook channels and configure event subscriptions.
+  m_0051eee1cd4a: Delivered
   m_0056773352f0: Showing the first 80 of {0} results. Add another keyword to narrow down.
   m_01062ca78304: Skip to content
   m_010bb9b5b006: Issue analyses
@@ -2710,7 +2711,6 @@ webui_v2:
   m_1bd9fd9af2d7: Saving…
   m_1c206cff7458: Personal delivery channels & subscriptions
   m_1c2561ded2b9: repositories
-  m_1c7b954d81ae: Codex edits files directly within the task scope.
   m_1c80b00b861c: Continue with GitHub
   m_1c8d54726aaa: Choose approval mode
   m_1d1733f7f96f: Version pages
@@ -3034,6 +3034,7 @@ webui_v2:
   m_42f73cc8da84: Supported
   m_4300d8c2afac: View data table
   m_430293c22b0b: Codex is unavailable. Choose an available runtime.
+  m_430d4f948e2d: Delivering
   m_4312416ea113: Full analysis
   m_4320970c9fd3: The Codex workspace configuration changed. Choose an available runtime.
   m_4342da4b13b5: Not set
@@ -3370,6 +3371,7 @@ webui_v2:
   m_6d7b9597e333: Reject
   m_6dfaec888f7a: Administrator GitHub username
   m_6e12a0d13028: No summary available.
+  m_6e24676e49b6: Codex edits files in the task workspace without manual approval or automatic review.
   m_6e25ad434b1f: 'Length: {0}–{1}'
   m_6ea0d7e8cfd7: Control sales entry points and configure Stripe, Paddle, Alipay, NOWPayments and TRON.
   m_6ec168f251c4: Search setting names, descriptions, keys or keywords…
@@ -3582,6 +3584,7 @@ webui_v2:
   m_885a77c73324: Role
   m_88632e66cfa1: Add account
   m_887904c730e5: The index will be updated in the background using the current configuration. This may take a few minutes.
+  m_887ce21571b1: Delivery unconfirmed
   m_888d31c344dc: Expires at
   m_889c15b3269c: This starts a new scan execution with quota and billing admission.
   m_88de49b9f8be: Notification preferences
@@ -4047,6 +4050,7 @@ webui_v2:
   m_c1cbc916c682: Memory to keep
   m_c21301ae1c17: Edit
   m_c23140a52186: All statuses
+  m_c3225cd63799: Runs permitted GitHub actions and launches Cloud Tasks without manual approval or automatic review.
   m_c3273b243bb4: Try again
   m_c34821f521b5: Edit AI account
   m_c353cb7c161c: Choose how to continue
@@ -4320,7 +4324,6 @@ webui_v2:
   m_e476bcbc3f5b: Call details
   m_e49072a14690: Cannot scan? Enter the setup key manually
   m_e499afaeb3c4: Daily review counts for the last 30 days. Detailed data is available in the table below.
-  m_e4b29e14f18d: Runs GitHub actions and Cloud Tasks within your repository permissions without asking for approval.
   m_e4c169a04955: Verify
   m_e4cdac946be7: Edit, publish and manage announcement delivery.
   m_e4f58a725cdf: Verified memories can be used in your future chats for {0} until they expire.

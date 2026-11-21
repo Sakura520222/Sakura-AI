@@ -413,23 +413,17 @@ class CodexProviderControl:
         continuation: bool = False,
         workspace: CodexWorkspaceResponsesRelay | None = None,
         ordinal: int = 0,
+        native: CodexAppServerSession | None = None,
     ) -> bool:
+        query = f"?ordinal={ordinal}" if workspace is not None else ""
         while True:
             await self._require_live()
-            data = await self._request("GET", "provider/request", session=session)
+            data = await self._request(
+                "GET", f"provider/request{query}", session=session
+            )
             if data.get("state") == "finished":
                 if workspace is None:
                     return False
-                await asyncio.sleep(self._poll)
-                continue
-            if (
-                workspace is not None
-                and data.get("state") == "ready"
-                and ordinal > 0
-                and data.get("ordinal") == ordinal - 1
-                and type(data.get("next_sequence")) is int
-                and data["next_sequence"] > 0
-            ):
                 await asyncio.sleep(self._poll)
                 continue
             if data.get("state") != "pending":
@@ -459,6 +453,35 @@ class CodexProviderControl:
                 session.request_id,
                 continuation=continuation,
             )
+
+        def steering_id(data: dict) -> int:
+            if (
+                workspace is None
+                or native is None
+                or data.get("call_id") != call_id
+                or type(data.get("ordinal")) is not int
+                or data["ordinal"] != ordinal
+                or type(data.get("steer_id")) is not int
+                or data["steer_id"] <= 0
+            ):
+                raise CodexResponsesRejected(
+                    "Managed stream replacement is outside the turn"
+                )
+            return data["steer_id"]
+
+        async def confirm_replacement(request_id: int) -> None:
+            if native is None or not await native.confirm_stream_replacement(
+                request_id
+            ):
+                raise CodexResponsesRejected(
+                    "Managed stream replacement has no native guidance acknowledgement"
+                )
+            await self._require_live()
+
+        if data.get("state") == "superseded" and workspace is not None:
+            await confirm_replacement(steering_id(data))
+            workspace.advance_after_steering(ordinal)
+            return True
         payload = data.get("payload")
         if (
             data.get("state") != "ready"
@@ -485,9 +508,10 @@ class CodexProviderControl:
         )
         cancel = asyncio.Event()
         sequence = 0
+        replacement = None
 
         async def publish(kind: str, event: dict | None = None) -> None:
-            nonlocal sequence
+            nonlocal sequence, replacement
             if (
                 self._read_tool is not None
                 and not continuation
@@ -509,6 +533,11 @@ class CodexProviderControl:
                     )
                     if result.get("sequence") != sequence:
                         break
+                    if result.get("state") == "superseded":
+                        replacement = steering_id(result)
+                        raise ReviewCancelledError(
+                            "Codex replaced the model stream after guidance"
+                        )
                     if result.get("state") == "accepted":
                         sequence += 1
                         return
@@ -518,20 +547,23 @@ class CodexProviderControl:
             raise CodexResponsesRejected("Managed provider frame was not accepted")
 
         async def monitor() -> None:
+            nonlocal replacement
             while not cancel.is_set():
                 try:
                     await self._require_live()
                     status = await self._request(
-                        "GET", "provider/status", session=session
+                        "GET", f"provider/status{query}", session=session
                     )
+                    if status.get("state") == "superseded":
+                        replacement = steering_id(status)
+                        cancel.set()
+                        return
                     if status.get("state") != "ready":
                         raise CodexResponsesRejected(
                             "Managed provider stream was revoked"
                         )
                 except Exception:
                     cancel.set()
-                    if workspace is not None:
-                        workspace.cancel()
                     return
                 await asyncio.sleep(self._poll)
 
@@ -564,7 +596,14 @@ class CodexProviderControl:
                     client=provider_client,
                     emit=lambda event: publish("event", event),
                     emit_read_progress=lambda: publish("progress"),
+                    cancel_event=cancel,
                 )
+        except ReviewCancelledError:
+            if workspace is None or replacement is None:
+                raise
+            await confirm_replacement(replacement)
+            workspace.advance_after_steering(ordinal)
+            return True
         except BillingError as exc:
             if exc.code == "duplicate_actual_request":
                 raise _ExistingProviderRelay(
@@ -575,7 +614,12 @@ class CodexProviderControl:
             watcher.cancel()
             with suppress(asyncio.CancelledError):
                 await watcher
-        await publish("completed")
+        try:
+            await publish("completed")
+        except ReviewCancelledError:
+            if workspace is None or replacement is None:
+                raise
+            await confirm_replacement(replacement)
         return True
 
     def _record_read_tool_call(self, event: dict) -> None:
@@ -647,6 +691,8 @@ class CodexProviderControl:
         on_effect: Callable[[CodexWorkspaceReceipt], Awaitable[None]] | None = None,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
         on_usage: WorkspaceUsageHandler | None = None,
+        on_steering: Callable[[CodexAppServerSession, str, str], Awaitable[None]]
+        | None = None,
     ) -> CodexTurnResult:
         """Run an enrolled snapshot with separately metered native Responses requests."""
         if self._workspace_started:
@@ -678,11 +724,19 @@ class CodexProviderControl:
         session = await self.open()
         native = CodexAppServerSession(_RegisteredTransport(self, session))
         started = asyncio.Event()
+        turn: tuple[str, str] | None = None
 
         async def bind_started(thread_id: str, turn_id: str) -> None:
+            nonlocal turn
             await self._require_live()
             await on_started(thread_id, turn_id)
+            turn = (thread_id, turn_id)
             started.set()
+
+        async def steer() -> None:
+            await started.wait()
+            assert on_steering is not None and turn is not None
+            await on_steering(native, *turn)
 
         async def relay() -> None:
             await started.wait()
@@ -692,12 +746,14 @@ class CodexProviderControl:
                 provider_client=provider_client,
                 workspace=workspace,
                 ordinal=ordinal,
+                native=native,
             ):
                 ordinal += 1
 
         try:
             async with asyncio.TaskGroup() as group:
                 provider_task = group.create_task(relay())
+                steering_task = group.create_task(steer()) if on_steering else None
                 await native.open_workspace_thread(
                     model=self._candidate.model.model_id,
                     approval_mode=mode,
@@ -710,6 +766,8 @@ class CodexProviderControl:
                     on_delta=on_delta,
                 )
                 provider_task.cancel()
+                if steering_task is not None:
+                    await steering_task
             return result
         finally:
             await native.aclose()

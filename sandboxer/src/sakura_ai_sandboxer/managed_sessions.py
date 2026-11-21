@@ -392,7 +392,10 @@ class ManagedBackendSessions:
             if record.opencode is not None:
                 record.opencode.admit_input(line, self.max_line_bytes, sequence)
             if record.codex_workspace is not None:
-                record.codex_workspace.admit_input(line, self.max_line_bytes)
+                steer_id = record.codex_workspace.admit_input(line, self.max_line_bytes)
+                if steer_id is not None:
+                    assert record.provider is not None
+                    record.provider.expect_workspace_steering(steer_id)
             if read_tool is not None:
                 frame = parse_line(line, self.max_line_bytes)
                 if is_read_tool_reply(frame):
@@ -518,11 +521,15 @@ class ManagedBackendSessions:
         self._channel(record)
         return record.provider
 
-    async def provider_status(self, request_id: str, token: str | None) -> dict:
-        return {"state": (await self._provider(request_id, token)).state()}
+    async def provider_status(
+        self, request_id: str, token: str | None, ordinal: int | None = None,
+    ) -> dict:
+        return (await self._provider(request_id, token)).status(ordinal)
 
-    async def provider_request(self, request_id: str, token: str | None) -> dict:
-        return (await self._provider(request_id, token)).request()
+    async def provider_request(
+        self, request_id: str, token: str | None, ordinal: int | None = None,
+    ) -> dict:
+        return (await self._provider(request_id, token)).request(ordinal)
 
     async def provider_frame(
         self,

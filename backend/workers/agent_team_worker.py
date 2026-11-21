@@ -1860,17 +1860,17 @@ class AgentTeamWorker:
             return result.scalar_one_or_none() or ""
 
     async def _expire_pending_prompts(self, task_id: int) -> None:
-        """任务结束时将未消费的 pending prompts 标记为 expired。"""
-        from sqlalchemy import update
+        """Expire unsent prompts and retain uncertainties from interrupted deliveries."""
+        from sqlalchemy import case, update
 
         async with db_module.async_session() as session:
             await session.execute(
                 update(AgentTeamUserPrompt)
                 .where(
                     AgentTeamUserPrompt.task_id == task_id,
-                    AgentTeamUserPrompt.status == "pending",
+                    AgentTeamUserPrompt.status.in_(("pending", "sending")),
                 )
-                .values(status="expired")
+                .values(status=case((AgentTeamUserPrompt.status == "sending", "unconfirmed"), else_="expired"))
             )
             await session.commit()
 

@@ -91,7 +91,9 @@ test("the cloud task submits the selected Codex mode", async ({ page }, testInfo
   await approval.selectOption("bypass");
   await page.getByLabel("GitHub repository").fill("owner/repository");
   await page.getByLabel("Task goal").fill("Update README.md.");
-  await expect(page.getByText("Codex edits files directly within the task scope.")).toBeVisible();
+  await expect(page.getByText(
+    "Codex edits files in the task workspace without manual approval or automatic review.",
+  )).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: testInfo.outputPath("cloud-codex-mobile.png") });
   await page.setViewportSize({ width: 1440, height: 1000 });

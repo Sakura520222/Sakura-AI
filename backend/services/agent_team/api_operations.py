@@ -79,6 +79,11 @@ _RESUMABLE_TERMINAL_STATUSES = {
     AgentTeamTaskStatus.PR_OPENED.value,
 }
 
+def _prompt_status(task: AgentTeamTask, prompt: AgentTeamUserPrompt) -> str:
+    if prompt.status == "sending" and task.status not in {"editing", "iterating"}:
+        return "unconfirmed"
+    return prompt.status
+
 def _can_send_agent_prompt(task: AgentTeamTask) -> tuple[bool, str]:
     """判断 Live View 是否允许管理员指导输入。
 
@@ -1710,7 +1715,7 @@ async def task_stream_data(
                 {
                     "id": p.id,
                     "content": p.content,
-                    "status": p.status,
+                    "status": _prompt_status(task, p),
                     "submitted_by": p.submitted_by,
                     "created_at": format_rfc3339(p.created_at)
                     if p.created_at
@@ -1900,7 +1905,7 @@ async def list_user_prompts(
                 {
                     "id": p.id,
                     "content": p.content,
-                    "status": p.status,
+                    "status": _prompt_status(task, p),
                     "submitted_by": p.submitted_by,
                     "created_at": format_rfc3339(p.created_at)
                     if p.created_at

@@ -24,6 +24,7 @@ from backend.core.log_sanitizer import sanitize_text
 from backend.models import database
 from backend.services.agent_team.capability_policy import load_runtime_policy
 from backend.services.agent_team.codex_approval import await_approval
+from backend.services.agent_team.codex_guidance import deliver_guidance
 from backend.services.agent_team.conversation_checkpoint import RuntimeBindingConflict
 from backend.services.agent_team.prompt_config import build_implementation_user_message
 from backend.services.agent_team.repository_context import (
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from backend.services.agent_team.fullstack_expert import FullStackResult
+    from backend.services.codex_app_server import CodexAppServerSession
 
 CloudCodexApproval = Literal["ask", "auto", "bypass"]
 _BACKEND = "codex_app_server"
@@ -335,6 +337,18 @@ class CloudCodexAgent:
                 self.checkpoint, self.session_id, request, workspace_allowed
             )
 
+        async def on_steering(
+            native: CodexAppServerSession, thread_id: str, turn_id: str
+        ) -> None:
+            await deliver_guidance(
+                self.checkpoint,
+                self.session_id,
+                native,
+                thread_id,
+                turn_id,
+                workspace_allowed,
+            )
+
         async def on_effect(receipt: CodexWorkspaceReceipt) -> None:
             nonlocal effect_count
             effect_count += 1
@@ -373,6 +387,7 @@ class CloudCodexAgent:
                         on_approval=on_approval
                         if self.selection.approval_mode == "ask"
                         else None,
+                        on_steering=on_steering,
                         on_usage=on_usage,
                         on_effect=on_effect,
                         on_delta=on_delta,

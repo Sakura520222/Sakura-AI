@@ -260,7 +260,7 @@ config:
   agent_network_unavailable: "不可用"
   agent_network_not_applicable: "不适用"
   agent_network_policy: "当前策略"
-  agent_network_full_access_risk: "Full access 会允许 Agent 与依赖安装访问外部网络；请确认出口与供应链风险。"
+  agent_network_full_access_risk: "运行器联网会允许 Agent 命令和依赖安装访问外部网络。请确认出口与供应链风险。"
   agent_network_local_risk: "Local 在宿主进程执行，不提供网络隔离；仅源码开发可用。"
   agent_network_status_failed: "无法读取运行状态；为安全起见，执行能力按不可用处理。"
   labels_recommendation_title: "AI 标签推荐设置"
@@ -697,7 +697,7 @@ config:
     web_search_provider_tavily: "Tavily"
     agent_team_network_policy_offline: "隔离（Offline）"
     agent_team_network_policy_web_tools: "Web 工具与临时依赖出口（推荐）"
-    agent_team_network_policy_full_access: "完全访问（Full access）"
+    agent_team_network_policy_full_access: "运行器联网"
     ai_provider_openai: "OpenAI"
     ai_provider_deepseek: "DeepSeek"
     ai_provider_qwen: "Qwen / 通义千问"
@@ -2486,6 +2486,7 @@ config_center:
 webui_v2:
   m_00047149fdd5: 宿主机已验证镜像
   m_0030f688e38f: 绑定个人邮箱、Telegram 或 Webhook 接收渠道，并设置事件通知规则。
+  m_0051eee1cd4a: 已送达
   m_0056773352f0: 显示前 80 项（共 {0} 项），请补充关键词缩小范围。
   m_01062ca78304: 跳至内容
   m_010bb9b5b006: Issue 分析次数
@@ -2709,7 +2710,6 @@ webui_v2:
   m_1bd9fd9af2d7: 保存中…
   m_1c206cff7458: 个人通知渠道与订阅偏好
   m_1c2561ded2b9: 个仓库
-  m_1c7b954d81ae: Codex 在任务权限范围内直接编辑文件。
   m_1c80b00b861c: 使用 GitHub 继续
   m_1c8d54726aaa: 选择审批模式
   m_1d1733f7f96f: 版本分页
@@ -3033,6 +3033,7 @@ webui_v2:
   m_42f73cc8da84: 有依据
   m_4300d8c2afac: 查看数据表
   m_430293c22b0b: 当前 Codex 不可用。请选择可用的运行时。
+  m_430d4f948e2d: 正在送达
   m_4312416ea113: 完整分析
   m_4320970c9fd3: Codex 工作区配置已变化。请重新选择可用的运行时。
   m_4342da4b13b5: 未设置
@@ -3369,6 +3370,7 @@ webui_v2:
   m_6d7b9597e333: 拒绝
   m_6dfaec888f7a: 管理员 GitHub 用户名
   m_6e12a0d13028: 暂无摘要。
+  m_6e24676e49b6: Codex 直接编辑任务工作区中的文件，跳过人工和自动审批。
   m_6e25ad434b1f: 长度：{0} – {1}
   m_6ea0d7e8cfd7: 控制套餐销售入口，并配置 Stripe、Paddle、支付宝、NOWPayments 与 TRON 网关。
   m_6ec168f251c4: 搜索设置名称、用途说明、配置键或中英文关键词…
@@ -3581,6 +3583,7 @@ webui_v2:
   m_885a77c73324: 角色
   m_88632e66cfa1: 添加账号
   m_887904c730e5: 将使用当前配置在后台更新索引。任务可能需要几分钟。
+  m_887ce21571b1: 送达未确认
   m_888d31c344dc: 有效期至
   m_889c15b3269c: 这会开始新一轮扫描，并重新执行配额和计费准入。
   m_88de49b9f8be: 通知偏好
@@ -4046,6 +4049,7 @@ webui_v2:
   m_c1cbc916c682: 保留的记忆
   m_c21301ae1c17: 编辑
   m_c23140a52186: 全部状态
+  m_c3225cd63799: 直接执行权限范围内的 GitHub 操作并启动云端任务，跳过人工和自动审批。
   m_c3273b243bb4: 重试
   m_c34821f521b5: 编辑 AI 账号
   m_c353cb7c161c: 选择一种方式继续
@@ -4319,7 +4323,6 @@ webui_v2:
   m_e476bcbc3f5b: 调用详情
   m_e49072a14690: 无法扫描？手动输入设置密钥
   m_e499afaeb3c4: 最近 30 天每日审查量，详细数据见下方表格。
-  m_e4b29e14f18d: 在仓库权限范围内直接执行 GitHub 操作和云端任务，无需逐项批准。
   m_e4c169a04955: 验证
   m_e4cdac946be7: 编辑、发布和管理公告投递。
   m_e4f58a725cdf: 已验证的记忆只会用于你在 {0} 中的新对话，直到到期。

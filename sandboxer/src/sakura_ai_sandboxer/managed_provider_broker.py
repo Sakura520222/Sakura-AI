@@ -180,8 +180,11 @@ class RegisteredProviderStart(ManagedBackendStart):
         )
         if self.workspace_mode is not None:
             valid = (
-                task and self.backend == BACKEND and self.chat is None
-                and self.read_tool is None and self.opencode_limits is None
+                task
+                and self.backend == BACKEND
+                and self.chat is None
+                and self.read_tool is None
+                and self.opencode_limits is None
             )
         elif self.backend == OPENCODE_BACKEND:
             valid = (
@@ -296,6 +299,10 @@ class _ProviderCall:
     @property
     def finished(self) -> bool:
         return self._finished
+
+    @property
+    def disconnected(self) -> bool:
+        return self._revoked and not self._finished
 
     def revoke(self) -> None:
         self._revoked = True
@@ -659,6 +666,9 @@ class ProviderBroker:
         )
         self._workspace_current = self._first
         self._workspace_previous: _ProviderCall | None = None
+        self._workspace_steer: tuple[int, int] | None = None
+        self._workspace_interruptions: dict[int, dict] = {}
+        self._workspace_interrupted_calls: dict[str, dict] = {}
         self._revoked = False
 
     @property
@@ -705,12 +715,63 @@ class ProviderBroker:
     def state(self) -> str:
         return self._current().state()
 
-    def request(self) -> dict:
-        return self._current().request()
+    def expect_workspace_steering(self, request_id: int) -> None:
+        current = self._current()
+        if self._workspace_mode is not None and not current.finished:
+            self._observe_workspace_disconnect(current)
+            self._workspace_steer = (current.ordinal, request_id)
+
+    def _observe_workspace_disconnect(self, current: _ProviderCall) -> None:
+        expected = self._workspace_steer
+        if (
+            current.disconnected
+            and expected is not None
+            and expected[0] == current.ordinal
+        ):
+            self._workspace_steer = None
+            if current.ordinal not in self._workspace_interruptions:
+                marker = {
+                    "state": "superseded",
+                    "ordinal": current.ordinal,
+                    "call_id": current.call_id,
+                    "steer_id": expected[1],
+                }
+                self._workspace_interruptions[current.ordinal] = marker
+                self._workspace_interrupted_calls[current.call_id] = marker
+
+    def request(self, ordinal: int | None = None) -> dict:
+        current = self._current()
+        if self._workspace_mode is None:
+            return current.request()
+        self._observe_workspace_disconnect(current)
+        selected = current.ordinal if ordinal is None else ordinal
+        interrupted = self._workspace_interruptions.get(selected)
+        if interrupted is not None:
+            return interrupted
+        if selected == current.ordinal + 1 and (
+            not current.disconnected or current.ordinal in self._workspace_interruptions
+        ):
+            return {"state": "pending"}
+        if selected != current.ordinal:
+            raise RequestConflictError("managed workspace ordinal does not match")
+        return current.request()
+
+    def status(self, ordinal: int | None = None) -> dict:
+        if self._workspace_mode is None:
+            return {"state": self.state()}
+        data = self.request(ordinal)
+        return {
+            key: value
+            for key, value in data.items()
+            if key not in ("payload", "next_sequence")
+        }
 
     def publish(self, frame: ProviderFrame) -> dict:
         current = self._current()
         if self._workspace_mode is not None:
+            self._observe_workspace_disconnect(current)
+            if interrupted := self._workspace_interrupted_calls.get(frame.call_id):
+                return {**interrupted, "sequence": frame.sequence}
             previous = self._workspace_previous
             if previous is not None and frame.call_id == previous.call_id:
                 return previous.publish(frame)
@@ -746,8 +807,12 @@ class ProviderBroker:
 
     async def open_stream(self, request: dict) -> AsyncGenerator[bytes]:
         current = self._current()
-        if self._workspace_mode is not None and current.finished:
-            self._workspace_previous = current
+        if self._workspace_mode is not None:
+            self._observe_workspace_disconnect(current)
+        if self._workspace_mode is not None and (
+            current.finished or current.ordinal in self._workspace_interruptions
+        ):
+            self._workspace_previous = current if current.finished else None
             current = _ProviderCall(
                 self.registration,
                 maximum_request_bytes=self._maximum_request_bytes,

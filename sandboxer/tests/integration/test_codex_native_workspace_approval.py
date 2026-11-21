@@ -23,7 +23,11 @@ from sqlalchemy.orm import Session
 
 from backend.core.time_service import now_utc
 from backend.models import database
-from backend.models.agent_team_models import AgentTeamSession, AgentTeamTask
+from backend.models.agent_team_models import (
+    AgentTeamSession,
+    AgentTeamTask,
+    AgentTeamUserPrompt,
+)
 from backend.models.ai_usage_models import AIUsageRecord
 from backend.models.billing_models import BillingCallAttempt, BillingTransaction
 from backend.models.service_execution_models import ServiceExecutionOwnership
@@ -509,17 +513,24 @@ async def test_native_review_meter_releases_each_verified_response_once(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("linked_worktree", "decision"),
+    ("linked_worktree", "decision", "steer"),
     [
-        (False, None),
-        (True, None),
-        (True, CodexApprovalDecision.ACCEPT),
-        (True, CodexApprovalDecision.DECLINE),
+        (False, None, False),
+        (True, None, False),
+        (True, CodexApprovalDecision.ACCEPT, False),
+        (True, CodexApprovalDecision.DECLINE, False),
+        (True, None, True),
     ],
-    ids=["snapshot", "git-worktree", "approve-patch", "decline-patch"],
+    ids=[
+        "snapshot",
+        "git-worktree",
+        "approve-patch",
+        "decline-patch",
+        "steer-active-turn",
+    ],
 )
 async def test_enrolled_workspace_uses_native_file_approval(
-    sql_runtime, monkeypatch, linked_worktree, decision
+    sql_runtime, monkeypatch, linked_worktree, decision, steer
 ):
     image = os.environ.get("SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE", "")
     if not image or sys.platform != "linux" or os.geteuid() != 0:
@@ -545,6 +556,16 @@ async def test_enrolled_workspace_uses_native_file_approval(
         admitted_revision=1,
     )
     sent, effects, deltas = [], [], []
+    guidance = "Use the exact documentation title from the active guidance."
+
+    class SupersededStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            first = _response_events(2)[0]
+            yield f"data: {json.dumps(first)}\n\n".encode()
+            async with factory() as db:
+                db.add(AgentTeamUserPrompt(id=80, task_id=task_id, content=guidance))
+                await db.commit()
+            await asyncio.Event().wait()
 
     async def upstream(request):
         body = json.loads(request.content)
@@ -565,7 +586,15 @@ async def test_enrolled_workspace_uses_native_file_approval(
             assert attempt.account_id == candidate.account_id
         assert "format" not in body.get("text", {})
         assert [tool["name"] for tool in body["tools"]] == ["apply_patch"]
-        if len(sent) == 1:
+        if steer and len(sent) == 1:
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                stream=SupersededStream(),
+            )
+        if len(sent) == (2 if steer else 1):
+            if steer:
+                assert guidance in json.dumps(body["input"])
             events = _response_events(
                 1,
                 {
@@ -578,7 +607,9 @@ async def test_enrolled_workspace_uses_native_file_approval(
                 },
             )
         else:
-            assert len(sent) == 2
+            assert len(sent) == (3 if steer else 2)
+            if steer:
+                assert guidance in json.dumps(body["input"])
             outputs = [
                 item
                 for item in body["input"]
@@ -930,17 +961,19 @@ async def test_enrolled_workspace_uses_native_file_approval(
             daemon.should_exit = True
             await asyncio.wait_for(server, 15)
             listener.close()
-    assert len(sent) == 2
+    assert len(sent) == (3 if steer else 2)
     async with factory() as db:
         await BillingService(db).finish_operation(_CONTEXT.operation_id, "completed")
         await db.commit()
     with Session(engine) as db:
         attempts = db.scalars(select(BillingCallAttempt)).all()
-        assert len(attempts) == 2 and {attempt.state for attempt in attempts} == {
-            "usage_known"
-        }
+        assert len(attempts) == (3 if steer else 2)
+        assert sum(attempt.state == "usage_known" for attempt in attempts) == 2
+        if steer:
+            assert db.get(AgentTeamUserPrompt, 80).status == "consumed"
         assert (
-            sum(item.input_tokens for item in db.scalars(select(AIUsageRecord))) == 28
+            sum((item.input_tokens or 0) for item in db.scalars(select(AIUsageRecord)))
+            == 28
         )
         assert (
             db.scalars(

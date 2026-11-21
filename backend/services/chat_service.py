@@ -752,8 +752,8 @@ async def cancel_unstarted_turn(admission: TurnAdmission) -> None:
             await _finish_turn(admission, "cancelled", "", "chat_interrupted")
 
 
-def _automatic_approval(mode: str, name: str, arguments: dict) -> bool:
-    return mode == "auto" and (
+def _eligible_for_automatic_approval(name: str, arguments: dict) -> bool:
+    return (
         name == "propose_create_branch"
         or name == "propose_create_pull_request"
         and arguments.get("draft") is True
@@ -819,7 +819,9 @@ async def _admit_tool_action(
             if status == "pending":
                 return {"status": "approval_required", "action_id": existing.id}
             return {"status": status, "result": result, "action_id": existing.id}
-        execute = mode == "bypass" or _automatic_approval(mode, name, arguments)
+        execute = mode == "bypass" or (
+            mode == "auto" and _eligible_for_automatic_approval(name, arguments)
+        )
         actor_client = (
             await chat_tools.commit_actor_client(admission.user_id)
             if execute and name == "propose_commit"
@@ -996,16 +998,6 @@ async def _run_chat(
             else None,
         )
 
-    async def before_tool(call):
-        name = call["function"]["name"]
-        if name not in chat_tools.WRITE_TOOLS:
-            return True
-        try:
-            chat_tools.validate_arguments(name, call["function"]["arguments"])
-        except TypeError, ValueError:
-            return False
-        return True
-
     async def invoke_tool(call):
         call_id = call["id"]
         name = call["function"]["name"]
@@ -1087,11 +1079,6 @@ async def _run_chat(
                 invoke_tool=invoke_tool,
                 before_model=read_guidance,
                 max_turns=_CHAT_MAX_MODEL_TURNS,
-                **(
-                    {"before_tool": before_tool}
-                    if admission.approval_mode == "auto"
-                    else {}
-                ),
                 **({"refresh_tools": refresh_tools} if mcp is not None else {}),
             )
     finally:

@@ -7,6 +7,10 @@
     "绑定个人邮箱、Telegram 或 Webhook 接收渠道，并设置事件通知规则。",
     "Bind personal email, Telegram or Webhook channels and configure event subscriptions."
   ],
+  "[\"已送达\",\"Delivered\"]": [
+    "已送达",
+    "Delivered"
+  ],
   "[\"显示前 80 项（共 {0} 项），请补充关键词缩小范围。\",\"Showing the first 80 of {0} results. Add another keyword to narrow down.\"]": [
     "显示前 80 项（共 {0} 项），请补充关键词缩小范围。",
     "Showing the first 80 of {0} results. Add another keyword to narrow down."
@@ -898,10 +902,6 @@
   "[\"个仓库\",\"repositories\"]": [
     "个仓库",
     "repositories"
-  ],
-  "[\"Codex 在任务权限范围内直接编辑文件。\",\"Codex edits files directly within the task scope.\"]": [
-    "Codex 在任务权限范围内直接编辑文件。",
-    "Codex edits files directly within the task scope."
   ],
   "[\"使用 GitHub 继续\",\"Continue with GitHub\"]": [
     "使用 GitHub 继续",
@@ -2194,6 +2194,10 @@
   "[\"当前 Codex 不可用。请选择可用的运行时。\",\"Codex is unavailable. Choose an available runtime.\"]": [
     "当前 Codex 不可用。请选择可用的运行时。",
     "Codex is unavailable. Choose an available runtime."
+  ],
+  "[\"正在送达\",\"Delivering\"]": [
+    "正在送达",
+    "Delivering"
   ],
   "[\"完整分析\",\"Full analysis\"]": [
     "完整分析",
@@ -3539,6 +3543,10 @@
     "暂无摘要。",
     "No summary available."
   ],
+  "[\"Codex 直接编辑任务工作区中的文件，跳过人工和自动审批。\",\"Codex edits files in the task workspace without manual approval or automatic review.\"]": [
+    "Codex 直接编辑任务工作区中的文件，跳过人工和自动审批。",
+    "Codex edits files in the task workspace without manual approval or automatic review."
+  ],
   "[\"长度：{0} – {1}\",\"Length: {0}–{1}\"]": [
     "长度：{0} – {1}",
     "Length: {0}–{1}"
@@ -4386,6 +4394,10 @@
   "[\"将使用当前配置在后台更新索引。任务可能需要几分钟。\",\"The index will be updated in the background using the current configuration. This may take a few minutes.\"]": [
     "将使用当前配置在后台更新索引。任务可能需要几分钟。",
     "The index will be updated in the background using the current configuration. This may take a few minutes."
+  ],
+  "[\"送达未确认\",\"Delivery unconfirmed\"]": [
+    "送达未确认",
+    "Delivery unconfirmed"
   ],
   "[\"有效期至\",\"Expires at\"]": [
     "有效期至",
@@ -6247,6 +6259,10 @@
     "全部状态",
     "All statuses"
   ],
+  "[\"直接执行权限范围内的 GitHub 操作并启动云端任务，跳过人工和自动审批。\",\"Runs permitted GitHub actions and launches Cloud Tasks without manual approval or automatic review.\"]": [
+    "直接执行权限范围内的 GitHub 操作并启动云端任务，跳过人工和自动审批。",
+    "Runs permitted GitHub actions and launches Cloud Tasks without manual approval or automatic review."
+  ],
   "[\"重试\",\"Try again\"]": [
     "重试",
     "Try again"
@@ -7338,10 +7354,6 @@
   "[\"最近 30 天每日审查量，详细数据见下方表格。\",\"Daily review counts for the last 30 days. Detailed data is available in the table below.\"]": [
     "最近 30 天每日审查量，详细数据见下方表格。",
     "Daily review counts for the last 30 days. Detailed data is available in the table below."
-  ],
-  "[\"在仓库权限范围内直接执行 GitHub 操作和云端任务，无需逐项批准。\",\"Runs GitHub actions and Cloud Tasks within your repository permissions without asking for approval.\"]": [
-    "在仓库权限范围内直接执行 GitHub 操作和云端任务，无需逐项批准。",
-    "Runs GitHub actions and Cloud Tasks within your repository permissions without asking for approval."
   ],
   "[\"验证\",\"Verify\"]": [
     "验证",

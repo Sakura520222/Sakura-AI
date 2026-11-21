@@ -491,7 +491,7 @@ class AgentTeamFeedback(Base):
 
 
 class AgentTeamUserPrompt(Base):
-    """管理员用户引导提示（不立即中断 AI，下次请求时注入）。"""
+    """Task guidance queued for the active runtime."""
 
     __tablename__ = "agent_team_user_prompts"
 
@@ -505,7 +505,7 @@ class AgentTeamUserPrompt(Base):
     content = Column(Text, nullable=False)
     status = Column(
         String(50), default="pending", nullable=False, index=True
-    )  # pending → consumed | expired
+    )  # pending → sending → consumed | unconfirmed, or expired if unsent
     submitted_by = Column(String(100), nullable=True)
     consumed_at = Column(UTCDateTime, nullable=True)
     created_at = Column(UTCDateTime, default=utc_now, nullable=False)

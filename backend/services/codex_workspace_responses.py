@@ -283,8 +283,11 @@ class CodexWorkspaceResponsesRelay:
         self._failed = False
         self._previous_calls: dict[str, bytes] = {}
 
-    def cancel(self) -> None:
-        self._cancel.set()
+    def advance_after_steering(self, ordinal: int) -> None:
+        if self._active or ordinal != self._next_ordinal:
+            raise CodexResponsesRejected("Workspace stream replacement is out of order")
+        self._failed = False
+        self._next_ordinal += 1
 
     async def forward(
         self,
@@ -294,6 +297,7 @@ class CodexWorkspaceResponsesRelay:
         client: httpx.AsyncClient,
         emit: Callable[[dict], Awaitable[None]],
         emit_read_progress: Callable[[], Awaitable[None]] | None = None,
+        cancel_event: asyncio.Event | None = None,
     ) -> None:
         if (
             self._failed
@@ -337,14 +341,18 @@ class CodexWorkspaceResponsesRelay:
                 provider_id=candidate.provider.id,
                 account_id=candidate.account_id,
                 check_live=self._check_live,
-                cancel_event=self._cancel,
+                cancel_event=cancel_event if cancel_event is not None else self._cancel,
                 read_timeout=self._read_timeout,
             )
 
             async def forward_event(event: dict) -> None:
-                if self._on_usage is not None and event["type"] == "response.completed":
-                    usage, _ = _provider_usage(event["response"].get("usage"))
-                    await self._on_usage(identity.request_id, usage)
+                if event["type"] == "response.completed":
+                    # Tool events can reach Codex only from this durable terminal.
+                    # Retain their identities even if steering closes the final socket.
+                    response.remember_calls()
+                    if self._on_usage is not None:
+                        usage, _ = _provider_usage(event["response"].get("usage"))
+                        await self._on_usage(identity.request_id, usage)
                 await response.emit(event, emit)
 
             with sensitive_log_scope(
@@ -362,7 +370,6 @@ class CodexWorkspaceResponsesRelay:
                     emit=forward_event,
                     emit_read_progress=emit_read_progress,
                 )
-            response.remember_calls()
         except BaseException:
             self._failed = True
             raise

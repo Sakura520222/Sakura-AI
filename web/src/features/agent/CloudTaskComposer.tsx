@@ -204,8 +204,8 @@ export function CloudTaskComposer() {
                         )
                     : validApproval === "bypass"
                       ? t(
-                          "Codex 在任务权限范围内直接编辑文件。",
-                          "Codex edits files directly within the task scope.",
+                          "Codex 直接编辑任务工作区中的文件，跳过人工和自动审批。",
+                          "Codex edits files in the task workspace without manual approval or automatic review.",
                         )
                       : t(
                           "Codex 使用原生文件编辑和审批。",

@@ -309,15 +309,19 @@ def create_app(
             return await session_response(start(), 201)
 
         @app.get("/v1/runtime-sessions/{request_id}/provider/request")
-        async def provider_request(request: Request, request_id: str) -> JSONResponse:
+        async def provider_request(
+            request: Request, request_id: str, ordinal: int | None = None,
+        ) -> JSONResponse:
             return await session_response(sessions.provider_request(
-                request_id, request.headers.get("x-sakura-session-token"),
+                request_id, request.headers.get("x-sakura-session-token"), ordinal,
             ))
 
         @app.get("/v1/runtime-sessions/{request_id}/provider/status")
-        async def provider_status(request: Request, request_id: str) -> JSONResponse:
+        async def provider_status(
+            request: Request, request_id: str, ordinal: int | None = None,
+        ) -> JSONResponse:
             return await session_response(sessions.provider_status(
-                request_id, request.headers.get("x-sakura-session-token"),
+                request_id, request.headers.get("x-sakura-session-token"), ordinal,
             ))
 
         @app.post("/v1/runtime-sessions/{request_id}/provider/frame")
