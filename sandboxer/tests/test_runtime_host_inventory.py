@@ -11,11 +11,13 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from sakura_ai_sandboxer.app import create_app
+from sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
 from sakura_ai_sandboxer.codex_enrollment import (
     ENROLLMENT_SCHEMA,
     PINNED_RELEASE,
     RELEASE_LABEL,
     SCHEMA_LABEL,
+    WORKSPACE_IMAGE_SCHEMA,
     EnrollmentUnavailable,
 )
 from sakura_ai_sandboxer.config import SandboxdConfig
@@ -36,7 +38,6 @@ _OPEN_LABELS = {
     "org.opencontainers.image.version": OPENCODE_VERSION,
     "org.opencontainers.image.source": "https://github.com/anomalyco/opencode",
 }
-_CODEX_LABELS = {RELEASE_LABEL: PINNED_RELEASE, SCHEMA_LABEL: ENROLLMENT_SCHEMA}
 
 
 def _fields(**changes):
@@ -56,7 +57,7 @@ def _fields(**changes):
 @pytest.mark.parametrize(
     "invalid",
     [
-        {"model_id": "unadmitted"},
+        {"model_id": " invalid-model"},
         {"image_digest": "untrusted:latest"},
         {"cwd": "/private"},
         {"daemon_uid": 1000},
@@ -65,7 +66,7 @@ def _fields(**changes):
         {"release": "1.2.3"},
     ],
 )
-def test_opencode_manifest_allows_no_model_or_unprotected_identity(invalid):
+def test_opencode_manifest_rejects_invalid_model_or_unprotected_identity(invalid):
     with pytest.raises(ValueError):
         _opencode_fields(json.dumps(_fields(**invalid)).encode())
 
@@ -98,14 +99,27 @@ def test_real_protected_manifest_is_pinned_and_revoked_on_mode_or_replacement():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("workspace_modes", "schema"),
+    [
+        (frozenset(), ENROLLMENT_SCHEMA),
+        (frozenset({CodexApprovalMode.BYPASS}), WORKSPACE_IMAGE_SCHEMA),
+    ],
+)
 async def test_daemon_inspects_only_enrolled_images_and_separates_digest_types(
     tmp_path,
+    workspace_modes,
+    schema,
 ):
     calls = []
-    codex_metadata = [_LOCAL_ID, [_QUALIFIED], "linux", {"Labels": _CODEX_LABELS}]
+    codex_labels = {RELEASE_LABEL: PINNED_RELEASE, SCHEMA_LABEL: schema}
+    codex_metadata = [_LOCAL_ID, [_QUALIFIED], "linux", {"Labels": codex_labels}]
     open_metadata = [_LOCAL_ID, [], "linux", {"Labels": _OPEN_LABELS}]
     codex_policy = SimpleNamespace(
-        image_digest=_QUALIFIED, content_digest=b"x" * 32, current=lambda: True
+        image_digest=_QUALIFIED,
+        content_digest=b"x" * 32,
+        current=lambda: True,
+        workspace_modes=workspace_modes,
     )
     open_policy = SimpleNamespace(
         image_digest=_LOCAL_ID, content_digest=b"o" * 32, current=lambda: True
@@ -168,6 +182,13 @@ async def test_daemon_inspects_only_enrolled_images_and_separates_digest_types(
         ] == {"artifact": None}
         assert calls == [_QUALIFIED, _LOCAL_ID]
 
+        codex_labels[SCHEMA_LABEL] = (
+            ENROLLMENT_SCHEMA if workspace_modes else WORKSPACE_IMAGE_SCHEMA
+        )
+        assert (await client.get("/v1/runtime-artifacts/codex_app_server")).json()[
+            "data"
+        ] == {"artifact": None}
+        codex_labels[SCHEMA_LABEL] = schema
         codex_metadata[1] = ["elsewhere.test/codex@" + _MANIFEST]
         assert (await client.get("/v1/runtime-artifacts/codex_app_server")).json()[
             "data"
