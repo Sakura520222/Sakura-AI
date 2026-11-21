@@ -265,11 +265,13 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 受管 App 与 sandboxd 可为已有 SQL 执行租约的任务登记原生工作区轮次。部署登记追加 `workspace_modes`，列出此镜像支持的 `ask`、`auto` 或 `bypass`，并使用带 `ai.sakura.codex.schema=sakura-codex-workspace-v1` 标签的已验证镜像。App 在首个模型请求前保存实际会话 ID、轮次 ID 和镜像绑定。请求批准交给原生 App Server，替我批准使用原生审查器，完全访问在登记的工具范围内直接执行。 [Codex App Server 审批协议](https://learn.chatgpt.com/docs/app-server#approvals)
 
-在登记文件中使用本地已安装的 `仓库@sha256:摘要`，然后在管理员运行时目录登记并激活该制品。为 Agent 角色配置与登记匹配的 OpenAI Responses 模型，保留流式响应、工具和 Token 用量能力。部署的执行后端需为 Docker sandboxd，权限策略需允许工作区读写。创建云端任务时可以选择 Codex，并从部署提供的「替我批准」或「完全访问」中选择。提交会固定制品摘要、审批模式、模型路由和仓库基准提交。
+在登记文件中使用本地已安装的 `仓库@sha256:摘要`，然后在管理员运行时目录登记并激活该制品。为 Agent 角色配置与登记匹配的 OpenAI Responses 模型，保留流式响应、工具和 Token 用量能力。部署的执行后端需为 Docker sandboxd，权限策略需允许工作区读写。创建云端任务时可以选择 Codex，并从部署提供的「请求批准」「替我批准」和「完全访问」中选择。优先选中可用的「请求批准」。提交会固定制品摘要、审批模式、模型路由和仓库基准提交。
 
-Docker 以固定非 root UID 断网运行，根文件系统只读，挂载任务的独立 Git worktree。容器中的 `.git` 指针被只读遮盖，Git 校验、提交和草稿 PR 发布由宿主任务处理。每次 Responses 请求分别计量，确认用量回执后才放行原生工具事件。发布会核对变更路径与原生回执，以及准备好的 Git 变更内容。当前云端 Codex 工具为原生 `apply_patch`。命令、人工批准和运行中引导仍需接入。未核验的原生轮次留待核对。
+「请求批准」让 Codex 从只读策略开始。文件写入触发它的原生审批请求，任务拥有者或管理员可以在任务详情审阅补丁，批准一次、拒绝或取消本轮。决定只对当前轮次和仍有效的执行租约生效。等待用户决定期间，模型流空闲超时不会结束该审批。
 
-Linux 隔离夹具通过真实 App、sandboxd 和固定 Codex 镜像执行补丁。用 `SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE=sha256:…` 指定带工作区标签的镜像，运行 `sandboxer/tests/integration/test_codex_native_workspace_approval.py::test_enrolled_workspace_bypass_writes_without_approval`。该用例使用合成 Responses，核对无人工审批的文件变更、原生轮次绑定、两次计量和一次扣款。
+Docker 以固定非 root UID 断网运行，根文件系统只读，挂载任务的独立 Git worktree。容器中的 `.git` 指针被只读遮盖，Git 校验、提交和草稿 PR 发布由宿主任务处理。每次 Responses 请求分别计量，确认用量回执后才放行原生工具事件。发布会核对变更路径与原生回执，以及准备好的 Git 变更内容。当前云端 Codex 工具为原生 `apply_patch`。命令和运行中引导仍需接入。未核验的原生轮次留待核对。
+
+Linux 隔离夹具通过真实 App、sandboxd 和固定 Codex 镜像执行补丁。用 `SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE=sha256:…` 指定带工作区标签的镜像，运行 `sandboxer/tests/integration/test_codex_native_workspace_approval.py::test_enrolled_workspace_uses_native_file_approval`。该用例使用合成 Responses，核对批准、拒绝和直接文件写入，以及原生轮次与用量回执。
 
 ## 替代运行时版本目录
 
@@ -285,7 +287,7 @@ OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollmen
 
 Codex supports a scoped Chat query when the protected deployment manifest enables both `read_tools` and `chat_read_tools`. The main role needs a matching OpenAI Responses model with streaming, tools, and token usage. In a repository conversation, choose **Codex read-only** and ask for the published evidence of one of your Cloud Tasks. The runner uses a private provider socket in a networkless, read-only container. The App verifies the conversation owner and current repository access, and meters the initial request and tool continuation separately. Pi remains the default and handles general coding tasks. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
-Cloud Tasks offer Codex for native file edits when an administrator activates an enrolled workspace image and configures a matching Agent-role Responses model. Submission pins the version, model route, approval mode, and base commit. Full access applies patches directly within the task scope. The worker validates the Git changes and handles draft PR publication. The Linux integration test uses the real App Server and a synthetic upstream. Hosted shell execution, interactive approvals, and live steering are pending.
+Cloud Tasks offer Codex for native file edits when an administrator activates an enrolled workspace image and configures a matching Agent-role Responses model. Submission pins the version, model route, approval mode, and base commit. Request approval shows the native patch in the task detail and binds each decision to the active execution lease. Full access applies patches directly within the task scope. The worker validates the Git changes and handles draft PR publication. The Linux integration test uses the real App Server and a synthetic upstream. Hosted shell execution and live steering are pending.
 
 The OpenCode 1.19.6 host profile supports ACP probes and metered text chat. To enable chat, set `image_digest` to the installed `repository@sha256:digest` and add the `model_id` of a matching configured main model. Create an `opencode-authority` directory with mode `0750`, owned by the registered App UID and socket group. In Docker, bind that subdirectory read-write inside the App's control directory. Restart the App and sandboxd, then register and activate the verified artifact in the administrator catalog. Disabling blocks new turns, and explicitly enabling the version verifies it again. OpenCode Chat supports text history, memory, streaming replies, and queued messages. Pi supports images and repository tools.
 

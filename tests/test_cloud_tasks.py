@@ -1,5 +1,6 @@
 """Cloud admission, ownership and recovery use the persisted Agent carrier."""
 
+import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -10,6 +11,7 @@ import pytest
 from sqlalchemy import func, select
 
 from backend.api.v1.agent import router
+from backend.core.ai_protocol.errors import ReviewCancelledError
 from backend.core.time_service import now_utc
 from backend.models.agent_team_models import (
     AgentCloudPublication,
@@ -18,11 +20,17 @@ from backend.models.agent_team_models import (
     AgentTeamTask,
 )
 from backend.models.billing_models import BillingOperation
+from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.models.webhook_execution_models import WebhookExecutionReceipt
 from backend.services.agent_team import cloud_publication, cloud_tasks
+from backend.services.agent_team.codex_approval import await_approval
 from backend.services.agent_team.codex_cloud import (
     CloudCodexOptions,
     CloudCodexSelection,
+)
+from backend.services.agent_team.conversation_checkpoint import (
+    ConversationCheckpointService,
+    NativeExecutionAdmission,
 )
 from backend.services.agent_team.manual_dispatch import (
     claim_manual_agent_dispatch,
@@ -30,13 +38,179 @@ from backend.services.agent_team.manual_dispatch import (
 )
 from backend.services.agent_team.pr_service import PRCreationResult
 from backend.services.billing_service import BillingService
+from backend.services.codex_workspace_approval import (
+    CodexApprovalDecision,
+    CodexWorkspaceApproval,
+    CodexWorkspaceChange,
+    CodexWorkspaceEffect,
+)
 from backend.services.runtime_catalog import ArtifactIdentity, RuntimePin
+from backend.services.service_execution_capacity import ExecutionOwnership
 from backend.webui.auth import WEBUI_TOKEN_COOKIE_NAME
 from tests.billing_webui_fixtures import pricing_app as pricing_fixture
 from tests.test_billing_usage_attribution import sql_runtime as runtime_fixture
 
 pricing_app = pricing_fixture
 sql_runtime = runtime_fixture
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revoke_lease", [False, True])
+async def test_native_file_approval_requires_owner_csrf_and_the_current_lease(
+    pricing_app,
+    revoke_lease,
+):
+    app, factory, csrf = pricing_app
+    app.include_router(router, prefix="/api/v1")
+    owner = ExecutionOwnership(
+        "fixture-ownership", "fixture-operation", "agent", "fixture-worker", 60
+    )
+    async with factory() as db:
+        for task_id, started_by in ((7, "Owner1"), (8, "another-user")):
+            db.add(
+                AgentTeamTask(
+                    id=task_id,
+                    source_type="cloud",
+                    repo_full_name="owner/repo",
+                    repo_owner="owner",
+                    repo_name="repo",
+                    title="Fixture",
+                    started_by=started_by,
+                    status="editing",
+                    workspace_path="/fixture",
+                    execution_round=1,
+                    billing_operation_id=owner.operation_id
+                    if task_id == 7
+                    else "other-operation",
+                )
+            )
+        db.add(
+            AgentTeamSession(id=10, task_id=7, iteration_number=1, role_name="agent")
+        )
+        db.add(
+            ServiceExecutionOwnership(
+                token=owner.token,
+                operation_id=owner.operation_id,
+                feature="agent",
+                owner_id=owner.owner_id,
+                user_id=1,
+                state="running",
+                expires_at=now_utc() + timedelta(minutes=1),
+            )
+        )
+        await db.commit()
+    checkpoint = ConversationCheckpointService(
+        7,
+        native_admission=NativeExecutionAdmission(1, 0, "/fixture", False, owner),
+    )
+    pin = RuntimePin(
+        artifact_id=1,
+        admitted_revision=1,
+        identity=ArtifactIdentity(
+            backend="codex_app_server",
+            version="0.170.0",
+            protocol="jsonl",
+            digest="sha256:" + "a" * 64,
+        ),
+    )
+    await checkpoint.bind_native_turn(
+        10,
+        pin,
+        "fixture-workspace",
+        native_session_id="fixture_thread",
+        native_turn_id="fixture_turn",
+    )
+    native = CodexWorkspaceApproval(
+        "fixture_thread",
+        "fixture_turn",
+        1,
+        CodexWorkspaceEffect(
+            "fileChange",
+            "fixture_patch",
+            changes=(
+                CodexWorkspaceChange(
+                    "/workspace/README.md", "update", "+A documentation note\n"
+                ),
+            ),
+        ),
+        None,
+        (CodexApprovalDecision.ACCEPT, CodexApprovalDecision.DECLINE),
+    )
+
+    async def receive_decision():
+        try:
+            return await await_approval(
+                checkpoint, 10, native, AsyncMock(return_value=True)
+            )
+        except ReviewCancelledError:
+            if not revoke_lease:
+                raise
+            return None
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            cookies={WEBUI_TOKEN_COOKIE_NAME: "isolated"},
+            headers={"x-test-role": "user"},
+        ) as client,
+        asyncio.timeout(10),
+        asyncio.TaskGroup() as group,
+    ):
+        waiting = group.create_task(receive_decision())
+        base = "/api/v1/agent/tasks"
+        path = f"{base}/7/codex-approval"
+        while True:
+            reply = await client.get(path)
+            reply.raise_for_status()
+            if approval := reply.json()["pending"]:
+                break
+            await asyncio.sleep(0.01)
+        assert approval["files"] == [
+            {
+                "path": "README.md",
+                "kind": "update",
+                "move_path": None,
+                "diff": "+A documentation note\n",
+            }
+        ]
+        assert owner.token not in reply.text and "fixture_thread" not in reply.text
+        assert (await client.get(f"{base}/8/codex-approval")).status_code == 404
+        accept = {"decision": "accept"}
+        url = f"{path}/{approval['id']}"
+        headers = {"X-CSRF-Token": csrf}
+        assert (await client.post(url, json=accept)).status_code == 422
+        assert (
+            await client.post(url, json=accept, headers={"X-CSRF-Token": "invalid"})
+        ).status_code == 403
+        assert (
+            await client.post(
+                f"{base}/8/codex-approval/{approval['id']}",
+                json=accept,
+                headers=headers,
+            )
+        ).status_code == 404
+        if revoke_lease:
+            async with factory() as db:
+                lease = await db.get(ServiceExecutionOwnership, owner.token)
+                lease.expires_at = now_utc() - timedelta(seconds=1)
+                await db.commit()
+            assert (await client.get(path)).json()["pending"] is None
+            assert (
+                await client.post(url, json=accept, headers=headers)
+            ).status_code == 409
+        else:
+            assert (
+                await client.post(url, json=accept, headers=headers)
+            ).status_code == 204
+            assert (
+                await client.post(url, json=accept, headers=headers)
+            ).status_code == 204
+            assert (
+                await client.post(url, json={"decision": "decline"}, headers=headers)
+            ).status_code == 409
+            assert (await client.get(path)).json()["pending"] is None
+    assert waiting.result() is (None if revoke_lease else CodexApprovalDecision.ACCEPT)
 
 
 @pytest.fixture

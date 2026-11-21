@@ -69,7 +69,7 @@ test("the cloud task submits the selected Codex mode", async ({ page }, testInfo
   await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
   await page.route("**/api/v1/agent/cloud-tasks/runtime-options", (route) =>
     route.fulfill({
-      json: { codex: { version: "0.170.0", approval_modes: ["auto", "bypass"] } },
+      json: { codex: { version: "0.170.0", approval_modes: ["ask", "auto", "bypass"] } },
     }),
   );
   const bodies: { request_id: string; runtime: object }[] = [];
@@ -87,7 +87,7 @@ test("the cloud task submits the selected Codex mode", async ({ page }, testInfo
   const approval = page.getByRole("combobox", { name: "Approval mode", exact: true });
   await expect(runtime).toHaveValue("pi");
   await runtime.selectOption("codex_app_server");
-  await expect(approval).toHaveValue("auto");
+  await expect(approval).toHaveValue("ask");
   await approval.selectOption("bypass");
   await page.getByLabel("GitHub repository").fill("owner/repository");
   await page.getByLabel("Task goal").fill("Update README.md.");

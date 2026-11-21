@@ -44,20 +44,23 @@ class CodexWorkspacePolicy:
     def thread_fields(self) -> dict:
         return {
             "cwd": "/workspace",
-            "sandbox": "workspace-write",
+            "sandbox": "read-only"
+            if self.mode == CodexApprovalMode.ASK
+            else "workspace-write",
             **NATIVE_APPROVAL_PARAMETERS[self.mode].rpc_fields(),
         }
 
     def turn_fields(self) -> dict:
-        sandbox = (
-            {"type": "externalSandbox", "networkAccess": "restricted"}
-            if self.mode == CodexApprovalMode.BYPASS
-            else {
+        if self.mode == CodexApprovalMode.BYPASS:
+            sandbox = {"type": "externalSandbox", "networkAccess": "restricted"}
+        elif self.mode == CodexApprovalMode.ASK:
+            sandbox = {"type": "readOnly", "networkAccess": False}
+        else:
+            sandbox = {
                 "type": "workspaceWrite",
                 "writableRoots": ["/workspace"],
                 "networkAccess": False,
             }
-        )
         return {
             **NATIVE_APPROVAL_PARAMETERS[self.mode].rpc_fields(),
             "sandboxPolicy": sandbox,

@@ -2493,6 +2493,7 @@ webui_v2:
   m_01192036a71c: Search global experience
   m_013651f206ac: Return home
   m_01401880e784: Redeem a code
+  m_015771997565: Request approval
   m_0176dc07f928: Documentation index
   m_017ed375e30e: Billing navigation
   m_0185a9b9f0cb: View failed reviews
@@ -2612,6 +2613,7 @@ webui_v2:
   m_10d2982bb8c0: Version details
   m_10ea5f4572d0: Review feedback
   m_10eb4566b20c: Enable
+  m_10f505c0e96d: Update
   m_10fbf926b016: Continue checking this job
   m_111544ca568e: The task runs in the background and opens a draft PR on GitHub when complete.
   m_118050ece19b: The proposed files could not be verified at that commit. Check their paths on the branch.
@@ -3143,6 +3145,7 @@ webui_v2:
   m_4fde234f79ef: Use an app such as Google Authenticator to generate one-time codes.
   m_4fe9d82e91eb: Feedback generated for your code
   m_5010daf96f94: Session
+  m_5022087ccaac: Codex requests approval
   m_5044e0c63125: View content
   m_505151db32d7: Customize the system prompt used for full-repository scans.
   m_50c015dd97a6: Sign in to
@@ -3179,6 +3182,7 @@ webui_v2:
   m_54e3d09bc7ee: An issued code retains its purchased offer. Generate a new code to use a different plan.
   m_54eeaa052ba9: PR summary prompts
   m_54fc6b5824e3: Execution details
+  m_5515a82af77c: The decision could not be submitted. Try again.
   m_551984996d7c: Remove {0}
   m_553b1409eef9: Copy failed
   m_5580e45a6dc4: Ban
@@ -3196,6 +3200,7 @@ webui_v2:
   m_5797d75b9289: Not connected
   m_579d2e4b02f7: View proposed changes
   m_579e3db809aa: GitHub repository
+  m_57c99e4b2fef: Add
   m_5825124730d4: Sign-in options
   m_58a4c27fdacf: Verified
   m_58aecb12e180: Disable repository display?
@@ -3488,6 +3493,7 @@ webui_v2:
   m_7eee80e776ad: Next check
   m_7eef2252cbb0: Database & Redis connections
   m_7eff4efac768: Enable {0}
+  m_7f02dcc9adc6: The change preview omits some content.
   m_7f0c6bb8bc3b: Generate codes
   m_7f5d15fe637d: Discard changes
   m_7f822d632a45: Leave and remove stars
@@ -3973,6 +3979,7 @@ webui_v2:
   m_b807f56b5db3: Set instance default UI language and global AI output language.
   m_b80c1d2fb42b: Ready
   m_b82e96f12e30: Source revision
+  m_b88f868ab816: This approval is no longer active.
   m_b8bc5e95d108: No plans available
   m_b8eaccdde98f: Close unavailable job record?
   m_b8f2bafceb0c: Inline diff comments
@@ -4178,6 +4185,7 @@ webui_v2:
   m_d44aa977abf2: Low
   m_d4654751052a: Per-model context window, capabilities & reasoning
   m_d465584b46b0: Cancel this scan?
+  m_d4733006b8b0: Approve once
   m_d47442d32ce3: Detailed content was not captured
   m_d4972957d8bc: Create pull request
   m_d49cb96248e0: Read only
@@ -4390,6 +4398,7 @@ webui_v2:
   m_eeabc92e4fd8: Search results
   m_eeb154b39866: Execution was interrupted. Continue from the available checkpoint.
   m_eeb507b19419: Merge memories
+  m_eec0f1649a58: Codex asks for approval before writing files.
   m_eecf453445e6: Build time
   m_eed6244b4e1c: Saving
   m_ef1195d46d5b: Details
@@ -4508,6 +4517,7 @@ webui_v2:
   m_fd3a04ae6c32: A memory from this excerpt was already deleted.
   m_fd560b7e2a76: Advanced JSON editor
   m_fd583de610b9: Cancel
+  m_fd64384aa02a: Cancel turn
   m_fd78d0dc9a94: Usage & billing
   m_fd9e206027b2: Plugins & tool grants
   m_fde32be91e77: Save as a candidate

@@ -3547,6 +3547,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/tasks/{task_id}/codex-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Codex Approval */
+        get: operations["get_codex_approval_api_v1_agent_tasks__task_id__codex_approval_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/tasks/{task_id}/codex-approval/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Respond To Codex Approval */
+        post: operations["respond_to_codex_approval_api_v1_agent_tasks__task_id__codex_approval__approval_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/tasks/preview-from-issue": {
         parameters: {
             query?: never;
@@ -5746,7 +5780,7 @@ export interface components {
             /** Version */
             version: string;
             /** Approval Modes */
-            approval_modes: ("auto" | "bypass")[];
+            approval_modes: ("ask" | "auto" | "bypass")[];
         };
         /** CloudCodexRequest */
         CloudCodexRequest: {
@@ -5759,17 +5793,55 @@ export interface components {
              * Approval Mode
              * @enum {string}
              */
-            approval_mode: "auto" | "bypass";
+            approval_mode: "ask" | "auto" | "bypass";
         };
         /** CloudTaskRuntimeOptions */
         CloudTaskRuntimeOptions: {
             codex?: components["schemas"]["CloudCodexOptions"] | null;
         };
         /**
+         * CodexApprovalDecision
+         * @enum {string}
+         */
+        CodexApprovalDecision: "accept" | "decline" | "cancel";
+        /** CodexApprovalInput */
+        CodexApprovalInput: {
+            decision: components["schemas"]["CodexApprovalDecision"];
+        };
+        /**
          * CodexApprovalMode
          * @enum {string}
          */
         CodexApprovalMode: "ask" | "auto" | "bypass";
+        /** CodexApprovalStatus */
+        CodexApprovalStatus: {
+            pending?: components["schemas"]["CodexPendingApproval"] | null;
+        };
+        /** CodexFilePreview */
+        CodexFilePreview: {
+            /** Path */
+            path: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "add" | "delete" | "update";
+            /** Move Path */
+            move_path?: string | null;
+            /** Diff */
+            diff: string;
+        };
+        /** CodexPendingApproval */
+        CodexPendingApproval: {
+            /** Files */
+            files: components["schemas"]["CodexFilePreview"][];
+            /** Decisions */
+            decisions: components["schemas"]["CodexApprovalDecision"][];
+            /** Limited Preview */
+            limited_preview: boolean;
+            /** Id */
+            id: number;
+        };
         /** CodexReadOnlyOptions */
         CodexReadOnlyOptions: {
             /**
@@ -6138,24 +6210,21 @@ export interface components {
             backend: "codex_cli";
             /**
              * State
-             * @constant
+             * @enum {string}
              */
-            state: "unavailable";
+            state: "unavailable" | "ready";
             /**
              * Protocol
              * @constant
              */
             protocol: "jsonl";
-            /**
-             * Routable
-             * @constant
-             */
-            routable: false;
+            /** Routable */
+            routable: boolean;
             /** Blockers */
             blockers: string[];
             /** Approval Modes */
             approval_modes: {
-                [key: string]: false;
+                [key: string]: boolean;
             };
         };
         /** FeatureState */
@@ -13974,6 +14043,73 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_codex_approval_api_v1_agent_tasks__task_id__codex_approval_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodexApprovalStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    respond_to_codex_approval_api_v1_agent_tasks__task_id__codex_approval__approval_id__post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                task_id: number;
+                approval_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodexApprovalInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -27,8 +27,10 @@ from backend.models.agent_team_models import AgentTeamSession, AgentTeamTask
 from backend.models.ai_usage_models import AIUsageRecord
 from backend.models.billing_models import BillingCallAttempt, BillingTransaction
 from backend.models.service_execution_models import ServiceExecutionOwnership
+from backend.services import codex_provider_control
 from backend.services.agent_team import codex_cloud
 from backend.services.agent_team.capability_policy import PolicySnapshot
+from backend.services.agent_team.codex_approval import decide_approval, pending_approval
 from backend.services.agent_team.codex_cloud import CloudCodexAgent, CloudCodexSelection
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
@@ -507,15 +509,23 @@ async def test_native_review_meter_releases_each_verified_response_once(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "linked_worktree", [False, True], ids=["snapshot", "git-worktree"]
+    ("linked_worktree", "decision"),
+    [
+        (False, None),
+        (True, None),
+        (True, CodexApprovalDecision.ACCEPT),
+        (True, CodexApprovalDecision.DECLINE),
+    ],
+    ids=["snapshot", "git-worktree", "approve-patch", "decline-patch"],
 )
-async def test_enrolled_workspace_bypass_writes_without_approval(
-    sql_runtime, monkeypatch, linked_worktree
+async def test_enrolled_workspace_uses_native_file_approval(
+    sql_runtime, monkeypatch, linked_worktree, decision
 ):
     image = os.environ.get("SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE", "")
     if not image or sys.platform != "linux" or os.geteuid() != 0:
         pytest.skip("Requires the pinned managed Codex workspace fixture on Linux")
     assert re.fullmatch(r"sha256:[a-f0-9]{64}", image)
+    mode = CodexApprovalMode.ASK if decision is not None else CodexApprovalMode.BYPASS
     factory, engine, _ = sql_runtime
     original = _upstream_candidate()
     candidate = replace(original, model=replace(original.model, model_id=_MODEL))
@@ -644,7 +654,7 @@ async def test_enrolled_workspace_bypass_writes_without_approval(
                     "daemon_gid": os.getegid(),
                     "socket_group": 9473,
                     "model_id": _MODEL,
-                    "workspace_modes": ["bypass"],
+                    "workspace_modes": [mode.value],
                 }
             )
         )
@@ -762,9 +772,18 @@ async def test_enrolled_workspace_bypass_writes_without_approval(
                 assert enrollment is not None
                 with bind_billing_context(_CONTEXT):
                     if linked_worktree:
+                        read_idle = 5
+                        if decision is CodexApprovalDecision.ACCEPT:
+                            monkeypatch.setattr(
+                                codex_provider_control,
+                                "get_settings",
+                                lambda: SimpleNamespace(
+                                    ai_api_timeout_seconds=read_idle
+                                ),
+                            )
                         selection = CloudCodexSelection(
                             backend="codex_app_server",
-                            approval_mode="bypass",
+                            approval_mode=mode.value,
                             pin=pin,
                             model_route_id="a" * 64,
                         )
@@ -799,15 +818,54 @@ async def test_enrolled_workspace_bypass_writes_without_approval(
                                 selection=selection,
                             ),
                         )
-                        async with asyncio.timeout(45):
-                            outcome = await loop.run(
-                                "Isolated acceptance",
-                                "Write acceptance.md.",
-                                source_type="cloud",
+                        async with asyncio.timeout(45), asyncio.TaskGroup() as group:
+                            execution = group.create_task(
+                                loop.run(
+                                    "Isolated acceptance",
+                                    "Write acceptance.md.",
+                                    source_type="cloud",
+                                )
                             )
-                        assert outcome.success and outcome.modified_files == [
-                            "acceptance.md"
-                        ]
+                            if decision is not None:
+                                while not execution.done():
+                                    async with factory() as db:
+                                        task = await db.get(
+                                            AgentTeamTask, task_id, with_for_update=True
+                                        )
+                                        approval = await pending_approval(db, task)
+                                        if approval is not None:
+                                            assert (
+                                                approval.files[0].path
+                                                == "acceptance.md"
+                                            )
+                                            assert not (
+                                                workspace / "acceptance.md"
+                                            ).exists()
+                                            assert len(sent) == 1
+                                            break
+                                    await asyncio.sleep(0.025)
+                                else:
+                                    pytest.fail(
+                                        "File edit finished without waiting for its native approval"
+                                    )
+                                if decision is CodexApprovalDecision.ACCEPT:
+                                    await asyncio.sleep(read_idle + 0.5)
+                                    assert not execution.done()
+                                    assert not (workspace / "acceptance.md").exists()
+                                async with factory() as db:
+                                    task = await db.get(
+                                        AgentTeamTask, task_id, with_for_update=True
+                                    )
+                                    await decide_approval(
+                                        db, task, approval.id, decision, actor_id=1
+                                    )
+                        outcome = execution.result()
+                        if decision is CodexApprovalDecision.DECLINE:
+                            assert not outcome.success and outcome.modified_files == []
+                        else:
+                            assert outcome.success and outcome.modified_files == [
+                                "acceptance.md"
+                            ]
                         assert (
                             outcome.prompt_tokens == 28
                             and outcome.completion_tokens == 12
@@ -825,7 +883,7 @@ async def test_enrolled_workspace_bypass_writes_without_approval(
                             candidate=candidate,
                             read_idle=10.0,
                             session_factory=factory,
-                            workspace_mode=CodexApprovalMode.BYPASS,
+                            workspace_mode=mode,
                         )
                         async with asyncio.timeout(45):
                             result = await control.run_workspace_turn(
@@ -846,14 +904,26 @@ async def test_enrolled_workspace_bypass_writes_without_approval(
                         assert (
                             result.status == "completed" and "".join(deltas) == _ANSWER
                         )
-                        assert len(effects) == 1 and effects[0].status == "completed"
-            assert (
-                workspace / "acceptance.md"
-            ).read_text() == "Verified native workspace edit.\n"
+                        assert len(effects) == 1
+                        assert effects[0].status == (
+                            "declined"
+                            if decision is CodexApprovalDecision.DECLINE
+                            else "completed"
+                        )
+            if decision is CodexApprovalDecision.DECLINE:
+                assert not (workspace / "acceptance.md").exists()
+            else:
+                assert (
+                    workspace / "acceptance.md"
+                ).read_text() == "Verified native workspace edit.\n"
             if linked_worktree:
                 assert (workspace / ".git").read_bytes() == original_pointer
                 assert git(workspace, "rev-parse", "HEAD") == original_head
-                assert git(workspace, "status", "--porcelain") == "?? acceptance.md"
+                assert git(workspace, "status", "--porcelain") == (
+                    ""
+                    if decision is CodexApprovalDecision.DECLINE
+                    else "?? acceptance.md"
+                )
                 assert git(base, "status", "--porcelain") == ""
             assert not list((runtime / "provider").iterdir())
         finally:

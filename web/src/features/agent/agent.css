@@ -125,6 +125,25 @@
   border-radius: 8px;
   background: var(--surface-alt);
 }
+.agent-codex-approval {
+  display: grid;
+  gap: 14px;
+  padding: 16px 20px;
+}
+.agent-codex-file {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.agent-codex-file code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-codex-approval p,
+.agent-codex-decisions {
+  margin: 0;
+}
 .agent-iteration {
   padding: 16px 0;
 }

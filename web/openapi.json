@@ -9498,6 +9498,111 @@
         }
       }
     },
+    "/api/v1/agent/tasks/{task_id}/codex-approval": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Get Codex Approval",
+        "operationId": "get_codex_approval_api_v1_agent_tasks__task_id__codex_approval_get",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodexApprovalStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/tasks/{task_id}/codex-approval/{approval_id}": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Respond To Codex Approval",
+        "operationId": "respond_to_codex_approval_api_v1_agent_tasks__task_id__codex_approval__approval_id__post",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          },
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Approval Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodexApprovalInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent/tasks/preview-from-issue": {
       "post": {
         "tags": [
@@ -16404,6 +16509,7 @@
             "items": {
               "type": "string",
               "enum": [
+                "ask",
                 "auto",
                 "bypass"
               ]
@@ -16429,6 +16535,7 @@
           "approval_mode": {
             "type": "string",
             "enum": [
+              "ask",
               "auto",
               "bypass"
             ],
@@ -16459,6 +16566,28 @@
         "type": "object",
         "title": "CloudTaskRuntimeOptions"
       },
+      "CodexApprovalDecision": {
+        "type": "string",
+        "enum": [
+          "accept",
+          "decline",
+          "cancel"
+        ],
+        "title": "CodexApprovalDecision"
+      },
+      "CodexApprovalInput": {
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/CodexApprovalDecision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "CodexApprovalInput"
+      },
       "CodexApprovalMode": {
         "type": "string",
         "enum": [
@@ -16467,6 +16596,97 @@
           "bypass"
         ],
         "title": "CodexApprovalMode"
+      },
+      "CodexApprovalStatus": {
+        "properties": {
+          "pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodexPendingApproval"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "CodexApprovalStatus"
+      },
+      "CodexFilePreview": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "add",
+              "delete",
+              "update"
+            ],
+            "title": "Kind"
+          },
+          "move_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Move Path"
+          },
+          "diff": {
+            "type": "string",
+            "title": "Diff"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "kind",
+          "diff"
+        ],
+        "title": "CodexFilePreview"
+      },
+      "CodexPendingApproval": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/CodexFilePreview"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/CodexApprovalDecision"
+            },
+            "type": "array",
+            "title": "Decisions"
+          },
+          "limited_preview": {
+            "type": "boolean",
+            "title": "Limited Preview"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "files",
+          "decisions",
+          "limited_preview",
+          "id"
+        ],
+        "title": "CodexPendingApproval"
       },
       "CodexReadOnlyOptions": {
         "properties": {
@@ -17415,7 +17635,10 @@
           },
           "state": {
             "type": "string",
-            "const": "unavailable",
+            "enum": [
+              "unavailable",
+              "ready"
+            ],
             "title": "State"
           },
           "protocol": {
@@ -17425,7 +17648,6 @@
           },
           "routable": {
             "type": "boolean",
-            "const": false,
             "title": "Routable"
           },
           "blockers": {
@@ -17437,8 +17659,7 @@
           },
           "approval_modes": {
             "additionalProperties": {
-              "type": "boolean",
-              "const": false
+              "type": "boolean"
             },
             "propertyNames": {
               "$ref": "#/components/schemas/CodexApprovalMode"

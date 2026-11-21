@@ -31,6 +31,10 @@
     "兑换码",
     "Redeem a code"
   ],
+  "[\"请求批准\",\"Request approval\"]": [
+    "请求批准",
+    "Request approval"
+  ],
   "[\"文档索引\",\"Documentation index\"]": [
     "文档索引",
     "Documentation index"
@@ -506,6 +510,10 @@
   "[\"启用\",\"Enable\"]": [
     "启用",
     "Enable"
+  ],
+  "[\"修改\",\"Update\"]": [
+    "修改",
+    "Update"
   ],
   "[\"继续查询此任务\",\"Continue checking this job\"]": [
     "继续查询此任务",
@@ -2631,6 +2639,10 @@
     "会话",
     "Session"
   ],
+  "[\"Codex 请求批准\",\"Codex requests approval\"]": [
+    "Codex 请求批准",
+    "Codex requests approval"
+  ],
   "[\"查看内容\",\"View content\"]": [
     "查看内容",
     "View content"
@@ -2775,6 +2787,10 @@
     "执行详情",
     "Execution details"
   ],
+  "[\"决定未提交成功，请重试。\",\"The decision could not be submitted. Try again.\"]": [
+    "决定未提交成功，请重试。",
+    "The decision could not be submitted. Try again."
+  ],
   "[\"移除 {0}\",\"Remove {0}\"]": [
     "移除 {0}",
     "Remove {0}"
@@ -2842,6 +2858,10 @@
   "[\"GitHub 仓库\",\"GitHub repository\"]": [
     "GitHub 仓库",
     "GitHub repository"
+  ],
+  "[\"新增\",\"Add\"]": [
+    "新增",
+    "Add"
   ],
   "[\"登录方式\",\"Sign-in options\"]": [
     "登录方式",
@@ -4010,6 +4030,10 @@
   "[\"启用 {0}\",\"Enable {0}\"]": [
     "启用 {0}",
     "Enable {0}"
+  ],
+  "[\"变更预览有截断或隐去的内容。\",\"The change preview omits some content.\"]": [
+    "变更预览有截断或隐去的内容。",
+    "The change preview omits some content."
   ],
   "[\"生成兑换码\",\"Generate codes\"]": [
     "生成兑换码",
@@ -5951,6 +5975,10 @@
     "源码提交",
     "Source revision"
   ],
+  "[\"此审批已失效。\",\"This approval is no longer active.\"]": [
+    "此审批已失效。",
+    "This approval is no longer active."
+  ],
   "[\"暂无可购买套餐\",\"No plans available\"]": [
     "暂无可购买套餐",
     "No plans available"
@@ -6770,6 +6798,10 @@
   "[\"取消扫描？\",\"Cancel this scan?\"]": [
     "取消扫描？",
     "Cancel this scan?"
+  ],
+  "[\"批准一次\",\"Approve once\"]": [
+    "批准一次",
+    "Approve once"
   ],
   "[\"详细内容未能记录\",\"Detailed content was not captured\"]": [
     "详细内容未能记录",
@@ -7619,6 +7651,10 @@
     "确认合并",
     "Merge memories"
   ],
+  "[\"Codex 会在写入文件前请求批准。\",\"Codex asks for approval before writing files.\"]": [
+    "Codex 会在写入文件前请求批准。",
+    "Codex asks for approval before writing files."
+  ],
   "[\"构建时间\",\"Build time\"]": [
     "构建时间",
     "Build time"
@@ -8090,6 +8126,10 @@
   "[\"取消\",\"Cancel\"]": [
     "取消",
     "Cancel"
+  ],
+  "[\"取消本轮\",\"Cancel turn\"]": [
+    "取消本轮",
+    "Cancel turn"
   ],
   "[\"用量与账单\",\"Usage & billing\"]": [
     "用量与账单",

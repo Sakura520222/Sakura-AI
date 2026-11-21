@@ -3,7 +3,16 @@
 import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.encoders import jsonable_encoder
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,6 +24,7 @@ from backend.api.v1.private_routes import PrivateAPIRoute
 from backend.api.v1.responses import success_response
 from backend.api.v1.runtime_catalog import router as runtime_catalog_router
 from backend.core.time_service import format_rfc3339, from_unix_timestamp
+from backend.models import database
 from backend.models.agent_skill_models import AgentSkill
 from backend.models.agent_team_models import AgentTeamTask
 from backend.services.agent_team import api_operations as team
@@ -47,11 +57,11 @@ router.include_router(runtime_catalog_router)
 
 class ExternalRuntimeStatus(BaseModel):
     backend: Literal["codex_cli"]
-    state: Literal["unavailable"]
+    state: Literal["unavailable", "ready"]
     protocol: Literal["jsonl"]
-    routable: Literal[False]
+    routable: bool
     blockers: list[str]
-    approval_modes: dict[CodexApprovalMode, Literal[False]]
+    approval_modes: dict[CodexApprovalMode, bool]
 
 
 class AgentRuntimeStatus(BaseModel):
@@ -64,9 +74,27 @@ class AgentRuntimeStatus(BaseModel):
 
 
 @router.get("/runtime", response_model=AgentRuntimeStatus)
-async def runtime_status(_user: dict = Depends(require_api_super_admin)):
+async def runtime_status(
+    request: Request,
+    _user: dict = Depends(require_api_super_admin),
+):
     status = await get_platform_runtime().probe()
-    return status | {"external_backends": [codex_runtime_diagnostics()]}
+    codex = codex_runtime_diagnostics()
+    runtime = getattr(request.app.state, "cloud_codex_runtime", None)
+    if runtime is not None and database.async_session is not None:
+        async with database.async_session() as db:
+            options = await runtime.options(db)
+        if options is not None:
+            codex.update(
+                state="ready",
+                routable=True,
+                blockers=["persistent_thread_recovery_unavailable"],
+                approval_modes={
+                    mode: mode.value in options.approval_modes
+                    for mode in CodexApprovalMode
+                },
+            )
+    return status | {"external_backends": [codex]}
 
 
 class SkillView(BaseModel):

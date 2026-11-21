@@ -5,7 +5,15 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,10 +29,17 @@ from backend.services.agent_team.cloud_tasks import (
     create_cloud_task,
     pause_cloud_task,
 )
+from backend.services.agent_team.codex_approval import (
+    CodexApprovalConflict,
+    CodexPendingApproval,
+    decide_approval,
+    pending_approval,
+)
 from backend.services.agent_team.codex_cloud import CloudCodexOptions, CloudCodexRequest
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
 )
+from backend.services.codex_workspace_approval import CodexApprovalDecision
 from backend.webui.deps import get_db, paginate, require_csrf_header
 
 router = APIRouter(prefix="/agent", tags=["Agent"], route_class=PrivateAPIRoute)
@@ -317,6 +332,59 @@ async def get_task(
     for iteration in data.iterations:
         iteration.patch_files.sort(key=lambda item: item.file_path)
     return AgentTaskResponse(data=data)
+
+
+class CodexApprovalStatus(BaseModel):
+    pending: CodexPendingApproval | None = None
+
+
+class CodexApprovalInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: CodexApprovalDecision
+
+
+async def _approval_task(db: AsyncSession, task_id: int, user: dict, *, locked=False):
+    query = select(AgentTeamTask).where(AgentTeamTask.id == task_id)
+    scope = agent._build_task_owner_filter(user)
+    if scope is not None:
+        query = query.where(scope)
+    if locked:
+        query = query.with_for_update()
+    task = await db.scalar(query)
+    if task is None:
+        raise HTTPException(404, "Task not found")
+    return task
+
+
+@router.get("/tasks/{task_id}/codex-approval", response_model=CodexApprovalStatus)
+async def get_codex_approval(
+    task_id: int,
+    user: dict = Depends(require_api_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    task = await _approval_task(db, task_id, user)
+    return CodexApprovalStatus(pending=await pending_approval(db, task))
+
+
+@router.post(
+    "/tasks/{task_id}/codex-approval/{approval_id}",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_csrf_header)],
+)
+async def respond_to_codex_approval(
+    task_id: int,
+    approval_id: int,
+    body: CodexApprovalInput,
+    user: dict = Depends(require_api_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    task = await _approval_task(db, task_id, user, locked=True)
+    try:
+        await decide_approval(db, task, approval_id, body.decision, int(user["user_id"]))
+    except CodexApprovalConflict as exc:
+        raise HTTPException(409, "codex_approval_unavailable") from exc
 
 
 @router.post("/tasks/preview-from-issue")

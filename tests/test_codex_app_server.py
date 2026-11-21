@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import Request
 
 from backend.api.v1 import agent_management
 from backend.services.codex_app_server import (
@@ -100,7 +101,7 @@ async def open_workspace_session(mode):
     assert thread["method"] == "thread/start"
     assert thread["params"] == {
         "cwd": "/workspace",
-        "sandbox": "workspace-write",
+        "sandbox": "read-only" if mode == CodexApprovalMode.ASK else "workspace-write",
         "ephemeral": True,
         "model": "fixture-model",
         **NATIVE_APPROVAL_PARAMETERS[mode].rpc_fields(),
@@ -112,7 +113,10 @@ async def open_workspace_session(mode):
                 "thread": {"id": "thread_fixture", "ephemeral": True},
                 "cwd": "/workspace",
                 "model": "fixture-model",
-                "sandbox": {"type": "workspaceWrite", "networkAccess": False},
+                "sandbox": {
+                    "type": "readOnly" if mode == CodexApprovalMode.ASK else "workspaceWrite",
+                    "networkAccess": False,
+                },
                 **NATIVE_APPROVAL_PARAMETERS[mode].rpc_fields(),
             },
         }
@@ -160,9 +164,8 @@ async def test_native_workspace_approval_cannot_cross_turns():
     turn = asyncio.create_task(session.run_workspace_turn("Test", on_approval=decide))
     start = await wire.next_sent()
     assert start["params"]["sandboxPolicy"] == {
-        "type": "workspaceWrite",
+        "type": "readOnly",
         "networkAccess": False,
-        "writableRoots": ["/workspace"],
     }
     wire.deliver({"id": start["id"], "result": {"turn": {"id": "turn_fixture"}}})
     command_approval_frames(wire, request_turn="other_turn")
@@ -601,8 +604,10 @@ async def test_runtime_endpoint_reports_codex_blockers_without_probing_external_
         "get_platform_runtime",
         lambda: SimpleNamespace(probe=AsyncMock(return_value=pi)),
     )
+    app = SimpleNamespace(state=SimpleNamespace())
+    request = Request({"type": "http", "app": app})
     status = agent_management.AgentRuntimeStatus.model_validate(
-        await agent_management.runtime_status({})
+        await agent_management.runtime_status(request, {})
     )
     assert status.backend == "pi" and status.state == "ready"
     codex = status.external_backends[0]
@@ -618,3 +623,15 @@ async def test_runtime_endpoint_reports_codex_blockers_without_probing_external_
         "metered_function_continuation_unavailable",
         "persistent_thread_recovery_unavailable",
     }
+    app.state.cloud_codex_runtime = SimpleNamespace(
+        options=AsyncMock(return_value=SimpleNamespace(approval_modes=["ask", "bypass"]))
+    )
+    monkeypatch.setattr(agent_management.database, "async_session", lambda: AsyncMock())
+    verified = agent_management.AgentRuntimeStatus.model_validate(
+        await agent_management.runtime_status(request, {})
+    ).external_backends[0]
+    assert verified.state == "ready" and verified.routable is True
+    assert verified.model_dump(mode="json")["approval_modes"] == {
+        "ask": True, "auto": False, "bypass": True,
+    }
+    assert verified.blockers == ["persistent_thread_recovery_unavailable"]

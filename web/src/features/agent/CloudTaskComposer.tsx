@@ -96,6 +96,7 @@ export function CloudTaskComposer() {
               "Submission failed. You can retry with the same details.",
             );
   const approvalLabels = {
+    ask: t("请求批准", "Request approval"),
     auto: t("替我批准", "Approve for me"),
     bypass: t("完全访问", "Full access"),
   };
@@ -152,7 +153,9 @@ export function CloudTaskComposer() {
                   const native = event.currentTarget.value === "codex_app_server";
                   setUseCodex(native);
                   setApproval(
-                    native && codex?.approval_modes.includes("auto") ? "auto" : "",
+                    native
+                      ? (codex?.approval_modes.find((mode) => mode !== "bypass") ?? "")
+                      : "",
                   );
                 }}
               >
@@ -173,7 +176,9 @@ export function CloudTaskComposer() {
                     aria-describedby="cloud-task-codex-help"
                     onChange={(event) => {
                       const mode = event.currentTarget.value;
-                      setApproval(mode === "auto" || mode === "bypass" ? mode : "");
+                      setApproval(
+                        mode === "ask" || mode === "auto" || mode === "bypass" ? mode : "",
+                      );
                     }}
                   >
                     <option value="" disabled>
@@ -192,6 +197,11 @@ export function CloudTaskComposer() {
                         "当前 Codex 不可用。请选择可用的运行时。",
                         "Codex is unavailable. Choose an available runtime.",
                       )
+                    : validApproval === "ask"
+                      ? t(
+                          "Codex 会在写入文件前请求批准。",
+                          "Codex asks for approval before writing files.",
+                        )
                     : validApproval === "bypass"
                       ? t(
                           "Codex 在任务权限范围内直接编辑文件。",

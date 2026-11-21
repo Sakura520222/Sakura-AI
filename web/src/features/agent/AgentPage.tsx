@@ -51,6 +51,7 @@ import {
 } from "../../components/workflow/Workflow";
 import "./agent.css";
 import { CloudTaskComposer } from "./CloudTaskComposer";
+import { CodexApprovalPanel } from "./CodexApprovalPanel";
 
 type Task = components["schemas"]["AgentTaskDetail"];
 type TaskPage = components["schemas"]["AgentTaskListResponse"];
@@ -654,6 +655,12 @@ function AgentDetail({ id }: { id: string }) {
           </button>
         )}
       </div>
+      {cloud &&
+        runtime?.backend === "codex_app_server" &&
+        runtime.state === "current" &&
+        ["editing", "iterating"].includes(task.status) && (
+          <CodexApprovalPanel taskId={id} />
+        )}
       {task.error_message && (
         <div className="agent-error" role="alert">
           {publicationUnknown

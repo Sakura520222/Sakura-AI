@@ -470,11 +470,13 @@ class CodexAppServerSession:
             else:
                 sandbox = _mapping(result.get("sandbox"))
                 approvals = NATIVE_APPROVAL_PARAMETERS[workspace.mode].rpc_fields()
+                asks = workspace.mode == CodexApprovalMode.ASK
+                sandbox_type = "readOnly" if asks else "workspaceWrite"
                 if (
                     result.get("cwd") != "/workspace"
                     or result.get("model") != model
-                    or sandbox.get("type") != "workspaceWrite"
-                    or sandbox.get("networkAccess") is not False
+                    or sandbox.get("type") != sandbox_type
+                    or sandbox.get("networkAccess", False if asks else None) is not False
                     or any(result.get(key) != value for key, value in approvals.items())
                 ):
                     raise CodexProtocolError(

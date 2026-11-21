@@ -69,3 +69,56 @@ test("Agent details show current, historical, and legacy runtime evidence only t
   await expect(page.getByText("已验证运行时 Pi 1.5.2 · 协议 1 · 第 2 轮（历史记录）")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("agent-runtime-desktop.png") });
 });
+
+test("a Codex task shows the native patch and submits its decision", async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
+  await page.route("**/api/v1/agent/tasks/74511", async (route) => {
+    const response = await route.fetch();
+    const { data } = await response.json();
+    await route.fulfill({
+      response,
+      json: { data: {
+        ...data,
+        status: "editing",
+        runtime_binding: {
+          backend: "codex_app_server", version: "0.170.0", protocol: "jsonl",
+          execution_round: 2, state: "current",
+        },
+      } },
+    });
+  });
+  let waiting = true;
+  await page.route("**/api/v1/agent/tasks/74511/codex-approval", (route) =>
+    route.fulfill({
+      json: {
+        pending: waiting ? {
+          id: 49,
+          files: [{ path: "docs/change.md", kind: "add", diff: "+Verified patch\n" }],
+          decisions: ["accept", "decline", "cancel"],
+          limited_preview: false,
+        } : null,
+      },
+    }),
+  );
+  await page.route("**/api/v1/agent/tasks/74511/codex-approval/49", async (route) => {
+    expect(waiting).toBe(true);
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["x-csrf-token"]).toBeTruthy();
+    expect(route.request().postDataJSON()).toEqual({ decision: "accept" });
+    waiting = false;
+    await route.fulfill({ status: 204 });
+  });
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/app/agent/74511");
+  const heading = page.getByRole("heading", { name: "Codex requests approval" });
+  await expect(heading).toBeVisible();
+  await expect(page.getByText("docs/change.md", { exact: true })).toBeVisible();
+  await expect(page.getByText("+Verified patch", { exact: false })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: testInfo.outputPath("codex-approval-mobile.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: testInfo.outputPath("codex-approval-desktop.png") });
+  await page.getByRole("button", { name: "Approve once" }).click();
+  await expect(heading).toHaveCount(0);
+  expect(waiting).toBe(false);
+});

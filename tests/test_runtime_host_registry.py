@@ -151,10 +151,12 @@ async def test_codex_inventory_uses_the_apps_enrollment_for_this_socket(artifact
     assert codex.protocol == "jsonl" and codex.local_config_digest == _LOCAL_ID
     assert not codex.protocol_verified
     artifacts.policy.image_digest = "example.test/codex@" + _OCI
-    artifacts.policy.workspace_modes = frozenset({CodexApprovalMode.ASK})
+    artifacts.policy.workspace_modes = frozenset()
     artifacts.proof["manifest_digest"] = _OCI
     (candidate,) = await registry.list_candidates("codex_app_server")
     assert not await runtime_catalog.can_select(registry, candidate)
+    artifacts.policy.workspace_modes = frozenset({CodexApprovalMode.ASK})
+    assert await runtime_catalog.can_select(registry, candidate)
     artifacts.policy.workspace_modes = frozenset({CodexApprovalMode.BYPASS})
     assert await runtime_catalog.can_select(registry, candidate)
     assert not await runtime_catalog.can_select(

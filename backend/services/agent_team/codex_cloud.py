@@ -23,6 +23,7 @@ from backend.core.config import get_dynamic_config_fresh
 from backend.core.log_sanitizer import sanitize_text
 from backend.models import database
 from backend.services.agent_team.capability_policy import load_runtime_policy
+from backend.services.agent_team.codex_approval import await_approval
 from backend.services.agent_team.conversation_checkpoint import RuntimeBindingConflict
 from backend.services.agent_team.prompt_config import build_implementation_user_message
 from backend.services.agent_team.repository_context import (
@@ -34,7 +35,10 @@ from backend.services.ai_reviewer.unified_client import UnifiedAIClient
 from backend.services.codex_deployment import AppCodexEnrollment
 from backend.services.codex_responses_meter import CodexResponsesRejected
 from backend.services.codex_responses_upstream import validate_codex_responses_endpoint
-from backend.services.codex_workspace_approval import CodexWorkspaceReceipt
+from backend.services.codex_workspace_approval import (
+    CodexWorkspaceApproval,
+    CodexWorkspaceReceipt,
+)
 from backend.services.runtime_catalog import (
     ArtifactIdentity,
     CatalogError,
@@ -51,7 +55,7 @@ if TYPE_CHECKING:
 
     from backend.services.agent_team.fullstack_expert import FullStackResult
 
-CloudCodexApproval = Literal["auto", "bypass"]
+CloudCodexApproval = Literal["ask", "auto", "bypass"]
 _BACKEND = "codex_app_server"
 _WORKSPACE_CAPABILITIES = ("filesystem.read", "filesystem.write")
 _NATIVE_EDIT_INSTRUCTIONS = (
@@ -149,7 +153,7 @@ class CloudCodexRuntime:
 
     async def options(self, db: AsyncSession) -> CloudCodexOptions | None:
         policy = self.enrollment.policy
-        offered: tuple[CloudCodexApproval, ...] = ("auto", "bypass")
+        offered: tuple[CloudCodexApproval, ...] = ("ask", "auto", "bypass")
         modes = [mode for mode in offered if mode in policy.workspace_modes]
         if not modes or not await _workspace_enabled():
             return None
@@ -326,6 +330,11 @@ class CloudCodexAgent:
         async def on_usage(call_id: str, usage: UnifiedUsage | None) -> None:
             await self.checkpoint.record_usage(self.session_id, call_id, usage)
 
+        async def on_approval(request: CodexWorkspaceApproval):
+            return await await_approval(
+                self.checkpoint, self.session_id, request, workspace_allowed
+            )
+
         async def on_effect(receipt: CodexWorkspaceReceipt) -> None:
             nonlocal effect_count
             effect_count += 1
@@ -361,6 +370,9 @@ class CloudCodexAgent:
                         prompt,
                         provider_client=provider,
                         on_started=on_started,
+                        on_approval=on_approval
+                        if self.selection.approval_mode == "ask"
+                        else None,
                         on_usage=on_usage,
                         on_effect=on_effect,
                         on_delta=on_delta,
