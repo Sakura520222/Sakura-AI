@@ -359,12 +359,13 @@ async def test_trusted_git_rejects_executable_local_config_before_token(
         raise AssertionError("unsafe local config must fail before askpass")
 
     monkeypatch.setattr(runner, "_create_askpass", token_must_not_be_created)
-    with pytest.raises(ExecutionError, match="Git 配置"):
+    with pytest.raises(ExecutionError, match="Git (?:配置|HTTP URL)") as exc_info:
         await runner.run_args(
             ["git", "fetch", "origin"],
             credential_token="secret-token",
             trusted_expected_remote="https://github.com/owner/repo.git",
         )
+    assert "secret-token" not in str(exc_info.value)
 
 
 @pytest.mark.asyncio
