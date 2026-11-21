@@ -246,8 +246,8 @@ def _turn(row: ChatTurn, conversation: ChatConversation) -> dict:
     }
 
 
-def _action(action: ChatAction) -> dict:
-    status, result = chat_service.action_outcome(action)
+def _action(action: ChatAction, conversation: ChatConversation) -> dict:
+    status, result = chat_service.action_outcome(action, conversation)
     return {
         "id": action.id,
         "turn_id": action.turn_id,
@@ -467,7 +467,7 @@ async def conversation(
             {**_turn(turn, row), "guidance": guidance.get(turn.id, [])}
             for turn in reversed(turns[:50])
         ],
-        "actions": [_action(action) for action in actions],
+        "actions": [_action(action, row) for action in actions],
         "next": offset + 50 if len(turns) > 50 else None,
     }
 

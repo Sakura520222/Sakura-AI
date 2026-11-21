@@ -58,6 +58,7 @@ from backend.services import (
     github_write_service,
 )
 from backend.services.billing_context import get_billing_context
+from backend.services.chat_approval import ActionReview
 from backend.services.global_memory_service import (
     add_global_experience,
     revise_experience,
@@ -810,12 +811,13 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("mode", "name", "arguments", "expected", "revoke"),
+    ("mode", "name", "arguments", "verdict", "expected", "revoke"),
     [
         (
             "auto",
             "propose_create_branch",
             {"branch": "docs/update", "sha": _HEAD},
+            "allow",
             "completed",
             False,
         ),
@@ -823,6 +825,7 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
             "auto",
             "propose_create_branch",
             {"branch": "docs/update", "sha": _HEAD},
+            None,
             "failed",
             True,
         ),
@@ -830,7 +833,16 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
             "auto",
             "propose_create_issue",
             {"title": "Issue", "body": "Details"},
-            "approval_required",
+            "allow",
+            "completed",
+            False,
+        ),
+        (
+            "auto",
+            "propose_create_issue",
+            {"title": "Issue", "body": "Details"},
+            "allow\nshared_impact",
+            "failed",
             False,
         ),
         (
@@ -844,6 +856,7 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
                 "body": "Summary",
                 "draft": False,
             },
+            "shared_impact",
             "approval_required",
             False,
         ),
@@ -858,6 +871,23 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
                 "body": "Summary",
                 "draft": True,
             },
+            "sensitive_data",
+            "approval_required",
+            False,
+        ),
+        (
+            "ask",
+            "propose_create_issue",
+            {"title": "Issue", "body": "Details"},
+            None,
+            "approval_required",
+            False,
+        ),
+        (
+            "bypass",
+            "propose_create_issue",
+            {"title": "Issue", "body": "Details"},
+            None,
             "completed",
             False,
         ),
@@ -865,20 +895,14 @@ async def test_native_tool_write_requires_an_owned_explicit_approval(
             "bypass",
             "propose_create_issue",
             {"title": "Issue", "body": "Details"},
-            "completed",
-            False,
-        ),
-        (
-            "bypass",
-            "propose_create_issue",
-            {"title": "Issue", "body": "Details"},
+            None,
             "failed",
             True,
         ),
     ],
 )
 async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
-    chat_db, monkeypatch, mode, name, arguments, expected, revoke
+    chat_db, monkeypatch, mode, name, arguments, verdict, expected, revoke
 ):
     if not chat_service.get_platform_runtime().available():
         pytest.skip("Pinned Pi runtime is unavailable in this source checkout")
@@ -899,14 +923,24 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
     monkeypatch.setattr(chat_tools, "perform_github_write", performer)
     decisions = AsyncMock(wraps=chat_service.decide_action)
     monkeypatch.setattr(chat_service, "decide_action", decisions)
-    automatic_approval = Mock(wraps=chat_service._eligible_for_automatic_approval)
-    monkeypatch.setattr(
-        chat_service, "_eligible_for_automatic_approval", automatic_approval
-    )
+    reviews = []
 
-    async def stream(_self, messages, **_kwargs):
+    async def stream(_self, messages, **kwargs):
         async def chunks():
-            if messages[-1]["role"] == "tool":
+            if "logical_call_factory" in kwargs:
+                assert verdict is not None and kwargs.get("tools") is None
+                assert kwargs["compress_input"] is False
+                reviews.append(kwargs["logical_call_factory"]())
+                evidence = json.loads(messages[-1]["content"])
+                assert evidence == {
+                    "repository": repo.full_name,
+                    "action": name,
+                    "arguments": arguments,
+                    "user_requests": ["Apply a scoped operation"],
+                }
+                yield UnifiedStreamEvent(type="text_delta", text=verdict)
+                yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
+            elif messages[-1]["role"] == "tool":
                 result = json.loads(messages[-1]["content"])
                 assert result.get("status", "failed") == expected
                 yield UnifiedStreamEvent(
@@ -944,8 +978,7 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
     tool = next(event for event in events if event["type"] == "tool")
     assert tool["status"] == expected
     decisions.assert_not_awaited()
-    if mode == "bypass":
-        automatic_approval.assert_not_called()
+    assert reviews == ([tool["action_id"]] if verdict is not None else [])
     async with chat_db() as db:
         action = await db.scalar(
             select(ChatAction).where(ChatAction.turn_id == turn.id)
@@ -960,6 +993,12 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
             if expected == "approval_required":
                 assert action.id == tool["action_id"]
                 assert action.status == "pending" and action.approval_source is None
+                assert action.result == (
+                    {"approval_reason": verdict} if verdict else None
+                )
+            elif verdict is not None:
+                assert action.id == tool["action_id"] and action.status == "failed"
+                assert action.result == {"error": "chat_action_review_unavailable"}
             else:
                 assert action is None and "action_id" not in tool
             performer.assert_not_called()
@@ -970,8 +1009,102 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
                 user=USER,
                 request_id=request_id,
                 message="Apply a scoped operation",
-                approval_mode="ask",
+                approval_mode="auto" if mode == "ask" else "ask",
             )
+    if expected == "approval_required" and verdict:
+        async with chat_db() as db:
+            with pytest.raises(chat_service.ChatError):
+                await chat_service.decide_action(
+                    db,
+                    conversation_id=conversation,
+                    action_id=tool["action_id"],
+                    user=OTHER,
+                    approve=True,
+                )
+            for _ in range(2):
+                receipt = await chat_service.decide_action(
+                    db,
+                    conversation_id=conversation,
+                    action_id=tool["action_id"],
+                    user=USER,
+                    approve=True,
+                )
+                assert receipt["status"] == "completed"
+        performer.assert_called_once_with(repo, name, arguments)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [None, "mode", "repository"])
+async def test_pi_ai_review_reuses_intent_and_rechecks_live_authority(
+    chat_db, monkeypatch, change
+):
+    conversation = await create(chat_db, repo=True)
+    repo = SimpleNamespace(full_name="owner/project", id=23)
+    fresh_repo = (
+        SimpleNamespace(full_name=repo.full_name, id=24)
+        if change == "repository"
+        else repo
+    )
+    monkeypatch.setattr(
+        chat_tools, "open_repository", AsyncMock(return_value=fresh_repo)
+    )
+    performer = Mock(return_value={"number": 42})
+    monkeypatch.setattr(chat_tools, "perform_github_write", performer)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def held_review(_action):
+        entered.set()
+        await release.wait()
+        return ActionReview.ALLOW
+
+    review = AsyncMock(side_effect=held_review)
+    async with chat_db() as db:
+        turn = await chat_service.admit_turn(
+            db,
+            conversation_id=conversation,
+            user=USER,
+            request_id=str(uuid.uuid4()),
+            message="Create an issue with the documented test details",
+            approval_mode="auto",
+        )
+    billing = chat_service.BillingContext(
+        USER["user_id"], turn.id, "chat", {"chat_turn_id": turn.id}
+    )
+    name, arguments = "propose_create_issue", {"title": "Fixture", "body": "Details"}
+    with chat_service.bind_billing_context(billing):
+        async with chat_service.service_execution_scope("chat", admit_billing=False):
+            first = asyncio.create_task(
+                chat_service._admit_tool_action(
+                    turn, repo, "one", name, arguments, review
+                )
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                duplicate = await chat_service._admit_tool_action(
+                    turn, repo, "two", name, arguments, review
+                )
+                assert duplicate["status"] == "reviewing" and performer.call_count == 0
+                async with chat_db() as db:
+                    if change == "mode":
+                        await chat_service.set_pi_turn_approval(
+                            db, conversation, turn.id, USER["user_id"], "ask"
+                        )
+            finally:
+                release.set()
+                settled = await first
+    assert settled["action_id"] == duplicate["action_id"]
+    review.assert_awaited_once()
+    if change is None:
+        assert settled["status"] == "completed"
+        performer.assert_called_once_with(repo, name, arguments)
+    else:
+        assert settled["status"] == "failed"
+        assert settled["result"]["error"] == (
+            "chat_action_review_interrupted"
+            if change == "mode"
+            else "chat_repository_changed"
+        )
+        performer.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -989,10 +1122,18 @@ async def test_pi_switches_approval_during_one_turn_without_releasing_old_propos
     decisions = AsyncMock(side_effect=AssertionError("Unexpected approval decision"))
     monkeypatch.setattr(chat_service, "decide_action", decisions)
     resume = [asyncio.Event(), asyncio.Event()]
+    reviews = []
     request_id = str(uuid.uuid4())
 
-    async def stream(_self, messages, **_kwargs):
+    async def stream(_self, messages, **kwargs):
         async def chunks():
+            if "logical_call_factory" in kwargs:
+                reviews.append(kwargs["logical_call_factory"]())
+                yield UnifiedStreamEvent(
+                    type="text_delta", text="explicit_authorization"
+                )
+                yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
+                return
             counter = sum(item["role"] == "tool" for item in messages)
             if counter < 3:
                 if counter:
@@ -1077,6 +1218,7 @@ async def test_pi_switches_approval_during_one_turn_without_releasing_old_propos
             elif event["type"] == "done":
                 assert event["status"] == "completed"
     assert statuses == ["approval_required", "completed", "approval_required"]
+    assert len(reviews) == (initial_mode == "auto")
     performer.assert_called_once_with(
         repo, "propose_create_issue", {"title": "Issue 1", "body": "Test"}
     )

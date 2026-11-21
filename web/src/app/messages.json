@@ -71,6 +71,10 @@
     "保留所选经验的正文、发布状态与到期时间。撤销另一条经验，并在双方版本历史中记录本次决定。",
     "Keep this entry's text, publication status and expiry. Revoke the other entry and record the decision in both histories."
   ],
+  "[\"AI 发现此操作可能导致难以恢复的更改。\",\"AI flagged changes that may be difficult to reverse.\"]": [
+    "AI 发现此操作可能导致难以恢复的更改。",
+    "AI flagged changes that may be difficult to reverse."
+  ],
   "[\"封禁或停用原因（可选）\",\"Reason for banning or disabling (optional)\"]": [
     "封禁或停用原因（可选）",
     "Reason for banning or disabling (optional)"
@@ -242,6 +246,10 @@
   "[\"启用用户\",\"Enable user\"]": [
     "启用用户",
     "Enable user"
+  ],
+  "[\"AI 判断此次操作需要你明确授权。\",\"AI determined that this action needs your explicit authorization.\"]": [
+    "AI 判断此次操作需要你明确授权。",
+    "AI determined that this action needs your explicit authorization."
   ],
   "[\"为这段对话自动建议记忆\",\"Suggest memories automatically for this conversation\"]": [
     "为这段对话自动建议记忆",
@@ -446,6 +454,10 @@
   "[\"凭据未设\",\"Not set\"]": [
     "凭据未设",
     "Not set"
+  ],
+  "[\"审批模式或会话状态已变化。请重新发起操作。\",\"The approval mode or conversation state changed. Submit the action again.\"]": [
+    "审批模式或会话状态已变化。请重新发起操作。",
+    "The approval mode or conversation state changed. Submit the action again."
   ],
   "[\"Host Updater 当前没有活跃任务，但此前请求的结果仍未确认。核对部署状态后，可解除本页提交锁并重新预检。\",\"Host Updater reports no active job, but the previous request outcome remains unconfirmed. After checking the deployment, unlock this page and run preflight again.\"]": [
     "Host Updater 当前没有活跃任务，但此前请求的结果仍未确认。核对部署状态后，可解除本页提交锁并重新预检。",
@@ -2691,10 +2703,6 @@
     "重置全部验证方式",
     "Reset all verification methods"
   ],
-  "[\"新建分支和草稿 PR 会自动执行。其他操作等待你批准。\",\"New branches and draft PRs proceed automatically. Other actions wait for your approval.\"]": [
-    "新建分支和草稿 PR 会自动执行。其他操作等待你批准。",
-    "New branches and draft PRs proceed automatically. Other actions wait for your approval."
-  ],
   "[\"尝试次数过多，请稍后再试。\",\"Too many attempts. Please try again later.\"]": [
     "尝试次数过多，请稍后再试。",
     "Too many attempts. Please try again later."
@@ -3550,6 +3558,10 @@
   "[\"长度：{0} – {1}\",\"Length: {0}–{1}\"]": [
     "长度：{0} – {1}",
     "Length: {0}–{1}"
+  ],
+  "[\"AI 发现此操作可能影响其他人或触发有重大影响的自动化。\",\"AI flagged a possible impact on other people or consequential automation.\"]": [
+    "AI 发现此操作可能影响其他人或触发有重大影响的自动化。",
+    "AI flagged a possible impact on other people or consequential automation."
   ],
   "[\"控制套餐销售入口，并配置 Stripe、Paddle、支付宝、NOWPayments 与 TRON 网关。\",\"Control sales entry points and configure Stripe, Paddle, Alipay, NOWPayments and TRON.\"]": [
     "控制套餐销售入口，并配置 Stripe、Paddle、支付宝、NOWPayments 与 TRON 网关。",
@@ -4691,6 +4703,10 @@
     "退出互助计划？",
     "Leave repository community?"
   ],
+  "[\"AI 会审核写入操作，仅在发现高风险或需要明确授权时请你批准。\",\"AI reviews write actions and asks for your approval only when it detects high risk or needs explicit authorization.\"]": [
+    "AI 会审核写入操作，仅在发现高风险或需要明确授权时请你批准。",
+    "AI reviews write actions and asks for your approval only when it detects high risk or needs explicit authorization."
+  ],
   "[\"重新执行扫描？\",\"Retry this scan?\"]": [
     "重新执行扫描？",
     "Retry this scan?"
@@ -4746,6 +4762,10 @@
   "[\"修改需重启\",\"Restart required\"]": [
     "修改需重启",
     "Restart required"
+  ],
+  "[\"AI 发现此操作可能公开敏感信息。\",\"AI flagged possible exposure of sensitive information.\"]": [
+    "AI 发现此操作可能公开敏感信息。",
+    "AI flagged possible exposure of sensitive information."
   ],
   "[\"在 GitHub 查看结果\",\"View result on GitHub\"]": [
     "在 GitHub 查看结果",
@@ -6395,6 +6415,10 @@
     "缓存创建 / 百万 Token（可选）",
     "Cache write / million tokens (optional)"
   ],
+  "[\"AI 发现此操作可能影响权限、安全策略或受保护的工作流。\",\"AI flagged a possible change to permissions, security controls, or protected workflows.\"]": [
+    "AI 发现此操作可能影响权限、安全策略或受保护的工作流。",
+    "AI flagged a possible change to permissions, security controls, or protected workflows."
+  ],
   "[\"严重\",\"Critical\"]": [
     "严重",
     "Critical"
@@ -6922,6 +6946,10 @@
   "[\"查看余额、每笔支出和历史订单。\",\"Your balance, spending and order history in one place.\"]": [
     "查看余额、每笔支出和历史订单。",
     "Your balance, spending and order history in one place."
+  ],
+  "[\"AI 审核暂时无法完成。请重新发起操作。\",\"AI review could not be completed. Submit the action again to retry.\"]": [
+    "AI 审核暂时无法完成。请重新发起操作。",
+    "AI review could not be completed. Submit the action again to retry."
   ],
   "[\"退款凭据 ID\",\"Refund reference ID\"]": [
     "退款凭据 ID",
@@ -7942,6 +7970,10 @@
   "[\"深色\",\"Dark\"]": [
     "深色",
     "Dark"
+  ],
+  "[\"AI 正在审核\",\"AI review in progress\"]": [
+    "AI 正在审核",
+    "AI review in progress"
   ],
   "[\"版本与部署\",\"Version and deployment\"]": [
     "版本与部署",

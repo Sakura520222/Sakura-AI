@@ -1024,6 +1024,7 @@ class UnifiedAIClient:
         context: Any = None,
         observer: Any = None,
         logical_call_factory: Any = uuid4,
+        compress_input: bool = True,
     ):
         """Public streaming path with the same observed-send boundary as chat."""
         config = replace(self.fallback_config)
@@ -1071,7 +1072,7 @@ class UnifiedAIClient:
             # Streaming fallback candidates can have a smaller context window
             # than the primary candidate; compress against each actual model.
             candidate_messages = unified_messages
-            if self._compressor is not None:
+            if compress_input and self._compressor is not None:
                 try:
                     preflight_policy = resolve_effective_request_policy(
                         candidate,

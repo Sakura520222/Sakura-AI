@@ -45,7 +45,7 @@ test("composer choices apply to the next turn and fit the mobile layout", async 
   await approval.selectOption("auto");
   await expect(
     page.getByText(
-      "New branches and draft PRs proceed automatically. Other actions wait for your approval.",
+      "AI reviews write actions and asks for your approval only when it detects high risk or needs explicit authorization.",
     ),
   ).toBeVisible();
   await effort.selectOption("high");

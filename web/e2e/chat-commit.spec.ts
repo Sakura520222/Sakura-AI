@@ -58,7 +58,7 @@ test("review the exact branch and files before approving a commit", async ({
   ).toBeVisible();
 });
 
-test("direct execution receipts show the outcome without approval controls", async ({
+test("AI-reviewed actions offer manual approval only for a flagged action", async ({
   page,
 }) => {
   await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
@@ -89,6 +89,22 @@ test("direct execution receipts show the outcome without approval controls", asy
       arguments: { number: 3, title: "Fixture update" },
       result: { error: "chat_action_outcome_unknown" },
     },
+    {
+      name: "propose_create_issue",
+      heading: "Create issue",
+      status: "failed",
+      label: "Failed",
+      arguments: { title: "Fixture issue" },
+      result: { error: "chat_action_review_unavailable" },
+    },
+    {
+      name: "propose_cloud_task",
+      heading: "Submit cloud task",
+      status: "pending",
+      label: "Awaiting approval",
+      arguments: { goal: "Run the release workflow" },
+      result: { approval_reason: "shared_impact" },
+    },
   ];
   await page.route(
     (url) =>
@@ -108,7 +124,7 @@ test("direct execution receipts show the outcome without approval controls", asy
               answer: "The action receipts are available.",
               tool_events: receipts.map(({ name, status }) => ({
                 name,
-                status,
+                status: status === "pending" ? "approval_required" : status,
               })),
             },
           ],
@@ -132,12 +148,7 @@ test("direct execution receipts show the outcome without approval controls", asy
     name: "Approval",
     exact: true,
   });
-  await approval.selectOption("bypass");
-  await expect(
-    page.getByText(
-      "Runs permitted GitHub actions and launches Cloud Tasks without manual approval or automatic review.",
-    ),
-  ).toBeVisible();
+  await approval.selectOption("auto");
 
   const tools = page.getByRole("list", { name: "Tool calls" });
   for (const receipt of receipts) {
@@ -147,13 +158,16 @@ test("direct execution receipts show the outcome without approval controls", asy
     await expect(
       action.getByText(receipt.label, { exact: false }),
     ).toBeVisible();
-    await expect(action.getByText("View action details")).toBeVisible();
+    const pending = receipt.status === "pending";
+    await expect(
+      action.getByText(pending ? "View proposed changes" : "View action details"),
+    ).toBeVisible();
     await expect(
       action.getByRole("button", { name: "Approve action" }),
-    ).toHaveCount(0);
+    ).toHaveCount(pending ? 1 : 0);
     await expect(
       action.getByRole("button", { name: "Decline", exact: true }),
-    ).toHaveCount(0);
+    ).toHaveCount(pending ? 1 : 0);
     await expect(
       tools
         .getByRole("listitem")
@@ -161,7 +175,13 @@ test("direct execution receipts show the outcome without approval controls", asy
         .getByText(receipt.label, { exact: true }),
     ).toBeVisible();
   }
-  await expect(page.getByText("View proposed changes")).toHaveCount(0);
+  await expect(page.getByText("View proposed changes")).toHaveCount(1);
+  await expect(
+    page.getByText("AI flagged a possible impact on other people or consequential automation."),
+  ).toBeVisible();
+  await expect(
+    page.getByText("AI review could not be completed. Submit the action again to retry."),
+  ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "View result on GitHub" }),
   ).toHaveAttribute("href", branchUrl);

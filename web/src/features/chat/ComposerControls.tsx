@@ -116,8 +116,8 @@ export function ApprovalHelp({
       "You approve GitHub changes and Cloud Task launches.",
     ),
     auto: t(
-      "新建分支和草稿 PR 会自动执行。其他操作等待你批准。",
-      "New branches and draft PRs proceed automatically. Other actions wait for your approval.",
+      "AI 会审核写入操作，仅在发现高风险或需要明确授权时请你批准。",
+      "AI reviews write actions and asks for your approval only when it detects high risk or needs explicit authorization.",
     ),
     bypass: t(
       "直接执行权限范围内的 GitHub 操作并启动云端任务，跳过人工和自动审批。",

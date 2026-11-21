@@ -2503,6 +2503,7 @@ webui_v2:
   m_022099c05b4b: Discovered {0} models.
   m_022dd37ccbd1: Public repository
   m_0244fb85fcf4: Keep this entry's text, publication status and expiry. Revoke the other entry and record the decision in both histories.
+  m_026f146272fa: AI flagged changes that may be difficult to reverse.
   m_02ac11b0cd74: Reason for banning or disabling (optional)
   m_02f4bb7a6f3b: Reconnecting
   m_02fb8f5b981c: AI & models
@@ -2546,6 +2547,7 @@ webui_v2:
   m_07a25915e57e: Current refund status
   m_07c372a0c509: Resource type
   m_07d867d04c5d: Enable user
+  m_07e036f0f9c7: AI determined that this action needs your explicit authorization.
   m_07e4dc8f32b9: Suggest memories automatically for this conversation
   m_07e8f9198efb: Tune similarity and confidence thresholds for linking Issues to PRs.
   m_0809cd8c17b2: Task goal
@@ -2597,6 +2599,7 @@ webui_v2:
   m_0e722687bd41: OpenCode text chat
   m_0e7a4713e8e0: Load older versions
   m_0e7f62706aed: Not set
+  m_0e8e3fd7974c: The approval mode or conversation state changed. Submit the action again.
   m_0e9d1e9c783f: Host Updater reports no active job, but the previous request outcome remains unconfirmed. After checking the deployment, unlock this page and run preflight again.
   m_0ec4a41e798a: Grants take effect when the skill is enabled.
   m_0f1e60f2c9c8: Refresh models
@@ -3158,7 +3161,6 @@ webui_v2:
   m_51688cb42ffa: Clear
   m_518a9a767778: Status checked; allow preflight
   m_519d2ec35639: Reset all verification methods
-  m_51bcec80c497: New branches and draft PRs proceed automatically. Other actions wait for your approval.
   m_51c0be93621b: Too many attempts. Please try again later.
   m_51fc63dc9cc7: This content was not captured.
   m_52475a0440a2: 'Experience #{0}, version {1}'
@@ -3373,6 +3375,7 @@ webui_v2:
   m_6e12a0d13028: No summary available.
   m_6e24676e49b6: Codex edits files in the task workspace without manual approval or automatic review.
   m_6e25ad434b1f: 'Length: {0}–{1}'
+  m_6e5930871ae3: AI flagged a possible impact on other people or consequential automation.
   m_6ea0d7e8cfd7: Control sales entry points and configure Stripe, Paddle, Alipay, NOWPayments and TRON.
   m_6ec168f251c4: Search setting names, descriptions, keys or keywords…
   m_6ed7c1c95e0f: All severities
@@ -3658,6 +3661,7 @@ webui_v2:
   m_91850fcf7f4b: Suggestion
   m_91939cc320cb: The code is invalid or already used. Enter a new code.
   m_9198e935fcee: Leave repository community?
+  m_91bf47cbd2c9: AI reviews write actions and asks for your approval only when it detects high risk or needs explicit authorization.
   m_921160999ed6: Retry this scan?
   m_922aa9e6d222: Search members…
   m_925538222947: The requester will see this decision.
@@ -3672,6 +3676,7 @@ webui_v2:
   m_936ef0edb262: Replace signing secret (leave blank to keep)
   m_93742227be67: OAuth callback URL
   m_93909bce4d60: Restart required
+  m_93f6baeb9079: AI flagged possible exposure of sensitive information.
   m_940068f3f548: View result on GitHub
   m_94688a3a4cec: Hide from order list
   m_9471013d85b2: Task conversation
@@ -4084,6 +4089,7 @@ webui_v2:
   m_c710125c157b: GitHub OAuth sign-in
   m_c72a3f0261b5: Label conflict rules
   m_c7359f084879: Cache write / million tokens (optional)
+  m_c740ea0aeec5: AI flagged a possible change to permissions, security controls, or protected workflows.
   m_c747a7596c5d: Critical
   m_c79302e0431f: Plan
   m_c7ac567714f6: Review pending edits by category. Each setting is validated and persisted with its own version; unsaved items stay in your draft.
@@ -4216,6 +4222,7 @@ webui_v2:
   m_d7234fe8fcc1: Waiting for service recovery. Do not submit another restart.
   m_d738574e0527: Tools
   m_d764b4d2641c: Your balance, spending and order history in one place.
+  m_d790104ebcfc: AI review could not be completed. Submit the action again to retry.
   m_d7a49d54e4ee: Refund reference ID
   m_d7c96052b379: unknown units
   m_d7d3cf7c3db7: Account / model
@@ -4471,6 +4478,7 @@ webui_v2:
   m_f7782447b73f: Unarchive this conversation to continue.
   m_f799516cc93e: Iteration
   m_f7a559d636f2: Dark
+  m_f7aa8ad76492: AI review in progress
   m_f7c0e74153a9: Version and deployment
   m_f7c365cbb58d: Authenticator setup QR code
   m_f7c4b52417fd: Search skills, use cases, or tools

@@ -1,7 +1,7 @@
 """Repository tools for human-directed conversations.
 
-Model-issued writes are only proposals. The confirmation endpoint executes the
-stored intent after a fresh permission check and one durable admission.
+The conversation approval mode authorizes model-issued write proposals. Each
+execution uses the stored intent and one durable admission.
 """
 
 import asyncio
@@ -116,7 +116,7 @@ WRITE_TOOLS = {
         ProposeCommitArgs,
     ),
     "propose_cloud_task": (
-        "Propose an isolated cloud coding task that can test changes and open a draft pull request after approval",
+        "Propose an isolated cloud coding task under the conversation approval mode. It can test changes and open a draft pull request.",
         StartCloudArgs,
     ),
 }

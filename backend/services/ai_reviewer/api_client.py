@@ -148,6 +148,7 @@ class AIApiClient:
         timeout: float | None = None,
         effort: str | None = None,
         candidates: list[ResolvedModel] | None = None,
+        compress_input: bool = True,
         context: InvocationContext | None = None,
         observer: Any = None,
         logical_call_factory: Any = uuid4,
@@ -175,6 +176,7 @@ class AIApiClient:
             context=context or self._context,
             observer=observer or self._observer,
             logical_call_factory=logical_call_factory,
+            **({"compress_input": False} if not compress_input else {}),
             **({"effort": effort} if effort is not None else {}),
         )
 

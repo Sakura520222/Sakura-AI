@@ -95,7 +95,12 @@ interface Action {
   repository: string;
   arguments: Record<string, unknown>;
   status: string;
-  result: { url?: string; error?: string; task_id?: number } | null;
+  result: {
+    url?: string;
+    error?: string;
+    task_id?: number;
+    approval_reason?: string;
+  } | null;
 }
 interface History extends Omit<
   components["schemas"]["ChatConversationDetailResponse"],
@@ -224,6 +229,16 @@ function useErrorText() {
         return t(
           "请选择当前运行时支持的审批方式。",
           "Choose an approval mode supported by the current runtime.",
+        );
+      case "chat_action_review_unavailable":
+        return t(
+          "AI 审核暂时无法完成。请重新发起操作。",
+          "AI review could not be completed. Submit the action again to retry.",
+        );
+      case "chat_action_review_interrupted":
+        return t(
+          "审批模式或会话状态已变化。请重新发起操作。",
+          "The approval mode or conversation state changed. Submit the action again.",
         );
       case "chat_repository_denied":
         return t(
@@ -1776,6 +1791,7 @@ function useActionStatusText() {
   const labels: Record<string, string> = {
     pending,
     approval_required: pending,
+    reviewing: t("AI 正在审核", "AI review in progress"),
     completed: t("已完成", "Completed"),
     rejected: t("已拒绝", "Declined"),
     executing: t("已提交，等待结果", "Submitted, awaiting result"),
@@ -1917,12 +1933,38 @@ function ActionView({
   const link = action.result?.url && safeExternalUrl(action.result.url);
   const commit = action.name === "propose_commit";
   const pending = action.status === "pending";
+  const reasons: Record<string, string> = {
+    destructive: t(
+      "AI 发现此操作可能导致难以恢复的更改。",
+      "AI flagged changes that may be difficult to reverse.",
+    ),
+    sensitive_data: t(
+      "AI 发现此操作可能公开敏感信息。",
+      "AI flagged possible exposure of sensitive information.",
+    ),
+    security_boundary: t(
+      "AI 发现此操作可能影响权限、安全策略或受保护的工作流。",
+      "AI flagged a possible change to permissions, security controls, or protected workflows.",
+    ),
+    shared_impact: t(
+      "AI 发现此操作可能影响其他人或触发有重大影响的自动化。",
+      "AI flagged a possible impact on other people or consequential automation.",
+    ),
+    explicit_authorization: t(
+      "AI 判断此次操作需要你明确授权。",
+      "AI determined that this action needs your explicit authorization.",
+    ),
+  };
+  const reason = action.result?.approval_reason;
   return (
     <section className="chat-approval">
       <h3>{labels[action.name] ?? action.name}</h3>
       <p className="muted">
         {action.repository} · {statusText(action.status) ?? action.status}
       </p>
+      {pending && reason && Object.hasOwn(reasons, reason) && (
+        <p>{reasons[reason]}</p>
+      )}
       {commit ? (
         <CommitPreview args={action.arguments} />
       ) : (
