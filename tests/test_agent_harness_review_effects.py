@@ -563,6 +563,11 @@ async def test_recursive_investigation_receives_scoped_rules_before_results(
     persistence, tmp_path, model_factory, child, name, args
 ):
     checkpoint, _ = persistence
+    if name == "glob":
+        tmp_path = tmp_path / ".pytest_cache" / "checkout"
+        ignored = tmp_path / "backend/.pytest_cache"
+        ignored.mkdir(parents=True)
+        (ignored / "cached.py").write_text("needle = False\n")
     (tmp_path / "backend/nested").mkdir(parents=True)
     (tmp_path / "AGENTS.md").write_text("ROOT_RULE")
     (tmp_path / "backend/AGENTS.md").write_text("BACKEND_RULE")

@@ -86,15 +86,14 @@ class GlobTool(BaseTool):
         except Exception as exc:
             return ToolResult(success=False, error=f"glob 模式无效: {exc}")
 
+        workspace_root = ctx.workspace_service.resolve_inside_workspace(ctx.workspace)
         filenames = []
         for match in matches:
             if len(filenames) >= max_results:
                 break
-            if any(part in SEARCH_EXCLUDES for part in match.parts):
+            rel = match.relative_to(workspace_root)
+            if any(part in SEARCH_EXCLUDES for part in rel.parts):
                 continue
-            rel = match.relative_to(
-                ctx.workspace_service.resolve_inside_workspace(ctx.workspace)
-            )
             filenames.append(str(rel))
 
         duration_ms = int((monotonic() - start_time) * 1000)
