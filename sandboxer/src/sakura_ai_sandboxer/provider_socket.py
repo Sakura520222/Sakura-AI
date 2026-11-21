@@ -37,7 +37,12 @@ logger = logging.getLogger(__name__)
 CONTAINER_PROVIDER_ROOT = "/run/sakura-provider"
 SOCKET_NAME = "responses.sock"
 OPENCODE_PROFILE_NAME = "opencode.json"
-_OPENCODE_PROFILE_LIMIT = 16 * 1024
+_CODEX_WORKSPACE_CATALOG_NAME = "codex-models.json"
+_CODEX_STARTUP_CONFIG_NAME = "codex-config.toml"
+_CODEX_STARTUP_CONFIG = (
+    f'model_catalog_json = "{CONTAINER_PROVIDER_ROOT}/{_CODEX_WORKSPACE_CATALOG_NAME}"\n'
+).encode()
+_PROFILE_LIMIT = 16 * 1024
 _HEADER_LIMIT = 8192
 _BODY_LIMIT = 1024 * 1024
 PROVIDER_READ_PROGRESS_FRAME = b": upstream-progress\n\n"
@@ -67,19 +72,27 @@ class ProviderSocketBinding:
     read_tool: bool = False
     opencode_profile: bytes | None = field(default=None, repr=False)
     workspace_mode: CodexApprovalMode | None = field(default=None, kw_only=True)
+    codex_workspace_catalog: bytes | None = field(
+        default=None, kw_only=True, repr=False
+    )
 
     def __post_init__(self) -> None:
-        profile = self.opencode_profile
-        if self.workspace_mode is not None and (self.read_tool or profile is not None):
+        if self.workspace_mode is not None and (
+            self.read_tool or self.opencode_profile is not None
+        ):
             raise InvalidRequestError("invalid workspace provider binding")
-        if profile is not None:
+        if self.codex_workspace_catalog is not None and self.workspace_mode is None:
+            raise InvalidRequestError("invalid workspace catalog binding")
+        for profile in (self.opencode_profile, self.codex_workspace_catalog):
+            if profile is None:
+                continue
             if (
                 self.read_tool
                 or not isinstance(profile, bytes)
-                or not 0 < len(profile) <= _OPENCODE_PROFILE_LIMIT
+                or not 0 < len(profile) <= _PROFILE_LIMIT
             ):
-                raise InvalidRequestError("invalid OpenCode provider binding")
-            parse_line(profile + b"\n", _OPENCODE_PROFILE_LIMIT + 1)
+                raise InvalidRequestError("invalid managed provider profile")
+            parse_line(profile + b"\n", _PROFILE_LIMIT + 1)
 
 
 def _text_input(value: object) -> bool:
@@ -295,12 +308,14 @@ class ProviderSocket:
         self._verify_owner = verify_owner
         self._directory_identity = _identity(directory.lstat())
         self._socket_identity: tuple[int, int] | None = None
-        self._profile_identity: tuple[int, int] | None = None
+        self._profile_identities: dict[Path, tuple[int, int]] = {}
         self._server: asyncio.Server | None = None
         self._close_lock = asyncio.Lock()
         self._connections: dict[asyncio.Task, asyncio.StreamWriter] = {}
         self._text_claimed = False
-        self._multiple_requests = binding.read_tool or binding.workspace_mode is not None
+        self._multiple_requests = (
+            binding.read_tool or binding.workspace_mode is not None
+        )
         self._connection_limit = 2 if self._multiple_requests else 1
         self._revoked = False
         self._cleaned = False
@@ -372,7 +387,15 @@ class ProviderSocket:
             # fixed runner group. Only this session directory becomes a mount.
             os.chown(directory, 0, gid)
             os.chmod(directory, 0o710)
-            relay._install_opencode_profile()
+            if binding.opencode_profile is not None:
+                relay._install_profile(OPENCODE_PROFILE_NAME, binding.opencode_profile)
+            if binding.codex_workspace_catalog is not None:
+                relay._install_profile(
+                    _CODEX_WORKSPACE_CATALOG_NAME, binding.codex_workspace_catalog
+                )
+                relay._install_profile(
+                    _CODEX_STARTUP_CONFIG_NAME, _CODEX_STARTUP_CONFIG
+                )
             listener.bind(str(relay.path))
             relay._socket_identity = _identity(relay.path.lstat())
             os.chown(relay.path, 0, gid)
@@ -395,19 +418,19 @@ class ProviderSocket:
     def read_idle_ms(self) -> int:
         return math.ceil(self._read_idle * 1_000)
 
-    def _install_opencode_profile(self) -> None:
-        profile = self._binding.opencode_profile
-        if profile is not None:
-            descriptor = os.open(
-                self.directory / OPENCODE_PROFILE_NAME,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                0o400,
-            )
-            with os.fdopen(descriptor, "wb") as target:
-                self._profile_identity = _identity(os.fstat(descriptor))
-                os.fchown(descriptor, 0, self._gid)
-                os.fchmod(descriptor, 0o440)
-                target.write(profile)
+    @property
+    def codex_startup_config(self) -> Path | None:
+        path = self.directory / _CODEX_STARTUP_CONFIG_NAME
+        return path if path in self._profile_identities else None
+
+    def _install_profile(self, name: str, content: bytes) -> None:
+        path = self.directory / name
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+        with os.fdopen(descriptor, "wb") as target:
+            self._profile_identities[path] = _identity(os.fstat(descriptor))
+            os.fchown(descriptor, 0, self._gid)
+            os.fchmod(descriptor, 0o440)
+            target.write(content)
 
     def verify(self) -> None:
         if self._verify_owner is not None:
@@ -427,17 +450,17 @@ class ProviderSocket:
             or _identity(endpoint) != self._socket_identity
         ):
             raise RuntimeUnavailableError("managed provider socket identity changed")
-        if self._profile_identity is not None:
-            profile = (self.directory / OPENCODE_PROFILE_NAME).lstat()
+        for path, identity in self._profile_identities.items():
+            profile = path.lstat()
             if (
                 not stat.S_ISREG(profile.st_mode)
                 or profile.st_uid != 0
                 or profile.st_gid != self._gid
                 or stat.S_IMODE(profile.st_mode) != 0o440
-                or _identity(profile) != self._profile_identity
+                or _identity(profile) != identity
             ):
                 raise RuntimeUnavailableError(
-                    "managed OpenCode profile identity changed"
+                    "managed provider profile identity changed"
                 )
 
     def _accept(
@@ -669,11 +692,10 @@ class ProviderSocket:
                             "managed provider socket identity changed"
                         )
                     self.path.unlink()
-            if self._profile_identity is not None:
-                profile = self.directory / OPENCODE_PROFILE_NAME
+            for profile, identity in self._profile_identities.items():
                 with suppress(FileNotFoundError):
-                    if _identity(profile.lstat()) != self._profile_identity:
-                        raise CleanupFailedError("managed OpenCode profile changed")
+                    if _identity(profile.lstat()) != identity:
+                        raise CleanupFailedError("managed provider profile changed")
                     profile.unlink()
             self.directory.rmdir()
         except OSError as exc:

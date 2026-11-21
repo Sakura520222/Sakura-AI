@@ -75,6 +75,37 @@ def codex_workspace_call_id(
     ).hex
 
 
+def workspace_model_catalog(model_id: str, context_window: int | None) -> bytes:
+    """Project the enrolled model onto Codex's native, patch-only workspace."""
+    model = {
+        "slug": model_id,
+        "display_name": model_id,
+        "supported_in_api": True,
+        "visibility": "list",
+        "priority": 0,
+        "input_modalities": ["text"],
+        "shell_type": "disabled",
+        "tool_mode": "direct",
+        "apply_patch_tool_type": "freeform",
+        "model_messages": {
+            "instructions_template": (
+                "You are the coding agent for an isolated Sakura AI repository task. "
+                "Apply file edits with apply_patch and report the result."
+            ),
+        },
+        "experimental_supported_tools": [],
+        "truncation_policy": {"mode": "bytes", "limit": 10_000},
+        "supported_reasoning_levels": [],
+        "supports_reasoning_summary_parameter": False,
+        "support_verbosity": False,
+        "include_apps_usage_instructions": False,
+    }
+    if context_window is not None:
+        model["context_window"] = context_window
+        model["max_context_window"] = context_window
+    return canonical({"models": [model]}).encode()
+
+
 def _identifier(value: object) -> bool:
     return isinstance(value, str) and _ID.fullmatch(value) is not None
 

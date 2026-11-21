@@ -28,6 +28,7 @@ from .codex_workspace_wire import (
     codex_workspace_call_id,
     project_workspace_request,
     validate_workspace_tool_call,
+    workspace_model_catalog,
 )
 from .errors import (
     InvalidRequestError,
@@ -169,6 +170,7 @@ class RegisteredProviderStart(ManagedBackendStart):
     chat: CodexChatScope | None = None
     opencode_limits: OpenCodeModelLimits | None = None
     workspace_mode: CodexApprovalMode | None = None
+    workspace_context_window: StrictInt | None = Field(default=None, gt=0, le=2**53 - 1)
 
     @model_validator(mode="after")
     def one_execution_carrier(self):
@@ -202,7 +204,9 @@ class RegisteredProviderStart(ManagedBackendStart):
             )
         else:
             valid = task
-        if not valid:
+        if not valid or (
+            self.workspace_context_window is not None and self.workspace_mode is None
+        ):
             raise ValueError(
                 "managed provider requires one authorized execution carrier"
             )
@@ -677,6 +681,11 @@ class ProviderBroker:
 
     def binding(self, runtime_id: str) -> ProviderSocketBinding:
         limits = self.registration.opencode_limits
+        workspace_catalog = None
+        if self.registration.workspace_mode is not None:
+            workspace_catalog = workspace_model_catalog(
+                self.registration.model_id, self.registration.workspace_context_window
+            )
         return ProviderSocketBinding(
             runtime_id,
             self.registration.model_id,
@@ -685,6 +694,7 @@ class ProviderBroker:
             read_tool=self._second is not None,
             opencode_profile=limits.provider_profile() if limits is not None else None,
             workspace_mode=self._workspace_mode,
+            codex_workspace_catalog=workspace_catalog,
         )
 
     def revoke(self) -> None:

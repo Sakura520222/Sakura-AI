@@ -355,6 +355,9 @@ class CodexProviderControl:
             scope["read_tool"] = self._read_tool.model_dump(mode="json")
         if self._workspace_mode is not None:
             scope["workspace_mode"] = self._workspace_mode.value
+            context_window = self._candidate.model.context_window_tokens
+            if context_window > 0:
+                scope["workspace_context_window"] = context_window
         if self._authority is not None:
             self._grant = self._authority.issue(scope, self._live)
         try:

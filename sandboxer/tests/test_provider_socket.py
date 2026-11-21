@@ -9,7 +9,9 @@ import stat
 import sys
 
 import pytest
+from sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
 from sakura_ai_sandboxer.codex_tool_policy import ToolWireRejected
+from sakura_ai_sandboxer.codex_workspace_wire import workspace_model_catalog
 from sakura_ai_sandboxer.errors import (
     InvalidRequestError,
     RequestConflictError,
@@ -155,6 +157,45 @@ async def test_opencode_profile_mode_is_verified_and_cleaned_with_socket(tmp_pat
     finally:
         await relay.close(asyncio.get_running_loop().time() + 2)
     assert not profile.exists() and not relay.directory.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not _NATIVE, reason="Linux root SO_PEERCRED and chown are required")
+async def test_codex_workspace_catalog_is_in_the_private_socket_mount(tmp_path):
+    catalog = workspace_model_catalog(_MODEL, 32_768)
+    with pytest.raises(InvalidRequestError, match="invalid workspace catalog binding"):
+        ProviderSocketBinding(
+            _RUNTIME_ID, _MODEL, events, 1.0, codex_workspace_catalog=catalog
+        )
+    binding = ProviderSocketBinding(
+        _RUNTIME_ID,
+        _MODEL,
+        events,
+        1.0,
+        workspace_mode=CodexApprovalMode.BYPASS,
+        codex_workspace_catalog=catalog,
+    )
+    relay = await ProviderSocket.open(
+        tmp_path, binding, uid=65532, gid=65532, read_idle=1.0, max_response_bytes=1024
+    )
+    try:
+        config = relay.codex_startup_config
+        assert config.parent == relay.directory
+        assert (
+            config.read_text()
+            == 'model_catalog_json = "/run/sakura-provider/codex-models.json"\n'
+        )
+        catalog_path = relay.directory / "codex-models.json"
+        (model,) = json.loads(catalog_path.read_bytes())["models"]
+        assert model["slug"] == _MODEL and model["context_window"] == 32_768
+        assert model["apply_patch_tool_type"] == "freeform"
+        assert model["shell_type"] == "disabled"
+        catalog_path.chmod(0o640)
+        with pytest.raises(RuntimeUnavailableError, match="profile identity changed"):
+            relay.verify()
+    finally:
+        await relay.close(asyncio.get_running_loop().time() + 2)
+    assert not relay.directory.exists()
 
 
 @pytest.mark.asyncio

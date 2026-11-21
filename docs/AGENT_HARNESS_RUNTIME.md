@@ -267,6 +267,8 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 在登记文件中使用本地已安装的 `仓库@sha256:摘要`，然后在管理员运行时目录登记并激活该制品。为 Agent 角色配置与登记匹配的 OpenAI Responses 模型，保留流式响应、工具和 Token 用量能力。部署的执行后端需为 Docker sandboxd，权限策略需允许工作区读写。创建云端任务时可以选择 Codex，并从部署提供的「请求批准」「替我批准」和「完全访问」中选择。优先选中可用的「请求批准」。提交会固定制品摘要、审批模式、模型路由和仓库基准提交。
 
+sandboxd 使用已绑定的模型 ID 和上下文大小，为每个工作区轮次生成只读 Codex 启动档案。自定义模型名也能在原生客户端声明 `apply_patch`。供应商仍需返回实际的 Responses 工具调用，账本按发送给供应商的模型 ID 核对用量。[Codex 0.170.0 启动配置](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/config/src/config_toml.rs)
+
 「请求批准」让 Codex 从只读策略开始。文件写入触发它的原生审批请求，任务拥有者或管理员可以在任务详情审阅补丁，批准一次、拒绝或取消本轮。决定只对当前轮次和仍有效的执行租约生效。等待用户决定期间，模型流空闲超时不会结束该审批。
 
 在任务详情提交的引导通过 `turn/steer` 发给正在运行的原生轮次。等待人工审批时，引导保留在队列中。收到当前轮次的原生回执后才标记为已送达。已发送且未收到有效回执的消息显示为「送达未确认」。这类消息由用户判断是否重发。如果原生引导切换了模型流，后续请求继续使用当前任务租约，并独立记录用量。
@@ -289,7 +291,7 @@ OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollmen
 
 Codex supports a scoped Chat query when the protected deployment manifest enables both `read_tools` and `chat_read_tools`. The main role needs a matching OpenAI Responses model with streaming, tools, and token usage. In a repository conversation, choose **Codex read-only** and ask for the published evidence of one of your Cloud Tasks. The runner uses a private provider socket in a networkless, read-only container. The App verifies the conversation owner and current repository access, and meters the initial request and tool continuation separately. Pi remains the default and handles general coding tasks. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
-Cloud Tasks offer Codex for native file edits when an administrator activates an enrolled workspace image and configures a matching Agent-role Responses model. Submission pins the version, model route, approval mode, and base commit. Request approval shows the native patch in the task detail and binds each decision to the active execution lease. Full access edits files in the task workspace without manual approval or automatic review. The worker validates the Git changes and handles draft PR publication.
+Cloud Tasks offer Codex for native file edits when an administrator activates an enrolled workspace image and configures a matching Agent-role Responses model. Submission pins the version, model route, approval mode, and base commit. sandboxd generates a read-only native catalog from the enrolled model ID and configured context window. The Responses provider must return the patch tool call for the selected model. Request approval shows the native patch in the task detail and binds each decision to the active execution lease. Full access edits files in the task workspace without manual approval or automatic review. The worker validates the Git changes and handles draft PR publication. [Codex 0.170.0 startup configuration](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/config/src/config_toml.rs)
 
 Task guidance uses native `turn/steer`. Guidance waits while a manual approval is open. The task records delivery on acknowledgement from the active turn and marks an unanswered send as unconfirmed for the user to resolve. A replacement Responses stream uses the same task lease with separately metered usage. The Linux integration tests use the real App Server and a synthetic upstream. Hosted shell execution remains pending.
 

@@ -513,13 +513,13 @@ async def test_native_review_meter_releases_each_verified_response_once(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("linked_worktree", "decision", "steer"),
+    ("linked_worktree", "decision", "steer", "model_id"),
     [
-        (False, None, False),
-        (True, None, False),
-        (True, CodexApprovalDecision.ACCEPT, False),
-        (True, CodexApprovalDecision.DECLINE, False),
-        (True, None, True),
+        (False, None, False, _MODEL),
+        (True, None, False, "sakura-configured-workspace-model"),
+        (True, CodexApprovalDecision.ACCEPT, False, _MODEL),
+        (True, CodexApprovalDecision.DECLINE, False, _MODEL),
+        (True, None, True, _MODEL),
     ],
     ids=[
         "snapshot",
@@ -530,7 +530,7 @@ async def test_native_review_meter_releases_each_verified_response_once(
     ],
 )
 async def test_enrolled_workspace_uses_native_file_approval(
-    sql_runtime, monkeypatch, linked_worktree, decision, steer
+    sql_runtime, monkeypatch, linked_worktree, decision, steer, model_id
 ):
     image = os.environ.get("SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE", "")
     if not image or sys.platform != "linux" or os.geteuid() != 0:
@@ -539,8 +539,10 @@ async def test_enrolled_workspace_uses_native_file_approval(
     mode = CodexApprovalMode.ASK if decision is not None else CodexApprovalMode.BYPASS
     factory, engine, _ = sql_runtime
     original = _upstream_candidate()
-    candidate = replace(original, model=replace(original.model, model_id=_MODEL))
-    price = await fund_and_price(factory, provider=candidate.provider.id, model=_MODEL)
+    candidate = replace(original, model=replace(original.model, model_id=model_id))
+    price = await fund_and_price(
+        factory, provider=candidate.provider.id, model=model_id
+    )
     task_id = _CONTEXT.source["agent_task_id"]
     owner = ExecutionOwnership(
         uuid4().hex, _CONTEXT.operation_id, "agent", uuid4().hex, 60
@@ -560,7 +562,7 @@ async def test_enrolled_workspace_uses_native_file_approval(
 
     class SupersededStream(httpx.AsyncByteStream):
         async def __aiter__(self):
-            first = _response_events(2)[0]
+            first = _response_events(2, model=model_id)[0]
             yield f"data: {json.dumps(first)}\n\n".encode()
             async with factory() as db:
                 db.add(AgentTeamUserPrompt(id=80, task_id=task_id, content=guidance))
@@ -569,6 +571,7 @@ async def test_enrolled_workspace_uses_native_file_approval(
 
     async def upstream(request):
         body = json.loads(request.content)
+        assert body["model"] == model_id
         sent.append(body)
         with Session(engine) as db:
             raw_binding = db.scalar(
@@ -605,6 +608,7 @@ async def test_enrolled_workspace_uses_native_file_approval(
                     "input": _PATCH,
                     "status": "completed",
                 },
+                model=model_id,
             )
         else:
             assert len(sent) == (3 if steer else 2)
@@ -616,7 +620,7 @@ async def test_enrolled_workspace_uses_native_file_approval(
                 if item["type"] == "custom_tool_call_output"
             ]
             assert [item["call_id"] for item in outputs] == [_CALL_ID]
-            events = _response_events(2)
+            events = _response_events(2, model=model_id)
         return httpx.Response(
             200, headers={"Content-Type": "text/event-stream"}, stream=_Stream(events)
         )
@@ -684,7 +688,7 @@ async def test_enrolled_workspace_uses_native_file_approval(
                     "daemon_uid": 0,
                     "daemon_gid": os.getegid(),
                     "socket_group": 9473,
-                    "model_id": _MODEL,
+                    "model_id": model_id,
                     "workspace_modes": [mode.value],
                 }
             )
@@ -718,7 +722,7 @@ async def test_enrolled_workspace_uses_native_file_approval(
         async with factory() as db:
             await BillingService(db).publish_price(
                 candidate.provider.id,
-                _MODEL,
+                model_id,
                 "chat",
                 price,
                 actor_id=1,

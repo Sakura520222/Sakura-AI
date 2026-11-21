@@ -51,12 +51,12 @@ _TOOL_SPEC = {
 }
 
 
-def _response_events(index, first_item=_PROVIDER_CALL, *, answer=_ANSWER):
+def _response_events(index, first_item=_PROVIDER_CALL, *, answer=_ANSWER, model=_MODEL):
     response = {
         "id": f"resp_fixture_{index}",
         "object": "response",
         "created_at": 0,
-        "model": _MODEL,
+        "model": model,
         "status": "in_progress",
         "output": [],
     }

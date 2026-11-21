@@ -788,6 +788,12 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                     "readonly,bind-recursive=disabled,bind-propagation=rprivate",
                 )
             )
+            if (startup_config := provider_socket.codex_startup_config) is not None:
+                argv.extend((
+                    "--mount",
+                    f"type=bind,src={startup_config},dst={CONTAINER_HOME}/config.toml,"
+                    "readonly,bind-propagation=rprivate",
+                ))
         environment = FIXED_ENVIRONMENT
         if read_only:
             environment = tuple(

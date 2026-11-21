@@ -484,6 +484,8 @@ async def test_provider_socket_is_opt_in_mounted_readonly_and_revoked_by_docker(
     directory = docker.launch.workspace.path.with_name("provider-fixture")
 
     class FixtureSocket:
+        codex_startup_config = None
+
         def __init__(self):
             self.directory = directory
             self.read_idle_ms = 12_000
