@@ -668,9 +668,37 @@ async def test_expired_editing_execution_automatically_resumes_same_billing_oper
         ).source["resume"]
 
 
+def test_verified_cloud_draft_opens_with_the_actual_changes():
+    task = AgentTeamTask(
+        id=2,
+        source_type="cloud",
+        source_issue_number=26,
+        title="Run tests and open a draft PR after checking the workspace",
+        summary="I'll start by inspecting the workspace.",
+        base_commit_sha="a" * 40,
+        resume_count=2,
+    )
+    changes = [
+        cloud_publication._ApiCommitChange(
+            "docs/cloud-task-smoke.md", "100644", b"docs"
+        )
+    ]
+
+    draft = cloud_publication.build_verified_cloud_draft(
+        task, cloud_publication.AgentTeamPRService(), changes, ("codex-issue26-pytest",)
+    )
+
+    assert draft.title == "Update docs/cloud-task-smoke.md"
+    assert draft.body.startswith("## Summary\n\n- Update `docs/cloud-task-smoke.md`.")
+    assert "inspecting the workspace" not in draft.body
+    assert "Verified workspace checks passed: `codex-issue26-pytest`." in draft.body
+    assert "\n\nRefs #26\n\n<!-- sakura-cloud-task:2:2 -->" in draft.body
+
+
 @pytest.mark.asyncio
-async def test_publication_reconciliation_records_exact_existing_pr_without_replaying(
-    sql_runtime, source, monkeypatch
+@pytest.mark.parametrize("draft_state", ["existing", "prepared", "branch_only"])
+async def test_publication_reconciliation_preserves_the_verified_draft(
+    sql_runtime, source, monkeypatch, draft_state
 ):
     factory, _, _ = sql_runtime
     async with factory() as db:
@@ -681,6 +709,7 @@ async def test_publication_reconciliation_records_exact_existing_pr_without_repl
             {"user_id": 1},
             request_id=uuid4(),
             repo_full_name="Owner1/Project",
+            issue_number=26,
             goal="Recover a GitHub draft acknowledgement",
         )
         task = await db.get(AgentTeamTask, task_id)
@@ -688,36 +717,59 @@ async def test_publication_reconciliation_records_exact_existing_pr_without_repl
         task.branch_name = "sakura-agent/task-1-manual"
         await db.commit()
     sha = "b" * 40
-    await cloud_publication.record_cloud_reference_intent(task, sha)
-    await cloud_publication.record_cloud_draft_intent(
-        task, sha, "Test draft", cloud_publication.cloud_publication_marker(task)
+    marker = cloud_publication.cloud_publication_marker(task)
+    prepared_body = f"## Summary\n\nDocument the test command.\n\nRefs #26\n\n{marker}"
+    draft = cloud_publication.CloudDraft("Test draft", prepared_body)
+    await cloud_publication.record_cloud_reference_intent(
+        task, sha, draft=draft if draft_state == "prepared" else None
     )
+    if draft_state == "existing":
+        await cloud_publication.record_cloud_draft_intent(
+            task, sha, "Test draft", prepared_body
+        )
     async with factory() as db:
         task = await db.get(AgentTeamTask, task_id)
         task.status = "failed"
         task.failed_phase = "publication_unknown"
         await db.commit()
-    observed = Mock(
-        return_value=(
-            True,
-            PRCreationResult(
-                14,
-                "https://github.com/Owner1/Project/pull/14",
-                sha,
-                task.branch_name,
-                sha,
-            ),
-        )
+    result = PRCreationResult(
+        14, "https://github.com/Owner1/Project/pull/14", sha, task.branch_name, sha
     )
+    observed = Mock(return_value=(True, result if draft_state == "existing" else None))
     monkeypatch.setattr(cloud_publication, "_inspect_remote_publication", observed)
-    create = AsyncMock()
+    capability = AsyncMock()
+    monkeypatch.setattr(
+        "backend.workers.agent_team_worker.get_worker",
+        lambda: SimpleNamespace(_require_control_capability=capability),
+    )
+    create = AsyncMock(return_value=result)
     monkeypatch.setattr(
         cloud_publication.AgentTeamPRService, "create_pull_request", create
     )
     await cloud_publication.reconcile_cloud_publications()
     await cloud_publication.reconcile_cloud_publications()
     observed.assert_called_once()
-    create.assert_not_awaited()
+    if draft_state == "existing":
+        create.assert_not_awaited()
+        capability.assert_not_awaited()
+    else:
+        create.assert_awaited_once()
+        capability.assert_awaited_once_with(task_id, "github", ("github.write",))
+        owner, repository, title, body, head, base = create.await_args.args
+        assert (owner, repository, head, base) == (
+            "Owner1",
+            "Project",
+            task.branch_name,
+            "main",
+        )
+        assert create.await_args.kwargs == {"draft": True, "expected_head_sha": sha}
+        if draft_state == "prepared":
+            assert (title, body) == ("Test draft", prepared_body)
+        else:
+            assert body.startswith(
+                "## Summary\n\nRecover a GitHub draft acknowledgement"
+            )
+            assert f"\n\nRefs #26\n\n{marker}" in body
     async with factory() as db:
         task = await db.get(AgentTeamTask, task_id)
         proof = await db.get(AgentCloudPublication, task_id)

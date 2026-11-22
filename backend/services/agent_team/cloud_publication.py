@@ -57,6 +57,78 @@ def cloud_publication_marker(task: AgentTeamTask) -> str:
     return f"<!-- sakura-cloud-task:{task.id}:{task.resume_count or 0} -->"
 
 
+@dataclass(frozen=True, slots=True)
+class CloudDraft:
+    title: str
+    body: str
+
+
+def finalize_cloud_pr_body(
+    task: AgentTeamTask,
+    body: str,
+    *,
+    verified_checks: tuple[str, ...] = (),
+    reported_tests: str = "",
+) -> str:
+    validation = []
+    if verified_checks:
+        identifiers = ", ".join(f"`{check}`" for check in verified_checks)
+        validation.append(f"Verified workspace checks passed: {identifiers}.")
+    if report := sanitize_text(reported_tests).strip():
+        validation.append(f"Agent-reported tests: {report[:2000]}")
+    if not validation:
+        validation.append("No test result was reported.")
+    parts = [
+        body,
+        "### Validation\n" + "\n\n".join(validation),
+        f"Cloud task #{task.id} · base `{task.base_commit_sha}`.",
+    ]
+    if task.source_issue_number:
+        parts.append(f"Refs #{task.source_issue_number}")
+    parts.append(cloud_publication_marker(task))
+    return sanitize_text("\n\n".join(parts))
+
+
+def build_verified_cloud_draft(
+    task: AgentTeamTask,
+    pr_service: AgentTeamPRService,
+    changes: list[_ApiCommitChange],
+    verified_checks: tuple[str, ...],
+) -> CloudDraft:
+    """Use the verified change set and check results for the public draft."""
+    if not changes:
+        raise RuntimeBindingConflict(
+            "Cloud draft is missing verified workspace changes"
+        )
+    files = []
+    for change in sorted(changes, key=lambda item: item.path):
+        action = "Remove" if change.delete else "Update"
+        path = sanitize_text(" ".join(change.path.splitlines()))
+        files.append((action, path))
+    title = (
+        f"{files[0][0]} {files[0][1]}"
+        if len(files) == 1
+        else f"Update {len(files)} files"
+    )[:200]
+    descriptions = []
+    for action, path in files:
+        fence = "`" * (1 + max(map(len, re.findall(r"`+", path)), default=0))
+        code = f" {path} " if len(fence) > 1 else path
+        descriptions.append(f"- {action} {fence}{code}{fence}.")
+    body = pr_service.build_pr_body(
+        task_title=title,
+        task_summary="\n".join(descriptions),
+        fullstack_analysis="",
+        fullstack_plan="",
+        review_summary="",
+        iteration_count=task.iteration_count or 0,
+        source_type=task.source_type,
+    )
+    return CloudDraft(
+        title, finalize_cloud_pr_body(task, body, verified_checks=verified_checks)
+    )
+
+
 class _NativeCompletion(BaseModel):
     model_config = ConfigDict(strict=True)
 
@@ -284,12 +356,16 @@ async def verify_native_workspace_before_publication(
         await harness.close()
 
 
-async def record_cloud_reference_intent(task: AgentTeamTask, sha: str) -> None:
+async def record_cloud_reference_intent(
+    task: AgentTeamTask, sha: str, *, draft: CloudDraft | None = None
+) -> None:
     from backend.services.agent_team.cloud_tasks import require_cloud_task_scope
 
     await require_cloud_task_scope(task, before_publication=True)
     if not re.fullmatch(r"[a-f0-9]{40}", sha.lower()):
         raise RuntimeError("Invalid cloud publication commit")
+    if draft is not None and cloud_publication_marker(task) not in draft.body:
+        raise RuntimeError("Cloud Draft PR lacks matching reference evidence")
     async with database.async_session() as db:
         current = await db.get(AgentTeamTask, task.id, with_for_update=True)
         if (
@@ -309,6 +385,8 @@ async def record_cloud_reference_intent(task: AgentTeamTask, sha: str) -> None:
                 operation_id=task.billing_operation_id,
                 commit_sha=sha.lower(),
                 candidate_pr_number=task.pr_number,
+                pr_title=draft.title[:500] if draft else None,
+                pr_body=draft.body if draft else None,
             )
         )
         await db.commit()
@@ -469,22 +547,27 @@ async def reconcile_cloud_publications() -> None:
 
                 # The immutable published commit is already visible. The
                 # same head/base pair and intent marker prevent a second PR.
+                pr_service = AgentTeamPRService()
                 title = proof.pr_title or sanitize_text(task.title)[:200]
-                body = proof.pr_body or (
-                    "The inspected commit was recovered after an interrupted publication. "
-                    "See the task's Activity for implementation and test evidence."
-                    + (
-                        f"\n\nRefs #{task.source_issue_number}"
-                        if task.source_issue_number
-                        else ""
+                body = proof.pr_body
+                if not body:
+                    body = finalize_cloud_pr_body(
+                        task,
+                        pr_service.build_pr_body(
+                            task_title=title,
+                            task_summary=sanitize_text(task.summary or ""),
+                            fullstack_analysis="",
+                            fullstack_plan="",
+                            review_summary="",
+                            iteration_count=task.iteration_count or 0,
+                            source_type=task.source_type,
+                        ),
                     )
-                    + f"\n\n{cloud_publication_marker(task)}"
-                )
                 await require_cloud_task_scope(task, for_reconciliation=True)
                 await get_worker()._require_control_capability(
                     task.id, "github", ("github.write",)
                 )
-                pr = await AgentTeamPRService().create_pull_request(
+                pr = await pr_service.create_pull_request(
                     task.repo_owner,
                     task.repo_name,
                     title,

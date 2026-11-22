@@ -701,7 +701,7 @@ class AgentTeamWorker:
 
                 pr_service = AgentTeamPRService()
                 verified_changes = None
-                passed_workspace_checks = ()
+                prepared_draft = None
                 if ci_rule is not None:
                     from backend.services.agent_team.cloud_ci_repair import (
                         run_ci_repair_verification,
@@ -721,6 +721,7 @@ class AgentTeamWorker:
                     )
                 elif native_agent_factory is not None:
                     from backend.services.agent_team.cloud_publication import (
+                        build_verified_cloud_draft,
                         verify_native_workspace_before_publication,
                     )
 
@@ -754,6 +755,9 @@ class AgentTeamWorker:
                         return task_id
                     if cancel_event.is_set():
                         raise asyncio.CancelledError
+                    prepared_draft = build_verified_cloud_draft(
+                        task, pr_service, verified_changes, passed_workspace_checks
+                    )
 
                 # ── Phase 4: PUSHING ──
                 await self._update_task(
@@ -810,7 +814,9 @@ class AgentTeamWorker:
                         nonlocal cloud_publishing
                         if ci_rule is not None:
                             await load_ci_repair_rule(task)
-                        await record_cloud_reference_intent(task, sha)
+                        await record_cloud_reference_intent(
+                            task, sha, draft=prepared_draft
+                        )
                         cloud_publishing = True
 
                     push_kwargs["before_reference_write"] = before_reference_write
@@ -878,47 +884,35 @@ class AgentTeamWorker:
                     get_settings().agent_team_draft_pr,
                 )
 
-                # 获取 git diff summary 作为 AI 生成 PR body 的额外上下文
-                git_service = AgentTeamGitWorkspaceService()
-                diff_summary = ""
-                try:
-                    diff_summary = await git_service.get_diff_summary(str(workspace))
-                except Exception as exc:
-                    logger.warning("获取 diff summary 失败: {}", exc)
+                if prepared_draft is not None:
+                    pr_title, pr_body = prepared_draft.title, prepared_draft.body
+                else:
+                    git_service = AgentTeamGitWorkspaceService()
+                    diff_summary = ""
+                    try:
+                        diff_summary = await git_service.get_diff_summary(
+                            str(workspace)
+                        )
+                    except Exception as exc:
+                        logger.warning("获取 diff summary 失败: {}", exc)
 
-                # 预计算 fallback body（AI 生成失败时使用）
-                completion_summary = (
-                    outcome.fullstack_result.summary if outcome.fullstack_result else ""
-                )
-                fullstack_analysis = completion_summary
-                check_summary = ""
-                if passed_workspace_checks:
-                    identifiers = ", ".join(
-                        f"`{hook_id}`" for hook_id in passed_workspace_checks
+                    fullstack_analysis = (
+                        outcome.fullstack_result.summary
+                        if outcome.fullstack_result
+                        else ""
                     )
-                    check_summary = f"Verified workspace checks passed: {identifiers}."
-                    fullstack_analysis = "\n\n".join(
-                        part for part in (fullstack_analysis, check_summary) if part
+                    fallback_body = pr_service.build_pr_body(
+                        task_title=task.title,
+                        task_summary=task.summary or "",
+                        fullstack_analysis=fullstack_analysis,
+                        fullstack_plan="",
+                        review_summary=outcome.review_result.summary
+                        if outcome.review_result
+                        else "",
+                        iteration_count=outcome.iterations,
+                        source_type=task.source_type,
+                        source_issue_number=task.source_issue_number,
                     )
-                fallback_body = pr_service.build_pr_body(
-                    task_title=task.title,
-                    task_summary=completion_summary
-                    if native_validation
-                    else task.summary or "",
-                    fullstack_analysis="" if native_validation else fullstack_analysis,
-                    fullstack_plan="",
-                    review_summary=outcome.review_result.summary
-                    if outcome.review_result
-                    else "",
-                    iteration_count=outcome.iterations,
-                    source_type=task.source_type,
-                    source_issue_number=task.source_issue_number,
-                )
-
-                pr_body = fallback_body
-                pr_title = task.title
-                if native_validation is None:
-                    # AI 生成 PR body
                     pr_body = await pr_service.generate_pr_body(
                         task_title=task.title,
                         task_summary=task.summary or "",
@@ -963,30 +957,21 @@ class AgentTeamWorker:
                 publication_options = {}
                 if is_cloud:
                     from backend.services.agent_team.cloud_publication import (
-                        cloud_publication_marker,
+                        finalize_cloud_pr_body,
                         record_cloud_draft_intent,
                     )
 
-                    # Use persisted execution data to identify the evidence.
-                    # The model's summary is a report, not a verified CI result.
-                    report = sanitize_text(
-                        getattr(outcome.fullstack_result, "test_result", "") or ""
-                    ).strip()
-                    validation = [check_summary] if check_summary else []
-                    if report:
-                        validation.append(f"Agent-reported tests: {report[:2000]}")
-                    if not validation:
-                        validation.append("No test result was reported.")
-                    pr_body += "\n\n### Validation\n" + "\n\n".join(validation)
-                    pr_body += (
-                        f"\n\nCloud task #{task_id} · base `{task.base_commit_sha}`."
-                    )
-                    if task.source_issue_number:
-                        pr_body += f"\n\nRefs #{task.source_issue_number}"
-                    pr_body += f"\n\n{cloud_publication_marker(task)}"
-                    pr_body = sanitize_text(pr_body)
-                    pr_title = sanitize_text(pr_title)
                     await require_cloud_task_scope(task, before_publication=True)
+                    if prepared_draft is None:
+                        pr_body = finalize_cloud_pr_body(
+                            task,
+                            pr_body,
+                            reported_tests=getattr(
+                                outcome.fullstack_result, "test_result", ""
+                            )
+                            or "",
+                        )
+                        pr_title = sanitize_text(pr_title)
                     await record_cloud_draft_intent(task, commit_sha, pr_title, pr_body)
                     publication_options["expected_head_sha"] = commit_sha
                 await self._require_control_capability(
