@@ -887,9 +887,10 @@ class AgentTeamWorker:
                     logger.warning("获取 diff summary 失败: {}", exc)
 
                 # 预计算 fallback body（AI 生成失败时使用）
-                fullstack_analysis = (
+                completion_summary = (
                     outcome.fullstack_result.summary if outcome.fullstack_result else ""
                 )
+                fullstack_analysis = completion_summary
                 check_summary = ""
                 if passed_workspace_checks:
                     identifiers = ", ".join(
@@ -901,8 +902,10 @@ class AgentTeamWorker:
                     )
                 fallback_body = pr_service.build_pr_body(
                     task_title=task.title,
-                    task_summary=task.summary or "",
-                    fullstack_analysis=fullstack_analysis,
+                    task_summary=completion_summary
+                    if native_validation
+                    else task.summary or "",
+                    fullstack_analysis="" if native_validation else fullstack_analysis,
                     fullstack_plan="",
                     review_summary=outcome.review_result.summary
                     if outcome.review_result

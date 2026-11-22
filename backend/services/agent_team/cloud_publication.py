@@ -103,9 +103,14 @@ async def _completed_native_session(db: AsyncSession, task: AgentTeamTask):
         binding is None
         or binding["backend"] != "codex_app_server"
         or binding["operation_id"] != task.billing_operation_id
-        or binding["execution_round"] != task.execution_round
-        or binding["resume_count"] > (task.resume_count or 0)
         or not task.ai_config_snapshot
+    ):
+        return None
+    # Resuming advances both counters while the original edit keeps its binding.
+    continuations = (task.resume_count or 0) - binding["resume_count"]
+    if (
+        continuations < 0
+        or task.execution_round != binding["execution_round"] + continuations
     ):
         return None
     row = await db.get(AgentTeamSession, binding["checkpoint_session_id"])

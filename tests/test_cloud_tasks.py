@@ -1,6 +1,7 @@
 """Cloud admission, ownership and recovery use the persisted Agent carrier."""
 
 import asyncio
+import json
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -142,6 +143,60 @@ async def test_native_publication_checks_bind_the_verified_snapshot(
     else:
         seal.assert_not_awaited()
     harness.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("execution_round", "generation", "matches"),
+    [(1, 0, True), (2, 1, True), (3, 2, True), (3, 1, False), (1, 1, False)],
+)
+async def test_native_validation_accepts_only_successive_fenced_continuation_rounds(
+    monkeypatch, execution_round, generation, matches
+):
+    pin = {"artifact_id": 1}
+    binding = {
+        "backend": "codex_app_server",
+        "operation_id": "operation",
+        "execution_round": 1,
+        "resume_count": 0,
+        "runtime_pin": pin,
+        "checkpoint_session_id": 30,
+    }
+    monkeypatch.setattr(
+        ConversationCheckpointService,
+        "_load_runtime_binding",
+        AsyncMock(return_value=binding),
+    )
+    task = SimpleNamespace(
+        id=2,
+        billing_operation_id="operation",
+        execution_round=execution_round,
+        resume_count=generation,
+        ai_config_snapshot=json.dumps({"pin": pin}),
+        iteration_count=1,
+    )
+    row = SimpleNamespace(
+        task_id=2,
+        role_name="agent",
+        status="completed",
+        iteration_number=1,
+        result_payload=json.dumps(
+            {
+                "success": True,
+                "outcome": "success",
+                "summary": "Updated docs",
+                "modified_files": ["docs/smoke.md"],
+                "risk_level": "medium",
+                "test_result": "",
+                "tool_calls_count": 1,
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+            }
+        ),
+    )
+    db = SimpleNamespace(get=AsyncMock(return_value=row))
+    recovered = await cloud_publication._completed_native_session(db, task)
+    assert (recovered is not None) is matches
 
 
 @pytest.mark.asyncio
