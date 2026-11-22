@@ -59,7 +59,9 @@ sql_runtime = runtime_fixture
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["passed", "failed", "changed", "unreceipted"])
+@pytest.mark.parametrize(
+    "case", ["passed", "failed", "changed", "unreceipted", "resumed", "drifted"]
+)
 async def test_native_publication_checks_bind_the_verified_snapshot(
     monkeypatch, tmp_path, case
 ):
@@ -80,41 +82,65 @@ async def test_native_publication_checks_bind_the_verified_snapshot(
     monkeypatch.setattr(
         cloud_publication, "create_harness_runtime", Mock(return_value=harness)
     )
-    original = SimpleNamespace(path="docs/smoke.md", content="verified")
-    after = (
-        SimpleNamespace(path=original.path, content="modified while testing")
-        if case == "changed"
-        else original
+    seal = AsyncMock()
+    monkeypatch.setattr(cloud_publication, "_seal_native_workspace", seal)
+    original = cloud_publication._ApiCommitChange(
+        "docs/smoke.md", "100644", b"verified"
     )
+    drifted = cloud_publication._ApiCommitChange(
+        original.path, original.mode, b"modified"
+    )
+    after = drifted if case == "changed" else original
+    before = drifted if case == "drifted" else original
     publisher = SimpleNamespace(
-        _collect_changes_for_api_commit=AsyncMock(side_effect=[[original], [after]])
+        _collect_changes_for_api_commit=AsyncMock(side_effect=[[before], [after]])
     )
     task = SimpleNamespace(id=19)
     workspace = tmp_path / "owner" / "repo"
     workspace.mkdir(parents=True)
-    context = ToolContext(str(workspace), AgentTeamWorkspaceService(tmp_path))
+    context = ToolContext(
+        str(workspace),
+        AgentTeamWorkspaceService(tmp_path),
+        execution_runner=SimpleNamespace(workspace_key="fixture-workspace"),
+    )
     files = ["other.md"] if case == "unreceipted" else [original.path]
     verify = cloud_publication.verify_native_workspace_before_publication
-    if case == "passed":
-        assert await verify(task, publisher, context, files) == (
+    if case in {"resumed", "drifted"}:
+        recovery = SimpleNamespace(
+            workspace_identity="fixture-workspace",
+            digest=cloud_publication._workspace_digest([original]),
+        )
+    else:
+        recovery = None
+    if case in {"passed", "resumed"}:
+        assert await verify(task, publisher, context, files, recovery=recovery) == (
             [original],
             (check.id,),
         )
-    elif case == "unreceipted":
-        with pytest.raises(RuntimeBindingConflict, match="Git receipts"):
-            await verify(task, publisher, context, files)
+    elif case in {"unreceipted", "drifted"}:
+        with pytest.raises(
+            RuntimeBindingConflict,
+            match="Git receipts"
+            if case == "unreceipted"
+            else "changed after checkpointing",
+        ):
+            await verify(task, publisher, context, files, recovery=recovery)
     else:
         with pytest.raises(
             HookFailure,
             match="changed files" if case == "changed" else "hook_command_failed",
         ):
             await verify(task, publisher, context, files)
-    if case == "unreceipted":
+    if case in {"unreceipted", "drifted"}:
         hooks.emit.assert_not_awaited()
     else:
         hooks.emit.assert_awaited_once_with(
             "before_finish", context, plan=plan, workspace_locked=True
         )
+    if case in {"passed", "failed", "changed"}:
+        seal.assert_awaited_once_with(task, [original])
+    else:
+        seal.assert_not_awaited()
     harness.close.assert_awaited_once()
 
 
@@ -494,6 +520,50 @@ async def test_pause_then_continue_creates_new_receipt_for_same_checkpoint(
             db, manual_dispatch_receipt_id(task.billing_operation_id), task.id
         )
         assert old is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_proof", [False, True])
+async def test_waiting_native_validation_can_resume_only_with_its_original_proof(
+    sql_runtime, source, monkeypatch, has_proof
+):
+    factory, _, _ = sql_runtime
+    user = {"user_id": 1, "sub": "owner1", "role": "user"}
+    proof = AsyncMock(return_value=object() if has_proof else None)
+    monkeypatch.setattr(cloud_publication, "load_native_validation_checkpoint", proof)
+    async with factory() as db:
+        billing = BillingService(db)
+        await billing.grant(1, "20", "cloud-validation-funding")
+        await db.commit()
+        task_id = await cloud_tasks.create_cloud_task(
+            db,
+            user,
+            request_id=uuid4(),
+            repo_full_name="Owner1/Project",
+            goal="Check docs",
+        )
+        task = await db.get(AgentTeamTask, task_id)
+        operation_id = task.billing_operation_id
+        task.ai_config_snapshot = "{}"
+        task.status = "waiting_human"
+        task.current_phase = "waiting_human"
+        task.failed_phase = "validating"
+        await billing.finish_operation(operation_id, "completed")
+        await db.commit()
+        if not has_proof:
+            with pytest.raises(
+                cloud_tasks.CloudTaskError, match="cloud_task_cannot_continue"
+            ):
+                await cloud_tasks.continue_cloud_task(db, task, user)
+            assert task.status == "waiting_human"
+            return
+        await cloud_tasks.continue_cloud_task(db, task, user)
+        assert task.status == "queued" and task.current_phase == "resuming_validation"
+        assert task.billing_operation_id == operation_id and task.resume_count == 1
+        receipt = await db.get(
+            WebhookExecutionReceipt, manual_dispatch_receipt_id(operation_id, 1)
+        )
+        assert receipt.source["resume"] is True
 
 
 @pytest.mark.asyncio

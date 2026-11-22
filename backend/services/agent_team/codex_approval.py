@@ -146,6 +146,33 @@ async def pending_approval(
     )
 
 
+async def approved_file_additions(
+    db: AsyncSession, binding: dict
+) -> dict[str, bytes] | None:
+    """Recover exact additions from complete, accepted native approval previews."""
+    rows = await db.scalars(
+        select(AgentTeamToolCall).where(
+            AgentTeamToolCall.session_id == binding["checkpoint_session_id"],
+            AgentTeamToolCall.name == _TOOL,
+        )
+    )
+    additions: dict[str, bytes] = {}
+    for row in rows:
+        record = _record(row, binding)
+        if (
+            record is None
+            or record.preview.limited_preview
+            or row.status != "approved"
+            or row.result_message_id is None
+        ):
+            return None
+        for change in record.preview.files:
+            if change.kind != "add" or change.move_path or change.path in additions:
+                return None
+            additions[change.path] = change.diff.encode()
+    return additions or None
+
+
 async def decide_approval(
     db: AsyncSession,
     task: AgentTeamTask,

@@ -344,7 +344,8 @@ async def create_cloud_task(
                 selection = await codex_runtime.admit(db, runtime)
             except CatalogError as exc:
                 code = (
-                    exc.code if exc.code.startswith("cloud_task_codex_")
+                    exc.code
+                    if exc.code.startswith("cloud_task_codex_")
                     else "cloud_task_codex_unavailable"
                 )
                 raise CloudTaskError(exc.status, code) from exc
@@ -474,10 +475,14 @@ async def continue_cloud_task(
         _check_and_consume_agent_quota,
     )
 
+    validation_blocked = (
+        not restart
+        and task.status == "waiting_human"
+        and task.failed_phase == "validating"
+    )
     if (
-        task.status not in {"paused", "failed", "cancelled"}
-        or task.failed_phase == "publication_unknown"
-    ):
+        not validation_blocked and task.status not in {"paused", "failed", "cancelled"}
+    ) or task.failed_phase == "publication_unknown":
         raise CloudTaskError(409, "cloud_task_cannot_continue")
     if task.pr_number and (
         restart
@@ -505,7 +510,18 @@ async def continue_cloud_task(
         )
     ):
         raise CloudTaskError(409, "cloud_task_scope_changed")
-    has_checkpoint = (
+    resume_validation = False
+    if not restart and task.ai_config_snapshot:
+        from backend.services.agent_team.cloud_publication import (
+            load_native_validation_checkpoint,
+        )
+
+        resume_validation = (
+            await load_native_validation_checkpoint(db, task) is not None
+        )
+    if validation_blocked and not resume_validation:
+        raise CloudTaskError(409, "cloud_task_cannot_continue")
+    has_checkpoint = resume_validation or (
         not restart
         and bool(task.workspace_path and task.branch_name)
         and await db.scalar(
@@ -519,8 +535,16 @@ async def continue_cloud_task(
         is not None
     )
     use_previous_admission = bool(op is not None and not restart)
+    if resume_validation and not use_previous_admission:
+        raise CloudTaskError(409, "cloud_task_cannot_continue")
     task.status = AgentTeamTaskStatus.QUEUED.value
-    task.current_phase = "resuming" if has_checkpoint else None
+    task.current_phase = (
+        "resuming_validation"
+        if resume_validation
+        else "resuming"
+        if has_checkpoint
+        else None
+    )
     task.resume_count = (task.resume_count or 0) + 1
     task.error_message = None
     task.failed_phase = None

@@ -602,7 +602,11 @@ function AgentDetail({ id }: { id: string }) {
             </button>
           )}
         {((["failed", "cancelled"].includes(task.status) && task.branch_name) ||
-          (cloud && task.status === "paused")) &&
+          (cloud &&
+            (task.status === "paused" ||
+              (task.status === "waiting_human" &&
+                task.failed_phase === "validating" &&
+                runtime?.backend === "codex_app_server")))) &&
           (!cloud || (!task.pr_number && !publicationUnknown)) && (
             <button
               className="button"

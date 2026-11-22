@@ -51,11 +51,15 @@ from backend.services.agent_team.execution import (
     ExecutionRunner,
     LocalExecutionRunner,
 )
+from backend.services.agent_team.fullstack_expert import FullStackResult
 from backend.services.agent_team.git_workspace_service import (
     AgentTeamGitWorkspaceService,
     StalePRHeadError,
 )
-from backend.services.agent_team.iteration_loop import IterationLoopService
+from backend.services.agent_team.iteration_loop import (
+    IterationLoopService,
+    IterationOutcome,
+)
 from backend.services.agent_team.lifecycle_hooks import HookFailure
 from backend.services.agent_team.pr_service import AgentTeamPRService
 from backend.services.agent_team.sandbox_client import create_ready_execution_runner
@@ -160,7 +164,11 @@ def _runtime_failure_fields(outcome) -> dict[str, str]:
 
 
 def _native_checkpoint(
-    task: AgentTeamTask, workspace_path: str, *, fresh: bool = False, cloning: bool = False
+    task: AgentTeamTask,
+    workspace_path: str,
+    *,
+    fresh: bool = False,
+    cloning: bool = False,
 ) -> ConversationCheckpointService:
     ownership = current_service_execution_ownership("agent")
     if ownership is None:
@@ -386,6 +394,7 @@ class AgentTeamWorker:
             is_cloud = task.source_type == AgentTeamSourceType.CLOUD.value
             cloud_reference = None
             native_agent_factory = None
+            native_validation = None
             if is_cloud:
                 from backend.services.agent_team.cloud_tasks import (
                     require_cloud_task_scope,
@@ -399,9 +408,31 @@ class AgentTeamWorker:
                 if snapshot := getattr(task, "ai_config_snapshot", None):
                     selection = CloudCodexSelection.model_validate_json(snapshot)
                     if self.cloud_codex_runtime is None:
-                        raise RuntimeBindingConflict("Cloud Codex deployment is unavailable")
+                        raise RuntimeBindingConflict(
+                            "Cloud Codex deployment is unavailable"
+                        )
+                    if task.current_phase == "resuming_validation":
+                        from backend.services.agent_team.cloud_publication import (
+                            load_native_validation_checkpoint,
+                        )
+
+                        if not resume:
+                            raise RuntimeBindingConflict(
+                                "Expected a native validation continuation"
+                            )
+                        async with db_module.async_session() as db:
+                            native_validation = await load_native_validation_checkpoint(
+                                db, task
+                            )
+                        if native_validation is None:
+                            raise RuntimeBindingConflict(
+                                "Native validation checkpoint is unavailable"
+                            )
+                        await self.cloud_codex_runtime.resolve(selection)
                     native_agent_factory = partial(
-                        CloudCodexAgent, runtime=self.cloud_codex_runtime, selection=selection
+                        CloudCodexAgent,
+                        runtime=self.cloud_codex_runtime,
+                        selection=selection,
                     )
                 if task.pr_number is not None:
                     from backend.services.agent_team.cloud_ci_repair import (
@@ -409,11 +440,12 @@ class AgentTeamWorker:
                     )
 
                     ci_rule = await load_ci_repair_rule(task)
-            (
-                skills_summary,
-                skills_context,
-                _skills_snapshot,
-            ) = await load_skills_context()
+            if native_validation is None:
+                (
+                    skills_summary,
+                    skills_context,
+                    _skills_snapshot,
+                ) = await load_skills_context()
 
             # ── Phase 1: CLONING ──
             await self._update_task(
@@ -529,51 +561,72 @@ class AgentTeamWorker:
                 )
                 return task_id
 
-            # ── Phase 2: EDITING + SELF_REVIEWING (迭代循环) ──
-            await self._update_task(
-                task_id,
-                status=AgentTeamTaskStatus.EDITING.value,
-                current_phase="editing",
-            )
+            if native_validation is None:
+                # ── Phase 2: EDITING + SELF_REVIEWING (迭代循环) ──
+                await self._update_task(
+                    task_id,
+                    status=AgentTeamTaskStatus.EDITING.value,
+                    current_phase="editing",
+                )
 
-            sakura_info = await load_sakura_memory(repo_owner, repo_name)
-            task_context = build_agent_task_summary(task.summary or "")
-            reference_context = (
-                cloud_reference
-                if cloud_reference is not None
-                else await self._load_task_reference_context(task)
-            )
+                sakura_info = await load_sakura_memory(repo_owner, repo_name)
+                task_context = build_agent_task_summary(task.summary or "")
+                reference_context = (
+                    cloud_reference
+                    if cloud_reference is not None
+                    else await self._load_task_reference_context(task)
+                )
 
-            checkpoint = _native_checkpoint(task, str(workspace), fresh=not resume, cloning=True)
-            resume_cursor = await checkpoint.get_resume_cursor() if resume else None
-            native_options = (
-                {"native_agent_factory": native_agent_factory} if native_agent_factory else {}
-            )
-            loop_service = IterationLoopService(
-                workspace,
-                workspace_service=git_service.workspace_service,
-                task_id=task_id,
-                checkpoint=checkpoint,
-                resume_cursor=resume_cursor,
-                resume_index=task.resume_count or 0,
-                execution_runner=execution_runner,
-                **native_options,
-            )
-            outcome = await loop_service.run(
-                task_title=task.title,
-                task_summary=task_context,
-                source_type=task.source_type,
-                source_issue_number=task.source_issue_number,
-                sakura_memory=sakura_info["text"],
-                skills_summary=skills_summary,
-                skills_context=skills_context,
-                reference_context=reference_context,
-                dependency_setup=getattr(git_service, "dependency_setup_report", None),
-                github_repo=sakura_info["github_repo"],
-                sakura_ref=sakura_info["sakura_ref"],
-                cancel_check=cancel_event.is_set,
-                cancel_event=cancel_event,
-            )
+                checkpoint = _native_checkpoint(
+                    task, str(workspace), fresh=not resume, cloning=True
+                )
+                resume_cursor = await checkpoint.get_resume_cursor() if resume else None
+                native_options = (
+                    {"native_agent_factory": native_agent_factory}
+                    if native_agent_factory
+                    else {}
+                )
+                loop_service = IterationLoopService(
+                    workspace,
+                    workspace_service=git_service.workspace_service,
+                    task_id=task_id,
+                    checkpoint=checkpoint,
+                    resume_cursor=resume_cursor,
+                    resume_index=task.resume_count or 0,
+                    execution_runner=execution_runner,
+                    **native_options,
+                )
+                outcome = await loop_service.run(
+                    task_title=task.title,
+                    task_summary=task_context,
+                    source_type=task.source_type,
+                    source_issue_number=task.source_issue_number,
+                    sakura_memory=sakura_info["text"],
+                    skills_summary=skills_summary,
+                    skills_context=skills_context,
+                    reference_context=reference_context,
+                    dependency_setup=getattr(
+                        git_service, "dependency_setup_report", None
+                    ),
+                    github_repo=sakura_info["github_repo"],
+                    sakura_ref=sakura_info["sakura_ref"],
+                    cancel_check=cancel_event.is_set,
+                    cancel_event=cancel_event,
+                )
+            else:
+                result = native_validation.result
+                outcome = IterationOutcome(
+                    success=True,
+                    reason=result.summary,
+                    iterations=native_validation.iteration,
+                    fullstack_result=FullStackResult(
+                        **result.model_dump(exclude={"workspace_digest", "outcome"})
+                    ),
+                    modified_files=result.modified_files,
+                    total_tool_calls=result.tool_calls_count,
+                    prompt_tokens=result.prompt_tokens,
+                    completion_tokens=result.completion_tokens,
+                )
 
             # Provider receipts already settled parent/child usage atomically.
             # A resumed result is a report, never another accounting increment.
@@ -601,15 +654,16 @@ class AgentTeamWorker:
                 )
                 return task_id
 
-            # ── 记录迭代 ──
-            await self._save_iteration(
-                task_id=task_id,
-                iteration_number=outcome.iterations,
-                fullstack_result=outcome.fullstack_result,
-                review_result=outcome.review_result,
-                modified_files=outcome.modified_files,
-                workspace=workspace,
-            )
+            if native_validation is None:
+                # ── 记录迭代 ──
+                await self._save_iteration(
+                    task_id=task_id,
+                    iteration_number=outcome.iterations,
+                    fullstack_result=outcome.fullstack_result,
+                    review_result=outcome.review_result,
+                    modified_files=outcome.modified_files,
+                    workspace=workspace,
+                )
 
             await self._update_task(
                 task_id,
@@ -678,10 +732,15 @@ class AgentTeamWorker:
                         cancel_event=cancel_event,
                     )
                     try:
-                        verified_changes, passed_workspace_checks = (
-                            await verify_native_workspace_before_publication(
-                                task, pr_service, context, outcome.modified_files
-                            )
+                        (
+                            verified_changes,
+                            passed_workspace_checks,
+                        ) = await verify_native_workspace_before_publication(
+                            task,
+                            pr_service,
+                            context,
+                            outcome.modified_files,
+                            recovery=native_validation,
                         )
                     except HookFailure as exc:
                         await self._update_task(
@@ -704,15 +763,17 @@ class AgentTeamWorker:
                 )
 
                 fallback_msg = self._build_commit_message(task, outcome)
-                commit_message = await pr_service.generate_commit_message(
-                    task_title=task.title,
-                    task_summary=task.summary or "",
-                    modified_files=outcome.modified_files or [],
-                    fullstack_summary=outcome.fullstack_result.summary
-                    if outcome.fullstack_result
-                    else "",
-                    fallback_message=fallback_msg,
-                )
+                commit_message = fallback_msg
+                if native_validation is None:
+                    commit_message = await pr_service.generate_commit_message(
+                        task_title=task.title,
+                        task_summary=task.summary or "",
+                        modified_files=outcome.modified_files or [],
+                        fullstack_summary=outcome.fullstack_result.summary
+                        if outcome.fullstack_result
+                        else "",
+                        fallback_message=fallback_msg,
+                    )
                 if commit_message == fallback_msg:
                     logger.info(
                         "Agent commit message: 使用 fallback 模板 (AI 生成未返回)"
@@ -851,43 +912,50 @@ class AgentTeamWorker:
                     source_issue_number=task.source_issue_number,
                 )
 
-                # AI 生成 PR body
-                pr_body = await pr_service.generate_pr_body(
-                    task_title=task.title,
-                    task_summary=task.summary or "",
-                    fullstack_analysis=fullstack_analysis,
-                    review_summary=outcome.review_result.summary
-                    if outcome.review_result
-                    else "",
-                    review_verdict=outcome.review_result.verdict
-                    if outcome.review_result
-                    else "",
-                    review_score=outcome.review_result.score
-                    if outcome.review_result
-                    else 0,
-                    review_findings=[
-                        {"severity": f.severity, "file": f.file, "message": f.message}
-                        for f in (outcome.review_result.findings or [])
-                    ]
-                    if outcome.review_result
-                    else [],
-                    modified_files=outcome.modified_files,
-                    iteration_count=outcome.iterations,
-                    source_type=task.source_type,
-                    source_issue_number=task.source_issue_number,
-                    diff_summary=diff_summary,
-                    fallback_body=fallback_body,
-                )
+                pr_body = fallback_body
+                pr_title = task.title
+                if native_validation is None:
+                    # AI 生成 PR body
+                    pr_body = await pr_service.generate_pr_body(
+                        task_title=task.title,
+                        task_summary=task.summary or "",
+                        fullstack_analysis=fullstack_analysis,
+                        review_summary=outcome.review_result.summary
+                        if outcome.review_result
+                        else "",
+                        review_verdict=outcome.review_result.verdict
+                        if outcome.review_result
+                        else "",
+                        review_score=outcome.review_result.score
+                        if outcome.review_result
+                        else 0,
+                        review_findings=[
+                            {
+                                "severity": f.severity,
+                                "file": f.file,
+                                "message": f.message,
+                            }
+                            for f in (outcome.review_result.findings or [])
+                        ]
+                        if outcome.review_result
+                        else [],
+                        modified_files=outcome.modified_files,
+                        iteration_count=outcome.iterations,
+                        source_type=task.source_type,
+                        source_issue_number=task.source_issue_number,
+                        diff_summary=diff_summary,
+                        fallback_body=fallback_body,
+                    )
 
-                pr_title = await pr_service.generate_pr_title(
-                    task_title=task.title,
-                    task_summary=task.summary or "",
-                    modified_files=outcome.modified_files,
-                    review_verdict=outcome.review_result.verdict
-                    if outcome.review_result
-                    else "",
-                    issue_number=task.source_issue_number,
-                )
+                    pr_title = await pr_service.generate_pr_title(
+                        task_title=task.title,
+                        task_summary=task.summary or "",
+                        modified_files=outcome.modified_files,
+                        review_verdict=outcome.review_result.verdict
+                        if outcome.review_result
+                        else "",
+                        issue_number=task.source_issue_number,
+                    )
 
                 publication_options = {}
                 if is_cloud:
@@ -907,7 +975,9 @@ class AgentTeamWorker:
                     if not validation:
                         validation.append("No test result was reported.")
                     pr_body += "\n\n### Validation\n" + "\n\n".join(validation)
-                    pr_body += f"\n\nCloud task #{task_id} · base `{task.base_commit_sha}`."
+                    pr_body += (
+                        f"\n\nCloud task #{task_id} · base `{task.base_commit_sha}`."
+                    )
                     if task.source_issue_number:
                         pr_body += f"\n\nRefs #{task.source_issue_number}"
                     pr_body += f"\n\n{cloud_publication_marker(task)}"
@@ -1902,7 +1972,12 @@ class AgentTeamWorker:
                     AgentTeamUserPrompt.task_id == task_id,
                     AgentTeamUserPrompt.status.in_(("pending", "sending")),
                 )
-                .values(status=case((AgentTeamUserPrompt.status == "sending", "unconfirmed"), else_="expired"))
+                .values(
+                    status=case(
+                        (AgentTeamUserPrompt.status == "sending", "unconfirmed"),
+                        else_="expired",
+                    )
+                )
             )
             await session.commit()
 
