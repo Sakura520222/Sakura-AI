@@ -383,8 +383,8 @@ async def set_pi_turn_approval(
         or conversation.active_until <= now_utc()
     ):
         raise ChatError(409, "chat_interrupted")
-    updated = await db.execute(
-        update(ChatTurn)
+    turn = await db.scalar(
+        select(ChatTurn)
         .where(
             ChatTurn.id == turn_id,
             ChatTurn.conversation_id == conversation_id,
@@ -392,10 +392,14 @@ async def set_pi_turn_approval(
             ChatTurn.codex_image_digest.is_(None),
             ChatTurn.runtime_pin.is_(None),
         )
-        .values(approval_mode=approval_mode)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if updated.rowcount != 1:
+    if turn is None:
         raise ChatError(409, "chat_interrupted")
+    if turn.approval_mode != approval_mode:
+        turn.approval_mode = approval_mode
+        await _interrupt_action_reviews(db, turn_id)
     await db.commit()
 
 
@@ -860,11 +864,18 @@ async def _review_claimed_action(
         failure = {"error": error}
         with CancelScope(shield=True):
             await db.rollback()
-            await db.execute(
+            updated = await db.execute(
                 update(ChatAction)
                 .where(ChatAction.id == action_id, ChatAction.status == "reviewing")
                 .values(status="failed", result=failure, finished_at=now_utc())
             )
+            if updated.rowcount == 0:
+                stored = await db.get(ChatAction, action_id, populate_existing=True)
+                if stored is not None and stored.result == {
+                    "error": _REVIEW_INTERRUPTED
+                }:
+                    error = _REVIEW_INTERRUPTED
+                    failure = stored.result
             await db.commit()
         if not isinstance(exc, Exception) or isinstance(exc, ReviewCancelledError):
             raise

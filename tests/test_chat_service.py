@@ -1034,7 +1034,9 @@ async def test_native_pi_approval_modes_use_the_same_owned_action_receipt(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", [None, "mode", "repository"])
+@pytest.mark.parametrize(
+    "change", [None, "same_mode", "mode", "mode_round_trip", "repository"]
+)
 async def test_pi_ai_review_reuses_intent_and_rechecks_live_authority(
     chat_db, monkeypatch, change
 ):
@@ -1085,23 +1087,27 @@ async def test_pi_ai_review_reuses_intent_and_rechecks_live_authority(
                 )
                 assert duplicate["status"] == "reviewing" and performer.call_count == 0
                 async with chat_db() as db:
-                    if change == "mode":
+                    if change in {"mode", "mode_round_trip"}:
                         await chat_service.set_pi_turn_approval(
                             db, conversation, turn.id, USER["user_id"], "ask"
+                        )
+                    if change in {"same_mode", "mode_round_trip"}:
+                        await chat_service.set_pi_turn_approval(
+                            db, conversation, turn.id, USER["user_id"], "auto"
                         )
             finally:
                 release.set()
                 settled = await first
     assert settled["action_id"] == duplicate["action_id"]
     review.assert_awaited_once()
-    if change is None:
+    if change in {None, "same_mode"}:
         assert settled["status"] == "completed"
         performer.assert_called_once_with(repo, name, arguments)
     else:
         assert settled["status"] == "failed"
         assert settled["result"]["error"] == (
             "chat_action_review_interrupted"
-            if change == "mode"
+            if change in {"mode", "mode_round_trip"}
             else "chat_repository_changed"
         )
         performer.assert_not_called()
