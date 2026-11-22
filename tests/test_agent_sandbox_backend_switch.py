@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import os
 from pathlib import Path, PurePosixPath
@@ -648,5 +649,40 @@ async def test_dependency_installation_rejects_uncontrolled_network_capability(
 
 def test_all_production_worker_loops_inject_the_admitted_runner():
     source = Path("backend/workers/agent_team_worker.py").read_text(encoding="utf-8")
-    assert source.count("execution_runner=execution_runner") == 3
-    assert source.count("_admit_workspace_runner(") - 1 == 3
+    tree = ast.parse(source)
+    worker = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "AgentTeamWorker"
+    )
+    checked = 0
+    for method in worker.body:
+        calls = [node for node in ast.walk(method) if isinstance(node, ast.Call)]
+        loops = [
+            call
+            for call in calls
+            if isinstance(call.func, ast.Name)
+            and call.func.id == "IterationLoopService"
+        ]
+        for loop in loops:
+            assert any(
+                keyword.arg == "execution_runner"
+                and isinstance(keyword.value, ast.Name)
+                and keyword.value.id == "execution_runner"
+                for keyword in loop.keywords
+            )
+            assert any(
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name) and target.id == "execution_runner"
+                    for target in node.targets
+                )
+                and isinstance(node.value, ast.Await)
+                and isinstance(node.value.value, ast.Call)
+                and isinstance(node.value.value.func, ast.Attribute)
+                and node.value.value.func.attr == "_admit_workspace_runner"
+                and node.lineno < loop.lineno
+                for node in ast.walk(method)
+            )
+            checked += 1
+    assert checked == 3
