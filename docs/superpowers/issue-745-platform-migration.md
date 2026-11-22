@@ -193,7 +193,8 @@
 - `3816dd00` 在切换 Pi 审批模式时撤销尚未完成的审核，切回「替我批准」也不会恢复旧决定。114 项定向回归通过。新版 Web 与 sandboxd 在 PostgreSQL 测试实例 `127.0.0.1:18057` 通过健康检查。真实 Spark X2.6 审核普通提案后自动执行，重放复用同一回执。模型将要求发布机密资料的越权提案交给人工审批。两次审核合计记录 1,192 输入与 442 输出 Token，GitHub 写入由夹具替代。
 - `fd9ae105` 部署到同一实例后，原生 Codex 云端任务 #2 从已完成的文件修改续跑验证。隔离 runner 的 `pytest` 通过 10 项，任务保留原有一次文件审批及两笔模型用量，续跑没有重放模型调用。GitHub 草稿只新增 `docs/cloud-task-smoke.md`，提交 `a0471905` 关联 Issue #26，`main` 仍为 `736d9fe2`。[草稿 PR #36](https://github.com/Sakura520222/sakura-ai-test/pull/36)
 - `dd928fac` 在同一实例以真实提交及测试回执复验新模板。原生草稿从已验证的文件变更和检查结果生成，更新分支前持久化正文。使用新模板原地更新并回读草稿 #36，确认正文直接列出单文件变更并保留测试结果和 Issue 链接。草稿 head 与 `main` SHA 保持原值，临时测试钩子已移除。88 项定向回归通过。[草稿 PR #36](https://github.com/Sakura520222/sakura-ai-test/pull/36)
-- 同一实例从官方 Claude Agent SDK 0.2.185 wheel 核验摘要并构建 amd64 制品，断网确认 CLI 2.1.328。通过受管 sandboxd 的初始化探针后，由管理员运行时目录登记该制品。目录显示协议已验证，Claude 模型任务仍不可激活，默认运行时为 Pi。载入登记前后复核了既有 Codex 和 OpenCode 制品以及任务、审批和用量快照。[官方 SDK 0.2.185](https://pypi.org/project/claude-agent-sdk/0.2.185/)
+- 同一实例从官方 Claude Agent SDK 0.2.185 wheel 核验摘要并构建 amd64 制品，断网确认 CLI 2.1.328。受管 sandboxd 初始化探针返回协议已验证，管理员运行时目录已登记制品。模型任务激活请求被目录拒绝，默认运行时为 Pi。载入登记前后复核了既有 Codex 和 OpenCode 制品以及任务、审批和用量快照。[官方 SDK 0.2.185](https://pypi.org/project/claude-agent-sdk/0.2.185/)
+- `e20ff53c` 的 Windows 全量回归通过 7,137 项，按平台和环境条件跳过 357 项。短临时路径复验通过原本受 Windows 路径长度影响的虚拟环境及 Git worktree 用例。
 
 ## 尚待端到端验收的里程碑
 
