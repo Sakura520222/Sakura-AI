@@ -120,6 +120,7 @@ async def test_daemon_inspects_only_enrolled_images_and_separates_digest_types(
         content_digest=b"x" * 32,
         current=lambda: True,
         workspace_modes=workspace_modes,
+        executor_image_digest=None,
     )
     open_policy = SimpleNamespace(
         image_digest=_LOCAL_ID, content_digest=b"o" * 32, current=lambda: True

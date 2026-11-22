@@ -47,6 +47,7 @@ class RuntimeToolReply:
 
 ToolBatch = Callable[[list[Message]], Awaitable[list[RuntimeToolReply]]]
 ParallelTool = Callable[[str], bool]
+ToolPermission = Callable[[Message], Awaitable[bool | str]]
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,7 @@ class PlatformRuntime(Protocol):
         ],
         invoke_tool: Callable[[Message], Awaitable[Message | RuntimeToolReply]],
         before_model: Callable[[], Awaitable[Message | None]] | None = None,
-        before_tool: Callable[[Message], Awaitable[bool]] | None = None,
+        before_tool: ToolPermission | None = None,
         max_turns: int | None = None,
         on_event: EventSink | None = None,
         refresh_tools: Callable[[], Awaitable[list[ToolDefinition]]] | None = None,
@@ -190,7 +191,7 @@ class PiRuntime:
         ],
         invoke_tool: Callable[[Message], Awaitable[Message | RuntimeToolReply]],
         before_model: Callable[[], Awaitable[Message | None]] | None = None,
-        before_tool: Callable[[Message], Awaitable[bool]] | None = None,
+        before_tool: ToolPermission | None = None,
         max_turns: int | None = None,
         on_event: EventSink | None = None,
         refresh_tools: Callable[[], Awaitable[list[ToolDefinition]]] | None = None,
@@ -387,15 +388,23 @@ class PiRuntime:
                     raise PlatformRuntimeError(
                         "Pi requested permission for an unadmitted tool call"
                     )
-                allowed = await before_tool(deepcopy(pending[ident]))
-                if type(allowed) is not bool:
+                decision = await before_tool(deepcopy(pending[ident]))
+                if type(decision) is not bool and not (
+                    isinstance(decision, str) and 0 < len(decision) <= 128
+                ):
                     raise PlatformRuntimeError(
                         "The platform returned an invalid tool permission"
                     )
+                allowed = decision is True
                 permissions[ident] = allowed
                 await _write_frame(
                     writer,
-                    {"type": "tool_permission", "id": ident, "allowed": allowed},
+                    {
+                        "type": "tool_permission",
+                        "id": ident,
+                        "allowed": allowed,
+                        **({"reason": decision} if isinstance(decision, str) else {}),
+                    },
                 )
             elif kind == "tool":
                 ids = event.get("ids")

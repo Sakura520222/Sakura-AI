@@ -9603,6 +9603,111 @@
         }
       }
     },
+    "/api/v1/agent/tasks/{task_id}/pi-approval": {
+      "get": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Get Pi Approval",
+        "operationId": "get_pi_approval_api_v1_agent_tasks__task_id__pi_approval_get",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodexApprovalStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/tasks/{task_id}/pi-approval/{approval_id}": {
+      "post": {
+        "tags": [
+          "Agent"
+        ],
+        "summary": "Respond To Pi Approval",
+        "operationId": "respond_to_pi_approval_api_v1_agent_tasks__task_id__pi_approval__approval_id__post",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          },
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Approval Id"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Csrf-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodexApprovalInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent/tasks/preview-from-issue": {
       "post": {
         "tags": [
@@ -14463,6 +14568,19 @@
         "title": "AccountSaveRequest",
         "description": "创建/更新账号请求 / Account create-or-update request."
       },
+      "ActionReview": {
+        "type": "string",
+        "enum": [
+          "allow",
+          "destructive",
+          "sensitive_data",
+          "security_boundary",
+          "shared_impact",
+          "explicit_authorization",
+          "inconclusive"
+        ],
+        "title": "ActionReview"
+      },
       "ActivateArtifact": {
         "properties": {
           "expected_revision": {
@@ -15504,6 +15622,22 @@
                 "type": "null"
               }
             ]
+          },
+          "approval_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "auto",
+                  "bypass"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Mode"
           }
         },
         "type": "object",
@@ -16516,6 +16650,11 @@
             },
             "type": "array",
             "title": "Approval Modes"
+          },
+          "commands": {
+            "type": "boolean",
+            "title": "Commands",
+            "default": false
           }
         },
         "type": "object",
@@ -16550,6 +16689,31 @@
         ],
         "title": "CloudCodexRequest"
       },
+      "CloudPiRequest": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "const": "pi",
+            "title": "Backend",
+            "default": "pi"
+          },
+          "approval_mode": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "auto",
+              "bypass"
+            ],
+            "title": "Approval Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "approval_mode"
+        ],
+        "title": "CloudPiRequest"
+      },
       "CloudTaskRuntimeOptions": {
         "properties": {
           "codex": {
@@ -16561,6 +16725,19 @@
                 "type": "null"
               }
             ]
+          },
+          "pi_approval_modes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "ask",
+                "auto",
+                "bypass"
+              ]
+            },
+            "type": "array",
+            "title": "Pi Approval Modes",
+            "default": []
           }
         },
         "type": "object",
@@ -16612,6 +16789,25 @@
         },
         "type": "object",
         "title": "CodexApprovalStatus"
+      },
+      "CodexCommandPreview": {
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "title": "Cwd"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cwd",
+          "command"
+        ],
+        "title": "CodexCommandPreview"
       },
       "CodexFilePreview": {
         "properties": {
@@ -16672,6 +16868,26 @@
           "limited_preview": {
             "type": "boolean",
             "title": "Limited Preview"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodexCommandPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PiToolPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "type": "integer",
@@ -17250,12 +17466,16 @@
           "runtime": {
             "anyOf": [
               {
+                "$ref": "#/components/schemas/CloudPiRequest"
+              },
+              {
                 "$ref": "#/components/schemas/CloudCodexRequest"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Runtime"
           }
         },
         "additionalProperties": false,
@@ -18827,6 +19047,36 @@
           "evidence"
         ],
         "title": "PaymentEventResolutionRequest"
+      },
+      "PiToolPreview": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "arguments": {
+            "type": "string",
+            "title": "Arguments"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "arguments",
+          "reason"
+        ],
+        "title": "PiToolPreview"
       },
       "PlanCreateRequest": {
         "properties": {

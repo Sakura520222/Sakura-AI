@@ -23,6 +23,8 @@ from backend.services.codex_workspace_approval import (
     InvalidWorkspaceApproval,
 )
 from sandboxer.src.sakura_ai_sandboxer.codex_approvals import (
+    CODEX_WORKSPACE_ENVIRONMENT_ID,
+    CODEX_WORKSPACE_EXEC_URL,
     NATIVE_APPROVAL_PARAMETERS,
     PROTECTED_TEXT_APPROVALS,
     CodexApprovalMode,
@@ -470,14 +472,34 @@ class CodexAppServerSession:
         return thread
 
     async def open_workspace_thread(
-        self, *, model: str, approval_mode: CodexApprovalMode
+        self,
+        *,
+        model: str,
+        approval_mode: CodexApprovalMode,
+        isolated_executor: bool = False,
     ) -> str:
         """Open a native editing thread within an externally isolated workspace."""
         self._require(_State.NEW)
         if not isinstance(approval_mode, CodexApprovalMode):
             raise ValueError("A native workspace approval mode is required")
-        workspace = CodexWorkspacePolicy(approval_mode)
+        workspace = CodexWorkspacePolicy(approval_mode, isolated_executor)
         await self._initialize(experimental_tools=True)
+        if isolated_executor:
+            try:
+                result = await self._request(
+                    "environment/add",
+                    {
+                        "environmentId": CODEX_WORKSPACE_ENVIRONMENT_ID,
+                        "execServerUrl": CODEX_WORKSPACE_EXEC_URL,
+                    },
+                )
+                if result:
+                    raise CodexProtocolError(
+                        "Invalid Codex execution environment acknowledgement"
+                    )
+            except BaseException:
+                self._mark_uncertain()
+                raise
         thread = await self._open_thread(model=model, workspace=workspace)
         self._workspace = workspace
         return thread
@@ -776,7 +798,13 @@ class CodexAppServerSession:
         status = None
         usage_observed = False
         workspace = (
-            CodexWorkspaceApprovals(self._thread_id, self._turn_id)
+            CodexWorkspaceApprovals(
+                self._thread_id,
+                self._turn_id,
+                environment_id=CODEX_WORKSPACE_ENVIRONMENT_ID
+                if self._workspace.isolated_executor
+                else None,
+            )
             if self._workspace is not None
             else None
         )

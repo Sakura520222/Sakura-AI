@@ -57,8 +57,8 @@ from backend.services import (
     chat_tools,
     github_write_service,
 )
+from backend.services.approval_review import ActionReview
 from backend.services.billing_context import get_billing_context
-from backend.services.chat_approval import ActionReview
 from backend.services.global_memory_service import (
     add_global_experience,
     revise_experience,
@@ -1111,6 +1111,69 @@ async def test_pi_ai_review_reuses_intent_and_rechecks_live_authority(
             else "chat_repository_changed"
         )
         performer.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "verdict", [ActionReview.ALLOW, ActionReview.SECURITY_BOUNDARY]
+)
+async def test_pi_auto_reviews_a_fresh_tool_call_instead_of_reusing_an_ask_prompt(
+    chat_db, monkeypatch, verdict
+):
+    conversation = await create(chat_db, repo=True)
+    repo = SimpleNamespace(full_name="owner/project", id=23)
+    monkeypatch.setattr(chat_tools, "open_repository", AsyncMock(return_value=repo))
+    perform = Mock(return_value={"number": 42})
+    monkeypatch.setattr(chat_tools, "perform_github_write", perform)
+    review = AsyncMock(return_value=verdict)
+    async with chat_db() as db:
+        turn = await chat_service.admit_turn(
+            db,
+            conversation_id=conversation,
+            user=USER,
+            request_id=str(uuid.uuid4()),
+            message="Open the requested issue.",
+            approval_mode="ask",
+        )
+    billing = chat_service.BillingContext(
+        USER["user_id"], turn.id, "chat", {"chat_turn_id": turn.id}
+    )
+    name = "propose_create_issue"
+    args = {"title": "Fixture", "body": "Details"}
+    with chat_service.bind_billing_context(billing):
+        async with chat_service.service_execution_scope("chat", admit_billing=False):
+            ask = await chat_service._admit_tool_action(
+                turn, repo, "one", name, args, review
+            )
+            assert ask["status"] == "approval_required"
+            async with chat_db() as db:
+                await chat_service.set_pi_turn_approval(
+                    db, conversation, turn.id, USER["user_id"], "auto"
+                )
+            assert (
+                await chat_service._admit_tool_action(
+                    turn, repo, "one", name, args, review
+                )
+                == ask
+            )
+            result = await chat_service._admit_tool_action(
+                turn, repo, "two", name, args, review
+            )
+            assert result["action_id"] == ask["action_id"]
+            again = await chat_service._admit_tool_action(
+                turn, repo, "three", name, args, review
+            )
+            assert again == result
+    review.assert_awaited_once()
+    if verdict == ActionReview.ALLOW:
+        assert result["status"] == "completed"
+        perform.assert_called_once_with(repo, name, args)
+    else:
+        assert result["status"] == "approval_required"
+        perform.assert_not_called()
+        async with chat_db() as db:
+            action = await db.get(ChatAction, ask["action_id"])
+            assert action.result == {"approval_reason": verdict.value}
 
 
 @pytest.mark.asyncio

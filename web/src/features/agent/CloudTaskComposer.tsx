@@ -8,14 +8,21 @@ import { useLocale } from "../../app/locale";
 import { Section } from "../../components/workflow/Workflow";
 
 type TaskIntent = Omit<components["schemas"]["CreateCloudTask"], "request_id">;
-type ApprovalMode = components["schemas"]["CloudCodexRequest"]["approval_mode"];
+type ApprovalMode = components["schemas"]["CloudPiRequest"]["approval_mode"];
 
-function isCodexSelectionError(error: unknown) {
-  if (!(error instanceof ApiError) || !error.body || typeof error.body !== "object") {
-    return false;
+function runtimeSelectionError(error: unknown) {
+  if (
+    !(error instanceof ApiError) ||
+    !error.body ||
+    typeof error.body !== "object"
+  ) {
+    return null;
   }
-  return "detail" in error.body && typeof error.body.detail === "string" &&
-    error.body.detail.startsWith("cloud_task_codex_");
+  const detail = "detail" in error.body && error.body.detail;
+  if (detail === "cloud_task_pi_unavailable") return "pi";
+  return typeof detail === "string" && detail.startsWith("cloud_task_codex_")
+    ? "codex"
+    : null;
 }
 
 export function CloudTaskComposer() {
@@ -23,7 +30,8 @@ export function CloudTaskComposer() {
   const navigate = useNavigate();
   const client = useQueryClient();
   const [useCodex, setUseCodex] = useState(false);
-  const [approval, setApproval] = useState<ApprovalMode | "">("");
+  const [piApproval, setPiApproval] = useState<ApprovalMode>("auto");
+  const [codexApproval, setCodexApproval] = useState<ApprovalMode | "">("");
   const runtimeOptions = useQuery({
     queryKey: ["cloud-task-runtime-options"],
     queryFn: ({ signal }) =>
@@ -33,8 +41,15 @@ export function CloudTaskComposer() {
       ),
   });
   const codex = runtimeOptions.isError ? null : runtimeOptions.data?.codex;
+  const piModes = runtimeOptions.isError
+    ? []
+    : (runtimeOptions.data?.pi_approval_modes ?? []);
+  const modes = useCodex ? (codex?.approval_modes ?? []) : piModes;
+  const selectedApproval = useCodex ? codexApproval : piApproval;
   const validApproval =
-    approval && codex?.approval_modes.includes(approval) ? approval : "";
+    selectedApproval && modes.includes(selectedApproval)
+      ? selectedApproval
+      : "";
   const request = useRef<{ intent: string; id: string } | null>(null);
   const submission = useMutation({
     mutationFn: (intent: TaskIntent) => {
@@ -52,13 +67,13 @@ export function CloudTaskComposer() {
       navigate(`/agent/${task_id}`);
     },
     onError: (error) => {
-      if (isCodexSelectionError(error)) void runtimeOptions.refetch();
+      if (runtimeSelectionError(error)) void runtimeOptions.refetch();
     },
   });
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (useCodex && !validApproval) return;
+    if (!validApproval) return;
     const form = new FormData(event.currentTarget);
     const issue = String(form.get("issue")).trim();
     submission.mutate({
@@ -66,39 +81,64 @@ export function CloudTaskComposer() {
       base_branch: String(form.get("branch")).trim() || null,
       issue_number: issue ? Number(issue) : null,
       goal: String(form.get("goal")).trim(),
-      ...(useCodex && validApproval && {
-        runtime: { backend: "codex_app_server", approval_mode: validApproval },
-      }),
+      runtime: {
+        backend: useCodex ? "codex_app_server" : "pi",
+        approval_mode: validApproval,
+      },
     });
   }
 
   const response = submission.error;
+  const runtimeError = runtimeSelectionError(response);
   const message =
-    isCodexSelectionError(response)
+    runtimeError === "codex"
       ? t(
           "Codex 工作区配置已变化。请重新选择可用的运行时。",
           "The Codex workspace configuration changed. Choose an available runtime.",
         )
-      : response instanceof ApiError && response.status === 403
-      ? t(
-          "请确认 GitHub App 已安装，且你有仓库的写入权限。",
-          "Check the GitHub App installation and your repository write access.",
-        )
-      : response instanceof ApiError && response.status === 429
-        ? t("当前账号的 Agent 配额已用完。", "Your Agent quota has been used.")
-        : response instanceof ApiError && [404, 422].includes(response.status)
+      : runtimeError === "pi"
+        ? t(
+            "Pi 当前不可用，请刷新运行时状态。",
+            "Pi is unavailable. Refresh the runtime status.",
+          )
+        : response instanceof ApiError && response.status === 403
           ? t(
-              "请检查仓库、分支和 Issue 是否有效。",
-              "Check the repository, branch, and issue.",
+              "请确认 GitHub App 已安装，且你有仓库的写入权限。",
+              "Check the GitHub App installation and your repository write access.",
             )
-          : t(
-              "任务提交失败。可以使用相同内容重试。",
-              "Submission failed. You can retry with the same details.",
-            );
+          : response instanceof ApiError && response.status === 429
+            ? t(
+                "当前账号的 Agent 配额已用完。",
+                "Your Agent quota has been used.",
+              )
+            : response instanceof ApiError &&
+                [404, 422].includes(response.status)
+              ? t(
+                  "请检查仓库、分支和 Issue 是否有效。",
+                  "Check the repository, branch, and issue.",
+                )
+              : t(
+                  "任务提交失败。可以使用相同内容重试。",
+                  "Submission failed. You can retry with the same details.",
+                );
   const approvalLabels = {
     ask: t("请求批准", "Request approval"),
     auto: t("替我批准", "Approve for me"),
     bypass: t("完全访问", "Full access"),
+  };
+  const piDescriptions = {
+    ask: t(
+      "Pi 会在执行写入或命令前请求批准。",
+      "Pi asks before writing files or running commands.",
+    ),
+    auto: t(
+      "AI 审核每项工作区操作。发现高风险或需要明确授权时才会请你批准。",
+      "AI reviews workspace operations and asks you only when it finds high risk or needs explicit authorization.",
+    ),
+    bypass: t(
+      "Pi 直接在任务沙箱内执行，无需批准。",
+      "Pi acts directly in the task sandbox without approval.",
+    ),
   };
 
   return (
@@ -142,66 +182,76 @@ export function CloudTaskComposer() {
           {t("任务目标", "Task goal")}
           <textarea name="goal" rows={4} required maxLength={12000} />
         </label>
-        {(codex || useCodex) && (
-          <div className="cloud-task-runtime">
-            <label>
-              {t("运行时", "Runtime")}
-              <select
-                value={useCodex ? "codex_app_server" : "pi"}
-                disabled={submission.isPending}
-                onChange={(event) => {
-                  const native = event.currentTarget.value === "codex_app_server";
-                  setUseCodex(native);
-                  setApproval(
-                    native
-                      ? (codex?.approval_modes.find((mode) => mode !== "bypass") ?? "")
-                      : "",
+        <div className="cloud-task-runtime">
+          <label>
+            {t("运行时", "Runtime")}
+            <select
+              value={useCodex ? "codex_app_server" : "pi"}
+              disabled={submission.isPending}
+              onChange={(event) => {
+                const native = event.currentTarget.value === "codex_app_server";
+                setUseCodex(native);
+                if (native && !codexApproval) {
+                  setCodexApproval(
+                    codex?.approval_modes.find((mode) => mode !== "bypass") ??
+                      "",
                   );
-                }}
-              >
-                <option value="pi">Pi</option>
-                <option value="codex_app_server" disabled={!codex}>
-                  {codex ? `Codex ${codex.version}` : "Codex"}
+                }
+              }}
+            >
+              <option value="pi" disabled={piModes.length === 0}>
+                Pi
+              </option>
+              <option value="codex_app_server" disabled={!codex}>
+                {codex ? `Codex ${codex.version}` : "Codex"}
+              </option>
+            </select>
+          </label>
+          <label>
+            {t("审批模式", "Approval mode")}
+            <select
+              value={validApproval}
+              disabled={modes.length === 0 || submission.isPending}
+              required
+              aria-describedby="cloud-task-approval-help"
+              onChange={(event) => {
+                const mode = event.currentTarget.value;
+                if (mode === "ask" || mode === "auto" || mode === "bypass") {
+                  if (useCodex) setCodexApproval(mode);
+                  else setPiApproval(mode);
+                }
+              }}
+            >
+              <option value="" disabled>
+                {t("选择审批模式", "Choose approval mode")}
+              </option>
+              {modes.map((mode) => (
+                <option key={mode} value={mode}>
+                  {approvalLabels[mode]}
                 </option>
-              </select>
-            </label>
-            {useCodex && (
-              <>
-                <label>
-                  {t("审批模式", "Approval mode")}
-                  <select
-                    value={validApproval}
-                    disabled={!codex || submission.isPending}
-                    required
-                    aria-describedby="cloud-task-codex-help"
-                    onChange={(event) => {
-                      const mode = event.currentTarget.value;
-                      setApproval(
-                        mode === "ask" || mode === "auto" || mode === "bypass" ? mode : "",
-                      );
-                    }}
-                  >
-                    <option value="" disabled>
-                      {t("选择审批模式", "Choose approval mode")}
-                    </option>
-                    {codex?.approval_modes.map((mode) => (
-                      <option key={mode} value={mode}>
-                        {approvalLabels[mode]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <p id="cloud-task-codex-help">
-                  {!codex
+              ))}
+            </select>
+          </label>
+          <p id="cloud-task-approval-help" aria-live="polite">
+            {runtimeOptions.isPending
+              ? t("正在检查运行时。", "Checking available runtimes.")
+              : !useCodex
+                ? validApproval
+                  ? piDescriptions[validApproval]
+                  : t(
+                      "Pi 当前不可用，请刷新运行时状态。",
+                      "Pi is unavailable. Refresh the runtime status.",
+                    )
+                : !codex
+                  ? t(
+                      "当前 Codex 不可用。请选择可用的运行时。",
+                      "Codex is unavailable. Choose an available runtime.",
+                    )
+                  : validApproval === "ask"
                     ? t(
-                        "当前 Codex 不可用。请选择可用的运行时。",
-                        "Codex is unavailable. Choose an available runtime.",
+                        "Codex 会在写入文件前请求批准。",
+                        "Codex asks for approval before writing files.",
                       )
-                    : validApproval === "ask"
-                      ? t(
-                          "Codex 会在写入文件前请求批准。",
-                          "Codex asks for approval before writing files.",
-                        )
                     : validApproval === "bypass"
                       ? t(
                           "Codex 直接编辑任务工作区中的文件，跳过人工和自动审批。",
@@ -211,11 +261,17 @@ export function CloudTaskComposer() {
                           "Codex 使用原生文件编辑和审批。",
                           "Codex uses native file editing and approvals.",
                         )}
-                </p>
+            {useCodex && codex?.commands && (
+              <>
+                {" "}
+                {t(
+                  "Codex 也可以在任务沙箱内运行命令。",
+                  "Codex can also run commands in the task sandbox.",
+                )}
               </>
             )}
-          </div>
-        )}
+          </p>
+        </div>
         {response && (
           <p className="agent-error" role="alert">
             {message}
@@ -230,7 +286,7 @@ export function CloudTaskComposer() {
           </p>
           <button
             className="button primary"
-            disabled={submission.isPending || (useCodex && !validApproval)}
+            disabled={submission.isPending || !validApproval}
           >
             {submission.isPending
               ? t("正在提交", "Submitting")

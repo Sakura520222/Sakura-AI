@@ -3018,6 +3018,7 @@ webui_v2:
   m_429aa3ad6bbc: Delete {0}
   m_42ab0f73262e: Display name (optional)
   m_42b377818478: All repositories
+  m_42e434337da1: The preview omits some content.
   m_42f73cc8da84: Supported
   m_4300d8c2afac: View data table
   m_430293c22b0b: Codex is unavailable. Choose an available runtime.
@@ -3169,6 +3170,7 @@ webui_v2:
   m_54e3d09bc7ee: An issued code retains its purchased offer. Generate a new code to use a different plan.
   m_54eeaa052ba9: PR summary prompts
   m_54fc6b5824e3: Execution details
+  m_54fcf41b6bde: Pi is unavailable. Refresh the runtime status.
   m_5515a82af77c: The decision could not be submitted. Try again.
   m_551984996d7c: Remove {0}
   m_553b1409eef9: Copy failed
@@ -3258,6 +3260,7 @@ webui_v2:
   m_6064a031a705: Selected version {0}
   m_608276e92a6c: No scans yet
   m_609eafb10865: Bug
+  m_60e92430b3c0: AI reviews workspace operations and asks you only when it finds high risk or needs explicit authorization.
   m_60ec8b185805: Last push
   m_60f5af6e5f74: The action did not complete. Check the values and try again.
   m_6108ea5e71de: Commit the listed changes to {1} in {0}.
@@ -3482,8 +3485,8 @@ webui_v2:
   m_7eee80e776ad: Next check
   m_7eef2252cbb0: Database & Redis connections
   m_7eff4efac768: Enable {0}
-  m_7f02dcc9adc6: The change preview omits some content.
   m_7f0c6bb8bc3b: Generate codes
+  m_7f2a7dbf03e1: Pi asks before writing files or running commands.
   m_7f5d15fe637d: Discard changes
   m_7f822d632a45: Leave and remove stars
   m_7f86e671bebe: API Base URL
@@ -3566,6 +3569,7 @@ webui_v2:
   m_87ec7884ad93: Could not check for updates. Please try again.
   m_87f380eaf37e: Supporting evidence
   m_880dfdedd8eb: Image digest
+  m_881067f3ee9e: Pi acts directly in the task sandbox without approval.
   m_8822cda1e4ae: Persisted; takes effect after restarting the application.
   m_882306cf8c5c: Could not read the runtime status.
   m_885a77c73324: Role
@@ -3634,6 +3638,7 @@ webui_v2:
   m_902ec401475f: All
   m_904e8b91c6b1: Saving {0}/{1}…
   m_904f86d32648: Candidate score
+  m_9078711fb747: Checking available runtimes.
   m_9088b3e98098: Control scheduled repository scans, cooldowns and Issue creation severity.
   m_909af76c789f: Context operations
   m_90a0a392915b: Settled
@@ -3936,6 +3941,7 @@ webui_v2:
   m_b41429271638: Payment events requiring reconciliation
   m_b415dfefb400: Supported
   m_b44ce9c36f3b: Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive.
+  m_b45c02ac7fce: Working directory
   m_b4a5b7aabf9f: Checking available versions…
   m_b4aa334b62d1: Delete memory
   m_b4b7157917c3: GitHub rejected the commit. Check branch rules and current write access.
@@ -4026,6 +4032,7 @@ webui_v2:
   m_c0820929048e: Moderation note
   m_c08a56d6be8b: Settlement currency
   m_c09852f4f2cb: Object ({0} entries)
+  m_c09e29a6d75e: Codex can also run commands in the task sandbox.
   m_c0cc39e830a9: Define Issue categories, priority rules and bilingual comment templates.
   m_c0ce9858bf3e: Expand summary
   m_c0dd44e29fec: A memory changed or became unavailable. Reload and compare again.
@@ -4381,6 +4388,7 @@ webui_v2:
   m_ed20c96d86c5: Custom
   m_ed404e22fef4: Enter to submit · Ctrl+Enter to queue
   m_ed5cb81212de: Tool calls · {0}
+  m_ed5db2f1390b: Pi requests approval
   m_ed734e0c04b7: 'Off'
   m_ed907a61fb1c: View transfer details
   m_eda40f0e4ea3: Similarities

@@ -72,11 +72,14 @@ class ProviderSocketBinding:
     read_tool: bool = False
     opencode_profile: bytes | None = field(default=None, repr=False)
     workspace_mode: CodexApprovalMode | None = field(default=None, kw_only=True)
+    isolated_executor: bool = field(default=False, kw_only=True)
     codex_workspace_catalog: bytes | None = field(
         default=None, kw_only=True, repr=False
     )
 
     def __post_init__(self) -> None:
+        if self.isolated_executor and self.workspace_mode is None:
+            raise InvalidRequestError("isolated executor requires a workspace binding")
         if self.workspace_mode is not None and (
             self.read_tool or self.opencode_profile is not None
         ):

@@ -108,6 +108,7 @@ def create_app(
         claude_image_reference=claude_image,
         authorize_provider=authorize_provider_registration,
         enrollment_image_digest=enrollment_image_digest,
+        codex_isolated_executor=getattr(service.runtime, "codex_isolated_executor", False) is True,
     )
 
     @asynccontextmanager

@@ -21,16 +21,20 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol
+from uuid import uuid4
 
 from .claude_enrollment import CLAUDE_BACKEND, CLAUDE_SDK_VERSION, ClaudeEnrollment
 from .codex_enrollment import (
     ENROLLMENT_SCHEMA,
+    EXECUTOR_IMAGE_SCHEMA,
     PINNED_RELEASE,
     RELEASE_LABEL,
     SCHEMA_LABEL,
+    WORKSPACE_EXEC_IMAGE_SCHEMA,
     WORKSPACE_IMAGE_SCHEMA,
     CodexEnrollment,
 )
+from .codex_executor_relay import CodexExecutorRelay
 from .config import SandboxdConfig, is_immutable_image_reference
 from .errors import (
     CleanupFailedError,
@@ -87,8 +91,18 @@ REQUEST_LABEL_KEY = "ai.sakura.request-id"
 WORKSPACE_LABEL_KEY = "ai.sakura.workspace-key"
 CONTAINER_WORKSPACE = "/workspace"
 _MANAGED_PROVIDER_ARGV = ("/usr/local/bin/sakura-provider-launcher",)
+_CODEX_EXECUTOR_ARGV = ("/usr/local/bin/codex", "exec-server", "--listen", "stdio")
+_CODEX_EXECUTOR_BACKEND = "codex_exec_server"
 CONTAINER_HOME = "/home/agent"
 CONTAINER_TMP = "/tmp"
+_CODEX_EXECUTOR_ENVIRONMENT = (
+    "SHELL=/bin/bash",
+    f"GOTMPDIR={CONTAINER_HOME}",
+    "NPM_CONFIG_PREFIX=/opt/npm-global",
+    f"CARGO_HOME={CONTAINER_HOME}/.cargo",
+    "PYTHON_VERSION=",
+    "PYTHON_SHA256=",
+)
 _OPENCODE_ENVIRONMENT = (
     "NODE_VERSION=",
     f"XDG_CONFIG_HOME={CONTAINER_HOME}/.config",
@@ -400,6 +414,9 @@ class _ContainerState:
     wait_task: asyncio.Task[_CommandResult] | None = None
     attach_task: asyncio.Task[_DockerBackendChannel] | None = None
     provider_socket: ProviderSocket | None = None
+    executor_request_id: str | None = None
+    executor_start: asyncio.Task[None] | None = None
+    executor_relay: CodexExecutorRelay | None = None
     cleaned: bool = False
     cleaning: bool = False
     cleanup_future: asyncio.Future[bool] | None = None
@@ -566,6 +583,11 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         return self._claude_image_reference
 
     @property
+    def codex_isolated_executor(self) -> bool:
+        enrollment = self._managed_enrollment
+        return enrollment is not None and enrollment.executor_image_digest is not None
+
+    @property
     def instance_id(self) -> str:
         # Config validates and fills this value.  The assertion keeps type
         # checkers from treating the optional constructor field as untrusted.
@@ -657,7 +679,26 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         provider_socket: ProviderSocket | None = None,
         init_backend: str | None = None,
         hide_git_pointer: bool = False,
+        command_executor: bool = False,
+        execution_relay: bool = False,
     ) -> tuple[str, ...]:
+        if command_executor and (
+            not managed
+            or source is None
+            or provider_socket is not None
+            or network != "none"
+            or read_only
+            or command != _CODEX_EXECUTOR_ARGV
+            or git_mount_plan is not None
+            or init_backend is not None
+        ):
+            raise InvalidRequestError("managed command executor profile is invalid")
+        if execution_relay and (
+            provider_socket is None or source is not None or not read_only
+        ):
+            raise InvalidRequestError(
+                "managed execution relay requires a separate control container"
+            )
         if init_backend is not None and (not managed or not read_only or network != "none"):
             raise InvalidRequestError("runtime initialization requires the offline read-only profile")
         if init_backend == CLAUDE_BACKEND and source is not None:
@@ -703,7 +744,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             )
         for label in labels:
             argv.extend(("--label", label))
-        home_flags = "noexec" if managed else "exec"
+        home_flags = "noexec" if managed and not command_executor else "exec"
         tmpfs_owner = ",uid=65532,gid=65532,mode=0700" if managed else ""
         workspace_flags = "readonly," if read_only else ""
         if managed:
@@ -816,6 +857,15 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             environment += (f"CODEX_HOME={CONTAINER_HOME}",)
         if provider_socket is not None:
             environment += (f"SAKURA_PROVIDER_READ_IDLE_MS={provider_socket.read_idle_ms}",)
+        if execution_relay:
+            environment += ("SAKURA_CODEX_ISOLATED_EXECUTOR=1",)
+        if command_executor:
+            environment = tuple(
+                value for value in environment if not value.startswith("PATH=")
+            ) + (
+                f"PATH={CONTAINER_SANDBOX_VENV}/bin:/opt/npm-global/bin:{FIXED_PATH.split(':', 1)[1]}",
+                *_CODEX_EXECUTOR_ENVIRONMENT,
+            )
         for item in environment:
             argv.extend(("--env", item))
         if git_mount_plan is not None:
@@ -1103,6 +1153,9 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         metered_opencode = backend == OPENCODE_BACKEND and binding is not None
         initialization = backend in _INIT_ENVIRONMENTS and not metered_opencode
         enrollment = self._managed_enrollment if backend == BACKEND else None
+        executor_reference = (
+            enrollment.executor_image_digest if workspace_edit and enrollment else None
+        )
         init_enrollment = None
         if backend == OPENCODE_BACKEND:
             reference, command = self.opencode_image_reference, OPENCODE_BACKEND_ARGV
@@ -1145,6 +1198,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             binding.runtime_id != request_id
             or not binding.model_id
             or (binding.opencode_profile is not None) != metered_opencode
+            or binding.isolated_executor != (executor_reference is not None)
         ):
             raise InvalidRequestError("managed provider binding does not match the session")
         if metered_opencode and (
@@ -1164,6 +1218,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             raise RuntimeUnavailableError("managed deployment enrollment is unavailable")
         workspace_key = _workspace_key_for_relative_identity(snapshot.relative_identity)
         provider_socket = None
+        executor_image = None
         await self._acquire_workspace_lease(request_id, snapshot, exclusive=True)
         try:
             self._verify_managed_snapshot(snapshot, cancel_event)
@@ -1182,6 +1237,14 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                     # pointer and leave all Git metadata outside the mount.
                     hide_git_pointer = True
             image = await self._inspect_managed_image(reference, deadline, backend=backend)
+            if executor_reference is not None:
+                executor_image = await self._inspect_managed_image(
+                    executor_reference,
+                    deadline,
+                    backend=_CODEX_EXECUTOR_BACKEND,
+                )
+                if executor_image == image:
+                    raise ImageUnavailableError()
             mount_workspace = (
                 workspace_edit
                 or (enrollment is None and backend != CLAUDE_BACKEND and not metered_opencode)
@@ -1221,18 +1284,19 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             create_argv = self._build_container_argv(
                 request_id=request_id,
                 workspace_key=workspace_key,
-                source=source if mount_workspace else None,
+                source=source if mount_workspace and executor_image is None else None,
                 container_name=self._container_name(request_id),
                 workdir=".",
                 network="none",
-                read_only=not workspace_edit,
+                read_only=not workspace_edit or executor_image is not None,
                 git_mount_plan=None,
                 image=image,
                 command=argv,
                 managed=True,
                 provider_socket=provider_socket,
                 init_backend=backend if initialization else None,
-                hide_git_pointer=hide_git_pointer,
+                hide_git_pointer=hide_git_pointer and executor_image is None,
+                execution_relay=executor_image is not None,
             )
             self._verify_managed_snapshot(snapshot, cancel_event)
             if init_enrollment is not None and not init_enrollment.current():
@@ -1253,18 +1317,33 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             raise
         try:
             self._verify_managed_snapshot(snapshot, cancel_event)
+            if executor_image is not None:
+                assert provider_socket is not None
+                async with self._lock:
+                    if state.cleaning or state.cleaned or cancel_event.is_set():
+                        raise asyncio.CancelledError
+                    state.executor_request_id = f"managed-{uuid4().hex}"
+                    state.executor_start = asyncio.create_task(
+                        self._prepare_isolated_executor(
+                            state,
+                            snapshot,
+                            workspace_key,
+                            executor_image,
+                            hide_git_pointer,
+                            cancel_event,
+                            deadline,
+                        ),
+                        name=f"sandbox-codex-exec-{request_id}",
+                    )
+                await self._wait_tasks((state.executor_start,), deadline)
+                state.executor_start.result()
+                assert state.executor_relay is not None
+                state.executor_relay.verify()
             if provider_socket is not None:
                 provider_socket.verify()
-            async with self._lock:
-                if state.cleaning or state.cleaned or cancel_event.is_set():
-                    raise asyncio.CancelledError
-                state.attach_task = asyncio.create_task(
-                    self._spawn_managed_attachment(state.container_id),
-                    name=f"sandbox-docker-attach-{request_id}",
-                )
-            await self._wait_tasks((state.attach_task,), deadline)
-            channel = state.attach_task.result()
-            await self._wait_managed_start(state, deadline)
+            channel = await self._attach_managed_container(
+                state, cancel_event, deadline
+            )
             self._verify_managed_snapshot(snapshot, cancel_event)
             if init_enrollment is not None and not init_enrollment.current():
                 raise RuntimeUnavailableError("managed initialization enrollment is unavailable")
@@ -1274,6 +1353,83 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         except BaseException:
             await self._cleanup_state(state, self._cleanup_deadline_from_now())
             raise
+
+    async def _attach_managed_container(
+        self, state: _ContainerState, cancel_event: asyncio.Event, deadline: float
+    ) -> _DockerBackendChannel:
+        async with self._lock:
+            if state.cleaning or state.cleaned or cancel_event.is_set():
+                raise asyncio.CancelledError
+            state.attach_task = asyncio.create_task(
+                self._spawn_managed_attachment(state.container_id),
+                name=f"sandbox-docker-attach-{state.request_id}",
+            )
+        await self._wait_tasks((state.attach_task,), deadline)
+        channel = state.attach_task.result()
+        await self._wait_managed_start(state, deadline)
+        return channel
+
+    async def _prepare_isolated_executor(
+        self,
+        state: _ContainerState,
+        snapshot: WorkspaceSnapshot,
+        workspace_key: str,
+        image: str,
+        hide_git_pointer: bool,
+        cancel_event: asyncio.Event,
+        deadline: float,
+    ) -> None:
+        request_id = state.executor_request_id
+        provider = state.provider_socket
+        assert request_id is not None and provider is not None
+        create_argv = self._build_container_argv(
+            request_id=request_id,
+            workspace_key=workspace_key,
+            source=str(snapshot.path),
+            container_name=self._container_name(request_id),
+            workdir=".",
+            network="none",
+            read_only=False,
+            git_mount_plan=None,
+            image=image,
+            command=_CODEX_EXECUTOR_ARGV,
+            managed=True,
+            hide_git_pointer=hide_git_pointer,
+            command_executor=True,
+        )
+        async with self._lock:
+            lease = self._workspace_leases.get(snapshot.relative_identity)
+            if (
+                state.cleaning
+                or cancel_event.is_set()
+                or lease is None
+                or lease.cleanup_pending
+                or not lease.exclusive
+                or lease.snapshot.file_identity != snapshot.file_identity
+                or lease.request_ids != {state.request_id}
+            ):
+                raise RuntimeUnavailableError(
+                    "managed executor does not own the task workspace"
+                )
+            lease.request_ids.add(request_id)
+        executor = await self._create_container(
+            request_id, workspace_key, snapshot, create_argv, deadline
+        )
+        channel = await self._attach_managed_container(executor, cancel_event, deadline)
+
+        def verify_execution_owner() -> None:
+            if state.cleaning or state.cleaned:
+                raise RuntimeUnavailableError("managed execution ownership was revoked")
+            provider.verify()
+
+        state.executor_relay = CodexExecutorRelay(
+            provider.directory,
+            channel,
+            uid=RUNNER_UID,
+            gid=RUNNER_GID,
+            verify_owner=verify_execution_owner,
+        )
+        await state.executor_relay.start()
 
     def _verify_managed_snapshot(
         self, snapshot: WorkspaceSnapshot, cancel_event: asyncio.Event
@@ -1323,14 +1479,23 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             or not self._managed_image_environment_allowed(image_config.get("Env"), backend=backend)
         ):
             raise ImageUnavailableError()
-        if backend == BACKEND and self._managed_enrollment is not None:
+        if (
+            backend in {BACKEND, _CODEX_EXECUTOR_BACKEND}
+            and self._managed_enrollment is not None
+        ):
             labels = image_config.get("Labels")
+            enrollment = self._managed_enrollment
+            schema = ENROLLMENT_SCHEMA
+            if backend == _CODEX_EXECUTOR_BACKEND:
+                schema = EXECUTOR_IMAGE_SCHEMA
+            elif enrollment.executor_image_digest is not None:
+                schema = WORKSPACE_EXEC_IMAGE_SCHEMA
+            elif enrollment.workspace_modes:
+                schema = WORKSPACE_IMAGE_SCHEMA
             if (
                 not isinstance(labels, dict)
                 or labels.get(RELEASE_LABEL) != PINNED_RELEASE
-                or labels.get(SCHEMA_LABEL) != (
-                    WORKSPACE_IMAGE_SCHEMA if self._managed_enrollment.workspace_modes else ENROLLMENT_SCHEMA
-                )
+                or labels.get(SCHEMA_LABEL) != schema
             ):
                 raise ImageUnavailableError()
         elif backend == OPENCODE_BACKEND and self._managed_opencode_enrollment is not None:
@@ -1373,6 +1538,17 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             local_id = await self._inspect_managed_image(
                 enrollment.image_digest, deadline, backend=runtime_backend,
             )
+            if (
+                isinstance(enrollment, CodexEnrollment)
+                and enrollment.executor_image_digest is not None
+            ):
+                executor_id = await self._inspect_managed_image(
+                    enrollment.executor_image_digest,
+                    deadline,
+                    backend=_CODEX_EXECUTOR_BACKEND,
+                )
+                if executor_id == local_id:
+                    return None
         except ImageUnavailableError:
             return None
         if not enrollment.current():
@@ -1395,6 +1571,11 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             overwritten |= {value.partition("=")[0] for value in _INIT_ENVIRONMENTS[backend]}
         else:
             overwritten.add("CODEX_HOME")
+        if backend == _CODEX_EXECUTOR_BACKEND:
+            overwritten |= {
+                value.partition("=")[0]
+                for value in (*FIXED_ENVIRONMENT, *_CODEX_EXECUTOR_ENVIRONMENT)
+            }
         return environment is None or (
             isinstance(environment, list)
             and all(
@@ -2227,6 +2408,13 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         try:
             if state.provider_socket is not None:
                 state.provider_socket.revoke()
+            if state.executor_relay is not None:
+                state.executor_relay.revoke()
+            if state.executor_request_id is not None:
+                try:
+                    await self._cleanup_isolated_executor(state, deadline)
+                except BaseException:
+                    failure = True
             self._cancel_child_tasks(state)
             if state.attach_task is not None:
                 try:
@@ -2277,6 +2465,11 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                         failure = True
                 except BaseException:
                     failure = True
+            if state.executor_relay is not None:
+                try:
+                    await state.executor_relay.close(deadline)
+                except BaseException:
+                    failure = True
             if state.provider_socket is not None:
                 try:
                     await state.provider_socket.close(deadline)
@@ -2316,6 +2509,32 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                     state.workspace_snapshot,
                 )
         return not failure
+
+    async def _cleanup_isolated_executor(
+        self, state: _ContainerState, deadline: float
+    ) -> None:
+        task = state.executor_start
+        request_id = state.executor_request_id
+        snapshot = state.workspace_snapshot
+        assert task is not None and request_id is not None and snapshot is not None
+        if not task.done():
+            task.cancel()
+            await self._wait_tasks((task,), deadline)
+        if not task.cancelled():
+            task.exception()
+        await self.cancel(request_id, deadline=deadline)
+        async with self._lock:
+            lease = self._workspace_leases.get(snapshot.relative_identity)
+            unresolved = lease is not None and request_id in lease.request_ids
+        if unresolved:
+            assert state.workspace_key is not None
+            await self._cleanup_owned_request_bounded(
+                request_id,
+                state.workspace_key,
+                deadline,
+                workspace_snapshot=snapshot,
+            )
+            await self._release_workspace_lease(request_id, snapshot)
 
     async def _finish_logs(
         self,

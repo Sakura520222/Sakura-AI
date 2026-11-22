@@ -633,11 +633,14 @@ class ProviderBroker:
         on_progress: Callable[[], None],
         workspace_mode: CodexApprovalMode | None = None,
         workspace_tools: frozenset[str] = frozenset(),
+        isolated_executor: bool = False,
     ) -> None:
         self.registration = registration
         if registration.workspace_mode is not None:
             workspace_mode = registration.workspace_mode
-            workspace_tools = MANAGED_WORKSPACE_TOOLS
+            workspace_tools = (
+                WORKSPACE_TOOLS if isolated_executor else MANAGED_WORKSPACE_TOOLS
+            )
         if workspace_mode is not None and (
             not isinstance(workspace_mode, CodexApprovalMode)
             or registration.backend != BACKEND
@@ -648,6 +651,7 @@ class ProviderBroker:
         ):
             raise InvalidRequestError("workspace provider scope is invalid")
         self._workspace_mode = workspace_mode
+        self._isolated_executor = isolated_executor
         self._workspace_tools = workspace_tools
         self._maximum_request_bytes = maximum_request_bytes
         self._on_progress = on_progress
@@ -684,7 +688,9 @@ class ProviderBroker:
         workspace_catalog = None
         if self.registration.workspace_mode is not None:
             workspace_catalog = workspace_model_catalog(
-                self.registration.model_id, self.registration.workspace_context_window
+                self.registration.model_id,
+                self.registration.workspace_context_window,
+                isolated_executor=self._isolated_executor,
             )
         return ProviderSocketBinding(
             runtime_id,
@@ -694,6 +700,7 @@ class ProviderBroker:
             read_tool=self._second is not None,
             opencode_profile=limits.provider_profile() if limits is not None else None,
             workspace_mode=self._workspace_mode,
+            isolated_executor=self._isolated_executor,
             codex_workspace_catalog=workspace_catalog,
         )
 

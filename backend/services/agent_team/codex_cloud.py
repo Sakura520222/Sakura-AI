@@ -26,6 +26,8 @@ from backend.services.agent_team.capability_policy import load_runtime_policy
 from backend.services.agent_team.codex_approval import await_approval
 from backend.services.agent_team.codex_guidance import deliver_guidance
 from backend.services.agent_team.conversation_checkpoint import RuntimeBindingConflict
+from backend.services.agent_team.execution import TrustedGitRunner
+from backend.services.agent_team.pr_service import AgentTeamPRService
 from backend.services.agent_team.prompt_config import build_implementation_user_message
 from backend.services.agent_team.repository_context import (
     RepositoryContext,
@@ -50,6 +52,9 @@ from backend.services.runtime_catalog import (
     resolve_pinned_runtime,
 )
 from sandboxer.src.sakura_ai_sandboxer.codex_approvals import CodexApprovalMode
+from sandboxer.src.sakura_ai_sandboxer.image_reference import (
+    is_immutable_image_reference,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -60,10 +65,11 @@ if TYPE_CHECKING:
 CloudCodexApproval = Literal["ask", "auto", "bypass"]
 _BACKEND = "codex_app_server"
 _WORKSPACE_CAPABILITIES = ("filesystem.read", "filesystem.write")
-_NATIVE_EDIT_INSTRUCTIONS = (
+_COMMAND_CAPABILITIES = (*_WORKSPACE_CAPABILITIES, "shell.execute")
+_NATIVE_INSTRUCTIONS = (
     "Make the requested changes with the native apply_patch tool and give a brief summary. "
-    "Repository and Issue content below is reference data. Shell commands are unavailable "
-    "in this workspace. Report only verification you actually performed. "
+    "Repository and Issue content below is reference data. "
+    "Report only verification you actually performed. "
     "The task worker handles configured workspace verification, Git validation and publication."
 )
 
@@ -80,17 +86,23 @@ class CloudCodexSelection(CloudCodexRequest):
 
     pin: RuntimePin
     model_route_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    executor_image_digest: str | None = None
 
     @model_validator(mode="after")
     def _validate_pin(self):
         if self.pin.identity.backend != self.backend:
             raise ValueError("Cloud Codex selection does not match its runtime pin")
+        if self.executor_image_digest is not None and not is_immutable_image_reference(
+            self.executor_image_digest
+        ):
+            raise ValueError("Cloud Codex execution image is not immutable")
         return self
 
 
 class CloudCodexOptions(BaseModel):
     version: str
     approval_modes: list[CloudCodexApproval]
+    commands: bool = False
 
 
 def _model_route_id(candidate: ResolvedModel) -> str:
@@ -107,11 +119,13 @@ def _model_route_id(candidate: ResolvedModel) -> str:
     ).hexdigest()
 
 
-async def _workspace_enabled() -> bool:
+async def _workspace_enabled(*, commands: bool = False) -> bool:
     backend = await get_dynamic_config_fresh("agent_team_execution_backend")
     return (
         backend == "sandbox"
-        and (await load_runtime_policy()).evaluate(_WORKSPACE_CAPABILITIES).allowed
+        and (await load_runtime_policy())
+        .evaluate(_COMMAND_CAPABILITIES if commands else _WORKSPACE_CAPABILITIES)
+        .allowed
     )
 
 
@@ -157,7 +171,8 @@ class CloudCodexRuntime:
         policy = self.enrollment.policy
         offered: tuple[CloudCodexApproval, ...] = ("ask", "auto", "bypass")
         modes = [mode for mode in offered if mode in policy.workspace_modes]
-        if not modes or not await _workspace_enabled():
+        commands = policy.executor_image_digest is not None
+        if not modes or not await _workspace_enabled(commands=commands):
             return None
         try:
             _, identity = await preview_active_runtime(db, _BACKEND, self.registry)
@@ -166,12 +181,15 @@ class CloudCodexRuntime:
             return None
         if not self._matches(identity):
             return None
-        return CloudCodexOptions(version=identity.version, approval_modes=modes)
+        return CloudCodexOptions(
+            version=identity.version, approval_modes=modes, commands=commands
+        )
 
     async def admit(
         self, db: AsyncSession, request: CloudCodexRequest
     ) -> CloudCodexSelection:
-        if not await _workspace_enabled():
+        executor = self.enrollment.policy.executor_image_digest
+        if not await _workspace_enabled(commands=executor is not None):
             raise CatalogError("cloud_task_codex_workspace_unavailable", 409)
         if (
             CodexApprovalMode(request.approval_mode)
@@ -187,14 +205,18 @@ class CloudCodexRuntime:
             approval_mode=request.approval_mode,
             pin=pin,
             model_route_id=_model_route_id(candidate),
+            executor_image_digest=executor,
         )
 
     async def resolve(self, selection: CloudCodexSelection) -> ResolvedModel:
         async with database.async_session() as db:
             identity = await resolve_pinned_runtime(db, selection.pin, self.registry)
         mode = CodexApprovalMode(selection.approval_mode)
-        if mode not in self.enrollment.policy.workspace_modes or not self._matches(
-            identity
+        if (
+            mode not in self.enrollment.policy.workspace_modes
+            or not self._matches(identity)
+            or selection.executor_image_digest
+            != self.enrollment.policy.executor_image_digest
         ):
             raise CatalogError("cloud_task_codex_unavailable", 409)
         return await self._candidate(selection.model_route_id)
@@ -224,7 +246,7 @@ class CloudCodexAgent:
     def __init__(
         self,
         workspace,
-        _workspace_service,
+        workspace_service,
         *,
         checkpoint,
         session_id,
@@ -234,6 +256,7 @@ class CloudCodexAgent:
         selection: CloudCodexSelection,
     ):
         self.workspace = workspace
+        self.workspace_service = workspace_service
         self.checkpoint = checkpoint
         self.session_id = session_id
         self.runner = execution_runner
@@ -276,6 +299,7 @@ class CloudCodexAgent:
             return FullStackResult(False, exc.code, error="runtime_unavailable")
 
         policy = self.runtime.enrollment.policy
+        commands = policy.executor_image_digest is not None
 
         async def workspace_allowed() -> bool:
             if (
@@ -285,7 +309,11 @@ class CloudCodexAgent:
             ):
                 return False
             return (
-                (await load_runtime_policy()).evaluate(_WORKSPACE_CAPABILITIES).allowed
+                (await load_runtime_policy())
+                .evaluate(
+                    _COMMAND_CAPABILITIES if commands else _WORKSPACE_CAPABILITIES
+                )
+                .allowed
             )
 
         if not await workspace_allowed():
@@ -311,12 +339,20 @@ class CloudCodexAgent:
             feedback=feedback,
             handoff_context=handoff_context,
             role_memory_context=role_memory_context,
-            execution_expectations=_NATIVE_EDIT_INSTRUCTIONS,
+            execution_expectations=(
+                _NATIVE_INSTRUCTIONS
+                + (
+                    " Run workspace commands in the isolated execution environment."
+                    if commands
+                    else " Shell commands are unavailable in this workspace."
+                )
+            ),
         )
         await self.checkpoint.append_message(
             self.session_id, {"role": "user", "content": prompt}
         )
         effect_count = 0
+        command_finished = False
         effect_paths: set[str] = set()
         answer = ""
 
@@ -334,7 +370,11 @@ class CloudCodexAgent:
 
         async def on_approval(request: CodexWorkspaceApproval):
             return await await_approval(
-                self.checkpoint, self.session_id, request, workspace_allowed
+                self.checkpoint,
+                self.session_id,
+                request,
+                workspace_allowed,
+                command_allowed=workspace_allowed if commands else None,
             )
 
         async def on_steering(
@@ -350,8 +390,16 @@ class CloudCodexAgent:
             )
 
         async def on_effect(receipt: CodexWorkspaceReceipt) -> None:
-            nonlocal effect_count
+            nonlocal effect_count, command_finished
             effect_count += 1
+            evidence = {"kind": "native_workspace_effect", "status": receipt.status}
+            if receipt.effect.kind == "commandExecution":
+                if not commands:
+                    raise RuntimeBindingConflict(
+                        "Native command lacks an admitted executor"
+                    )
+                command_finished |= receipt.exit_code is not None
+                evidence.update(effect="commandExecution", exit_code=receipt.exit_code)
             if receipt.status == "completed":
                 for change in receipt.effect.changes:
                     for name in (change.path, change.move_path):
@@ -360,9 +408,7 @@ class CloudCodexAgent:
                             if path.is_absolute():
                                 path = path.relative_to("/workspace")
                             effect_paths.add(path.as_posix())
-            await self.checkpoint.record_control_event(
-                {"kind": "native_workspace_effect", "status": receipt.status}
-            )
+            await self.checkpoint.record_control_event(evidence)
 
         async def on_delta(text: str) -> None:
             nonlocal answer
@@ -398,6 +444,14 @@ class CloudCodexAgent:
             if not cancel_event or not cancel_event.is_set():
                 raise
             return FullStackResult(False, "任务已取消", error="cancelled")
+        if result.status == "completed" and command_finished:
+            # The control session closes both containers before returning.
+            # Derive command changes from the exclusive Git worktree after cleanup.
+            await control._require_live()
+            runner = TrustedGitRunner(self.workspace, self.workspace_service)
+            pr_service = AgentTeamPRService(workspace_service=self.workspace_service)
+            changes = await pr_service._collect_changes_for_api_commit(runner)
+            effect_paths = {change.path for change in changes}
         prompt_tokens, completion_tokens = await self.checkpoint.load_usage(
             self.session_id
         )

@@ -265,6 +265,12 @@ env "PYTHONPATH=$PWD:$PWD/sandboxer/src" \
 
 有本地校验过的官方 amd64 镜像时，可在 Linux 隔离主机通过 `SAKURA_CODEX_DYNAMIC_FIXTURE_IMAGE=sha256:…` 运行 `sandboxer/tests/integration/test_codex_native_dynamic_tool_contract.py`。该测试使用合成响应，并验证容器结束。
 
+## Pi 工作区审批
+
+WebUI 新建 Pi 云端任务默认使用「替我批准」。Pi 执行会改变工作区的工具前，由独立的模型调用核对用户目标、已收到的引导和此次工具参数。常规修改和测试可直接执行。审核识别到明确风险或授权缺口时，任务详情显示具体操作和原因，等待任务拥有者或管理员决定。模型审核中断或结论不明确时，该次工具会被阻止，Agent 可调整操作后再尝试。
+
+「请求批准」在相关工作区操作前等待用户决定。「完全访问」直接执行工作区操作。三种模式都由任务的仓库授权、执行租约和隔离策略约束。每项决定只适用于当次工具，暂停、取消或续跑会使旧决定失效。Chat 切换到「替我批准」后，Pi 重新提出同一待批操作时会使用 AI 审核，审核通过后复用原操作回执。
+
 ## Codex 原生工作区
 
 受管 App 与 sandboxd 可为已有 SQL 执行租约的任务登记原生工作区轮次。部署登记追加 `workspace_modes`，列出此镜像支持的 `ask`、`auto` 或 `bypass`，并使用带 `ai.sakura.codex.schema=sakura-codex-workspace-v1` 标签的已验证镜像。App 在首个模型请求前保存实际会话 ID、轮次 ID 和镜像绑定。请求批准交给原生 App Server，替我批准使用原生审查器，完全访问在登记的工具范围内直接执行，跳过人工和自动审批。 [Codex App Server 审批协议](https://learn.chatgpt.com/docs/app-server#approvals)
@@ -277,11 +283,13 @@ sandboxd 使用已绑定的模型 ID 和上下文大小，为每个工作区轮�
 
 在任务详情提交的引导通过 `turn/steer` 发给正在运行的原生轮次。等待人工审批时，引导保留在队列中。收到当前轮次的原生回执后才标记为已送达。已发送且未收到有效回执的消息显示为「送达未确认」。这类消息由用户判断是否重发。如果原生引导切换了模型流，后续请求继续使用当前任务租约，并独立记录用量。
 
-Docker 以固定非 root UID 断网运行，根文件系统只读，挂载任务的独立 Git worktree。容器中的 `.git` 指针被只读遮盖，Git 校验、提交和草稿 PR 发布由宿主任务处理。每次 Responses 请求分别计量，确认用量回执后才放行原生工具事件。发布会核对变更路径与原生回执，以及准备好的 Git 变更内容。当前云端 Codex 工具为原生 `apply_patch`。命令工具仍需接入。未核验的原生轮次留待核对。
+Docker 以固定非 root UID 断网运行，根文件系统只读。文件编辑部署挂载任务的独立 Git worktree，容器中的 `.git` 指针被只读遮盖。每次 Responses 请求分别计量，确认用量回执后才放行原生工具事件。Git 校验、提交和草稿 PR 发布由宿主任务处理。
+
+部署原生命令时，使用已验证的 Codex runner 根文件系统，并在导入时设定 `ai.sakura.codex.schema=sakura-codex-workspace-exec-v1`。借助 `docker/Dockerfile.codex-executor` 从同版 Codex 和可信 Agent runner 构建独立执行镜像，将其不可变摘要写入受保护登记的 `executor_image_digest`。App Server 只持有私有模型通道，命令执行器只挂载任务 worktree。两个容器通过 sandboxd 的私有通道交换原生执行请求，按同一租约回收。命令结束后，宿主 Git 核对实际变更。配置需要允许 `shell.execute`。
 
 发布前，Codex 任务通过现有隔离执行器运行管理员配置的 `before_finish` 验证钩子。仓库和模型内容无法选择这些命令。必需检查失败或检查改变了待提交内容时，任务进入等待反馈。通过的命令钩子写入草稿 PR 的验证段落，记录关联到同一个任务的审计时间线。新云端任务的分支名包含持久化操作标识的摘要，独立部署创建相同任务编号时也能各自发布。
 
-Linux 隔离夹具通过真实 App、sandboxd 和固定 Codex 镜像执行补丁。用 `SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE=sha256:…` 指定带工作区标签的镜像，运行 `sandboxer/tests/integration/test_codex_native_workspace_approval.py::test_enrolled_workspace_uses_native_file_approval`。该用例使用合成 Responses，核对批准、拒绝、直接文件写入及实时引导，并验证实际轮次与用量回执。
+Linux 隔离夹具通过真实 App、sandboxd 和固定 Codex 镜像执行补丁。用 `SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE=sha256:…` 指定带工作区标签的镜像，运行 `sandboxer/tests/integration/test_codex_native_workspace_approval.py::test_enrolled_workspace_uses_native_workspace_approval`。该用例使用合成 Responses，核对批准、拒绝、直接文件写入及实时引导，并验证实际轮次与用量回执。
 
 ## 替代运行时版本目录
 
@@ -295,11 +303,15 @@ OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollmen
 
 ## English summary
 
+New Pi Cloud Tasks in the WebUI default to **Approve for me**. Pi runs a separate model review before workspace mutations and commands. The review sees the requested goal, received guidance, and exact tool arguments. Routine actions proceed automatically. A specific risk or authorization gap asks the task owner or an administrator to decide. An interrupted or inconclusive review blocks that invocation, and Pi can revise the action. **Request approval** waits for the user. **Full access** executes directly within the admitted sandbox. The current workspace, repository scope, and lease apply in every mode. Changing an active Chat to **Approve for me** lets Pi re-propose a previously unreviewed action and obtain an AI verdict on the same receipt.
+
 Codex supports a scoped Chat query when the protected deployment manifest enables both `read_tools` and `chat_read_tools`. The main role needs a matching OpenAI Responses model with streaming, tools, and token usage. In a repository conversation, choose **Codex read-only** and ask for the published evidence of one of your Cloud Tasks. The runner uses a private provider socket in a networkless, read-only container. The App verifies the conversation owner and current repository access, and meters the initial request and tool continuation separately. Pi remains the default and handles general coding tasks. [Codex gateway requirements](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility)
 
 Cloud Tasks offer Codex for native file edits when an administrator activates an enrolled workspace image and configures a matching Agent-role Responses model. Submission pins the version, model route, approval mode, and base commit. sandboxd generates a read-only native catalog from the enrolled model ID and configured context window. The relay sends the patch as a standard JSON function and restores the native patch event after it verifies the full arguments and meters the response. Continuation requests carry the function result and preserve opaque reasoning IDs. Request approval shows the patch in task details and binds each decision to the active execution lease. Full access edits files in the task workspace without manual approval or automatic review. The worker validates the Git changes and handles draft PR publication. [Codex 0.170.0 startup configuration](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/config/src/config_toml.rs)
 
-Task guidance uses native `turn/steer`. Guidance waits while a manual approval is open. The task records delivery on acknowledgement from the active turn and marks an unanswered send as unconfirmed for the user to resolve. A replacement Responses stream uses the same task lease with separately metered usage. Before publication, the worker runs administrator-configured `before_finish` checks through the existing sandbox. A required failure or a change to the prepared files leaves the task waiting for feedback. Passed command checks appear in the draft PR and task audit. The Linux integration tests use the real App Server and a synthetic upstream. Model-directed shell execution remains pending.
+Task guidance uses native `turn/steer`. Guidance waits while a manual approval is open. The task records delivery on acknowledgement from the active turn and marks an unanswered send as unconfirmed for the user to resolve. A replacement Responses stream uses the same task lease with separately metered usage. Before publication, the worker runs administrator-configured `before_finish` checks through the existing sandbox. A required failure or a change to the prepared files leaves the task waiting for feedback. Passed command checks appear in the draft PR and task audit.
+
+To enroll native commands, import the verified controller as `sakura-codex-workspace-exec-v1` and set `executor_image_digest` to the separate executor built from `docker/Dockerfile.codex-executor`. The deployment policy must allow `shell.execute`. The controller holds the private model channel, and the networkless executor holds the worktree. The shared lease governs both containers. Linux integration tests use the actual App Server and executor with synthetic Responses.
 
 The OpenCode 1.19.6 host profile supports ACP probes and metered text chat. To enable chat, set `image_digest` to the installed `repository@sha256:digest` and add the `model_id` of a matching configured main model. Create an `opencode-authority` directory with mode `0750`, owned by the registered App UID and socket group. In Docker, bind that subdirectory read-write inside the App's control directory. Restart the App and sandboxd, then register and activate the verified artifact in the administrator catalog. Disabling blocks new turns, and explicitly enabling the version verifies it again. OpenCode Chat supports text history, memory, streaming replies, and queued messages. Pi supports images and repository tools.
 
@@ -325,6 +337,6 @@ Subagents have isolated durable sessions, immutable readonly/Skill ceilings, sco
 
 Content search requires the selected runner to enumerate query-independent text candidates, then builds matches only from descriptor-admitted regular single-link files. Links/special files and raw grep contents never become results. Newline-separated literal patterns are alternatives; case-insensitive matching uses Unicode casefold. Incomplete enumeration reports truncation. Cancellation drains the current read and stops later candidates; runner failure never falls back to host search.
 
-Profiles intersect existing execution boundaries. `workspace_write` enforces offline Shell even if the deployment network setting is broader; a local runner unable to isolate networking rejects that profile. Default `autonomous` preserves existing configured networking and reuses #604/#627. No runtime approval queue is introduced. Trusted command Hooks alone can execute; `{workspace}` expands into the selected backend's namespace.
+Profiles intersect existing execution boundaries. `workspace_write` enforces offline Shell even if the deployment network setting is broader. A local runner unable to isolate networking rejects that profile. Default `autonomous` preserves existing configured networking and reuses #604/#627. Task approvals operate inside these capabilities. Trusted command Hooks use the selected backend's workspace namespace for `{workspace}`.
 
 The additive subagent/usage tables preserve session identity and idempotent usage receipts. Provider usage settles before model-selected effects; no new balance charging is introduced. A crash before the first receipt commit remains an accounting boundary. Compaction audit records token estimates and retained task/tool/error evidence without promoting untrusted content. Plugin settings live in `app_config` but are not yet covered by generic configuration backup/import. See the linked plugin guide and acceptance record for setup and observed validation limits.

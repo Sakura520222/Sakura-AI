@@ -35,6 +35,7 @@ from backend.services.agent_team.execution import (
 )
 from backend.services.agent_team.harness_runtime import create_harness_runtime
 from backend.services.agent_team.lifecycle_hooks import HookFailure
+from backend.services.agent_team.pi_workspace_approval import approve_pi_tool
 from backend.services.agent_team.prompt_config import (
     IMPLEMENTATION_SYSTEM_PROMPT,
     SUBAGENT_SYSTEM_PROMPT,
@@ -64,6 +65,7 @@ from backend.services.agent_team.tools.use_skill_tool import UseSkillTool
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.ai_reviewer.compression.errors import UsagePersistenceError
 from backend.services.ai_reviewer.token_tracker import TokenTracker
+from backend.services.approval_review import ApprovalMode
 from backend.services.global_memory_service import global_experience_for_model
 from backend.services.platform_runtime import (
     TRUNCATED_STOP_REASONS,
@@ -528,6 +530,7 @@ class FullStackExpertAgent:
         guidance_callback: Callable[[], Any] | None = None,
         guidance_ack_callback: Callable[[tuple[int, ...]], Any] | None = None,
         cancel_event: asyncio.Event | None = None,
+        approval_mode: ApprovalMode | None = None,
     ) -> FullStackResult:
         """Run the Agent until completion or cancellation."""
         self._cancel_event = cancel_event
@@ -560,6 +563,9 @@ class FullStackExpertAgent:
             and isinstance(self.checkpoint, ConversationCheckpointService)
             and self.checkpoint.native_admission is not None
         )
+        review_tools = approval_mode in {"ask", "auto"}
+        if approval_mode is not None and (source_type != "cloud" or not bind_runtime):
+            raise RuntimeBindingConflict("Pi approval mode lacks a cloud task binding")
         restored = None
         if self.restored_messages:
             restored = await self._recover(ctx)
@@ -692,7 +698,16 @@ class FullStackExpertAgent:
             if round_num == 0 and pending:
                 # Reconcile the durable ledger after the runtime handshake and
                 # before admitting a new model turn or new tools.
-                recovered = await self._execute_tool_calls(pending, ctx, round_num)
+                recovered = await self._execute_tool_calls(
+                    pending,
+                    ctx,
+                    round_num,
+                    approval_interrupted=review_tools
+                    and any(
+                        not self.tool_executor.metadata(call.function.name).read_only
+                        for call in pending
+                    ),
+                )
                 tool_calls_count += len(pending)
                 if recovered is not None:
                     raise _AgentRunStopped(completed(recovered))
@@ -895,6 +910,51 @@ class FullStackExpertAgent:
             return RuntimeReply(assistant_msg, stop_reason, reminder)
 
         terminal = None
+        refused: dict[str, str] = {}
+
+        async def before_tool(call):
+            check_cancelled()
+            fn = call["function"]
+            name = fn["name"]
+            if self.tool_executor.metadata(name).read_only:
+                return True
+            tool = self.tool_executor.get_tool(name)
+            try:
+                args = json.loads(fn["arguments"])
+                if (
+                    tool is None
+                    or not isinstance(args, dict)
+                    or tool.validate_input(args, ctx)
+                    or not await self.tool_executor.capability_allowed(name, args)
+                ):
+                    return False
+            except TypeError, ValueError:
+                return False
+            guidance = [
+                message["content"]
+                for message in self.messages
+                if message.get("role") == "user"
+                and isinstance(message.get("content"), str)
+                and (message.get("metadata") or {}).get("guidance_ids")
+            ]
+            rejection = await approve_pi_tool(
+                checkpoint=self.checkpoint,
+                session_id=self.session_id,
+                workspace_identity=self._runtime_workspace_identity,
+                mode=approval_mode,
+                client=client,
+                role=config.agent_role,
+                call_id=call["id"],
+                name=name,
+                arguments=args,
+                guidance=guidance,
+                audit=self._persist_harness_audit,
+                cancel_event=cancel_event,
+            )
+            if rejection is None:
+                return True
+            refused[call["id"]] = rejection
+            return rejection
 
         async def invoke_tool_batch(calls):
             nonlocal terminal
@@ -947,6 +1007,10 @@ class FullStackExpertAgent:
                 status = "failed"
                 code = "SUBAGENT_TOOL_RESTRICTED"
                 error = f"Read-only subagent cannot use tool: {name}"
+            elif call_id in refused:
+                status = "failed"
+                code = refused.pop(call_id)
+                error = "The workspace operation did not receive approval."
             else:
                 status = "failed"
                 code = "PI_TOOL_REJECTED"
@@ -978,6 +1042,7 @@ class FullStackExpertAgent:
                 refresh_tools=prepare_turn,
                 cancel_event=cancel_event,
                 invoke_tool_batch=invoke_tool_batch,
+                **({"before_tool": before_tool} if review_tools else {}),
                 parallel_tool=lambda name: (
                     self.tool_executor.metadata(name).parallel_safe
                 ),
@@ -1016,6 +1081,7 @@ class FullStackExpertAgent:
         round_num: int,
         *,
         capture: dict[str, tuple[dict[str, Any], str]] | None = None,
+        approval_interrupted: bool = False,
     ) -> dict[str, Any] | None:
         async def before(tool_call: Any) -> None:
             logger.info("Agent tool: {} (round={})", tool_call.function.name, round_num)
@@ -1073,6 +1139,19 @@ class FullStackExpertAgent:
                 await self.checkpoint.mark_tool_call_cancelled(
                     self.session_id, tool_call.id
                 )
+
+        if approval_interrupted:
+            for tool_call in tool_calls:
+                await after(
+                    tool_call,
+                    ToolResult(
+                        False,
+                        error="The approval round ended before execution. Propose a fresh tool call if still needed.",
+                        error_code="PI_APPROVAL_INTERRUPTED",
+                    ),
+                    "failed",
+                )
+            return None
 
         if ctx.repository_context:
             try:

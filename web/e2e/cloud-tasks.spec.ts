@@ -4,6 +4,11 @@ test("cloud tasks retain the same GitHub intent across a submission retry", asyn
   page,
 }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
+  await page.route("**/api/v1/agent/cloud-tasks/runtime-options", (route) =>
+    route.fulfill({
+      json: { codex: null, pi_approval_modes: ["ask", "auto", "bypass"] },
+    }),
+  );
   await page.route(
     (url) => url.pathname === "/api/v1/agent/tasks",
     (route) =>
@@ -30,6 +35,8 @@ test("cloud tasks retain the same GitHub intent across a submission retry", asyn
     page.getByRole("heading", { name: "Cloud tasks" }),
   ).toBeVisible();
   await expect(page.getByText("No tasks yet", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Approval mode")).toHaveValue("auto");
+  await expect(page.getByText(/AI reviews workspace operations/)).toBeVisible();
   await page.getByLabel("GitHub repository").fill("owner/repository");
   await page.getByLabel("Base branch").fill("main");
   await page.getByLabel("Related issue (optional)").fill("42");
@@ -62,14 +69,23 @@ test("cloud tasks retain the same GitHub intent across a submission retry", asyn
     base_branch: "main",
     issue_number: 42,
     goal: "Fix empty input in the example parser.",
+    runtime: { backend: "pi", approval_mode: "auto" },
   });
 });
 
-test("the cloud task submits the selected Codex mode", async ({ page }, testInfo) => {
+test("the cloud task submits the selected Codex mode", async ({
+  page,
+}, testInfo) => {
   await page.addInitScript(() => localStorage.setItem("sakura.language", "en"));
   await page.route("**/api/v1/agent/cloud-tasks/runtime-options", (route) =>
     route.fulfill({
-      json: { codex: { version: "0.170.0", approval_modes: ["ask", "auto", "bypass"] } },
+      json: {
+        codex: {
+          version: "0.170.0",
+          approval_modes: ["ask", "auto", "bypass"],
+        },
+        pi_approval_modes: ["ask", "auto", "bypass"],
+      },
     }),
   );
   const bodies: { request_id: string; runtime: object }[] = [];
@@ -84,23 +100,36 @@ test("the cloud task submits the selected Codex mode", async ({ page }, testInfo
   await page.setViewportSize({ width: 390, height: 880 });
   await page.goto("/app/cloud-tasks");
   const runtime = page.getByRole("combobox", { name: "Runtime", exact: true });
-  const approval = page.getByRole("combobox", { name: "Approval mode", exact: true });
+  const approval = page.getByRole("combobox", {
+    name: "Approval mode",
+    exact: true,
+  });
   await expect(runtime).toHaveValue("pi");
   await runtime.selectOption("codex_app_server");
   await expect(approval).toHaveValue("ask");
   await approval.selectOption("bypass");
   await page.getByLabel("GitHub repository").fill("owner/repository");
   await page.getByLabel("Task goal").fill("Update README.md.");
-  await expect(page.getByText(
-    "Codex edits files in the task workspace without manual approval or automatic review.",
-  )).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: testInfo.outputPath("cloud-codex-mobile.png") });
+  await expect(
+    page.getByText(
+      "Codex edits files in the task workspace without manual approval or automatic review.",
+    ),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await page.screenshot({
+    path: testInfo.outputPath("cloud-codex-mobile.png"),
+  });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.screenshot({ path: testInfo.outputPath("cloud-codex-desktop.png") });
+  await page.screenshot({
+    path: testInfo.outputPath("cloud-codex-desktop.png"),
+  });
   const start = page.getByRole("button", { name: "Start cloud task" });
   await start.click();
-  await expect(page.getByRole("alert")).toContainText("The Codex workspace configuration changed");
+  await expect(page.getByRole("alert")).toContainText(
+    "The Codex workspace configuration changed",
+  );
   await expect(approval).toHaveValue("bypass");
   await approval.selectOption("auto");
   await start.click();

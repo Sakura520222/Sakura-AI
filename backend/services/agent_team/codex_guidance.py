@@ -42,7 +42,9 @@ async def _claim_prompt(
             return None
 
         task = await db.get(AgentTeamTask, checkpoint.task_id, with_for_update=True)
-        binding = await checkpoint.active_codex_workspace_binding(db, task)
+        binding = await checkpoint.active_workspace_binding(
+            db, task, backend="codex_app_server"
+        )
         if (
             admission is None
             or binding is None

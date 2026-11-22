@@ -5,6 +5,9 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Literal
 
+CODEX_WORKSPACE_ENVIRONMENT_ID = "sakura-workspace"
+CODEX_WORKSPACE_EXEC_URL = "ws://127.0.0.1:7446"
+
 
 class CodexApprovalMode(StrEnum):
     ASK = "ask"
@@ -40,6 +43,16 @@ class CodexWorkspacePolicy:
     """Native approval settings for a workspace already isolated by its host."""
 
     mode: CodexApprovalMode
+    isolated_executor: bool = False
+
+    def environment_fields(self) -> dict:
+        if not self.isolated_executor:
+            return {}
+        return {
+            "environments": [
+                {"environmentId": CODEX_WORKSPACE_ENVIRONMENT_ID, "cwd": "/workspace"}
+            ]
+        }
 
     def thread_fields(self) -> dict:
         return {
@@ -48,6 +61,7 @@ class CodexWorkspacePolicy:
             if self.mode == CodexApprovalMode.ASK
             else "workspace-write",
             **NATIVE_APPROVAL_PARAMETERS[self.mode].rpc_fields(),
+            **self.environment_fields(),
         }
 
     def turn_fields(self) -> dict:
@@ -64,4 +78,5 @@ class CodexWorkspacePolicy:
         return {
             **NATIVE_APPROVAL_PARAMETERS[self.mode].rpc_fields(),
             "sandboxPolicy": sandbox,
+            **self.environment_fields(),
         }

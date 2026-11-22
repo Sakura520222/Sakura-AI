@@ -138,6 +138,7 @@ class ManagedBackendSessions:
         opencode_image_reference: str | None = None,
         claude_image_reference: str | None = None,
         enrollment_image_digest: str | None = None,
+        codex_isolated_executor: bool = False,
         authorize_provider: Callable[[RegisteredProviderStart], Awaitable[bool]]
         | None = None,
     ):
@@ -162,6 +163,7 @@ class ManagedBackendSessions:
         }
         self._authorize_provider = authorize_provider
         self._enrollment_image_digest = enrollment_image_digest
+        self._codex_isolated_executor = codex_isolated_executor
         self._resolver = (
             WorkspaceResolver(config.workspace_root) if config.workspace_root else None
         )
@@ -209,6 +211,11 @@ class ManagedBackendSessions:
             raise PolicyDeniedError(
                 "managed deployment requires a provider registration"
             )
+        isolated_executor = (
+            self._codex_isolated_executor
+            and registration is not None
+            and registration.workspace_mode is not None
+        )
         if registration is not None:
             if (
                 (diagnostic and not metered_opencode)
@@ -238,10 +245,13 @@ class ManagedBackendSessions:
                     max(0, int(self._config.max_response_bytes or 0) - 1024),
                 ),
                 on_progress=lambda: self._progress(record),
+                isolated_executor=isolated_executor,
             )
             if registration.workspace_mode is not None:
                 record.codex_workspace = MeteredCodexWorkspaceFrames(
-                    registration.model_id, registration.workspace_mode
+                    registration.model_id,
+                    registration.workspace_mode,
+                    isolated_executor=isolated_executor,
                 )
         if metered_opencode:
             record.opencode = MeteredOpenCodeFrames()
@@ -322,6 +332,8 @@ class ManagedBackendSessions:
         }
         if diagnostic:
             result["image_digest"] = image
+        if isolated_executor:
+            result["isolated_executor"] = True
         return result
 
     def _owned(self, request_id: str, token: str | None) -> _Session:
@@ -522,12 +534,18 @@ class ManagedBackendSessions:
         return record.provider
 
     async def provider_status(
-        self, request_id: str, token: str | None, ordinal: int | None = None,
+        self,
+        request_id: str,
+        token: str | None,
+        ordinal: int | None = None,
     ) -> dict:
         return (await self._provider(request_id, token)).status(ordinal)
 
     async def provider_request(
-        self, request_id: str, token: str | None, ordinal: int | None = None,
+        self,
+        request_id: str,
+        token: str | None,
+        ordinal: int | None = None,
     ) -> dict:
         return (await self._provider(request_id, token)).request(ordinal)
 
@@ -551,16 +569,24 @@ class ManagedBackendSessions:
             else self._idle_seconds
         )
         while record.state == "active":
-            if (
-                record.codex_workspace is not None
-                and record.codex_workspace.waiting_for_user
+            if record.codex_workspace is not None and (
+                record.codex_workspace.waiting_for_user
+                or record.codex_workspace.working_in_executor
             ):
-                # A decision is not an upstream read. Ownership is still
-                # checked by the registered provider watcher during the wait.
+                # Native commands and manual decisions can wait without a
+                # model stream. The registered owner watcher still fences them.
                 record.activity.clear()
                 await record.activity.wait()
                 continue
-            remaining = record.last_activity + idle_seconds - _now()
+            limit = idle_seconds
+            if (
+                record.codex_workspace is not None
+                and record.codex_workspace.opening_thread
+            ):
+                # Initializing the native thread can open the detached filesystem.
+                # It is control I/O before the provider has a stream to read.
+                limit = self._idle_seconds
+            remaining = record.last_activity + limit - _now()
             if remaining <= 0:
                 await asyncio.shield(self._schedule_close(record))
                 return

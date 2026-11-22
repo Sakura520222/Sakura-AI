@@ -513,13 +513,21 @@ async def test_native_review_meter_releases_each_verified_response_once(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("linked_worktree", "decision", "steer", "model_id"),
+    ("linked_worktree", "decision", "steer", "model_id", "command"),
     [
-        (False, None, False, _MODEL),
-        (True, None, False, "sakura-configured-workspace-model"),
-        (True, CodexApprovalDecision.ACCEPT, False, _MODEL),
-        (True, CodexApprovalDecision.DECLINE, False, _MODEL),
-        (True, None, True, _MODEL),
+        (False, None, False, _MODEL, False),
+        (True, None, False, "sakura-configured-workspace-model", False),
+        (True, CodexApprovalDecision.ACCEPT, False, _MODEL, False),
+        (True, CodexApprovalDecision.DECLINE, False, _MODEL, False),
+        (True, None, True, _MODEL, False),
+        (
+            True,
+            CodexApprovalDecision.ACCEPT,
+            False,
+            "sakura-configured-workspace-model",
+            True,
+        ),
+        (True, None, False, "sakura-configured-workspace-model", True),
     ],
     ids=[
         "snapshot",
@@ -527,15 +535,27 @@ async def test_native_review_meter_releases_each_verified_response_once(
         "approve-patch",
         "decline-patch",
         "steer-active-turn",
+        "approve-isolated-command",
+        "bypass-isolated-command",
     ],
 )
-async def test_enrolled_workspace_uses_native_file_approval(
-    sql_runtime, monkeypatch, linked_worktree, decision, steer, model_id
+async def test_enrolled_workspace_uses_native_workspace_approval(
+    sql_runtime, monkeypatch, linked_worktree, decision, steer, model_id, command
 ):
-    image = os.environ.get("SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE", "")
+    image = os.environ.get(
+        "SAKURA_CODEX_ENROLLED_EXEC_CONTROLLER_IMAGE"
+        if command
+        else "SAKURA_CODEX_ENROLLED_WORKSPACE_FIXTURE_IMAGE",
+        "",
+    )
     if not image or sys.platform != "linux" or os.geteuid() != 0:
         pytest.skip("Requires the pinned managed Codex workspace fixture on Linux")
     assert re.fullmatch(r"sha256:[a-f0-9]{64}", image)
+    executor_image = (
+        os.environ.get("SAKURA_CODEX_ENROLLED_EXECUTOR_IMAGE", "") if command else None
+    )
+    if command:
+        assert re.fullmatch(r"sha256:[a-f0-9]{64}", executor_image or "")
     mode = CodexApprovalMode.ASK if decision is not None else CodexApprovalMode.BYPASS
     factory, engine, _ = sql_runtime
     original = _upstream_candidate()
@@ -588,9 +608,14 @@ async def test_enrolled_workspace_uses_native_file_approval(
             ).one()
             assert attempt.account_id == candidate.account_id
         assert "format" not in body.get("text", {})
-        assert [(tool["name"], tool["type"]) for tool in body["tools"]] == [
-            ("apply_patch", "function")
-        ]
+        expected_tools = {("apply_patch", "function")}
+        if command:
+            expected_tools.update(
+                {("exec_command", "function"), ("write_stdin", "function")}
+            )
+        assert {
+            (tool["name"], tool["type"]) for tool in body["tools"]
+        } == expected_tools
         if steer and len(sent) == 1:
             return httpx.Response(
                 200,
@@ -600,14 +625,25 @@ async def test_enrolled_workspace_uses_native_file_approval(
         if len(sent) == (2 if steer else 1):
             if steer:
                 assert guidance in json.dumps(body["input"])
+            args = {"patch": _PATCH}
+            if command:
+                args = {
+                    "cmd": "test ! -e /run/sakura-provider/responses.sock && printf '%s\\n' 'Verified native workspace edit.' > acceptance.md",
+                    "workdir": "/workspace",
+                }
+                if decision is not None:
+                    args.update(
+                        sandbox_permissions="require_escalated",
+                        justification="Write the isolated fixture file",
+                    )
             events = _response_events(
                 1,
                 {
                     "type": "function_call",
                     "id": "fc_workspace_patch_fixture",
                     "call_id": _CALL_ID,
-                    "name": "apply_patch",
-                    "arguments": json.dumps({"patch": _PATCH}),
+                    "name": "exec_command" if command else "apply_patch",
+                    "arguments": json.dumps(args),
                     "status": "completed",
                 },
                 model=model_id,
@@ -625,7 +661,10 @@ async def test_enrolled_workspace_uses_native_file_approval(
             200, headers={"Content-Type": "text/event-stream"}, stream=_Stream(events)
         )
 
-    with tempfile.TemporaryDirectory(prefix="s745-codex-ws-", dir="/tmp") as directory:
+    fixture_root = os.environ.get("SAKURA_CODEX_NATIVE_FIXTURE_ROOT", "/tmp")
+    with tempfile.TemporaryDirectory(
+        prefix="s745-codex-ws-", dir=fixture_root
+    ) as directory:
         root = Path(directory)
         workspaces = root / "workspaces"
         repo = workspaces / "owner" / "repo"
@@ -690,6 +729,7 @@ async def test_enrolled_workspace_uses_native_file_approval(
                     "socket_group": 9473,
                     "model_id": model_id,
                     "workspace_modes": [mode.value],
+                    **({"executor_image_digest": executor_image} if command else {}),
                 }
             )
         )
@@ -821,6 +861,7 @@ async def test_enrolled_workspace_uses_native_file_approval(
                             approval_mode=mode.value,
                             pin=pin,
                             model_route_id="a" * 64,
+                            executor_image_digest=executor_image,
                         )
                         runtime_route = SimpleNamespace(
                             enrollment=enrollment,
@@ -869,10 +910,18 @@ async def test_enrolled_workspace_uses_native_file_approval(
                                         )
                                         approval = await pending_approval(db, task)
                                         if approval is not None:
-                                            assert (
-                                                approval.files[0].path
-                                                == "acceptance.md"
-                                            )
+                                            if command:
+                                                assert not approval.files
+                                                assert approval.command.cwd == "."
+                                                assert (
+                                                    "acceptance.md"
+                                                    in approval.command.command
+                                                )
+                                            else:
+                                                assert (
+                                                    approval.files[0].path
+                                                    == "acceptance.md"
+                                                )
                                             assert not (
                                                 workspace / "acceptance.md"
                                             ).exists()
@@ -884,6 +933,45 @@ async def test_enrolled_workspace_uses_native_file_approval(
                                         "File edit finished without waiting for its native approval"
                                     )
                                 if decision is CodexApprovalDecision.ACCEPT:
+                                    if command:
+                                        ids = (
+                                            await asyncio.to_thread(
+                                                subprocess.check_output,
+                                                [
+                                                    "docker",
+                                                    "ps",
+                                                    "--filter",
+                                                    f"label=ai.sakura.instance-id={config.instance_id}",
+                                                    "-q",
+                                                ],
+                                                text=True,
+                                            )
+                                        ).split()
+                                        assert len(ids) == 2
+                                        containers = json.loads(
+                                            await asyncio.to_thread(
+                                                subprocess.check_output,
+                                                ["docker", "inspect", *ids],
+                                            )
+                                        )
+                                        mount_roles = [
+                                            {
+                                                mount["Destination"]
+                                                for mount in item["Mounts"]
+                                            }
+                                            for item in containers
+                                        ]
+                                        assert sorted(
+                                            (
+                                                "/workspace" in mounts,
+                                                "/run/sakura-provider" in mounts,
+                                            )
+                                            for mounts in mount_roles
+                                        ) == [(False, True), (True, False)]
+                                        assert all(
+                                            item["HostConfig"]["NetworkMode"] == "none"
+                                            for item in containers
+                                        )
                                     await asyncio.sleep(read_idle + 0.5)
                                     assert not execution.done()
                                     assert not (workspace / "acceptance.md").exists()
@@ -961,6 +1049,18 @@ async def test_enrolled_workspace_uses_native_file_approval(
                 )
                 assert git(base, "status", "--porcelain") == ""
             assert not list((runtime / "provider").iterdir())
+            assert not (
+                await asyncio.to_thread(
+                    subprocess.check_output,
+                    [
+                        "docker",
+                        "ps",
+                        "-aq",
+                        "--filter",
+                        f"label=ai.sakura.instance-id={config.instance_id}",
+                    ],
+                )
+            ).strip()
         finally:
             daemon.should_exit = True
             await asyncio.wait_for(server, 15)

@@ -87,16 +87,28 @@ async def open_session():
     return session, transport
 
 
-async def open_workspace_session(mode):
+async def open_workspace_session(mode, *, isolated_executor=False):
     wire = FixtureTransport()
     session = CodexAppServerSession(wire)
     opening = asyncio.create_task(
-        session.open_workspace_thread(model="fixture-model", approval_mode=mode)
+        session.open_workspace_thread(
+            model="fixture-model",
+            approval_mode=mode,
+            isolated_executor=isolated_executor,
+        )
     )
     hello = await wire.next_sent()
     assert hello["params"]["capabilities"] == {"experimentalApi": True}
     wire.deliver({"id": hello["id"], "result": {"userAgent": "sakura_ai/0.170.0"}})
     assert (await wire.next_sent())["method"] == "initialized"
+    if isolated_executor:
+        registration = await wire.next_sent()
+        assert registration["method"] == "environment/add"
+        assert registration["params"] == {
+            "environmentId": "sakura-workspace",
+            "execServerUrl": "ws://127.0.0.1:7446",
+        }
+        wire.deliver({"id": registration["id"], "result": {}})
     thread = await wire.next_sent()
     assert thread["method"] == "thread/start"
     assert thread["params"] == {
@@ -105,6 +117,15 @@ async def open_workspace_session(mode):
         "ephemeral": True,
         "model": "fixture-model",
         **NATIVE_APPROVAL_PARAMETERS[mode].rpc_fields(),
+        **(
+            {
+                "environments": [
+                    {"environmentId": "sakura-workspace", "cwd": "/workspace"}
+                ]
+            }
+            if isolated_executor
+            else {}
+        ),
     }
     wire.deliver(
         {
@@ -128,6 +149,34 @@ async def open_workspace_session(mode):
 
 
 _WORKSPACE_TURN = {"threadId": "thread_fixture", "turnId": "turn_fixture"}
+
+
+@pytest.mark.asyncio
+async def test_native_turn_selects_the_admitted_execution_environment():
+    session, wire = await open_workspace_session(
+        CodexApprovalMode.ASK, isolated_executor=True
+    )
+    decide = AsyncMock(side_effect=AssertionError("No approval should be requested"))
+    turn = asyncio.create_task(
+        session.run_workspace_turn("Read the workspace path", on_approval=decide)
+    )
+    request = await wire.next_sent()
+    assert request["params"]["environments"] == [
+        {"environmentId": "sakura-workspace", "cwd": "/workspace"},
+    ]
+    wire.deliver({"id": request["id"], "result": {"turn": {"id": "turn_fixture"}}})
+    wire.deliver(
+        {
+            "method": "turn/completed",
+            "params": {
+                "threadId": "thread_fixture",
+                "turn": {"id": "turn_fixture", "status": "completed"},
+            },
+        }
+    )
+    assert (await turn).status == "completed"
+    decide.assert_not_awaited()
+    await session.aclose()
 
 
 @pytest.mark.asyncio
@@ -265,6 +314,38 @@ async def test_interrupt_cancels_a_waiting_workspace_approval():
     assert (await turn).status == "interrupted"
     assert cancelled.is_set() and wire.sent.empty()
     await session.aclose()
+
+
+def test_native_command_tool_completion_matches_the_approved_effect_once():
+    effects = CodexWorkspaceApprovals("thread_fixture", "turn_fixture")
+    item = {
+        "id": "command_fixture",
+        "type": "commandExecution",
+        "status": "inProgress",
+        "cwd": "/workspace/docs",
+        "command": "pwd",
+    }
+    effects.observe("item/started", _WORKSPACE_TURN, item)
+    request = effects.request(
+        COMMAND_APPROVAL,
+        1,
+        {
+            **_WORKSPACE_TURN,
+            "itemId": item["id"],
+            "startedAtMs": 1,
+            "command": item["command"],
+            "cwd": item["cwd"],
+        },
+    )
+    completed = {**item, "status": "completed", "exitCode": 0}
+    with pytest.raises(InvalidWorkspaceApproval, match="does not match"):
+        effects.observe(
+            "item/completed", _WORKSPACE_TURN, {**completed, "cwd": "/workspace"}
+        )
+    receipt = effects.observe("item/completed", _WORKSPACE_TURN, completed)
+    assert receipt.effect == request.effect and receipt.exit_code == 0
+    with pytest.raises(InvalidWorkspaceApproval, match="already observed"):
+        effects.observe("item/started", _WORKSPACE_TURN, item)
 
 
 def test_native_file_approval_retains_exact_diff_and_rejects_an_external_move():

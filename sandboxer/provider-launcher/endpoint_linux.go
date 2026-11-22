@@ -51,17 +51,17 @@ func checkRuntime() error {
 	if err != nil || len(interfaces) != 1 || interfaces[0].Flags&net.FlagLoopback == 0 {
 		return errors.New("managed launcher requires a loopback-only network namespace")
 	}
-	_, err = inspectEndpoint()
+	_, err = inspectEndpoint(providerPath)
 	return err
 }
 
-func inspectEndpoint() ([2]os.FileInfo, error) {
+func inspectEndpoint(path string) ([2]os.FileInfo, error) {
 	var paths [2]os.FileInfo
 	directory, err := os.Lstat(providerDir)
 	if err != nil {
 		return paths, err
 	}
-	endpoint, err := os.Lstat(providerPath)
+	endpoint, err := os.Lstat(path)
 	if err != nil {
 		return paths, err
 	}
@@ -76,15 +76,19 @@ func inspectEndpoint() ([2]os.FileInfo, error) {
 }
 
 func dialProvider(ctx context.Context, idle time.Duration) (net.Conn, error) {
-	before, err := inspectEndpoint()
+	return dialTrustedEndpoint(ctx, idle, providerPath)
+}
+
+func dialTrustedEndpoint(ctx context.Context, idle time.Duration, path string) (net.Conn, error) {
+	before, err := inspectEndpoint(path)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := (&net.Dialer{Timeout: idle}).DialContext(ctx, "unix", providerPath)
+	conn, err := (&net.Dialer{Timeout: idle}).DialContext(ctx, "unix", path)
 	if err != nil {
 		return nil, err
 	}
-	after, err := inspectEndpoint()
+	after, err := inspectEndpoint(path)
 	if err != nil || !os.SameFile(before[0], after[0]) || !os.SameFile(before[1], after[1]) {
 		_ = conn.Close()
 		return nil, errors.New("managed provider endpoint changed")

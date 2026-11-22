@@ -107,6 +107,10 @@ func run() int {
 	if (len(os.Args) != 1 && !runOpenCode) || checkRuntime() != nil {
 		return 2
 	}
+	execution := os.Getenv(executionEnv)
+	if execution != "" && (execution != "1" || runOpenCode) {
+		return 2
+	}
 	idle, err := parseIdle(os.Getenv(idleEnv))
 	if err != nil {
 		return 2
@@ -118,6 +122,19 @@ func run() int {
 	defer listener.Close()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	var executionDone chan error
+	if execution == "1" {
+		if _, err = inspectEndpoint(executionPath); err != nil {
+			return 2
+		}
+		endpoint, err := net.Listen("tcp4", executionAddress)
+		if err != nil {
+			return 2
+		}
+		defer endpoint.Close()
+		executionDone = make(chan error, 1)
+		go func() { executionDone <- serveExecutionRelay(ctx, endpoint, idle) }()
+	}
 
 	route := responsesRoute
 	if runOpenCode {
@@ -169,6 +186,8 @@ func run() int {
 		}
 		return 1
 	case <-serverDone:
+		cancel()
+	case <-executionDone:
 		cancel()
 	case <-ctx.Done():
 	}

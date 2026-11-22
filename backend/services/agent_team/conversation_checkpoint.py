@@ -302,8 +302,8 @@ class ConversationCheckpointService:
         }
 
     @classmethod
-    async def active_codex_workspace_binding(
-        cls, db: AsyncSession, task: AgentTeamTask | None
+    async def active_workspace_binding(
+        cls, db: AsyncSession, task: AgentTeamTask | None, *, backend: str
     ) -> dict | None:
         """Resolve the live worker and checkpoint behind a native control action."""
         if (
@@ -318,7 +318,7 @@ class ConversationCheckpointService:
             return None
         if (
             binding is None
-            or binding["backend"] != "codex_app_server"
+            or binding["backend"] != backend
             or binding["execution_round"] != task.execution_round
             or binding["resume_count"] != task.resume_count
             or binding["operation_id"] != task.billing_operation_id
@@ -651,7 +651,9 @@ class ConversationCheckpointService:
                     .values(status="consumed", consumed_at=utc_now())
                 )
                 if prompt_status == "sending" and consumed.rowcount != len(ids):
-                    raise RuntimeBindingConflict("Codex guidance no longer owns its delivery")
+                    raise RuntimeBindingConflict(
+                        "Codex guidance no longer owns its delivery"
+                    )
             event = {
                 "task_id": self.task_id,
                 "session_id": session_id,

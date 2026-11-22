@@ -61,6 +61,7 @@ from backend.services.agent_team.iteration_loop import (
     IterationOutcome,
 )
 from backend.services.agent_team.lifecycle_hooks import HookFailure
+from backend.services.agent_team.pi_workspace_approval import CloudPiRequest
 from backend.services.agent_team.pr_service import AgentTeamPRService
 from backend.services.agent_team.sandbox_client import create_ready_execution_runner
 from backend.services.agent_team.submission_context import (
@@ -394,9 +395,11 @@ class AgentTeamWorker:
             is_cloud = task.source_type == AgentTeamSourceType.CLOUD.value
             cloud_reference = None
             native_agent_factory = None
+            pi_approval_mode = None
             native_validation = None
             if is_cloud:
                 from backend.services.agent_team.cloud_tasks import (
+                    load_cloud_runtime,
                     require_cloud_task_scope,
                     watch_cloud_task_control,
                 )
@@ -405,8 +408,12 @@ class AgentTeamWorker:
                     watch_cloud_task_control(task, cancel_event)
                 )
                 cloud_reference = await require_cloud_task_scope(task)
-                if snapshot := getattr(task, "ai_config_snapshot", None):
-                    selection = CloudCodexSelection.model_validate_json(snapshot)
+                selection = load_cloud_runtime(
+                    getattr(task, "ai_config_snapshot", None)
+                )
+                if isinstance(selection, CloudPiRequest):
+                    pi_approval_mode = selection.approval_mode
+                elif isinstance(selection, CloudCodexSelection):
                     if self.cloud_codex_runtime is None:
                         raise RuntimeBindingConflict(
                             "Cloud Codex deployment is unavailable"
@@ -586,6 +593,8 @@ class AgentTeamWorker:
                     if native_agent_factory
                     else {}
                 )
+                if pi_approval_mode is not None:
+                    native_options["pi_approval_mode"] = pi_approval_mode
                 loop_service = IterationLoopService(
                     workspace,
                     workspace_service=git_service.workspace_service,

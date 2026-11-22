@@ -1,0 +1,12 @@
+# Optional Codex command environment. Supply both trusted images by digest.
+ARG CODEX_CONTROLLER_IMAGE
+ARG AGENT_RUNNER_IMAGE
+FROM ${CODEX_CONTROLLER_IMAGE} AS codex
+FROM ${AGENT_RUNNER_IMAGE}
+
+COPY --from=codex --chmod=0555 /usr/local/bin/codex /usr/local/bin/codex
+LABEL ai.sakura.codex.release="0.170.0" \
+      ai.sakura.codex.schema="sakura-codex-executor-v1"
+USER 65532:65532
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/codex", "exec-server", "--listen", "stdio"]

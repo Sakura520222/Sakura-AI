@@ -58,6 +58,7 @@ from sandboxer.src.sakura_ai_sandboxer.codex_tool_policy import (
 )
 from sandboxer.src.sakura_ai_sandboxer.codex_workspace_wire import (
     MANAGED_WORKSPACE_TOOLS,
+    WORKSPACE_TOOLS,
     codex_workspace_call_id,
 )
 from sandboxer.src.sakura_ai_sandboxer.image_reference import (
@@ -155,6 +156,7 @@ class CodexProviderControl:
         approved_image_digest: str | None = None,
         workspace_mode: CodexApprovalMode | None = None,
         workspace_allowed: Callable[[], Awaitable[bool]] | None = None,
+        isolated_executor: bool = False,
     ) -> None:
         billing = get_billing_context()
         image = (
@@ -197,6 +199,7 @@ class CodexProviderControl:
             or billing is None
             or (approved_image_digest is not None and authority is None)
             or billing.operation_id != owner.operation_id
+            or (isolated_executor and workspace_mode is None)
             or (
                 workspace_allowed is not None
                 and (workspace_mode is None or not callable(workspace_allowed))
@@ -229,6 +232,7 @@ class CodexProviderControl:
         self._runner = runner
         self._workspace_mode = workspace_mode
         self._workspace_allowed = workspace_allowed
+        self._isolated_executor = isolated_executor
         self._task_id = task_id
         self._round = execution_round
         self._chat = chat
@@ -374,6 +378,10 @@ class CodexProviderControl:
                 )
             session = RegisteredCodexSession(request_id, self._fingerprint, token)
             try:
+                if data.get("isolated_executor", False) is not self._isolated_executor:
+                    raise CodexResponsesRejected(
+                        "Managed Codex execution environment does not match"
+                    )
                 await self._require_live()
             except BaseException:
                 with suppress(Exception):
@@ -715,7 +723,9 @@ class CodexProviderControl:
             execution_round=self._round,
             session_id=self._request_id,
             mode=mode,
-            allowed_tools=MANAGED_WORKSPACE_TOOLS,
+            allowed_tools=WORKSPACE_TOOLS
+            if self._isolated_executor
+            else MANAGED_WORKSPACE_TOOLS,
             candidate=self._candidate,
             billing=self._billing,
             check_live=self._live,
@@ -760,6 +770,7 @@ class CodexProviderControl:
                 await native.open_workspace_thread(
                     model=self._candidate.model.model_id,
                     approval_mode=mode,
+                    isolated_executor=self._isolated_executor,
                 )
                 result = await native.run_workspace_turn(
                     text,

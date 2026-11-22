@@ -161,7 +161,12 @@ async function run(configuration) {
         throw new Error("invalid_tool_permission");
       }
       if (!reply.allowed) {
-        return { block: true, reason: "Tool execution was not approved." };
+        return {
+          block: true,
+          reason: typeof reply.reason === "string"
+            ? reply.reason
+            : "Tool execution was not approved.",
+        };
       }
     },
     finishTurn({ message }) {

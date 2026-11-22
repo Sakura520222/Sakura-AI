@@ -73,6 +73,8 @@ class AppCodexEnrollment:
             approved_image_digest=image,
             workspace_mode=workspace_mode,
             workspace_allowed=workspace_allowed,
+            isolated_executor=workspace_mode is not None
+            and self.policy.executor_image_digest is not None,
         )
 
 

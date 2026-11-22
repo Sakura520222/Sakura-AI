@@ -42,6 +42,7 @@ from backend.services.agent_team.prompt_config import (
 from backend.services.agent_team.tool_scheduler import workspace_barrier
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
 from backend.services.ai_reviewer.token_tracker import TokenTracker
+from backend.services.approval_review import ApprovalMode
 
 if TYPE_CHECKING:
     from backend.services.agent_team.codex_cloud import CloudCodexAgent
@@ -91,6 +92,7 @@ class IterationLoopService:
         resume_index: int = 0,
         execution_runner: ExecutionRunner | None = None,
         native_agent_factory: Callable[..., CloudCodexAgent] | None = None,
+        pi_approval_mode: ApprovalMode | None = None,
     ):
         self.workspace_service = workspace_service or AgentTeamWorkspaceService()
         self.workspace = self.workspace_service.resolve_inside_workspace(workspace)
@@ -104,6 +106,7 @@ class IterationLoopService:
         self.resume_index = resume_index
         self.execution_runner = execution_runner
         self.native_agent_factory = native_agent_factory
+        self.pi_approval_mode = pi_approval_mode
         self.conversation_context = AgentTeamConversationContextService(task_id)
         self._active_agent: FullStackExpertAgent | CloudCodexAgent | None = None
 
@@ -226,6 +229,11 @@ class IterationLoopService:
                     guidance_callback=self._consume_pending_prompts,
                     guidance_ack_callback=self._ack_pending_prompts,
                     cancel_event=cancel_event,
+                    **(
+                        {"approval_mode": self.pi_approval_mode}
+                        if self.pi_approval_mode is not None
+                        else {}
+                    ),
                 )
             if (
                 result.success
@@ -244,12 +252,16 @@ class IterationLoopService:
                     )
                     raise RuntimeError("agent_workspace_changes_unavailable") from None
                 if self.native_agent_factory is None:
-                    result.modified_files = sorted(set(result.modified_files) | set(changes))
+                    result.modified_files = sorted(
+                        set(result.modified_files) | set(changes)
+                    )
                 elif set(changes) <= set(result.modified_files):
                     result.modified_files = sorted(changes)
                 else:
                     result = replace(
-                        result, success=False, modified_files=sorted(changes),
+                        result,
+                        success=False,
+                        modified_files=sorted(changes),
                         error="reconciliation_required",
                     )
             if cancel_event and cancel_event.is_set():
@@ -396,7 +408,9 @@ class IterationLoopService:
         role_name: str,
         iteration: int,
         resume_cursor: ResumeCursor | None,
-        agent_class: Callable[..., FullStackExpertAgent | CloudCodexAgent] = FullStackExpertAgent,
+        agent_class: Callable[
+            ..., FullStackExpertAgent | CloudCodexAgent
+        ] = FullStackExpertAgent,
         initial_user_message: str | None = None,
     ) -> FullStackExpertAgent | CloudCodexAgent:
         """Create/resume the single Agent session.

@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 from github import GithubException
 from loguru import logger
+from pydantic import TypeAdapter
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,8 +33,13 @@ from backend.models.agent_team_models import (
 from backend.models.billing_models import BillingOperation
 from backend.models.telegram_models import TelegramUser
 from backend.models.webhook_execution_models import WebhookExecutionReceipt
-from backend.services.agent_team.codex_cloud import CloudCodexRequest, CloudCodexRuntime
+from backend.services.agent_team.codex_cloud import (
+    CloudCodexRequest,
+    CloudCodexRuntime,
+    CloudCodexSelection,
+)
 from backend.services.agent_team.manual_dispatch import stage_manual_agent_dispatch
+from backend.services.agent_team.pi_workspace_approval import CloudPiRequest
 from backend.services.agent_team.submission_context import build_issue_context_markdown
 from backend.services.billing_service import BillingError, BillingService
 from backend.services.database_reset_runtime_service import (
@@ -42,6 +48,7 @@ from backend.services.database_reset_runtime_service import (
 from backend.services.github_user_authorization_service import (
     GitHubUserAuthorizationService,
 )
+from backend.services.platform_runtime import get_platform_runtime
 from backend.services.runtime_catalog import CatalogError
 from backend.services.service_execution_capacity import (
     has_live_service_execution_ownership,
@@ -55,6 +62,14 @@ _RUNNING = frozenset({"queued", "cloning", "editing", "validating", "pushing"})
 _PAUSABLE = _RUNNING - {"pushing"}
 CLOUD_RESTART_RECOVERY_PHASE = "worker_restart_recovery"
 MAX_CLOUD_RESTARTS = 3
+CloudRuntimeRequest = CloudPiRequest | CloudCodexRequest
+_RUNTIME_SELECTION = TypeAdapter(CloudPiRequest | CloudCodexSelection)
+
+
+def load_cloud_runtime(
+    snapshot: str | None,
+) -> CloudPiRequest | CloudCodexSelection | None:
+    return _RUNTIME_SELECTION.validate_json(snapshot) if snapshot is not None else None
 
 
 class CloudTaskError(RuntimeError):
@@ -282,7 +297,7 @@ async def create_cloud_task(
     goal: str,
     base_branch: str | None = None,
     issue_number: int | None = None,
-    runtime: CloudCodexRequest | None = None,
+    runtime: CloudRuntimeRequest | None = None,
     codex_runtime: CloudCodexRuntime | None = None,
 ) -> int:
     """Persist the task, billing admission and dispatch handoff together."""
@@ -337,7 +352,11 @@ async def create_cloud_task(
         billing_platform_reason="administrator_agent_task" if admin else None,
     )
     try:
-        if runtime is not None:
+        if isinstance(runtime, CloudPiRequest):
+            if not get_platform_runtime().available():
+                raise CloudTaskError(409, "cloud_task_pi_unavailable")
+            task.ai_config_snapshot = runtime.model_dump_json()
+        elif runtime is not None:
             if codex_runtime is None:
                 raise CloudTaskError(409, "cloud_task_codex_unavailable")
             try:

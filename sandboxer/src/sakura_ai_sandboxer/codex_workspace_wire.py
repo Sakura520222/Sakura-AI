@@ -75,8 +75,10 @@ def codex_workspace_call_id(
     ).hex
 
 
-def workspace_model_catalog(model_id: str, context_window: int | None) -> bytes:
-    """Project the enrolled model onto Codex's native, patch-only workspace."""
+def workspace_model_catalog(
+    model_id: str, context_window: int | None, *, isolated_executor: bool = False
+) -> bytes:
+    """Project the enrolled model onto the admitted Codex workspace tools."""
     model = {
         "slug": model_id,
         "display_name": model_id,
@@ -84,13 +86,18 @@ def workspace_model_catalog(model_id: str, context_window: int | None) -> bytes:
         "visibility": "list",
         "priority": 0,
         "input_modalities": ["text"],
-        "shell_type": "disabled",
+        "shell_type": "unified_exec" if isolated_executor else "disabled",
         "tool_mode": "direct",
         "apply_patch_tool_type": "freeform",
         "model_messages": {
             "instructions_template": (
                 "You are the coding agent for an isolated Sakura AI repository task. "
-                "Apply file edits with apply_patch and report the result."
+                + (
+                    "Use the isolated execution environment for workspace commands. "
+                    if isolated_executor
+                    else ""
+                )
+                + "Apply file edits with apply_patch and report the result."
             ),
         },
         "experimental_supported_tools": [],
@@ -187,7 +194,28 @@ def validate_workspace_tool_call(
         if value != "":
             raise ToolWireRejected("Workspace tool started with unverified input")
     elif kind == "function_call":
-        tool_arguments(value)
+        params = tool_arguments(value)
+        if name == "exec_command":
+            command, workdir = params.get("cmd"), params.get("workdir", "/workspace")
+            if (
+                not isinstance(command, str)
+                or not command.strip()
+                or len(command) > 16_384
+                or "\x00" in command
+                or not isinstance(workdir, str)
+                or not workdir
+                or len(workdir) > 4096
+                or "\\" in workdir
+                or "\x00" in workdir
+            ):
+                raise ToolWireRejected("Invalid native workspace command")
+            path = PurePosixPath(workdir)
+            if ".." in path.parts or (
+                path.is_absolute() and not path.is_relative_to("/workspace")
+            ):
+                raise ToolWireRejected(
+                    "Native command working directory is outside the workspace"
+                )
     else:
         _validate_patch(value)
 

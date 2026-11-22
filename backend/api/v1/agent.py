@@ -25,8 +25,10 @@ from backend.api.v1.responses import success_response
 from backend.models.agent_team_models import AgentTeamIteration, AgentTeamTask
 from backend.services.agent_team import api_operations as agent
 from backend.services.agent_team.cloud_tasks import (
+    CloudRuntimeRequest,
     CloudTaskError,
     create_cloud_task,
+    load_cloud_runtime,
     pause_cloud_task,
 )
 from backend.services.agent_team.codex_approval import (
@@ -35,11 +37,13 @@ from backend.services.agent_team.codex_approval import (
     decide_approval,
     pending_approval,
 )
-from backend.services.agent_team.codex_cloud import CloudCodexOptions, CloudCodexRequest
+from backend.services.agent_team.codex_cloud import CloudCodexOptions
 from backend.services.agent_team.conversation_checkpoint import (
     ConversationCheckpointService,
 )
+from backend.services.approval_review import APPROVAL_MODES, ApprovalMode
 from backend.services.codex_workspace_approval import CodexApprovalDecision
+from backend.services.platform_runtime import get_platform_runtime
 from backend.webui.deps import get_db, paginate, require_csrf_header
 
 router = APIRouter(prefix="/agent", tags=["Agent"], route_class=PrivateAPIRoute)
@@ -138,6 +142,7 @@ class AgentTaskDetail(AgentTask):
     iterations: list[AgentIteration]
     feedback: list[AgentFeedback]
     runtime_binding: AgentRuntimeBinding | None = None
+    approval_mode: ApprovalMode | None = None
 
 
 class AgentTaskPage(BaseModel):
@@ -182,7 +187,7 @@ class CreateCloudTask(BaseModel):
     goal: str = Field(min_length=1, max_length=12000)
     base_branch: str | None = Field(default=None, max_length=255)
     issue_number: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
-    runtime: CloudCodexRequest | None = None
+    runtime: CloudRuntimeRequest | None = None
 
 
 class CreateCloudTaskResponse(BaseModel):
@@ -327,6 +332,10 @@ async def get_task(
     binding = await ConversationCheckpointService.public_runtime_binding(db, task)
     if binding is not None:
         data.runtime_binding = AgentRuntimeBinding.model_validate(binding)
+    if task.source_type == "cloud":
+        selection = load_cloud_runtime(task.ai_config_snapshot)
+        if selection is not None:
+            data.approval_mode = selection.approval_mode
     data.iterations.sort(key=lambda item: item.iteration_number)
     data.feedback.sort(key=lambda item: item.created_at, reverse=True)
     for iteration in data.iterations:
@@ -382,9 +391,43 @@ async def respond_to_codex_approval(
 ):
     task = await _approval_task(db, task_id, user, locked=True)
     try:
-        await decide_approval(db, task, approval_id, body.decision, int(user["user_id"]))
+        await decide_approval(
+            db, task, approval_id, body.decision, int(user["user_id"])
+        )
     except CodexApprovalConflict as exc:
         raise HTTPException(409, "codex_approval_unavailable") from exc
+
+
+@router.get("/tasks/{task_id}/pi-approval", response_model=CodexApprovalStatus)
+async def get_pi_approval(
+    task_id: int,
+    user: dict = Depends(require_api_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    task = await _approval_task(db, task_id, user)
+    return CodexApprovalStatus(pending=await pending_approval(db, task, backend="pi"))
+
+
+@router.post(
+    "/tasks/{task_id}/pi-approval/{approval_id}",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_csrf_header)],
+)
+async def respond_to_pi_approval(
+    task_id: int,
+    approval_id: int,
+    body: CodexApprovalInput,
+    user: dict = Depends(require_api_auth),
+    db: AsyncSession = Depends(get_db),
+):
+    task = await _approval_task(db, task_id, user, locked=True)
+    try:
+        await decide_approval(
+            db, task, approval_id, body.decision, int(user["user_id"]), backend="pi"
+        )
+    except CodexApprovalConflict as exc:
+        raise HTTPException(409, "pi_approval_unavailable") from exc
 
 
 @router.post("/tasks/preview-from-issue")
@@ -444,7 +487,9 @@ async def submit_cloud_task(
 ):
     try:
         task_id = await create_cloud_task(
-            db, user, **body.model_dump(exclude={"runtime"}),
+            db,
+            user,
+            **body.model_dump(exclude={"runtime"}),
             runtime=body.runtime,
             codex_runtime=getattr(request.app.state, "cloud_codex_runtime", None),
         )
@@ -455,6 +500,7 @@ async def submit_cloud_task(
 
 class CloudTaskRuntimeOptions(BaseModel):
     codex: CloudCodexOptions | None = None
+    pi_approval_modes: tuple[ApprovalMode, ...] = ()
 
 
 @router.get("/cloud-tasks/runtime-options", response_model=CloudTaskRuntimeOptions)
@@ -464,7 +510,10 @@ async def cloud_task_runtime_options(
     db: AsyncSession = Depends(get_db),
 ):
     runtime = getattr(request.app.state, "cloud_codex_runtime", None)
-    return CloudTaskRuntimeOptions(codex=await runtime.options(db) if runtime else None)
+    return CloudTaskRuntimeOptions(
+        codex=await runtime.options(db) if runtime else None,
+        pi_approval_modes=APPROVAL_MODES if get_platform_runtime().available() else (),
+    )
 
 
 @router.post("/tasks/from-candidate")

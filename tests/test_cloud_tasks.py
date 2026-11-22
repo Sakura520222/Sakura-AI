@@ -13,18 +13,21 @@ from sqlalchemy import func, select
 
 from backend.api.v1.agent import router
 from backend.core.ai_protocol.errors import ReviewCancelledError
+from backend.core.ai_protocol.models import StopReason, UnifiedStreamEvent
+from backend.core.log_sanitizer import sensitive_log_scope
 from backend.core.time_service import now_utc
 from backend.models.agent_team_models import (
     AgentCloudPublication,
     AgentCloudSubmission,
     AgentTeamSession,
     AgentTeamTask,
+    AgentTeamToolCall,
 )
 from backend.models.billing_models import BillingOperation
 from backend.models.service_execution_models import ServiceExecutionOwnership
 from backend.models.webhook_execution_models import WebhookExecutionReceipt
-from backend.services.agent_team import cloud_publication, cloud_tasks
-from backend.services.agent_team.codex_approval import await_approval
+from backend.services.agent_team import cloud_publication, cloud_tasks, fullstack_expert
+from backend.services.agent_team.codex_approval import _preview, await_approval
 from backend.services.agent_team.codex_cloud import (
     CloudCodexOptions,
     CloudCodexSelection,
@@ -39,6 +42,7 @@ from backend.services.agent_team.manual_dispatch import (
     claim_manual_agent_dispatch,
     manual_dispatch_receipt_id,
 )
+from backend.services.agent_team.pi_workspace_approval import CloudPiRequest
 from backend.services.agent_team.pr_service import PRCreationResult
 from backend.services.agent_team.tools.base import ToolContext
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
@@ -49,10 +53,12 @@ from backend.services.codex_workspace_approval import (
     CodexWorkspaceChange,
     CodexWorkspaceEffect,
 )
+from backend.services.platform_runtime import get_platform_runtime
 from backend.services.runtime_catalog import ArtifactIdentity, RuntimePin
 from backend.services.service_execution_capacity import ExecutionOwnership
 from backend.webui.auth import WEBUI_TOKEN_COOKIE_NAME
 from tests.billing_webui_fixtures import pricing_app as pricing_fixture
+from tests.test_agent_harness_runtime import call, response
 from tests.test_billing_usage_attribution import sql_runtime as runtime_fixture
 
 pricing_app = pricing_fixture
@@ -199,11 +205,35 @@ async def test_native_validation_accepts_only_successive_fenced_continuation_rou
     assert (recovered is not None) is matches
 
 
+def test_hidden_native_command_preview_cannot_be_approved():
+    secret = "fixture-opaque-value"
+    native = CodexWorkspaceApproval(
+        "thread",
+        "turn",
+        1,
+        CodexWorkspaceEffect(
+            "commandExecution",
+            "command",
+            cwd="/workspace/docs",
+            command=f"printf {secret}",
+        ),
+        None,
+        (CodexApprovalDecision.ACCEPT, CodexApprovalDecision.CANCEL),
+    )
+    with sensitive_log_scope(secret):
+        preview = _preview(native)
+    assert preview.limited_preview and preview.command.cwd == "docs"
+    assert secret not in preview.model_dump_json()
+    assert preview.decisions == (CodexApprovalDecision.CANCEL,)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("revoke_lease", [False, True])
-async def test_native_file_approval_requires_owner_csrf_and_the_current_lease(
+@pytest.mark.parametrize("command", [False, True], ids=["file", "command"])
+async def test_native_workspace_approval_requires_owner_csrf_and_the_current_lease(
     pricing_app,
     revoke_lease,
+    command,
 ):
     app, factory, csrf = pricing_app
     app.include_router(router, prefix="/api/v1")
@@ -265,11 +295,12 @@ async def test_native_file_approval_requires_owner_csrf_and_the_current_lease(
         native_session_id="fixture_thread",
         native_turn_id="fixture_turn",
     )
-    native = CodexWorkspaceApproval(
-        "fixture_thread",
-        "fixture_turn",
-        1,
-        CodexWorkspaceEffect(
+    if command:
+        effect = CodexWorkspaceEffect(
+            "commandExecution", "fixture_command", cwd="/workspace/docs", command="pwd"
+        )
+    else:
+        effect = CodexWorkspaceEffect(
             "fileChange",
             "fixture_patch",
             changes=(
@@ -277,15 +308,27 @@ async def test_native_file_approval_requires_owner_csrf_and_the_current_lease(
                     "/workspace/README.md", "update", "+A documentation note\n"
                 ),
             ),
-        ),
+        )
+    native = CodexWorkspaceApproval(
+        "fixture_thread",
+        "fixture_turn",
+        1,
+        effect,
         None,
         (CodexApprovalDecision.ACCEPT, CodexApprovalDecision.DECLINE),
     )
+    if command:
+        with pytest.raises(ReviewCancelledError, match="outside the active task"):
+            await await_approval(checkpoint, 10, native, AsyncMock(return_value=True))
 
     async def receive_decision():
         try:
             return await await_approval(
-                checkpoint, 10, native, AsyncMock(return_value=True)
+                checkpoint,
+                10,
+                native,
+                AsyncMock(return_value=True),
+                command_allowed=AsyncMock(return_value=True) if command else None,
             )
         except ReviewCancelledError:
             if not revoke_lease:
@@ -311,14 +354,21 @@ async def test_native_file_approval_requires_owner_csrf_and_the_current_lease(
             if approval := reply.json()["pending"]:
                 break
             await asyncio.sleep(0.01)
-        assert approval["files"] == [
-            {
-                "path": "README.md",
-                "kind": "update",
-                "move_path": None,
-                "diff": "+A documentation note\n",
-            }
-        ]
+        assert approval["command"] == (
+            {"cwd": "docs", "command": "pwd"} if command else None
+        )
+        assert approval["files"] == (
+            []
+            if command
+            else [
+                {
+                    "path": "README.md",
+                    "kind": "update",
+                    "move_path": None,
+                    "diff": "+A documentation note\n",
+                }
+            ]
+        )
         assert owner.token not in reply.text and "fixture_thread" not in reply.text
         assert (await client.get(f"{base}/8/codex-approval")).status_code == 404
         accept = {"decision": "accept"}
@@ -356,6 +406,165 @@ async def test_native_file_approval_requires_owner_csrf_and_the_current_lease(
             ).status_code == 409
             assert (await client.get(path)).json()["pending"] is None
     assert waiting.result() is (None if revoke_lease else CodexApprovalDecision.ACCEPT)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "verdict", "decision", "writes"),
+    [
+        ("auto", "allow", None, True),
+        ("auto", "security_boundary", "decline", False),
+        ("auto", "explicit_authorization", "accept", True),
+        ("auto", "inconclusive", None, False),
+        ("ask", None, "accept", True),
+        ("bypass", None, None, True),
+    ],
+)
+async def test_pi_native_workspace_review_executes_only_admitted_effects(
+    pricing_app, monkeypatch, tmp_path, mode, verdict, decision, writes
+):
+    if not get_platform_runtime().available():
+        pytest.skip("Pinned Pi runtime is unavailable")
+    app, factory, csrf = pricing_app
+    app.include_router(router, prefix="/api/v1")
+    workspace = tmp_path / "owner" / "repo" / "task"
+    workspace.mkdir(parents=True)
+    owner = ExecutionOwnership("pi-lease", "pi-operation", "agent", "pi-worker", 60)
+    selection = CloudPiRequest(approval_mode=mode)
+    async with factory() as db:
+        db.add(
+            AgentTeamTask(
+                id=7,
+                source_type="cloud",
+                repo_full_name="owner/repo",
+                repo_owner="owner",
+                repo_name="repo",
+                title="Update docs",
+                summary="Create docs-note.md.",
+                status="editing",
+                started_by="Owner1",
+                workspace_path=str(workspace),
+                execution_round=1,
+                billing_operation_id=owner.operation_id,
+                ai_config_snapshot=selection.model_dump_json(),
+            )
+        )
+        db.add(
+            ServiceExecutionOwnership(
+                token=owner.token,
+                operation_id=owner.operation_id,
+                feature="agent",
+                owner_id=owner.owner_id,
+                user_id=1,
+                state="running",
+                expires_at=now_utc() + timedelta(minutes=1),
+            )
+        )
+        await db.commit()
+    monkeypatch.setattr("backend.webui.sse.publish_event", AsyncMock())
+    monkeypatch.setattr(
+        cloud_tasks, "require_cloud_task_scope", AsyncMock(return_value="")
+    )
+
+    async def review_stream(messages, **kwargs):
+        assert kwargs["role"] == "agent_team" and "tools" not in kwargs
+        assert json.loads(messages[-1]["content"]) == {
+            "repository": "owner/repo",
+            "action": "write_file",
+            "arguments": {"file_path": "docs-note.md", "content": "A fixture note.\n"},
+            "user_requests": ["Create docs-note.md."],
+        }
+
+        async def events():
+            yield UnifiedStreamEvent(type="text_delta", text=verdict)
+            yield UnifiedStreamEvent(type="done", stop_reason=StopReason.END_TURN)
+
+        return events()
+
+    terminal = call("finish_task", "finish", summary="Finished")
+    write = call(
+        "write_file", "write", file_path="docs-note.md", content="A fixture note.\n"
+    )
+    reviewer = AsyncMock(side_effect=review_stream)
+    planner = SimpleNamespace(
+        resolve_role_primary_candidate=AsyncMock(return_value=None),
+        call_with_retry=AsyncMock(
+            side_effect=[
+                response(calls=[write]),
+                response(calls=[terminal]),
+            ]
+        ),
+        stream_with_retry=reviewer,
+    )
+    monkeypatch.setattr(
+        fullstack_expert,
+        "create_agent_team_client",
+        AsyncMock(
+            return_value=(planner, SimpleNamespace(agent_role="agent_team")),
+        ),
+    )
+    checkpoint = ConversationCheckpointService(
+        7,
+        native_admission=NativeExecutionAdmission(1, 0, str(workspace), False, owner),
+    )
+    session = await checkpoint.create_session(1, "agent")
+    agent = fullstack_expert.FullStackExpertAgent(
+        workspace,
+        AgentTeamWorkspaceService(tmp_path),
+        checkpoint,
+        session.id,
+    )
+    path = workspace / "docs-note.md"
+    endpoint = "/api/v1/agent/tasks/7/pi-approval"
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            cookies={WEBUI_TOKEN_COOKIE_NAME: "isolated"},
+            headers={"x-test-role": "user"},
+        ) as client,
+        asyncio.timeout(20),
+        asyncio.TaskGroup() as group,
+    ):
+        running = group.create_task(
+            agent.execute(
+                "Update docs",
+                "Create docs-note.md.",
+                source_type="cloud",
+                approval_mode=mode,
+            )
+        )
+        if decision is not None:
+            while not running.done():
+                result = await client.get(endpoint)
+                result.raise_for_status()
+                if pending := result.json()["pending"]:
+                    break
+                await asyncio.sleep(0.025)
+            else:
+                pytest.fail("Pi did not wait for the required approval")
+            assert not path.exists()
+            assert pending["tool"]["reason"] == verdict
+            assert pending["tool"]["name"] == "write_file"
+            assert (
+                await client.post(
+                    f"{endpoint}/{pending['id']}",
+                    json={"decision": decision},
+                    headers={"X-CSRF-Token": csrf},
+                )
+            ).status_code == 204
+    assert running.result().success
+    assert path.exists() is writes
+    assert reviewer.await_count == (mode == "auto")
+    if writes:
+        assert path.read_text() == "A fixture note.\n"
+    async with factory() as db:
+        approval_count = await db.scalar(
+            select(func.count())
+            .select_from(AgentTeamToolCall)
+            .where(AgentTeamToolCall.name == "pi_tool_approval")
+        )
+        assert approval_count == (decision is not None)
 
 
 @pytest.fixture
@@ -427,7 +636,11 @@ async def test_cloud_submission_replays_without_a_second_task_or_charge(
         options = await client.get(f"{path}/runtime-options")
         assert options.status_code == 200
         assert options.json()["codex"] == (
-            {"version": "0.170.0", "approval_modes": ["auto", "bypass"]}
+            {
+                "version": "0.170.0",
+                "approval_modes": ["auto", "bypass"],
+                "commands": False,
+            }
             if native_selection
             else None
         )

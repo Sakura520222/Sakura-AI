@@ -42,10 +42,16 @@ from backend.services import (
     chat_tools,
 )
 from backend.services.agent_team.cloud_tasks import read_owned_cloud_task
+from backend.services.agent_team.pi_workspace_approval import CloudPiRequest
 from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.ai_usage_service import finish_billing_operation
+from backend.services.approval_review import (
+    APPROVAL_MODES,
+    ActionReview,
+    ApprovalMode,
+    review_action,
+)
 from backend.services.billing_context import BillingContext, bind_billing_context
-from backend.services.chat_approval import ActionReview, review_action
 from backend.services.chat_execution_scope import (
     ChatComposerRuntime,
     ChatExecutionScope,
@@ -84,8 +90,7 @@ _CHAT_MAX_MODEL_TURNS = 8
 _REVIEW_INTERRUPTED = "chat_action_review_interrupted"
 _REVIEW_UNAVAILABLE = "chat_action_review_unavailable"
 CODEX_READ_ONLY = "codex_read_only"
-ApprovalMode = Literal["ask", "auto", "bypass"]
-CHAT_APPROVAL_MODES: tuple[ApprovalMode, ...] = ("ask", "auto", "bypass")
+CHAT_APPROVAL_MODES = APPROVAL_MODES
 ReasoningEffort = Literal["low", "medium", "high"]
 _REASONING_EFFORTS = ("low", "medium", "high")
 
@@ -942,6 +947,18 @@ async def _admit_tool_action(
                 or existing.repository_id != str(repo.id)
             ):
                 raise ChatError(409, "chat_request_conflict")
+            if (
+                mode == "auto"
+                and existing.tool_call_id != call_id
+                and existing.status == "pending"
+                and existing.result is None
+            ):
+                # A fresh invocation in Auto can review an unreviewed Ask receipt.
+                # Switching the mode alone never acts on an earlier proposal.
+                await _require_tool_mode(db, admission, user, mode)
+                existing.status = "reviewing"
+                await db.commit()
+                return await _review_claimed_action(db, admission, existing, review)
             status, result = action_outcome(existing)
             if status == "pending":
                 return {"status": "approval_required", "action_id": existing.id}
@@ -1483,6 +1500,11 @@ async def _execute_claimed_action(
                 user,
                 request_id=UUID(action_id),
                 repo_full_name=repository,
+                runtime=CloudPiRequest(
+                    approval_mode="bypass"
+                    if action.approval_source == "bypass"
+                    else "auto"
+                ),
                 **arguments,
             )
             result = {"task_id": task_id}

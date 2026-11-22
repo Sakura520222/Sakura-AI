@@ -19,6 +19,8 @@ MANIFEST_NAME = "codex-enrollment.json"
 AUTHORITY_DIRECTORY = "codex-authority"
 ENROLLMENT_SCHEMA = "sakura-codex-text-v1"
 WORKSPACE_IMAGE_SCHEMA = "sakura-codex-workspace-v1"
+WORKSPACE_EXEC_IMAGE_SCHEMA = "sakura-codex-workspace-exec-v1"
+EXECUTOR_IMAGE_SCHEMA = "sakura-codex-executor-v1"
 PINNED_RELEASE = "0.170.0"
 RELEASE_LABEL = "ai.sakura.codex.release"
 SCHEMA_LABEL = "ai.sakura.codex.schema"
@@ -76,6 +78,7 @@ class CodexEnrollment:
     read_tools: bool = False
     chat_read_tools: bool = False
     workspace_modes: frozenset[CodexApprovalMode] = frozenset()
+    executor_image_digest: str | None = None
 
     @property
     def authority_root(self) -> Path:
@@ -124,10 +127,13 @@ def _enrollment_fields(raw: bytes) -> dict:
     values = json.loads(raw, object_pairs_hook=_strict_object)
     if (
         not isinstance(values, dict)
-        or set(values) - {"read_tools", "chat_read_tools", "workspace_modes"} != _FIELDS
+        or set(values)
+        - {"read_tools", "chat_read_tools", "workspace_modes", "executor_image_digest"}
+        != _FIELDS
     ):
         raise ValueError("Enrollment schema does not match")
     modes = values.get("workspace_modes", [])
+    executor = values.get("executor_image_digest")
     if (
         values["schema"] != ENROLLMENT_SCHEMA
         or values["release"] != PINNED_RELEASE
@@ -146,6 +152,15 @@ def _enrollment_fields(raw: bytes) -> dict:
             isinstance(mode, str) and mode in CodexApprovalMode for mode in modes
         )
         or len(set(modes)) != len(modes)
+        or (
+            "executor_image_digest" in values
+            and (
+                not modes
+                or not isinstance(executor, str)
+                or not is_immutable_image_reference(executor)
+                or executor == values["image_digest"]
+            )
+        )
     ):
         raise ValueError("Enrollment runtime identity is invalid")
     _validate_process_identities(values)
@@ -249,6 +264,7 @@ def load_codex_enrollment(root: Path) -> CodexEnrollment | None:
             workspace_modes=frozenset(
                 CodexApprovalMode(mode) for mode in values.get("workspace_modes", [])
             ),
+            executor_image_digest=values.get("executor_image_digest"),
         )
     except OSError, ValueError, TypeError, RecursionError:
         raise EnrollmentUnavailable("Codex enrollment is unavailable") from None

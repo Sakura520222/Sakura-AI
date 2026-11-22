@@ -3581,6 +3581,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/tasks/{task_id}/pi-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Pi Approval */
+        get: operations["get_pi_approval_api_v1_agent_tasks__task_id__pi_approval_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/tasks/{task_id}/pi-approval/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Respond To Pi Approval */
+        post: operations["respond_to_pi_approval_api_v1_agent_tasks__task_id__pi_approval__approval_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/tasks/preview-from-issue": {
         parameters: {
             query?: never;
@@ -5130,6 +5164,11 @@ export interface components {
             /** Revision */
             revision?: number | null;
         };
+        /**
+         * ActionReview
+         * @enum {string}
+         */
+        ActionReview: "allow" | "destructive" | "sensitive_data" | "security_boundary" | "shared_impact" | "explicit_authorization" | "inconclusive";
         /** ActivateArtifact */
         ActivateArtifact: {
             /** Expected Revision */
@@ -5421,6 +5460,8 @@ export interface components {
             /** Feedback */
             feedback: components["schemas"]["AgentFeedback"][];
             runtime_binding?: components["schemas"]["AgentRuntimeBinding"] | null;
+            /** Approval Mode */
+            approval_mode?: ("ask" | "auto" | "bypass") | null;
         };
         /** AgentTaskListResponse */
         AgentTaskListResponse: {
@@ -5781,6 +5822,11 @@ export interface components {
             version: string;
             /** Approval Modes */
             approval_modes: ("ask" | "auto" | "bypass")[];
+            /**
+             * Commands
+             * @default false
+             */
+            commands: boolean;
         };
         /** CloudCodexRequest */
         CloudCodexRequest: {
@@ -5795,9 +5841,28 @@ export interface components {
              */
             approval_mode: "ask" | "auto" | "bypass";
         };
+        /** CloudPiRequest */
+        CloudPiRequest: {
+            /**
+             * Backend
+             * @default pi
+             * @constant
+             */
+            backend: "pi";
+            /**
+             * Approval Mode
+             * @enum {string}
+             */
+            approval_mode: "ask" | "auto" | "bypass";
+        };
         /** CloudTaskRuntimeOptions */
         CloudTaskRuntimeOptions: {
             codex?: components["schemas"]["CloudCodexOptions"] | null;
+            /**
+             * Pi Approval Modes
+             * @default []
+             */
+            pi_approval_modes: ("ask" | "auto" | "bypass")[];
         };
         /**
          * CodexApprovalDecision
@@ -5816,6 +5881,13 @@ export interface components {
         /** CodexApprovalStatus */
         CodexApprovalStatus: {
             pending?: components["schemas"]["CodexPendingApproval"] | null;
+        };
+        /** CodexCommandPreview */
+        CodexCommandPreview: {
+            /** Cwd */
+            cwd: string;
+            /** Command */
+            command: string;
         };
         /** CodexFilePreview */
         CodexFilePreview: {
@@ -5839,6 +5911,8 @@ export interface components {
             decisions: components["schemas"]["CodexApprovalDecision"][];
             /** Limited Preview */
             limited_preview: boolean;
+            command?: components["schemas"]["CodexCommandPreview"] | null;
+            tool?: components["schemas"]["PiToolPreview"] | null;
             /** Id */
             id: number;
         };
@@ -6044,7 +6118,8 @@ export interface components {
             base_branch?: string | null;
             /** Issue Number */
             issue_number?: number | null;
-            runtime?: components["schemas"]["CloudCodexRequest"] | null;
+            /** Runtime */
+            runtime?: components["schemas"]["CloudPiRequest"] | components["schemas"]["CloudCodexRequest"] | null;
         };
         /** CreateCloudTaskResponse */
         CreateCloudTaskResponse: {
@@ -6646,6 +6721,14 @@ export interface components {
             refund_amount_cents?: number | null;
             /** Refund Currency */
             refund_currency?: string | null;
+        };
+        /** PiToolPreview */
+        PiToolPreview: {
+            /** Name */
+            name: string;
+            /** Arguments */
+            arguments: string;
+            reason: components["schemas"]["ActionReview"] | null;
         };
         /** PlanCreateRequest */
         PlanCreateRequest: {
@@ -14087,6 +14170,73 @@ export interface operations {
         };
     };
     respond_to_codex_approval_api_v1_agent_tasks__task_id__codex_approval__approval_id__post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                task_id: number;
+                approval_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodexApprovalInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_pi_approval_api_v1_agent_tasks__task_id__pi_approval_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodexApprovalStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    respond_to_pi_approval_api_v1_agent_tasks__task_id__pi_approval__approval_id__post: {
         parameters: {
             query?: never;
             header: {

@@ -29,6 +29,7 @@ import {
   Timestamp,
   safeExternalUrl,
 } from "../../components/workflow/Workflow";
+import { useApprovalReasons } from "../../components/workflow/approvalReason";
 import { ChatMemoryPanel } from "./ChatMemoryPanel";
 import { ChatMcpPanel } from "./ChatMcpPanel";
 import {
@@ -1933,28 +1934,7 @@ function ActionView({
   const link = action.result?.url && safeExternalUrl(action.result.url);
   const commit = action.name === "propose_commit";
   const pending = action.status === "pending";
-  const reasons: Record<string, string> = {
-    destructive: t(
-      "AI 发现此操作可能导致难以恢复的更改。",
-      "AI flagged changes that may be difficult to reverse.",
-    ),
-    sensitive_data: t(
-      "AI 发现此操作可能公开敏感信息。",
-      "AI flagged possible exposure of sensitive information.",
-    ),
-    security_boundary: t(
-      "AI 发现此操作可能影响权限、安全策略或受保护的工作流。",
-      "AI flagged a possible change to permissions, security controls, or protected workflows.",
-    ),
-    shared_impact: t(
-      "AI 发现此操作可能影响其他人或触发有重大影响的自动化。",
-      "AI flagged a possible impact on other people or consequential automation.",
-    ),
-    explicit_authorization: t(
-      "AI 判断此次操作需要你明确授权。",
-      "AI determined that this action needs your explicit authorization.",
-    ),
-  };
+  const reasons = useApprovalReasons();
   const reason = action.result?.approval_reason;
   return (
     <section className="chat-approval">

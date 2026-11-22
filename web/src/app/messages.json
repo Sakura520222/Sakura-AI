@@ -2195,6 +2195,10 @@
     "全部仓库",
     "All repositories"
   ],
+  "[\"预览有截断或隐去的内容。\",\"The preview omits some content.\"]": [
+    "预览有截断或隐去的内容。",
+    "The preview omits some content."
+  ],
   "[\"有依据\",\"Supported\"]": [
     "有依据",
     "Supported"
@@ -2799,6 +2803,10 @@
     "执行详情",
     "Execution details"
   ],
+  "[\"Pi 当前不可用，请刷新运行时状态。\",\"Pi is unavailable. Refresh the runtime status.\"]": [
+    "Pi 当前不可用，请刷新运行时状态。",
+    "Pi is unavailable. Refresh the runtime status."
+  ],
   "[\"决定未提交成功，请重试。\",\"The decision could not be submitted. Try again.\"]": [
     "决定未提交成功，请重试。",
     "The decision could not be submitted. Try again."
@@ -3154,6 +3162,10 @@
   "[\"缺陷\",\"Bug\"]": [
     "缺陷",
     "Bug"
+  ],
+  "[\"AI 审核每项工作区操作。发现高风险或需要明确授权时才会请你批准。\",\"AI reviews workspace operations and asks you only when it finds high risk or needs explicit authorization.\"]": [
+    "AI 审核每项工作区操作。发现高风险或需要明确授权时才会请你批准。",
+    "AI reviews workspace operations and asks you only when it finds high risk or needs explicit authorization."
   ],
   "[\"最近推送\",\"Last push\"]": [
     "最近推送",
@@ -4051,13 +4063,13 @@
     "启用 {0}",
     "Enable {0}"
   ],
-  "[\"变更预览有截断或隐去的内容。\",\"The change preview omits some content.\"]": [
-    "变更预览有截断或隐去的内容。",
-    "The change preview omits some content."
-  ],
   "[\"生成兑换码\",\"Generate codes\"]": [
     "生成兑换码",
     "Generate codes"
+  ],
+  "[\"Pi 会在执行写入或命令前请求批准。\",\"Pi asks before writing files or running commands.\"]": [
+    "Pi 会在执行写入或命令前请求批准。",
+    "Pi asks before writing files or running commands."
   ],
   "[\"放弃修改\",\"Discard changes\"]": [
     "放弃修改",
@@ -4387,6 +4399,10 @@
     "镜像摘要",
     "Image digest"
   ],
+  "[\"Pi 直接在任务沙箱内执行，无需批准。\",\"Pi acts directly in the task sandbox without approval.\"]": [
+    "Pi 直接在任务沙箱内执行，无需批准。",
+    "Pi acts directly in the task sandbox without approval."
+  ],
   "[\"已持久化，重启应用后生效。\",\"Persisted; takes effect after restarting the application.\"]": [
     "已持久化，重启应用后生效。",
     "Persisted; takes effect after restarting the application."
@@ -4658,6 +4674,10 @@
   "[\"候选评分\",\"Candidate score\"]": [
     "候选评分",
     "Candidate score"
+  ],
+  "[\"正在检查运行时。\",\"Checking available runtimes.\"]": [
+    "正在检查运行时。",
+    "Checking available runtimes."
   ],
   "[\"控制周期性代码扫描开关、执行间隔、冷却时间与自动建单严重度。\",\"Control scheduled repository scans, cooldowns and Issue creation severity.\"]": [
     "控制周期性代码扫描开关、执行间隔、冷却时间与自动建单严重度。",
@@ -5867,6 +5887,10 @@
     "站内通知默认开启。验证外部渠道后，选择希望接收的事件。",
     "Inbox notifications are on by default. Verify an external channel, then choose the events you want to receive."
   ],
+  "[\"工作目录\",\"Working directory\"]": [
+    "工作目录",
+    "Working directory"
+  ],
   "[\"正在检查可用版本…\",\"Checking available versions…\"]": [
     "正在检查可用版本…",
     "Checking available versions…"
@@ -6226,6 +6250,10 @@
   "[\"配置对象（{0} 项）\",\"Object ({0} entries)\"]": [
     "配置对象（{0} 项）",
     "Object ({0} entries)"
+  ],
+  "[\"Codex 也可以在任务沙箱内运行命令。\",\"Codex can also run commands in the task sandbox.\"]": [
+    "Codex 也可以在任务沙箱内运行命令。",
+    "Codex can also run commands in the task sandbox."
   ],
   "[\"定义 Issue 分类关键词、紧急度判定规则及中英文回复模板。\",\"Define Issue categories, priority rules and bilingual comment templates.\"]": [
     "定义 Issue 分类关键词、紧急度判定规则及中英文回复模板。",
@@ -7646,6 +7674,10 @@
   "[\"工具调用 · {0}\",\"Tool calls · {0}\"]": [
     "工具调用 · {0}",
     "Tool calls · {0}"
+  ],
+  "[\"Pi 请求批准\",\"Pi requests approval\"]": [
+    "Pi 请求批准",
+    "Pi requests approval"
   ],
   "[\"关闭\",\"Off\"]": [
     "关闭",

@@ -111,10 +111,14 @@ def _change(value: object) -> CodexWorkspaceChange:
 class CodexWorkspaceApprovals:
     """Require the native item/start and its exact turn before offering a decision."""
 
-    def __init__(self, thread_id: str, turn_id: str):
+    def __init__(
+        self, thread_id: str, turn_id: str, *, environment_id: str | None = None
+    ):
         self.thread_id = thread_id
         self.turn_id = turn_id
+        self.environment_id = environment_id
         self._effects: dict[str, CodexWorkspaceEffect] = {}
+        self._seen_items: set[str] = set()
         self._requested: set[str] = set()
         self._request_ids: set[int | str] = set()
 
@@ -148,9 +152,15 @@ class CodexWorkspaceApprovals:
                 raise InvalidWorkspaceApproval(
                     "Native workspace result lacks its started effect"
                 )
+            if kind == "commandExecution" and (
+                item.get("command") != effect.command or item.get("cwd") != effect.cwd
+            ):
+                raise InvalidWorkspaceApproval(
+                    "Native command result does not match its started effect"
+                )
             self._effects.pop(item_id)
             return CodexWorkspaceReceipt(effect, status, exit_code)
-        if item_id in self._effects or item_id in self._requested:
+        if item_id in self._seen_items:
             raise InvalidWorkspaceApproval("Native workspace item was already observed")
         if item.get("status") != "inProgress":
             raise InvalidWorkspaceApproval("Native workspace item has not started")
@@ -160,6 +170,7 @@ class CodexWorkspaceApprovals:
                 not _workspace_path(cwd)
                 or not isinstance(command, str)
                 or not command.strip()
+                or "\x00" in command
                 or len(command) > 16_384
             ):
                 raise InvalidWorkspaceApproval("Native workspace command is invalid")
@@ -171,6 +182,7 @@ class CodexWorkspaceApprovals:
             effect = CodexWorkspaceEffect(
                 kind, item_id, changes=tuple(map(_change, changes))
             )
+        self._seen_items.add(item_id)
         self._effects[item_id] = effect
         return None
 
@@ -201,6 +213,10 @@ class CodexWorkspaceApprovals:
                 or params.get("kind", "command") != "command"
                 or params.get("networkApprovalContext") is not None
                 or params.get("proposedNetworkPolicyAmendments")
+                or (
+                    self.environment_id is not None
+                    and params.get("environmentId") not in (None, self.environment_id)
+                )
                 or params.get("cwd") != effect.cwd
                 or params.get("command") != effect.command
             ):
