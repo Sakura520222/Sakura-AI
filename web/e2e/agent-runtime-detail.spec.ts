@@ -14,7 +14,9 @@ test("Agent details show current, historical, and legacy runtime evidence only t
 
   const detail = await page.request.get("/api/v1/agent/tasks/74511");
   await expect(detail).toBeOK();
-  expect((await detail.json()).data.runtime_binding).toEqual({
+  const task = (await detail.json()).data;
+  expect(task).not.toHaveProperty("max_iterations");
+  expect(task.runtime_binding).toEqual({
     backend: "pi",
     version: "1.5.2",
     protocol: 1,
@@ -29,6 +31,9 @@ test("Agent details show current, historical, and legacy runtime evidence only t
   await page.goto("/app/agent/74511");
   await expect(
     page.getByRole("heading", { name: "Verified cloud task" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(`Iteration ${task.iteration_count}`, { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("Verified runtime Pi 1.5.2 · protocol 1 · current round 2"),

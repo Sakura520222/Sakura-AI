@@ -15170,10 +15170,6 @@
             "type": "integer",
             "title": "Iteration Count"
           },
-          "max_iterations": {
-            "type": "integer",
-            "title": "Max Iterations"
-          },
           "resume_count": {
             "type": "integer",
             "title": "Resume Count"
@@ -15307,7 +15303,6 @@
           "status",
           "candidate_score",
           "iteration_count",
-          "max_iterations",
           "resume_count",
           "execution_round",
           "created_at",
@@ -15473,10 +15468,6 @@
           "iteration_count": {
             "type": "integer",
             "title": "Iteration Count"
-          },
-          "max_iterations": {
-            "type": "integer",
-            "title": "Max Iterations"
           },
           "resume_count": {
             "type": "integer",
@@ -15651,7 +15642,6 @@
           "status",
           "candidate_score",
           "iteration_count",
-          "max_iterations",
           "resume_count",
           "execution_round",
           "created_at",

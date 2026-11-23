@@ -5344,8 +5344,6 @@ export interface components {
             pr_url?: string | null;
             /** Iteration Count */
             iteration_count: number;
-            /** Max Iterations */
-            max_iterations: number;
             /** Resume Count */
             resume_count: number;
             /** Execution Round */
@@ -5421,8 +5419,6 @@ export interface components {
             pr_url?: string | null;
             /** Iteration Count */
             iteration_count: number;
-            /** Max Iterations */
-            max_iterations: number;
             /** Resume Count */
             resume_count: number;
             /** Execution Round */

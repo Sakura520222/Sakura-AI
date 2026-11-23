@@ -254,7 +254,7 @@ function AgentList({ cloud = false }: { cloud?: boolean }) {
                         task.base_branch || "—"
                       ) : (
                         <>
-                          {task.iteration_count} / {task.max_iterations}{" "}
+                          {task.iteration_count}{" "}
                           <span className="muted">{t("轮", "rounds")}</span>
                         </>
                       )}
@@ -562,8 +562,7 @@ function AgentDetail({ id }: { id: string }) {
           {task.branch_name || task.base_branch || "—"}
         </span>
         <span>
-          {t("迭代", "Iteration")} {task.iteration_count} /{" "}
-          {task.max_iterations}
+          {t("迭代", "Iteration")} {task.iteration_count}
         </span>
         <span>
           {runtime

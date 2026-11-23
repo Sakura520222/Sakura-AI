@@ -72,7 +72,6 @@ class AgentTask(BaseModel):
     pr_number: int | None = None
     pr_url: str | None = None
     iteration_count: int
-    max_iterations: int
     resume_count: int
     execution_round: int
     started_by: str | None = None
