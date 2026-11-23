@@ -149,6 +149,7 @@ class AIApiClient:
         effort: str | None = None,
         candidates: list[ResolvedModel] | None = None,
         compress_input: bool = True,
+        cancel_event: asyncio.Event | None = None,
         context: InvocationContext | None = None,
         observer: Any = None,
         logical_call_factory: Any = uuid4,
@@ -177,6 +178,7 @@ class AIApiClient:
             observer=observer or self._observer,
             logical_call_factory=logical_call_factory,
             **({"compress_input": False} if not compress_input else {}),
+            **({"cancel_event": cancel_event} if cancel_event is not None else {}),
             **({"effort": effort} if effort is not None else {}),
         )
 

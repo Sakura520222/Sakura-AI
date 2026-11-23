@@ -40,10 +40,12 @@ from backend.core.ai_protocol.models import (
 from backend.core.ai_protocol.registry import resolve_endpoint
 from backend.core.ai_protocol.stream_response import collect_stream_response
 from backend.services.ai_reviewer import unified_client as unified_client_module
+from backend.services.ai_reviewer.api_client import AIApiClient
 from backend.services.ai_reviewer.unified_client import (
     FallbackConfig,
     UnifiedAIClient,
 )
+from backend.services.approval_review import review_action
 
 
 def _candidate(
@@ -878,9 +880,11 @@ class _HangingStreamAdapter:
     def __init__(self):
         self.calls = 0
         self.closed = 0
+        self.started = asyncio.Event()
 
     async def stream(self, *_args, **_kwargs):
         self.calls += 1
+        self.started.set()
         try:
             while True:
                 await asyncio.sleep(1)
@@ -941,15 +945,34 @@ async def test_stream_retries_and_fallback_do_not_share_a_wall_clock_budget(monk
 
 
 @pytest.mark.asyncio
-async def test_explicit_cancel_event_closes_hanging_provider_stream(monkeypatch):
+@pytest.mark.parametrize("via_approval", [False, True])
+async def test_explicit_cancel_event_closes_hanging_provider_stream(
+    monkeypatch, via_approval
+):
     hanging = _HangingStreamAdapter()
     monkeypatch.setattr(registry_module, "get_adapter", lambda _family: hanging)
     client = UnifiedAIClient(fallback_config=FallbackConfig(max_retries=0))
     cancel = asyncio.Event()
+    candidates = [_candidate(ProtocolFamily.OPENAI_COMPATIBLE, "hanging")]
 
     async def consume():
+        if via_approval:
+            facade = AIApiClient()
+            monkeypatch.setattr(facade, "_get_unified_client", lambda: client)
+            await review_action(
+                facade,
+                action_id="cancel-workspace-approval",
+                repository="owner/repo",
+                name="write_file",
+                arguments={"file_path": "README.md"},
+                user_requests=["Update the README."],
+                candidates=candidates,
+                role="agent_team",
+                cancel_event=cancel,
+            )
+            return
         async for _ in client.stream_with_retry(
-            [_candidate(ProtocolFamily.OPENAI_COMPATIBLE, "hanging")],
+            candidates,
             [UnifiedMessage(role="user", content="hello")],
             role="main",
             cancel_event=cancel,
@@ -957,13 +980,18 @@ async def test_explicit_cancel_event_closes_hanging_provider_stream(monkeypatch)
             pass
 
     task = asyncio.create_task(consume())
-    await asyncio.sleep(0.01)
-    cancel.set()
-    with pytest.raises(ReviewCancelledError):
-        await asyncio.wait_for(task, timeout=1)
-    assert hanging.calls == 1
-    assert hanging.closed == 1
-    await client.aclose()
+    try:
+        await asyncio.wait_for(hanging.started.wait(), timeout=2)
+        cancel.set()
+        with pytest.raises(ReviewCancelledError):
+            await asyncio.wait_for(task, timeout=2)
+        assert hanging.calls == 1
+        assert hanging.closed == 1
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await client.aclose()
 
 
 @pytest.mark.asyncio
