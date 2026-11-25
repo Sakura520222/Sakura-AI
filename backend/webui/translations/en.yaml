@@ -1982,6 +1982,7 @@ config_center:
   invalid_choice: Choose a valid option.
   out_of_range: Value is outside the allowed range.
   invalid_value: Value failed domain validation.
+  retrieval_model_unavailable: The selected embedding or rerank model is unavailable. Check that the account is enabled and the model supports the selected role.
   invalid_structure: Invalid structure or missing template placeholders.
   invalid_request: Invalid request format.
   cross_field: Related fields do not satisfy their constraints.

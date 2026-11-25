@@ -1082,7 +1082,12 @@ class ConfigCenterService:
 
         try:
             await validate_billing_configuration(db, updates)
-        except (BillingConfigurationError, BillingError) as exc:
+        except BillingError as exc:
+            if isinstance(exc, BillingConfigurationError) and any(
+                issue["message_key"] == "billing.validation.retrieval_role"
+                for issue in exc.issues
+            ):
+                raise ConfigError("retrieval_model_unavailable") from exc
             raise ConfigError(
                 "invalid_value", detail="Invalid billing configuration"
             ) from exc

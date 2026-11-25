@@ -75,6 +75,21 @@ _CAP_TOOLS = ModelCapabilitySet(tools=True)
 _CAP_VISION_TOOLS = ModelCapabilitySet(vision=True, tools=True)
 _CAP_EMBEDDING = ModelCapabilitySet(chat=False, embedding=True, tools=False, streaming=False, stream_usage=False)
 _CAP_RERANK = ModelCapabilitySet(chat=False, rerank=True, tools=False, streaming=False, stream_usage=False)
+# These model IDs retain their declared capabilities on compatible gateways.
+SHARED_RETRIEVAL_MODELS = {
+    model.model_id: model
+    for model in (
+        BuiltinModel(
+            model_id="BAAI/bge-m3",
+            capabilities=_CAP_EMBEDDING,
+            embedding_dimensions=1024,
+        ),
+        BuiltinModel(
+            model_id="BAAI/bge-reranker-v2-m3",
+            capabilities=_CAP_RERANK,
+        ),
+    )
+}
 # 推理模型（DeepSeek-R1 / Qwen 风格 reasoning_content）
 _CAP_REASON = ModelCapabilitySet(
     vision=False, tools=True, reasoning_content=True, effort=True, temperature=False
@@ -620,10 +635,7 @@ _BUILTIN: list[ProviderDeclaration] = [
             "deepseek-ai/DeepSeek-V3",
             "Qwen/Qwen3-235B-A22B",
         ],
-        models=[
-            BuiltinModel(model_id="BAAI/bge-m3", capabilities=_CAP_EMBEDDING, embedding_dimensions=1024),
-            BuiltinModel(model_id="BAAI/bge-reranker-v2-m3", capabilities=_CAP_RERANK),
-        ],
+        models=list(SHARED_RETRIEVAL_MODELS.values()),
     ),
     ProviderDeclaration(
         id="together",

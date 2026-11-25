@@ -19,7 +19,7 @@ from backend.core.ai_protocol.models import (
     RoleBinding,
 )
 from backend.core.ai_protocol.registry import resolve_endpoint
-from backend.core.ai_providers import get_builtin_provider
+from backend.core.ai_providers import SHARED_RETRIEVAL_MODELS, get_builtin_provider
 
 # 保守默认能力与推理参数 / Conservative default capability & reasoning params
 _DEFAULT_CAPS = ModelCapabilitySet()
@@ -29,13 +29,16 @@ _DEFAULT_PARAMS = ReasoningParams(max_output_tokens=4096)
 def _build_metadata(provider_id: str, model_id: str) -> ModelMetadata:
     """构造元数据：优先内置目录，回退保守默认 / Build metadata.
 
-    优先从目录的 BuiltinModel 取准确上下文窗口/最大输出/能力；目录未覆盖时
-    回退到默认 128K，运行时可被用户覆盖或发现结果替换。
+    优先使用提供商目录，然后查找可跨网关复用的检索模型能力。未知模型使用
+    128K 默认值，运行时可由用户覆盖或发现结果替换。
     """
     decl = get_builtin_provider(provider_id)
     for builtin in decl.models:
         if builtin.model_id == model_id or model_id in builtin.aliases:
             return builtin.to_metadata(decl.id, MetadataSource.BUILTIN)
+    retrieval = SHARED_RETRIEVAL_MODELS.get(model_id)
+    if retrieval is not None:
+        return retrieval.to_metadata(decl.id, MetadataSource.BUILTIN)
     return ModelMetadata(
         model_id=model_id,
         provider_id=provider_id,

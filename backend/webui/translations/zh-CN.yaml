@@ -1981,6 +1981,7 @@ config_center:
   invalid_choice: 请选择有效选项。
   out_of_range: 输入超出允许范围。
   invalid_value: 值未通过领域校验。
+  retrieval_model_unavailable: 已选嵌入或重排模型不可用。请检查账号是否启用，以及模型是否支持对应能力。
   invalid_structure: 结构或模板占位符未通过校验。
   invalid_request: 请求格式无效。
   cross_field: 相关字段不满足约束。

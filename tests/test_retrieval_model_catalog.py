@@ -42,8 +42,17 @@ async def catalog_db(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_id", "api_base"),
+    [
+        ("siliconflow", "https://api.siliconflow.cn/v1"),
+        ("custom", "https://gateway.example.test/v1"),
+    ],
+)
 async def test_catalog_roles_share_one_encrypted_account_and_require_exact_prices(
     catalog_db,
+    provider_id,
+    api_base,
 ):
     models = {
         "embedding": "BAAI/bge-m3",
@@ -53,8 +62,8 @@ async def test_catalog_roles_share_one_encrypted_account_and_require_exact_price
         ProviderAccount(
             id="retrieval-account",
             name="Fixture retrieval",
-            provider_id="siliconflow",
-            api_base="https://api.siliconflow.cn/v1",
+            provider_id=provider_id,
+            api_base=api_base,
             api_key="same-opaque-key",
             models=list(models.values()),
             default_model=models["embedding"],
@@ -69,12 +78,12 @@ async def test_catalog_roles_share_one_encrypted_account_and_require_exact_price
     async with catalog_db() as session:
         service = BillingService(session)
         unbound = await service.publish_price(
-            "siliconflow", models["embedding"], "embedding", PRICE, actor_id=1
+            provider_id, models["embedding"], "embedding", PRICE, actor_id=1
         )
         await session.commit()
         assert (await session.get(BillingPriceProfile, unbound.id)).account_id is None
         price = await service._price(
-            "siliconflow",
+            provider_id,
             models["embedding"],
             "embedding",
             account_id=account.id,
@@ -94,6 +103,7 @@ async def test_catalog_roles_share_one_encrypted_account_and_require_exact_price
     embedding = await resolve_auxiliary_model("embedding")
     rerank = await resolve_auxiliary_model("rerank")
     assert embedding.account_id == rerank.account_id == account.id
+    assert embedding.provider.id == rerank.provider.id == provider_id
     assert embedding.credential == rerank.credential == "same-opaque-key"
     assert embedding.model.embedding_dimensions == 1024
     assert rerank.model.rerank_path == "rerank"

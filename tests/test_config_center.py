@@ -1182,8 +1182,9 @@ async def test_retrieval_role_updates_and_resets_without_restarting(config_db, m
         await db.commit()
         assignment = {"primary": {"account": "acc_test", "model": "model"}, "fallback": []}
         current = await field(service, db, f"binding/{role}")
-        with pytest.raises(ConfigError):
+        with pytest.raises(ConfigError) as error:
             await service.mutate(db, ADMIN, current["id"], version=current["version"], value=assignment)
+        assert error.value.code == "retrieval_model_unavailable"
         await service.save_model_overrides(db, "custom", "model", {"capabilities": {role: True}})
         current = await field(service, db, f"binding/{role}")
         saved = await service.mutate(
