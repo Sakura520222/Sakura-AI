@@ -597,18 +597,29 @@ class IssueAnalyzer:
                             status="failed", failure="comments_unavailable"
                         )
                     else:
-                        relation_context = await IssueRelationAnalyzer(
-                            client=self.api_client
-                        ).analyze(
-                            repo_owner,
-                            repo_name,
-                            issue_info,
-                            comments=comments,
-                            cancel_event=cancel_event,
-                            context=invocation_context,
-                            observer=observer,
-                            output_language=output_language or "zh-CN",
-                        )
+                        relation_analyzer = IssueRelationAnalyzer(client=self.api_client)
+                        for attempt in range(2):
+                            if attempt:
+                                self._raise_if_cancelled(cancel_event)
+                                logger.info(
+                                    "Issue relation source changed; retrying with a fresh snapshot"
+                                )
+                            refreshed = await relation_analyzer.analyze(
+                                repo_owner,
+                                repo_name,
+                                issue_info,
+                                comments=comments,
+                                cancel_event=cancel_event,
+                                context=invocation_context,
+                                observer=observer,
+                                output_language=output_language or "zh-CN",
+                            )
+                            if relation_context is not None:
+                                refreshed.prompt_tokens += relation_context.prompt_tokens
+                                refreshed.completion_tokens += relation_context.completion_tokens
+                            relation_context = refreshed
+                            if relation_context.failure != "stale_source":
+                                break
                 else:
                     relation_context = IssueRelationResult(status="disabled")
         except ReviewCancelledError:

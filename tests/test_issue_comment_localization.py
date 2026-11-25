@@ -38,7 +38,7 @@ async def test_english_comment_has_no_chinese_fallbacks(monkeypatch):
     class _FakeApp:
         def create_issue_comment(self, owner, repo, number, body):
             posted["body"] = body
-            return True
+            return {"success": True, "html_url": comment_url}
 
     class _StrategyConfig:
         def get_issue_analysis_config(self):
@@ -63,7 +63,10 @@ async def test_english_comment_has_no_chinese_fallbacks(monkeypatch):
         async def commit(self):
             return None
 
-    await service.post_analysis_comment("owner", "repo", 42, _analysis(), _NoCommit())
+    comment_url = "https://github.com/owner/repo/issues/42#issuecomment-10"
+    analysis = _analysis()
+    assert await service.post_analysis_comment("owner", "repo", 42, analysis, _NoCommit())
+    assert analysis.comment_posted and analysis.comment_url == comment_url
 
     body = posted["body"]
     assert body.startswith("EN\n")

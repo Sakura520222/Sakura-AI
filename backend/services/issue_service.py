@@ -445,9 +445,45 @@ class IssueService:
 
         if success:
             analysis.comment_posted = 1
+            comment_url = success.get("html_url") if isinstance(success, dict) else None
+            if isinstance(comment_url, str) and comment_url:
+                analysis.comment_url = comment_url
             await db.commit()
 
         return bool(success)
+
+    async def record_analysis_github_effects(
+        self,
+        db: AsyncSession,
+        analysis_id: int,
+        *,
+        comment_posted: bool = False,
+        comment_url: str | None = None,
+        applied_label_names: list[str] | None = None,
+    ) -> bool:
+        """Project confirmed GitHub writes onto the completed analysis that issued them."""
+        values: dict[str, int | str] = {}
+        if comment_posted:
+            values["comment_posted"] = 1
+            if comment_url:
+                values["comment_url"] = comment_url
+        if applied_label_names:
+            values["labels_applied"] = 1
+            values["applied_label_names"] = json.dumps(
+                applied_label_names, ensure_ascii=False
+            )
+        if not values:
+            return False
+        result = await db.execute(
+            update(IssueAnalysis)
+            .where(
+                IssueAnalysis.id == analysis_id,
+                IssueAnalysis.status == IssueAnalysisStatus.COMPLETED.value,
+            )
+            .values(**values)
+        )
+        await db.commit()
+        return result.rowcount == 1
 
     def build_analysis_comment(self, analysis: IssueAnalysis) -> str | None:
         """Render the Issue comment body without performing an external write."""

@@ -1349,8 +1349,13 @@ class IssueWorker:
                                 )
                                 success = terminal.status == "succeeded"
                                 if success:
-                                    analysis_record.comment_posted = 1
-                                    await db.commit()
+                                    async with async_session() as effects_db:
+                                        await issue_service.record_analysis_github_effects(
+                                            effects_db,
+                                            analysis_record.id,
+                                            comment_posted=True,
+                                            comment_url=terminal.external_object_url,
+                                        )
                         else:
                             self._raise_if_cancelled(cancel_event)
                             success = await self._run_external_write(
@@ -1369,8 +1374,10 @@ class IssueWorker:
                             logger.info(f"[{task_id}] 已发布分析评论")
                     except ReviewCancelledError:
                         raise
-                    except Exception as e:
-                        logger.warning(f"[{task_id}] 发布评论失败: {e}")
+                    except Exception:
+                        logger.opt(exception=True).warning(
+                            "[{}] 发布或记录分析评论失败", task_id
+                        )
 
                     # 10. 应用建议标签；enabled、阈值与 auto_create 由 IssueService 统一处理。
                     self._raise_if_cancelled(cancel_event)
@@ -1396,10 +1403,16 @@ class IssueWorker:
                                 ),
                             )
                             if result.get("applied"):
-                                logger.info(
-                                    f"[{task_id}] 已应用标签: "
-                                    f"{[label['name'] for label in result['applied']]}"
-                                )
+                                applied_names = [
+                                    label["name"] for label in result["applied"]
+                                ]
+                                async with async_session() as effects_db:
+                                    await issue_service.record_analysis_github_effects(
+                                        effects_db,
+                                        analysis_record.id,
+                                        applied_label_names=applied_names,
+                                    )
+                                logger.info("[{}] 已应用标签: {}", task_id, applied_names)
                             if result.get("created"):
                                 logger.info(
                                     f"[{task_id}] 已创建标签: {result['created']}"
@@ -1410,8 +1423,10 @@ class IssueWorker:
                                 )
                     except ReviewCancelledError:
                         raise
-                    except Exception as e:
-                        logger.warning(f"[{task_id}] 应用标签失败: {e}")
+                    except Exception:
+                        logger.opt(exception=True).warning(
+                            "[{}] 应用或记录标签失败", task_id
+                        )
 
                     # 10.5 应用建议指派人
                     self._raise_if_cancelled(cancel_event)

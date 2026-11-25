@@ -352,15 +352,18 @@ async def test_main_analysis_continues_and_retains_stale_source_usage(
     fresh_relation, main_analyzer, monkeypatch
 ):
     analyzer, current, repo, values = await live_analyzer(fresh_relation)
-    analyzer.retriever.retrieve.side_effect = [
-        [await recall_live(analyzer, repo, values)],
-        [],
-    ]
+
+    async def retrieve(*args, **kwargs):
+        if kwargs["state"] == "open":
+            return [await recall_live(analyzer, repo, values)]
+        return []
 
     async def infer(**kwargs):
-        repo.rows[2]["updated_at"] = "2026-10-02T01:00:00Z"
+        hour = analyzer.client.call_with_retry.await_count
+        repo.rows[2]["updated_at"] = f"2026-10-02T{hour:02d}:00:00Z"
         return response([decision()])
 
+    analyzer.retriever.retrieve.side_effect = retrieve
     analyzer.client.call_with_retry.side_effect = infer
     monkeypatch.setattr(
         "backend.services.issue_analyzer.IssueRelationAnalyzer",
@@ -376,7 +379,44 @@ async def test_main_analysis_continues_and_retains_stale_source_usage(
     assert result["category"] == "bug"
     assert result["issue_relations"]["failure"] == "stale_source"
     assert result["duplicate_of"] is None
-    assert (result["prompt_tokens"], result["completion_tokens"]) == (6, 10)
+    assert (result["prompt_tokens"], result["completion_tokens"]) == (9, 15)
+    assert analyzer.client.call_with_retry.await_count == 2
+    assert main_analyzer.api_client.call_with_retry.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_main_analysis_refreshes_when_a_welcome_comment_arrives(
+    fresh_relation, main_analyzer, monkeypatch
+):
+    analyzer, current, repo, _ = await live_analyzer(
+        fresh_relation, include_comments=True
+    )
+
+    async def retrieve(*args, **kwargs):
+        if not repo.discussions[1]:
+            welcome = comment(10, body="Thanks for opening this issue!")
+            welcome["user"]["login"] = "github-actions[bot]"
+            repo.discussions[1].append(welcome)
+            repo.rows[1]["updated_at"] = "2026-10-02T01:00:00Z"
+        return []
+
+    analyzer.retriever.retrieve.side_effect = retrieve
+    monkeypatch.setattr(
+        "backend.services.issue_analyzer.IssueRelationAnalyzer",
+        lambda **kwargs: analyzer,
+    )
+
+    async def config(key, **kwargs):
+        return key == "issue_detect_duplicates"
+
+    monkeypatch.setattr("backend.services.issue_analyzer.get_dynamic_config", config)
+    current["issue_number"] = 1
+    result = await main_analyzer.analyze_issue(current, "owner", "repo")
+    assert result["issue_relations"]["status"] == "verified"
+    assert result["issue_relations"]["failure"] is None
+    assert result["duplicate_of"] is None
+    assert analyzer.retriever.retrieve.await_count == 4
+    analyzer.client.call_with_retry.assert_not_awaited()
     assert main_analyzer.api_client.call_with_retry.await_count == 1
 
 

@@ -339,6 +339,8 @@ async def test_legacy_open_payload_reaches_real_worker_relation_and_persists_ope
         return {
             "issue_relations": result.to_dict(),
             "duplicate_of": result.duplicate_of,
+            "_activity_result_id": 1,
+            "suggested_labels": [{"name": "bug"}, {"name": "needs-triage"}],
         }
 
     class WorkerDb:
@@ -370,12 +372,24 @@ async def test_legacy_open_payload_reaches_real_worker_relation_and_persists_ope
         async def refresh(self, record):
             analysis_db.session.refresh(record)
 
+    comment_url = "https://github.com/owner/repo/issues/7#issuecomment-23"
     execution = SimpleNamespace(
         merged=False,
         finish=AsyncMock(),
         publication_coordinator=None,
         invocation_context=None,
         observer=None,
+        session=SimpleNamespace(id=1),
+        invocation=SimpleNamespace(id=2),
+        work_unit=SimpleNamespace(id=3),
+        publication_service=SimpleNamespace(
+            create_pending=AsyncMock(return_value=SimpleNamespace(id=4)),
+            send=AsyncMock(
+                return_value=SimpleNamespace(
+                    status="succeeded", external_object_url=comment_url
+                )
+            ),
+        ),
     )
     worker = worker_module.IssueWorker.__new__(worker_module.IssueWorker)
     worker.activity_integration = SimpleNamespace(
@@ -405,7 +419,14 @@ async def test_legacy_open_payload_reaches_real_worker_relation_and_persists_ope
         SimpleNamespace(
             save_analysis_result=IssueService().save_analysis_result,
             find_related_prs=AsyncMock(return_value=[]),
-            post_analysis_comment=AsyncMock(return_value=False),
+            build_analysis_comment=lambda analysis: "Analysis comment",
+            record_analysis_github_effects=IssueService().record_analysis_github_effects,
+            apply_suggested_labels=AsyncMock(
+                return_value={
+                    "applied": [{"name": "bug"}],
+                    "suggested": [{"name": "needs-triage"}],
+                }
+            ),
         ),
     )
 
@@ -433,7 +454,11 @@ async def test_legacy_open_payload_reaches_real_worker_relation_and_persists_ope
     assert saved.title == "Current issue"
     assert saved.duplicate_of == 8
     assert json.loads(saved.issue_relations)["status"] == "verified"
+    assert saved.comment_posted and saved.comment_url == comment_url
+    assert saved.labels_applied and json.loads(saved.applied_label_names) == ["bug"]
+    execution.publication_service.send.assert_awaited_once()
     assert analysis_db.record.issue_state is None
+    assert not analysis_db.record.comment_posted and not analysis_db.record.labels_applied
 
     # The historical NULL row remains a valid entrypoint after the normalized
     # worker record has been completed. Both names must share one version series.
