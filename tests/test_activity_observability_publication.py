@@ -176,6 +176,39 @@ async def test_create_pending_is_idempotent_and_parent_chain_is_real_db(
 
 
 @pytest.mark.asyncio
+async def test_send_reuses_the_completed_pr_receipt_without_dispatching(publication_service):
+    pending = await publication_service.create_pending(
+        publication_service._test_result_id, "pr_review", "pr:owner/repo:1"
+    )
+    sent = []
+    identity = {
+        "source_system_instance": "github.com",
+        "repository_external_id": "repo-1",
+        "resource_type": "pr",
+        "resource_number": "1",
+    }
+    url = "https://github.com/owner/repo/pull/1#pullrequestreview-123"
+
+    async def sender(kind, body, target):
+        sent.append((kind, body, target))
+        return {"id": "123", "html_url": url}
+
+    async def send():
+        return await publication_service.send(
+            pending.id, body="Review", sender=sender, resource_identity=identity
+        )
+
+    first = await send()
+    replay = await send()
+    assert first.id == replay.id == pending.id
+    assert replay.status == "succeeded"
+    assert replay.external_object_id == "123"
+    assert replay.external_object_url == url
+    assert replay.attempt_count == 1
+    assert len(sent) == 1
+
+
+@pytest.mark.asyncio
 async def test_create_pending_uses_recipient_resolver_when_explicit_ids_are_unset():
     engine, db = _publication_db()
     try:

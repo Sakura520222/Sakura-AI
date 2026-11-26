@@ -1000,6 +1000,8 @@ class PublicationService:
         if publication is None:
             async with self._scope(commit=False) as db:
                 return await db.get(ActivityPublication, publication_id)
+        if publication.status in TERMINAL_PUBLICATION_STATUSES:
+            return publication
         token = publication.claim_token
         try:
             body_with_marker = build_publication_body(body, publication.marker)
