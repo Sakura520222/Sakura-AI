@@ -23,6 +23,7 @@ docs/
 docker/
 *.log
 *.md
+!backend/services/ai_reviewer/bundled/code-review/SKILL.md
 # 敏感文件：本地连接配置/密钥不得进入构建上下文
 config/connection.json
 .env

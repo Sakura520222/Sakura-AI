@@ -12,6 +12,7 @@ from backend.core.config_section_defaults import (
 )
 from backend.core.language_utils import output_text
 from backend.models.database import ReviewDecision
+from backend.services.ai_reviewer.suggestion_validation import demote_suggestion_fences
 
 
 class DecisionEngine:
@@ -410,7 +411,7 @@ class DecisionEngine:
             )
             if label_section:
                 body = "\n\n".join(part for part in (body, label_section) if part)
-        return append_review_signature(body, english)
+        return append_review_signature(demote_suggestion_fences(body), english)
 
 
 def get_decision_engine() -> DecisionEngine:

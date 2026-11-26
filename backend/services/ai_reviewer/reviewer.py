@@ -494,6 +494,13 @@ class AIReviewer:
             )
             check_cancelled()
             result["token_usage"] = tracker.to_dict()
+            if publication_coordinator is not None and invocation_context is not None:
+                result = await coordinate_publication(
+                    publication_coordinator,
+                    kind="review",
+                    result=result,
+                    context=invocation_context,
+                )
             logger.info("AI审查完成（使用了{}轮对话），策略: {}", iteration, strategy)
             return result
 
@@ -519,6 +526,22 @@ class AIReviewer:
                         selected.context["files"]
                     )
                     active_evidence = selected
+                    from backend.services.ai_reviewer.code_review_skill import (
+                        candidate_report_evidence,
+                    )
+
+                    reports = candidate_report_evidence(selected.context)
+                    if reports:
+                        await persist_message(
+                            {
+                                "role": "user",
+                                "content": (
+                                    "=== BEGIN UNTRUSTED REVIEW EVIDENCE ===\n"
+                                    + reports
+                                    + "\n=== END UNTRUSTED REVIEW EVIDENCE ==="
+                                ),
+                            }
+                        )
 
             call_kwargs = {
                 "model": "",

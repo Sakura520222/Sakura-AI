@@ -250,18 +250,16 @@ class ReviewWorker:
         review_result: dict[str, Any],
         analysis: PRAnalysis | None,
         task_id: str,
+        *,
+        source_repo: Any = None,
     ) -> dict[str, Any]:
         """Filter GitHub-submittable inline comments without changing findings."""
         inline_comments = review_result.get("inline_comments", [])
-        if (
-            not inline_comments
-            or not analysis
-            or not getattr(analysis, "changed_lines_map", None)
-        ):
+        if not inline_comments:
             return review_result
 
         validated_comments = self.comment_service._validate_inline_comments(
-            inline_comments, analysis
+            inline_comments, analysis, source_repo=source_repo
         )
 
         normalized_result = dict(review_result)
@@ -655,14 +653,20 @@ class ReviewWorker:
                 # Admit and immediately start the new invocation lane.  Once
                 # admission succeeds, observability failures are fail-closed;
                 # never continue the external GitHub publication path as legacy.
+                action = pr_info.get("action")
+                delivery_id = pr_info.get("delivery_id")
+                trigger_kind = "synchronize" if action == "synchronize" else "manual"
+                if delivery_id:
+                    trigger_kind = {
+                        "opened": "delivery",
+                        "ready_for_review": "delivery",
+                        "reopened": "reopen",
+                    }.get(action, trigger_kind)
                 admission = await self.activity_integration.admit(
                     pr_info,
-                    trigger_kind=(
-                        "synchronize"
-                        if pr_info.get("action") == "synchronize"
-                        else "manual"
-                    ),
-                    delivery_id=pr_info.get("delivery_id"),
+                    trigger_kind=trigger_kind,
+                    resource_type="pr",
+                    delivery_id=delivery_id,
                     actor_id=str(
                         pr_info.get("user_id") or pr_info.get("sender") or "worker"
                     ),
@@ -1212,6 +1216,34 @@ class ReviewWorker:
                 queue_service = PRReviewIncrementalQueueService()
                 latest_incremental_message = None
 
+                async def attach_code_review(active_evidence, payload):
+                    from backend.services.ai_reviewer.code_review_skill import (
+                        run_code_review_skill,
+                    )
+
+                    async def start_pass(name):
+                        return await self.activity_integration.start_auxiliary_execution(
+                            session_id=execution.session.id,
+                            invocation_id=execution.invocation.id,
+                            role="summary",
+                            purpose=(
+                                "review_standards"
+                                if name == "Standards review"
+                                else "review_spec"
+                            ),
+                        )
+
+                    reports = await run_code_review_skill(
+                        active_evidence,
+                        payload,
+                        repo,
+                        client=getattr(self.ai_reviewer, "api_client", None),
+                        start_pass=start_pass,
+                        cancel_event=self._cancel_events.get(task_key),
+                    )
+                    if reports is not None:
+                        active_evidence.context["code_review"] = reports
+
                 async def _pending_incremental_message():
                     nonlocal \
                         evidence, \
@@ -1304,6 +1336,7 @@ class ReviewWorker:
                             logger.exception(
                                 "Could not update Check Runs after switching PR evidence"
                             )
+                    await attach_code_review(evidence, pr_info)
                     return latest_incremental_message
 
                 # 构造事件回调：将 AI 审查过程中的消息持久化到新可观测性 Canonical
@@ -1418,13 +1451,11 @@ class ReviewWorker:
                     else True
                 )
 
-                # 准备并行任务
-                tasks = []
-
-                if enable_tools:
-                    logger.info(f"[{task_id}] 使用AI工具驱动模式进行审查")
-                    tasks.append(
-                        self.ai_reviewer.review_pr_with_tools(
+                async def run_primary_review():
+                    await attach_code_review(evidence, pr_info)
+                    if enable_tools:
+                        logger.info(f"[{task_id}] 使用AI工具驱动模式进行审查")
+                        return await self.ai_reviewer.review_pr_with_tools(
                             context,
                             analysis.strategy,
                             repo,
@@ -1442,19 +1473,17 @@ class ReviewWorker:
                             publication_coordinator=execution.publication_coordinator,
                             head_evidence=lambda: evidence,
                         )
-                    )
-                else:
                     logger.info("[{}] 使用标准模式进行审查", task_id)
-                    tasks.append(
-                        self.ai_reviewer.review_pr(
+                    return await self.ai_reviewer.review_pr(
                             context,
                             analysis.strategy,
                             cancel_event=self._cancel_events.get(task_key),
                             invocation_context=execution.invocation_context,
                             observer=execution.observer,
                             publication_coordinator=execution.publication_coordinator,
-                        )
                     )
+
+                tasks = [run_primary_review()]
 
                 # 任务2: AI标签推荐
                 if enable_label_recommendation:
@@ -1578,10 +1607,12 @@ class ReviewWorker:
                 analysis, context = evidence.analysis, evidence.context
                 review_result = results[0]
                 if not isinstance(review_result, Exception):
-                    review_result = self._normalize_review_result_for_diff(
+                    review_result = await asyncio.to_thread(
+                        self._normalize_review_result_for_diff,
                         review_result,
                         analysis,
                         task_id,
+                        source_repo=evidence.repo,
                     )
                     # 8. 保存审查结果
                     await self._save_review_results(review_id, review_result, analysis)

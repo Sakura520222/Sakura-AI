@@ -491,6 +491,27 @@ async def test_auxiliary_execution_uses_separate_detached_thread_and_observer(
     assert auxiliary.invocation_context.role_snapshot == summary_snapshot
     assert auxiliary.observer is not primary_bundle.observer
 
+    standards = await service.start_auxiliary_execution(
+        session_id=primary.session.id,
+        invocation_id=primary.invocation.id,
+        role="summary",
+        role_snapshot=summary_snapshot,
+        purpose="review_standards",
+    )
+    spec = await service.start_auxiliary_execution(
+        session_id=primary.session.id,
+        invocation_id=primary.invocation.id,
+        role="summary",
+        role_snapshot=summary_snapshot,
+        purpose="review_spec",
+    )
+    assert len({primary.thread.id, auxiliary.thread.id, standards.thread.id, spec.thread.id}) == 4
+    assert standards.thread.thread_purpose == standards.work_unit.purpose == "review_standards"
+    assert spec.thread.thread_purpose == spec.work_unit.purpose == "review_spec"
+    assert standards.invocation_context.role_snapshot == spec.invocation_context.role_snapshot == summary_snapshot
+    await standards.finish("completed")
+    await spec.finish("completed")
+
     await auxiliary.finish("completed")
     stored_auxiliary = await db.get(
         ActivityInvocationWorkUnit,

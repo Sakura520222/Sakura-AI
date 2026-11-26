@@ -9,6 +9,10 @@ from loguru import logger
 from backend.core.branding import append_review_signature
 from backend.core.config import get_settings, get_strategy_config
 from backend.models.database import ReviewDecision
+from backend.services.ai_reviewer.suggestion_validation import (
+    demote_suggestion_fences,
+    suggestion_preserves_syntax,
+)
 from backend.services.decision_engine import get_decision_engine
 
 
@@ -315,7 +319,7 @@ class CommentService:
             # 创建行内评论
             comment = await asyncio.to_thread(
                 pr.create_review_comment,
-                body=body,
+                body=demote_suggestion_fences(body),
                 path=file_path,
                 line=line_number,
                 commit_id=commit.sha,
@@ -370,7 +374,7 @@ class CommentService:
                     severity = comment_data.get("severity", "suggestion")
 
                     formatted_body = append_review_signature(
-                        f"`{severity}`\n\n{body}", is_en
+                        f"`{severity}`\n\n{demote_suggestion_fences(body)}", is_en
                     )
 
                     # 构建评论字典
@@ -435,7 +439,9 @@ class CommentService:
 
             raise
 
-    def _validate_inline_comments(self, inline_comments: list, analysis: Any) -> list:
+    def _validate_inline_comments(
+        self, inline_comments: list, analysis: Any, *, source_repo: Any = None
+    ) -> list:
         """验证行内评论，过滤掉无效的评论
 
         使用 Diff 安全区白名单验证行号，并智能匹配文件路径。
@@ -449,10 +455,19 @@ class CommentService:
         """
         if not analysis or not analysis.changed_lines_map:
             logger.warning("没有 Diff 安全区数据，跳过验证")
-            return inline_comments
+            return [
+                {**comment, "body": demote_suggestion_fences(comment.get("body", ""))}
+                for comment in inline_comments
+            ]
 
         validated = []
         changed_lines_map = analysis.changed_lines_map
+        head_sha = getattr(analysis, "head_sha", None)
+        pinned_source = (
+            bool(head_sha) and getattr(source_repo, "commit_sha", None) == head_sha
+        )
+        sources: dict[str, str | None] = {}
+        verified_spans: dict[str, list[tuple[int, int]]] = {}
 
         # 构建 PR 中的文件路径集合（用于智能匹配）
         pr_files = set(changed_lines_map.keys())
@@ -471,60 +486,95 @@ class CommentService:
             # 2. 验证行号是否在 Diff 安全区内
             allowed_lines = changed_lines_map.get(matched_path, set())
 
-            if line_number not in allowed_lines:
+            if type(line_number) is not int or line_number not in allowed_lines:
                 logger.warning(
                     f"行号 {line_number} 不在 Diff 安全区内 "
                     f"(文件: {matched_path}, 允许的行号: {sorted(allowed_lines)[:5]}...)"
                 )
                 continue
 
-            # 3. 验证 start_line（多行评论的起始行）
+            # 3. 普通评论可以降级到单行，代码替换必须保留原范围。
             start_line = comment.get("start_line")
-            if start_line is not None:
-                if start_line == line_number:
-                    # 单行评论不需要 start_line，移除避免 API 问题
-                    start_line = None
-                elif start_line not in allowed_lines:
-                    logger.warning(
-                        f"start_line {start_line} 不在 Diff 安全区内 "
-                        f"(文件: {matched_path})，降级为单行评论 (行号 {line_number})"
+            hunks = (analysis.hunk_boundaries or {}).get(matched_path, [])
+            valid_start = type(start_line) is int and 0 < start_line < line_number
+            same_hunk = valid_start and any(
+                lower <= start_line <= line_number <= upper for lower, upper in hunks
+            )
+            keep_range = (
+                valid_start and start_line in allowed_lines and (not hunks or same_hunk)
+            )
+            exact_span = (
+                start_line is None
+                or (type(start_line) is int and start_line == line_number)
+                or (
+                    same_hunk
+                    and all(
+                        line in allowed_lines
+                        for line in range(start_line, line_number + 1)
                     )
-                    start_line = None
-                # start_line 和 line_number 必须在同一 hunk 内
-                elif (
-                    analysis.hunk_boundaries
-                    and matched_path in analysis.hunk_boundaries
-                ):
-                    same_hunk = False
-                    for hunk_start, hunk_end in analysis.hunk_boundaries[matched_path]:
-                        if (
-                            hunk_start <= start_line <= hunk_end
-                            and hunk_start <= line_number <= hunk_end
-                        ):
-                            same_hunk = True
-                            break
-                    if not same_hunk:
-                        logger.warning(
-                            f"跨 hunk 多行评论: {matched_path}:{start_line}-{line_number}，"
-                            f"降级为单行评论 (行号 {line_number})"
-                        )
-                        start_line = None
+                )
+            )
 
             # 4. 构建验证通过的评论副本（不修改原始数据）
+            body = comment.get("body", "")
+            advisory = demote_suggestion_fences(body)
             validated_comment = {
                 "file_path": matched_path,
                 "line_number": line_number,
-                "body": comment.get("body", ""),
+                "body": advisory,
                 "severity": comment.get("severity", "suggestion"),
             }
-            if start_line:
+            if keep_range:
                 validated_comment["start_line"] = start_line
-            # 5. 一键应用 suggestion 块的缩进兜底（AI 偶尔丢失缩进，按原代码补齐）
-            self._realign_suggestion_indentation(validated_comment, analysis)
+            if (
+                advisory != body
+                and pinned_source
+                and exact_span
+                and matched_path == file_path
+            ):
+                first_line = start_line if keep_range else line_number
+                spans = verified_spans.setdefault(matched_path, [])
+                if not any(
+                    first_line <= last and line_number >= first for first, last in spans
+                ):
+                    if matched_path not in sources:
+                        sources[matched_path] = self._read_suggestion_source(
+                            source_repo, head_sha, matched_path
+                        )
+                    source = sources[matched_path]
+                    if source is not None:
+                        candidate = {**validated_comment, "body": body}
+                        syntax_ok = suggestion_preserves_syntax(
+                            body, matched_path, source, first_line, line_number
+                        )
+                        if not syntax_ok:
+                            self._realign_suggestion_indentation(candidate, analysis)
+                            if candidate["body"] != body:
+                                syntax_ok = suggestion_preserves_syntax(
+                                    candidate["body"],
+                                    matched_path,
+                                    source,
+                                    first_line,
+                                    line_number,
+                                )
+                        if syntax_ok:
+                            validated_comment = candidate
+                            spans.append((first_line, line_number))
             validated.append(validated_comment)
             logger.debug("验证通过: {}:{}", matched_path, line_number)
 
         return validated
+
+    @staticmethod
+    def _read_suggestion_source(repo: Any, head_sha: str, path: str) -> str | None:
+        try:
+            entry = repo.get_contents(path, ref=head_sha)
+            blob = getattr(entry, "decoded_content", None)
+            if isinstance(blob, bytes):
+                return blob.decode("utf-8-sig")
+        except (OSError, RuntimeError, ValueError):
+            logger.debug("Could not read the pinned source for suggestion validation")
+        return None
 
     def _realign_suggestion_indentation(self, comment: dict, analysis: Any) -> None:
         """一键应用 suggestion 块的缩进兜底（原地修改 comment["body"]）。

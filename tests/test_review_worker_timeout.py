@@ -238,10 +238,22 @@ async def test_create_review_record_persists_global_id_and_repository_number(
 
 
 @pytest.mark.asyncio
-async def test_review_waits_for_started_execution_without_task_timer(monkeypatch):
+@pytest.mark.parametrize(
+    ("action", "delivery_id", "kind"),
+    [
+        ("opened", None, "manual"),
+        ("opened", "opened-delivery", "delivery"),
+        ("ready_for_review", "ready-delivery", "delivery"),
+        ("reopened", "reopen-delivery", "reopen"),
+    ],
+)
+async def test_review_waits_for_started_execution_without_task_timer(
+    monkeypatch, action, delivery_id, kind
+):
     """A started review completes through the same execution bundle."""
     execution = _RecordingExecutionBundle()
     integration = _RecordingActivityIntegration(execution)
+    integration.admit = AsyncMock(wraps=integration.admit)
 
     class DelayedAnalyzer:
         async def analyze_pr(self, _pr_info):
@@ -270,11 +282,14 @@ async def test_review_waits_for_started_execution_without_task_timer(monkeypatch
         "repo_owner": "owner",
         "repo_name": "repo",
         "pr_number": 1,
-        "action": "opened",
+        "action": action,
+        "delivery_id": delivery_id,
     }
     result = await _run_review_task(worker, pr_info, "owner/repo#1")
 
     assert result
+    assert integration.admit.await_args.kwargs["trigger_kind"] == kind
+    assert integration.admit.await_args.kwargs["delivery_id"] == delivery_id
     assert execution.finish_calls == [("completed", None)]
 
 
@@ -794,9 +809,9 @@ def test_normalize_review_result_validates_inline_comments_in_one_batch(monkeypa
     calls = []
     original_validate = worker.comment_service._validate_inline_comments
 
-    def tracked_validate(comments, current_analysis):
+    def tracked_validate(comments, current_analysis, **kwargs):
         calls.append(list(comments))
-        return original_validate(comments, current_analysis)
+        return original_validate(comments, current_analysis, **kwargs)
 
     monkeypatch.setattr(
         worker.comment_service,

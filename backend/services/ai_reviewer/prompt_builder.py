@@ -321,6 +321,13 @@ class PromptBuilder:
             message_parts.extend(str(item) for item in project_structure)
             message_parts.append("```")
 
+        from backend.services.ai_reviewer.code_review_skill import (
+            candidate_report_evidence,
+        )
+
+        reports = candidate_report_evidence(context)
+        if reports:
+            message_parts.append(reports)
         message_parts.append("=== END UNTRUSTED REVIEW EVIDENCE ===")
         return "\n".join(message_parts)
 
@@ -520,6 +527,12 @@ class PromptBuilder:
                 ]
             )
 
+        if context.get("code_review"):
+            from backend.services.ai_reviewer.code_review_skill import (
+                candidate_verification_guidance,
+            )
+
+            sections.extend(["", "## Code-review verification", candidate_verification_guidance()])
         return "\n".join(sections)
 
     def build_label_recommendation_message(

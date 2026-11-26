@@ -971,6 +971,7 @@ class ActivityIntegrationService:
         role_snapshot: RoleConfigSnapshot | None = None,
         requirement: str = "detached",
         lease_ttl: Any = None,
+        purpose: str | None = None,
     ) -> ObservedExecutionBundle:
         """Attach a non-primary observed model lane to an active invocation.
 
@@ -1000,11 +1001,12 @@ class ActivityIntegrationService:
                     f"ActivityObservabilitySession not found: {session_id}"
                 )
 
-            thread = await self._ensure_thread(db, session_id, role)
+            lane_purpose = purpose or role
+            thread = await self._ensure_thread(db, session_id, lane_purpose)
             observability = ActivityObservabilityService(db=db)
             work_unit = await observability.create_work_unit(
                 invocation.id,
-                purpose=role,
+                purpose=lane_purpose,
                 requirement=requirement,
                 is_primary=False,
                 role_snapshot=snapshot,

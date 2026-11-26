@@ -1063,6 +1063,7 @@ class GitHubAppClient:
                     comment_dict = {
                         "path": file_path,
                         "line": line_number,
+                        "side": "RIGHT",
                         "body": append_review_signature(
                             comment.get("body", ""), is_english
                         ),
@@ -1070,6 +1071,7 @@ class GitHubAppClient:
                     # 添加 start_line 支持（跨多行评论）
                     if start_line:
                         comment_dict["start_line"] = start_line
+                        comment_dict["start_side"] = "RIGHT"
                         logger.info(
                             f"  [{i}/{len(inline_comments)}] {file_path}:{start_line}-{line_number} ({body_preview}...)"
                         )

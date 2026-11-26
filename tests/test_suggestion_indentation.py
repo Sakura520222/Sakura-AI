@@ -104,29 +104,88 @@ def test_validate_inline_comments_realigns_suggestion_end_to_end():
     """端到端：_validate_inline_comments 验证通过后，顶格 suggestion 被对齐。"""
     service = CommentService()
     analysis = SimpleNamespace(
-        changed_lines_map={"src/Main.java": {10}},
-        hunk_boundaries={},
-        original_indent_map={"src/Main.java": {10: "    "}},
+        head_sha="a" * 40,
+        changed_lines_map={"demo.py": {2}},
+        hunk_boundaries={"demo.py": [(2, 2)]},
+        original_indent_map={"demo.py": {2: "    "}},
     )
-    inline_comments = [
-        {
-            "file_path": "src/Main.java",
-            "line_number": 10,
-            "body": (
-                "**Hardcoded version**\n\nDesc.\n\n"
-                "**Suggestion:**\n"
-                "```suggestion\n"
-                'System.out.println("Loading FireflyMC " + FireflyMCMod.VERSION);'
-                "\n```"
-            ),
-            "severity": "minor",
-        }
-    ]
-
-    validated = service._validate_inline_comments(inline_comments, analysis)
+    repo = _pinned("def value():\n    return 1\n")
+    inline_comments = [_comment(
+        _suggestion_body("return 2"), file_path="demo.py", line=2, start_line=2
+    )]
+    validated = service._validate_inline_comments(
+        inline_comments, analysis, source_repo=repo
+    )
 
     assert len(validated) == 1
-    assert "```suggestion\n    System.out.println(" in validated[0]["body"]
+    assert "```suggestion\n    return 2\n" in validated[0]["body"]
+
+
+def _pinned(source, head="a" * 40):
+    def contents(path, ref):
+        assert path == "demo.py"
+        assert ref == head
+        return SimpleNamespace(decoded_content=source.encode())
+
+    return SimpleNamespace(commit_sha=head, get_contents=contents)
+
+
+def test_multiline_suggestion_keeps_verified_head_range():
+    service = CommentService()
+    analysis = SimpleNamespace(
+        head_sha="a" * 40,
+        changed_lines_map={"demo.py": {2, 3}},
+        hunk_boundaries={"demo.py": [(2, 3)]},
+    )
+    raw = _comment(
+        _suggestion_body("    if ready:\n        return 2"),
+        file_path="demo.py",
+        line=3,
+        start_line=2,
+    )
+    repo = _pinned("def value():\n    if ready:\n        return 1\n    return 0\n")
+    (result,) = service._validate_inline_comments([raw], analysis, source_repo=repo)
+    assert result["start_line"] == 2 and result["line_number"] == 3
+    assert result["body"] == raw["body"]
+
+
+def test_range_collapse_keeps_informational_comment_without_executable_suggestion():
+    service = CommentService()
+    analysis = SimpleNamespace(
+        head_sha="a" * 40,
+        changed_lines_map={"demo.py": {4, 5}},
+        hunk_boundaries={"demo.py": [(4, 5)]},
+    )
+    raw = _comment(
+        _suggestion_body("    finally:\n        cleanup()"),
+        file_path="demo.py",
+        line=5,
+        start_line=3,
+    )
+    repo = _pinned("def value():\n    try:\n        return 1\n    finally:\n        pass\n")
+    (result,) = service._validate_inline_comments([raw], analysis, source_repo=repo)
+    assert "start_line" not in result
+    assert result["line_number"] == 5
+    assert "```text\n" in result["body"] and "cleanup()" in result["body"]
+    assert "```suggestion" in raw["body"]
+
+
+def test_invalid_python_and_unpinned_source_are_never_one_click():
+    service = CommentService()
+    analysis = SimpleNamespace(
+        head_sha="a" * 40,
+        changed_lines_map={"demo.py": {2}},
+        hunk_boundaries={"demo.py": [(2, 2)]},
+    )
+    source = "def value():\n    return 1\n"
+    for code, repo in (
+        ("    return (", _pinned(source)),
+        ("    return 2", _pinned(source, "b" * 40)),
+        ("    return 2", None),
+    ):
+        raw = _comment(_suggestion_body(code), file_path="demo.py", line=2, start_line=2)
+        (result,) = service._validate_inline_comments([raw], analysis, source_repo=repo)
+        assert "```text\n" in result["body"]
 
 
 # ---------------------------------------------------------------------------

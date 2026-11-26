@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -75,6 +76,14 @@ async def test_tool_loop_appends_pending_user_message_before_model_request(
         return None
 
     events = []
+    invocation_context = SimpleNamespace(work_unit_id=1)
+
+    async def publish_review(result, *, context):
+        assert context is invocation_context
+        assert result["ai_decision"] == "approve"
+        return {**result, "_activity_result_id": 73}
+
+    coordinator = SimpleNamespace(publish_review=AsyncMock(side_effect=publish_review))
 
     async def event_callback(event_type, data):
         events.append((event_type, data))
@@ -93,9 +102,13 @@ async def test_tool_loop_appends_pending_user_message_before_model_request(
         context={},
         event_callback=event_callback,
         pending_user_message_callback=pending_callback,
+        publication_coordinator=coordinator,
+        invocation_context=invocation_context,
     )
 
     assert result["ai_decision"] == "approve"
+    assert result["_activity_result_id"] == 73
+    coordinator.publish_review.assert_awaited_once()
     assert callback_calls == 1
     assert reviewer.api_client.calls[0]["messages"][-1] == {
         "role": "user",
