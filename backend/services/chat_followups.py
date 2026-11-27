@@ -55,16 +55,16 @@ async def enqueue(
         raise ChatError(422, "chat_approval_mode_unavailable")
     if delivery == "steer":
         approval_mode = "ask"
-    if runtime_backend == "opencode":
-        from backend.services.chat_opencode import validate_message
+    if runtime_backend in ("opencode", "claude_code"):
+        from backend.services.chat_native_text import text_error_code, validate_message
 
         if (
             delivery != "queue"
             or approval_mode != "ask"
             or reasoning_effort is not None
         ):
-            raise ChatError(422, "chat_opencode_text_required")
-        validate_message(message)
+            raise ChatError(422, text_error_code(runtime_backend, "text_required"))
+        validate_message(message, runtime_backend)
     intent = (message, delivery, model_option_id, reasoning_effort)
     if approval_mode != "ask":
         intent += (approval_mode,)
@@ -168,7 +168,7 @@ async def list_pending(db, conversation_id, owner_id):
     ]
 
 
-async def start_queued(db, conversation_id, followup_id, user, *, opencode_route=None):
+async def start_queued(db, conversation_id, followup_id, user, *, native_text_routes=None):
     from backend.services.chat_service import ChatError, admit_turn
 
     conversation = await _owned_conversation(db, conversation_id, user["user_id"])
@@ -201,7 +201,7 @@ async def start_queued(db, conversation_id, followup_id, user, *, opencode_route
         reasoning_effort=row.reasoning_effort,
         approval_mode=row.approval_mode,
         runtime_backend=row.runtime_backend,
-        opencode_route=opencode_route if row.runtime_backend == "opencode" else None,
+        native_text_route=(native_text_routes or {}).get(row.runtime_backend),
         queued_followup=row,
     )
 

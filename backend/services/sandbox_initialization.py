@@ -48,8 +48,7 @@ class SandboxBackendConnection:
         self._image_digest = image_digest
         self._registration = registration
         if registration is not None and (
-            backend != "opencode_acp"
-            or registration.get("backend") != backend
+            registration.get("backend") != backend
             or registration.get("image_digest") != image_digest
             or registration.get("workspace_key") != runner.workspace_key
         ):

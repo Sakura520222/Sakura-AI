@@ -14,14 +14,15 @@ import (
 )
 
 const openCodeProfilePath = providerDir + "/opencode.json"
-const maxOpenCodeProfileBytes = 16 * 1024
+const claudeProfilePath = providerDir + "/claude.json"
+const maxProfileBytes = 16 * 1024
 
-func readOpenCodeProfile() ([]byte, error) {
-	fd, err := syscall.Open(openCodeProfilePath, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+func readProtectedProfile(path string) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	file := os.NewFile(uintptr(fd), openCodeProfilePath)
+	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
@@ -29,16 +30,16 @@ func readOpenCodeProfile() ([]byte, error) {
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.Mode().IsRegular() || owner.Uid != 0 || owner.Gid != runnerID ||
-		info.Mode().Perm() != 0440 || info.Size() < 1 || info.Size() > maxOpenCodeProfileBytes {
-		return nil, errors.New("invalid managed OpenCode profile identity")
+		info.Mode().Perm() != 0440 || info.Size() < 1 || info.Size() > maxProfileBytes {
+		return nil, errors.New("invalid managed provider profile identity")
 	}
-	profile, err := io.ReadAll(io.LimitReader(file, maxOpenCodeProfileBytes+1))
+	profile, err := io.ReadAll(io.LimitReader(file, maxProfileBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	current, err := os.Lstat(openCodeProfilePath)
+	current, err := os.Lstat(path)
 	if err != nil || !os.SameFile(info, current) || int64(len(profile)) != info.Size() {
-		return nil, errors.New("managed OpenCode profile changed")
+		return nil, errors.New("managed provider profile changed")
 	}
 	return profile, nil
 }

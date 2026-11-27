@@ -3319,6 +3319,7 @@ webui_v2:
   m_688dc949894f: Choose another memory
   m_68913eca37ed: Keep this memory and remove the other?
   m_68c1ce795077: Positive adds Credits; negative deducts Credits.
+  m_68ec4500fbd7: This message exceeds the Claude Code text limit. Send it in smaller parts.
   m_69111a804bd0: Probe active database/Redis connections, look up GitHub App slugs, restart Sakura AI or reset the database.
   m_6939a2ad1767: Minor
   m_693b796f43d7: This memory has changed. Load the latest version to continue editing.
@@ -3842,6 +3843,7 @@ webui_v2:
   m_a81a63c3a078: Conflict
   m_a81b58b245d5: Compacted history
   m_a81f33ca85e5: This message has already been delivered.
+  m_a8234047d3dd: Claude Code text chat
   m_a82b607f14bd: Model verified.
   m_a82fed991f69: Account name
   m_a83515106e98: Locked
@@ -3883,6 +3885,7 @@ webui_v2:
   m_ad0592800b96: Codes
   m_ad1f3a48ab1b: Could not refresh the version catalog.
   m_ad40710a4457: Agent task
+  m_ad586e4e3317: Claude Code supports text messages and queued replies.
   m_ad5cb83a0376: Choose currency
   m_adae835b35cf: The target will be checked again before Host Updater applies it. The connection may briefly be interrupted.
   m_adafa3255753: Refresh repository documentation used for retrieval.
@@ -4020,6 +4023,7 @@ webui_v2:
   m_bea8ddb28168: Description match
   m_beee9b52d339: No audit records
   m_bf014482c474: Monthly
+  m_bf34d3838684: Claude Code handles text chat. For images, repository tools, and approvals, use Pi.
   m_bf5b57d440f0: Application listener & runtime
   m_bf60277ad004: Available for OpenCode text chat.
   m_bfd2d68dd373: Copy an exact excerpt from this message.
@@ -4498,6 +4502,7 @@ webui_v2:
   m_f9fe2520677c: Task submitted
   m_fa4ca64ecee2: Sort order
   m_fa548f96fdbe: Manage users, billing configuration and audit history.
+  m_fa55867db3e4: Claude Code is unavailable. Check the version and main model enabled by an administrator.
   m_fa8cc4910248: Briefly interrupt service to apply settings that require a restart
   m_fad6a6a4b187: Conversations
   m_fad9d8279690: Secure your account

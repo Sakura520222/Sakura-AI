@@ -602,6 +602,7 @@ async def lifespan(app: FastAPI):
 
         from backend.services.agent_team.cloud_tasks import run_cloud_task_dispatcher
         from backend.services.agent_team.codex_cloud import CloudCodexRuntime
+        from backend.services.claude_deployment import app_claude_enrollment
         from backend.services.codex_deployment import app_codex_enrollment
         from backend.services.opencode_deployment import app_opencode_enrollment
         from backend.services.runtime_host_registry import create_runtime_host_registry
@@ -613,11 +614,13 @@ async def lifespan(app: FastAPI):
         async with (
             app_codex_enrollment(socket_path) as codex_enrollment,
             app_opencode_enrollment(socket_path) as opencode_enrollment,
+            app_claude_enrollment(socket_path) as claude_enrollment,
         ):
             app.state.codex_enrollment = codex_enrollment
             app.state.opencode_enrollment = opencode_enrollment
+            app.state.claude_enrollment = claude_enrollment
             registry = create_runtime_host_registry(
-                socket_path, codex_enrollment, opencode_enrollment
+                socket_path, codex_enrollment, opencode_enrollment, claude_enrollment
             )
             app.state.runtime_host_registry = registry
             cloud_codex = (
@@ -641,6 +644,7 @@ async def lifespan(app: FastAPI):
                 app.state.cloud_codex_runtime = None
                 app.state.codex_enrollment = None
                 app.state.opencode_enrollment = None
+                app.state.claude_enrollment = None
                 app.state.runtime_host_registry = None
 
         # 关闭时

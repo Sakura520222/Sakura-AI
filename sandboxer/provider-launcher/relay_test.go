@@ -106,6 +106,38 @@ func TestRelayReturnsOnlyAdmittedUpstreamStatuses(t *testing.T) {
 	}
 }
 
+func TestClaudeRelayNormalizesThePinnedMessagesQuery(t *testing.T) {
+	calls := 0
+	client := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.String() != "http://localhost/v1/messages" || req.Header.Get("Authorization") != "" {
+			t.Fatal("Claude request crossed the fixed Messages envelope")
+		}
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader("event: message_stop\ndata: {}\n\n")),
+		}, nil
+	})}
+	handler := relay(client, messagesRoute)
+	for path, code := range map[string]int{
+		messagesRoute: 200, messagesRoute + "?beta=true": 200,
+		messagesRoute + "?beta=false": 404, messagesRoute + "?beta=true&foo=1": 404,
+		responsesRoute: 404,
+	} {
+		req := acceptedRequest()
+		req.RequestURI = path
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != code {
+			t.Fatalf("%q returned %d, want %d", path, w.Code, code)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("Messages provider called %d times, want 2", calls)
+	}
+}
+
 func TestOpenCodeRelayUsesOnlyItsChatCompletionsPath(t *testing.T) {
 	calls := 0
 	client := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {

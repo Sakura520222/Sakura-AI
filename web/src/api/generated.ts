@@ -4845,6 +4845,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/claude": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Claude Options */
+        get: operations["claude_options_api_v1_chat_claude_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/conversations": {
         parameters: {
             query?: never;
@@ -5772,7 +5789,7 @@ export interface components {
             /** Mcp Reads Granted */
             mcp_reads_granted: boolean;
             /** Running Runtime */
-            running_runtime: ("pi" | "codex_read_only" | "opencode") | null;
+            running_runtime: ("pi" | "codex_read_only" | "opencode" | "claude_code") | null;
             /** Running Model Option Id */
             running_model_option_id: string | null;
             active_pi_approval: components["schemas"]["ActivePiApproval"] | null;
@@ -6333,7 +6350,7 @@ export interface components {
              * @default pi
              * @enum {string}
              */
-            runtime_backend: "pi" | "opencode";
+            runtime_backend: "pi" | "opencode" | "claude_code";
         };
         /** FollowupView */
         FollowupView: {
@@ -6355,7 +6372,7 @@ export interface components {
              * Runtime Backend
              * @enum {string}
              */
-            runtime_backend: "pi" | "opencode";
+            runtime_backend: "pi" | "opencode" | "claude_code";
         };
         /** FollowupsView */
         FollowupsView: {
@@ -6670,6 +6687,15 @@ export interface components {
             /** Provider */
             provider: string;
         };
+        /** NativeTextChatOptions */
+        NativeTextChatOptions: {
+            /** Available */
+            available: boolean;
+            /** Version */
+            version: string | null;
+            /** Models */
+            models: components["schemas"]["NativeChatModel"][];
+        };
         /** NewConversation */
         NewConversation: {
             /** Title */
@@ -6691,15 +6717,6 @@ export interface components {
             code: string;
             /** State */
             state: string;
-        };
-        /** OpenCodeChatOptions */
-        OpenCodeChatOptions: {
-            /** Available */
-            available: boolean;
-            /** Version */
-            version: string | null;
-            /** Models */
-            models: components["schemas"]["NativeChatModel"][];
         };
         /** PaymentEventResolutionRequest */
         PaymentEventResolutionRequest: {
@@ -7251,7 +7268,7 @@ export interface components {
              * @default pi
              * @enum {string}
              */
-            runtime_backend: "pi" | "opencode";
+            runtime_backend: "pi" | "opencode" | "claude_code";
         };
         /** SkillList */
         SkillList: {
@@ -16726,7 +16743,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OpenCodeChatOptions"];
+                    "application/json": components["schemas"]["NativeTextChatOptions"];
+                };
+            };
+        };
+    };
+    claude_options_api_v1_chat_claude_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeTextChatOptions"];
                 };
             };
         };

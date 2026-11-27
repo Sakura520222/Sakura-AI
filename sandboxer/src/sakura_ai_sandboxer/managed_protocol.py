@@ -63,6 +63,10 @@ MANAGED_BACKEND_ARGV = {
     CLAUDE_BACKEND: CLAUDE_BACKEND_ARGV,
 }
 MAX_LINE_BYTES = 64 * 1024
+CLAUDE_MESSAGE_EVENT_TYPES = frozenset({
+    "message_start", "content_block_start", "content_block_delta",
+    "content_block_stop", "message_delta", "message_stop", "ping",
+})
 _ID_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 _TEXT_APPROVAL_FIELDS = PROTECTED_TEXT_APPROVALS.rpc_fields()
 _THREAD_DEFAULTS = {
@@ -351,6 +355,69 @@ def claude_initialize_response(frame: dict) -> str:
         )
         + "\n"
     )
+
+
+class MeteredClaudeFrames:
+    """Admit the fixed initialization and one text prompt on this lease."""
+
+    def __init__(self, session_id: str) -> None:
+        self._session_id = session_id
+        self._initialized = False
+        self._prompt_received = False
+        self._result_received = False
+
+    @property
+    def opening_session(self) -> bool:
+        return not self._prompt_received
+
+    def admit_input(self, data: bytes, maximum_bytes: int, sequence: int) -> None:
+        if sequence == 0:
+            validate_claude_initialize(data, maximum_bytes, sequence)
+            return
+        frame = parse_line(data, maximum_bytes)
+        message = frame.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if (
+            sequence != 1
+            or not self._initialized
+            or frame.keys() != {"type", "session_id", "parent_tool_use_id", "message"}
+            or frame["type"] != "user"
+            or frame["session_id"] != self._session_id
+            or frame["parent_tool_use_id"] is not None
+            or not isinstance(message, dict)
+            or message.keys() != {"role", "content"}
+            or message["role"] != "user"
+            or not isinstance(content, list)
+            or len(content) != 1
+            or not isinstance(content[0], dict)
+            or content[0].keys() != {"type", "text"}
+            or content[0]["type"] != "text"
+            or not isinstance(content[0]["text"], str)
+            or not content[0]["text"].strip()
+        ):
+            raise PolicyDeniedError("frame is outside the managed Claude text turn")
+        self._prompt_received = True
+
+    def admit_output(self, frame: dict, data: bytes) -> str:
+        if not self._initialized:
+            response = claude_initialize_response(frame)
+            self._initialized = True
+            return response
+        kind = frame.get("type")
+        system_notice = frame.get("subtype") == "init" or (
+            frame.get("subtype") == "status" and frame.get("status") == "requesting"
+        )
+        if (
+            not self._prompt_received
+            or self._result_received
+            or frame.get("session_id") != self._session_id
+            or kind not in ("system", "assistant", "stream_event", "result")
+            or (kind == "system" and not system_notice)
+        ):
+            raise InvalidRequestError("frame is outside the managed Claude text turn")
+        if kind == "result":
+            self._result_received = True
+        return data.decode()
 
 
 def _identifier(value) -> bool:

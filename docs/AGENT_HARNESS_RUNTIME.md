@@ -18,15 +18,15 @@ PR 审查同样使用 Pi 调度模型和工具轮次。每轮模型调用继续�
 
 ## Claude Code 协议验证
 
-`ClaudeCodeAdapter` 使用注入的本地测试传输校验官方 TypeScript Agent SDK 的一次性文本会话。由 Sakura 分配新 UUID，绑定 SDK 初始化、顶层模型消息、最终结果及正常结束。单条 API 消息的多个 `assistant` 分片必须与流式文本一致。测试传输接受固定选项，禁用工具、MCP、项目和用户配置、插件、命令、Hook、权限绕过及持久化。收到其他会话的消息、工具调用或能力扩大时中止。SDK 启动配置与消息格式见 [Agent SDK 参考](https://code.claude.com/docs/en/agent-sdk/typescript) 和 [CLI 参考](https://code.claude.com/docs/en/cli-reference)。
+`ClaudeCodeAdapter` 通过官方 `stream-json` 协议执行受管文本轮次。Sakura 分配会话 UUID，校验初始化、模型消息、`assistant` 分片与正常结束。CLI 使用安全模式，工具与 MCP 清单保持为空。固定版本仍报告的内置组件清单仅用于验证版本行为。原生工作容器使用空工作目录、只读根文件系统和隔离网络。 [CLI 参考](https://code.claude.com/docs/en/cli-reference)
 
-用量证据绑定会话、被许可的模型和单条 Messages API 消息。开始帧和终止原因更新帧的累计计数与 `assistant` 用量交叉校验，缺失缓存维度、计数回退或不一致时不给出可结算证据。`result.usage`、`modelUsage` 和 `total_cost_usd` 不用于扣费。当前验证层不接账单服务，省略或冲突证据仍需由未来运行时和计费入口处理。详见 [流式用量](https://platform.claude.com/docs/en/build-with-claude/streaming) 和 [SDK 用量范围](https://code.claude.com/docs/en/agent-sdk/cost-tracking)。
+启动器仅通过私有模型套接字转发一条本轮 Messages 请求。App 验证活跃租约和原生会话，按已获授权的模型重建请求，使用实际供应商流结束时报告的用量结算。原生 `result.usage`、`modelUsage` 和 `total_cost_usd` 只保留在协议边界内。收到的上游字节刷新流的空闲计时。 [流式用量](https://platform.claude.com/docs/en/build-with-claude/streaming)
 
 受管诊断可以初始化官方 Claude Agent SDK 0.2.185 wheel 内的 Claude Code CLI 2.1.328。可选的 `claude-enrollment.json` 沿用 OpenCode 控制目录、身份和字段约束，`schema` 为 `sakura-claude-code-init-v1`，`release` 为 `0.2.185`。探针持有已授权工作区的租约，镜像内使用空的 `/workspace` 和独立配置目录。sandboxd 只接受一次固定初始化并核对清理结果。隔离测试验证了只读根文件系统、禁用网络、非 root 和无挂载。
 
 断网 SDK 夹具提供单个 MCP 工具。`default` 场景验证人工批准执行一次、人工拒绝时执行零次。`bypassPermissions` 场景直接执行一次，审批回调触发零次。三种场景都核对原生模式回执、工具调用 ID、参数和用量，模型流由夹具提供。[Claude Agent SDK 审批模式](https://code.claude.com/docs/en/agent-sdk/permissions)
 
-当前宿主目录可以验证制品，显式探针可以验证 SDK 控制握手。完整任务调度仍需要模型入口、计费证据和工具能力验证。
+普通 Chat 已接入受管文本轮次，沿用会话归属、历史、记忆、流式回复、队列和账单。仓库写入、原生工具审批和通用云端任务调度仍需联合验收。
 
 ## 完成、并发与取消
 
@@ -299,6 +299,8 @@ OpenCode 的主机登记文件位于同一控制目录下的 `opencode-enrollmen
 
 要启用 OpenCode 文本对话，将 `image_digest` 指向宿主机已安装的 `仓库@sha256:摘要`，并填写与已配置主模型匹配的 `model_id`。创建 `opencode-authority` 子目录，由登记的 App UID 和套接字组持有，权限为 `0750`。Docker 部署需要把此子目录以可写方式单独挂载到 App 使用的控制目录。重启 App 与 sandboxd 后，管理员可在运行时目录登记并激活该版本。停用阻止新轮次接入，显式启用会重新核验镜像。聊天中选择 OpenCode 后可使用多轮文本、记忆、流式输出和排队，图片和仓库工具可在 Pi 中使用。
 
+Claude Code 文本对话使用 `claude-enrollment.json` 的 `sakura-claude-code-metered-v1` schema。按同一身份和权限约束登记包含 Messages 启动器的新镜像摘要、`release: 0.2.185` 和 `model_id`。主模型须使用 Anthropic Messages 协议，支持文本、流式响应和供应商用量。将 App 持有的 `claude-authority` 子目录按 `0750` 权限单独挂载为可写，重启 App 与 sandboxd 后在管理员目录激活。Chat 的 Claude Code 轮次保留文本历史和队列，图片、仓库工具和审批可在 Pi 中使用。
+
 每次更改在事务内校验目录修订并记录管理员审计。停用活动制品会清除新任务的选择指针。回滚仅指向上一次选择且仍可由主机运行的制品。已有会话仍使用原工件。后续工厂应在任务准入事务中调用 `pin_active_runtime`，随任务保存其精确绑定。恢复时调用 `resolve_pinned_runtime` 复核同一制品，失败时保留原绑定和诊断。数据库目录本身不负责启动进程或下载制品。
 
 ## English summary
@@ -314,6 +316,8 @@ Task guidance uses native `turn/steer`. Guidance waits while a manual approval i
 To enroll native commands, import the verified controller as `sakura-codex-workspace-exec-v1` and set `executor_image_digest` to the separate executor built from `docker/Dockerfile.codex-executor`. The deployment policy must allow `shell.execute`. The controller holds the private model channel, and the networkless executor holds the worktree. The shared lease governs both containers. Linux integration tests use the actual App Server and executor with synthetic Responses.
 
 The OpenCode 1.19.6 host profile supports ACP probes and metered text chat. To enable chat, set `image_digest` to the installed `repository@sha256:digest` and add the `model_id` of a matching configured main model. Create an `opencode-authority` directory with mode `0750`, owned by the registered App UID and socket group. In Docker, bind that subdirectory read-write inside the App's control directory. Restart the App and sandboxd, then register and activate the verified artifact in the administrator catalog. Disabling blocks new turns, and explicitly enabling the version verifies it again. OpenCode Chat supports text history, memory, streaming replies, and queued messages. Pi supports images and repository tools.
+
+Claude Code text chat uses `claude-enrollment.json` with schema `sakura-claude-code-metered-v1`, release `0.2.185`, and a runner digest that includes the Messages launcher. Set `model_id` to the matching main model on an Anthropic Messages account with streaming and reported token usage. Mount an App-owned `claude-authority` directory with mode `0750` as writable using the registered socket group. Restart the App and sandboxd and activate the verified image in the administrator catalog. The App pins the model and native session for each text turn, meters the provider stream, and uses the shared Chat history and queue.
 
 Cloud Tasks reuse the Agent record, workspace, activity and billing operation. Workers resume interrupted pre-publication work after the previous ownership expires. GitHub publication records the intended commit SHA before updating a ref. A recovered draft must be tied to that SHA and the original task.
 

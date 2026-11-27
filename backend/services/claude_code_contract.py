@@ -10,7 +10,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from backend.core.ai_protocol.models import UnifiedUsage, usage_from_mapping
 from backend.services.platform_runtime import PlatformRuntimeError
@@ -22,6 +22,14 @@ _MIN_CLI_VERSION = (2, 1, 259)  # The no-prompt mode must be supported.
 _MAX_PROMPT = 64 * 1024
 _MAX_TEXT = 256 * 1024
 _MAX_BLOCKS = 128
+_PINNED_TEXT_CLI = "2.1.328"
+_PINNED_TEXT_AGENTS = ["claude", "Explore", "general-purpose", "Plan"]
+_PINNED_TEXT_PLUGINS = [
+    {"name": name, "path": "builtin", "source": f"{name}@builtin"}
+    for name in (
+        "cc-plugin-agents-md", "cc-plugin-privacy", "cc-plugin-plugin-authoring"
+    )
+]
 _USAGE_FIELDS = (
     "input_tokens",
     "output_tokens",
@@ -166,6 +174,7 @@ class _Transcript:
     def __init__(self, launch: ClaudeCodeLaunch):
         self.launch = launch
         self.initialized = False
+        self.requesting = False
         self.message_id = None
         self.stop_reason = None
         self.closed_call = False
@@ -174,6 +183,9 @@ class _Transcript:
         self.assistant_stop = None
         self.assistant_counters: dict[str, int] = {}
         self.assistant_complete_usage = False
+        self.pending_assistant: dict | None = None
+        self.interim_assistant_usage = False
+        self.interim_output_tokens = 0
         self.completed = False
         self.block: tuple[int, str] | None = None
         self.block_kinds: list[str] = []
@@ -200,10 +212,23 @@ class _Transcript:
             raise ClaudeCodeError("claude_invalid_frame")
         if not self.initialized:
             self._initialize(frame)
+        elif (
+            kind == "system"
+            and frame.get("subtype") == "status"
+            and frame.get("status") == "requesting"
+            and not self.requesting
+            and self.message_id is None
+        ):
+            self.requesting = True
         elif kind == "stream_event":
             return self._event(_object(frame.get("event")))
         elif kind == "assistant":
-            self._assistant(frame)
+            if self.block is None:
+                self._assistant(frame)
+            elif self.pending_assistant is None:
+                self.pending_assistant = frame
+            else:
+                raise ClaudeCodeError("claude_call_mismatch")
         elif kind == "result":
             self._result(frame)
         else:
@@ -220,6 +245,17 @@ class _Transcript:
             or frame.get("claude_code_version") != self.launch.cli_version
         ):
             raise ClaudeCodeError("claude_launch_mismatch")
+        plugins, agents = frame.get("plugins"), frame.get("agents", [])
+        # The pinned CLI advertises its built-in inventory in safe mode even
+        # when all tools, commands and MCP servers are disabled.
+        inert_inventory = (
+            (plugins == [] and agents == [])
+            or (
+                self.launch.cli_version == _PINNED_TEXT_CLI
+                and plugins == _PINNED_TEXT_PLUGINS
+                and agents == _PINNED_TEXT_AGENTS
+            )
+        )
         if (
             frame.get("permissionMode") != "dontAsk"
             or any(
@@ -229,10 +265,9 @@ class _Transcript:
                     "mcp_servers",
                     "slash_commands",
                     "skills",
-                    "plugins",
                 )
             )
-            or frame.get("agents", []) != []
+            or not inert_inventory
         ):
             raise ClaudeCodeError("claude_unexpected_capability")
         self.initialized = True
@@ -328,6 +363,9 @@ class _Transcript:
             raise ClaudeCodeError("claude_invalid_stream_order")
         if kind == "content_block_stop":
             self.block = None
+            if self.pending_assistant is not None:
+                assistant, self.pending_assistant = self.pending_assistant, None
+                self._assistant(assistant, interim=True)
             return ""
         delta = _object(event.get("delta"))
         if self.block[1] == "text" and delta.get("type") == "text_delta":
@@ -344,7 +382,7 @@ class _Transcript:
             return ""
         raise ClaudeCodeError("claude_unexpected_capability")
 
-    def _assistant(self, frame: dict) -> None:
+    def _assistant(self, frame: dict, *, interim: bool = False) -> None:
         if (
             self.message_id is None
             or frame.get("supersedes")
@@ -396,6 +434,13 @@ class _Transcript:
             ):
                 raise ClaudeCodeError("claude_call_mismatch")
         snapshot, valid = _usage_snapshot(message.get("usage"))
+        if interim:
+            # The native CLI can assemble the current content partition before
+            # emitting its stream close or the final output-token counter.
+            self.interim_assistant_usage |= all(key in snapshot for key in _USAGE_FIELDS)
+            self.interim_output_tokens = max(
+                self.interim_output_tokens, snapshot.pop("output_tokens", 0)
+            )
         previous = self.assistant_counters
         if not valid or any(
             snapshot[key] != previous[key] for key in snapshot.keys() & previous.keys()
@@ -438,17 +483,19 @@ class _Transcript:
             if key != "output_tokens" or self.final_output
         ):
             self.valid_usage = False
+        if self.final_output and self.interim_output_tokens > self.counters["output_tokens"]:
+            self.valid_usage = False
         if (
             self.valid_usage
             and self.final_output
-            and self.assistant_complete_usage
+            and (self.assistant_complete_usage or self.interim_assistant_usage)
             and len(self.counters) == len(_USAGE_FIELDS)
         ):
             self.evidence = ClaudeCallUsage(
                 self.launch.session_id,
                 self.message_id,
                 self.launch.model,
-                usage_from_mapping(snapshot),
+                usage_from_mapping(self.counters),
             )
         self.completed = True
 
@@ -475,7 +522,7 @@ class ClaudeCodeAdapter:
         *,
         model: str,
         cli_version: str,
-        read_idle_seconds: float,
+        read_idle_seconds: float | None,
     ):
         if not _MODEL.fullmatch(model):
             raise ValueError("Expected a Claude model identifier")
@@ -484,7 +531,9 @@ class ClaudeCodeAdapter:
             or tuple(map(int, cli_version.split("."))) < _MIN_CLI_VERSION
         ):
             raise ValueError("Expected a supported Claude Code version")
-        if not math.isfinite(read_idle_seconds) or read_idle_seconds <= 0:
+        if read_idle_seconds is not None and (
+            not math.isfinite(read_idle_seconds) or read_idle_seconds <= 0
+        ):
             raise ValueError("Expected a finite read-inactivity interval")
         self._transport = transport
         self._model = model
@@ -496,7 +545,9 @@ class ClaudeCodeAdapter:
         prompt: str,
         *,
         on_text: Callable[[str], Awaitable[None]] | None = None,
+        on_session: Callable[[str], Awaitable[None]] | None = None,
         cancel_event: asyncio.Event | None = None,
+        session_id: UUID | None = None,
     ) -> ClaudeCodeResult:
         if cancel_event is not None and cancel_event.is_set():
             raise asyncio.CancelledError
@@ -506,12 +557,20 @@ class ClaudeCodeAdapter:
             or _bytes(prompt) > _MAX_PROMPT
         ):
             raise ClaudeCodeError("claude_invalid_prompt")
-        launch = ClaudeCodeLaunch(str(uuid4()), self._model, self._cli_version, prompt)
+        if session_id is not None and (
+            not isinstance(session_id, UUID) or session_id.version != 4
+        ):
+            raise ClaudeCodeError("claude_invalid_session")
+        launch = ClaudeCodeLaunch(
+            str(session_id or uuid4()), self._model, self._cli_version, prompt
+        )
         try:
             session = self._transport.open(launch)
         except Exception:
             raise ClaudeCodeError("claude_transport_failed") from None
-        execution = asyncio.create_task(self._consume(session, launch, on_text))
+        execution = asyncio.create_task(
+            self._consume(session, launch, on_text, on_session)
+        )
         cancellation = (
             asyncio.create_task(cancel_event.wait())
             if cancel_event is not None
@@ -540,6 +599,7 @@ class ClaudeCodeAdapter:
         session: ClaudeCodeSession,
         launch: ClaudeCodeLaunch,
         on_text: Callable[[str], Awaitable[None]] | None,
+        on_session: Callable[[str], Awaitable[None]] | None,
     ) -> ClaudeCodeResult:
         transcript = _Transcript(launch)
         while True:
@@ -548,11 +608,16 @@ class ClaudeCodeAdapter:
                     frame = await session.receive()
             except TimeoutError:
                 raise ClaudeCodeError("claude_stream_idle") from None
+            except ClaudeCodeError:
+                raise
             except Exception:
                 raise ClaudeCodeError("claude_transport_failed") from None
             if frame is None:
                 return transcript.finish()
+            initialized = transcript.initialized
             text = transcript.accept(_object(frame))
+            if not initialized and on_session is not None:
+                await on_session(launch.session_id)
             if text and on_text is not None:
                 await on_text(text)
 

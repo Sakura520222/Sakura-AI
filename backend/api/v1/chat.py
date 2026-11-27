@@ -22,7 +22,7 @@ from backend.models.chat_models import ChatAction, ChatConversation, ChatTurn
 from backend.services import (
     chat_codex_read_only,
     chat_followups,
-    chat_opencode,
+    chat_native_text,
     chat_service,
     chat_tools,
 )
@@ -95,7 +95,7 @@ class CodexReadOnlyOptions(BaseModel):
     models: list[NativeChatModel]
 
 
-class OpenCodeChatOptions(BaseModel):
+class NativeTextChatOptions(BaseModel):
     available: bool
     version: str | None
     models: list[NativeChatModel]
@@ -240,7 +240,7 @@ def _turn(row: ChatTurn, conversation: ChatConversation) -> dict:
         **({"runtime": runtime} if runtime != "pi" else {}),
         **(
             {"runtime_version": row.runtime_pin["identity"]["version"]}
-            if runtime == "opencode"
+            if runtime in ("opencode", "claude_code")
             else {}
         ),
     }
@@ -298,24 +298,44 @@ async def chat_options(_user: dict = Depends(require_api_auth)):
     )
 
 
-def _opencode_route(request: Request) -> chat_opencode.OpenCodeChatRoute | None:
-    enrollment = getattr(request.app.state, "opencode_enrollment", None)
+def _native_text_route(
+    request: Request, backend: ChatComposerRuntime
+) -> chat_native_text.NativeTextChatRoute | None:
+    if backend == "pi":
+        return None
+    enrollment_key = "opencode_enrollment" if backend == "opencode" else "claude_enrollment"
+    enrollment = getattr(request.app.state, enrollment_key, None)
     registry = getattr(request.app.state, "runtime_host_registry", None)
     if enrollment is None or registry is None:
         return None
-    return chat_opencode.OpenCodeChatRoute(enrollment, registry)
+    return chat_native_text.NativeTextChatRoute(enrollment, registry, backend)
 
 
-@router.get("/opencode", response_model=OpenCodeChatOptions)
+@router.get("/opencode", response_model=NativeTextChatOptions)
 async def opencode_options(
     request: Request,
     db: AsyncSession = Depends(get_db),
     _user: dict = Depends(require_api_auth),
 ):
-    identity, candidates = await chat_opencode.available_models(
-        db, _opencode_route(request)
+    return await _native_text_options(db, _native_text_route(request, "opencode"))
+
+
+@router.get("/claude", response_model=NativeTextChatOptions)
+async def claude_options(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _user: dict = Depends(require_api_auth),
+):
+    return await _native_text_options(db, _native_text_route(request, "claude_code"))
+
+
+async def _native_text_options(
+    db: AsyncSession, route: chat_native_text.NativeTextChatRoute | None
+) -> NativeTextChatOptions:
+    identity, candidates = await chat_native_text.available_models(
+        db, route
     )
-    return OpenCodeChatOptions(
+    return NativeTextChatOptions(
         available=identity is not None,
         version=identity.version if identity else None,
         models=[
@@ -536,9 +556,7 @@ async def send_turn(
             reasoning_effort=body.reasoning_effort,
             approval_mode=body.approval_mode,
             runtime_backend=body.runtime_backend,
-            opencode_route=_opencode_route(request)
-            if body.runtime_backend == "opencode"
-            else None,
+            native_text_route=_native_text_route(request, body.runtime_backend),
         )
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc
@@ -691,7 +709,10 @@ async def start_followup(
             str(conversation_id),
             str(followup_id),
             user,
-            opencode_route=_opencode_route(request),
+            native_text_routes={
+                "opencode": _native_text_route(request, "opencode"),
+                "claude_code": _native_text_route(request, "claude_code"),
+            },
         )
     except chat_service.ChatError as exc:
         raise HTTPException(exc.status, exc.code) from exc

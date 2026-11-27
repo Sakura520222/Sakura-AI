@@ -15,6 +15,7 @@ import (
 const (
 	responsesRoute       = "/v1/responses"
 	chatCompletionsRoute = "/v1/chat/completions"
+	messagesRoute        = "/v1/messages"
 	requestLimit         = 1 << 20
 	responseLimit        = 8 << 20
 )
@@ -141,7 +142,9 @@ func providerHandler(idle time.Duration, route string) (http.Handler, func()) {
 func relay(client *http.Client, route string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
-		if r.Method != http.MethodPost || r.RequestURI != route || r.Host != listenAddress ||
+		matchesRoute := r.RequestURI == route ||
+			(route == messagesRoute && r.RequestURI == messagesRoute+"?beta=true")
+		if r.Method != http.MethodPost || !matchesRoute || r.Host != listenAddress ||
 			r.ProtoMajor != 1 || r.ProtoMinor != 1 {
 			w.WriteHeader(http.StatusNotFound)
 			return

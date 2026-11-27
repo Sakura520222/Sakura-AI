@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -13,21 +14,23 @@ from fastapi import FastAPI, Request
 from sqlalchemy import select
 
 from backend.api.v1 import chat, deps
+from backend.core.ai_protocol.models import ProtocolFamily
 from backend.models.chat_models import ChatTurn
 from backend.models.database import ConfigRevision
 from backend.models.runtime_catalog_models import RuntimeArtifact, RuntimeSelection
-from backend.services import chat_opencode, chat_service
+from backend.services import chat_native_text, chat_service
 from backend.services.billing_context import get_billing_context
 from backend.services.chat_execution_scope import active_chat_turn
+from backend.services.runtime_catalog import ArtifactIdentity
 from backend.webui.deps import generate_csrf_token, get_db
 from tests.test_chat_service import OTHER, USER, create
 from tests.test_chat_service import chat_db as chat_db_fixture
 from tests.test_opencode_provider_relay import _route
 from tests.test_runtime_catalog import FakeHostRegistry, identity
+from tests.test_unified_client_fallback import _candidate
 
 chat_db = chat_db_fixture
 _BASE = "/api/v1/chat"
-_ARTIFACT = identity("1.19.6", "e", backend="opencode")
 
 
 def events(response):
@@ -40,16 +43,35 @@ def events(response):
 
 
 @pytest.mark.asyncio
-async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_history(
-    chat_db, tmp_path, monkeypatch
+@pytest.mark.parametrize("backend", ["opencode", "claude_code"])
+async def test_native_turn_and_queued_followup_keep_the_owned_model_and_history(
+    chat_db, tmp_path, monkeypatch, backend
 ):
-    candidate = _route()
+    if backend == "opencode":
+        candidate = _route()
+        artifact = identity("1.19.6", "e", backend=backend)
+        catalog_path = "opencode"
+    else:
+        candidate = _candidate(
+            ProtocolFamily.ANTHROPIC_NATIVE, "claude-sonnet-4-6",
+            account_id="fixture-anthropic-account",
+        )
+        candidate = replace(
+            candidate, endpoint=replace(candidate.endpoint, chat_path="messages")
+        )
+        artifact = ArtifactIdentity(
+            backend=backend,
+            version="0.2.185",
+            protocol="claude-agent-sdk",
+            digest="sha256:" + "e" * 64,
+        )
+        catalog_path = "claude"
     selected_model = chat_service.chat_model_option_id(candidate)
     registry = FakeHostRegistry()
-    registry.allow(_ARTIFACT)
+    registry.allow(artifact)
     policy = SimpleNamespace(
         model_id=candidate.model.model_id,
-        image_digest=f"registry.example/opencode@{_ARTIFACT.digest}",
+        image_digest=f"registry.example/{backend}@{artifact.digest}",
         admits=lambda **_: True,
     )
     app = FastAPI()
@@ -68,7 +90,7 @@ async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_histor
 
     def create_control(runner, *, owner, candidate, chat, runtime_pin):
         async def run(prompt, *, on_session, on_text, **_options):
-            assert runtime_pin.identity == _ARTIFACT
+            assert runtime_pin.identity == artifact
             assert get_billing_context().operation_id == chat.turn_id
             assert get_billing_context().feature == "chat"
             assert chat.user_id == USER["user_id"]
@@ -94,11 +116,12 @@ async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_histor
 
         return SimpleNamespace(run=run)
 
-    app.state.opencode_enrollment = SimpleNamespace(
+    enrollment = SimpleNamespace(
         policy=policy,
         socket_path=str(tmp_path / "sandboxd.sock"),
         create_control=create_control,
     )
+    setattr(app.state, f"{catalog_path}_enrollment", enrollment)
 
     async def session():
         async with chat_db() as db:
@@ -110,18 +133,18 @@ async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_histor
     app.dependency_overrides[get_db] = session
     app.dependency_overrides[deps.require_api_auth] = user
     monkeypatch.setattr(
-        chat_opencode,
+        chat_native_text,
         "resolve_role_from_config",
         AsyncMock(return_value=SimpleNamespace(candidates=[candidate])),
     )
-    monkeypatch.setattr(chat_opencode, "SandboxExecutionRunner", Runner)
+    monkeypatch.setattr(chat_native_text, "SandboxExecutionRunner", Runner)
     monkeypatch.setattr(
-        chat_opencode,
+        chat_native_text,
         "AgentTeamWorkspaceService",
         lambda: SimpleNamespace(base_dir=tmp_path),
     )
     monkeypatch.setattr(chat_service, "finish_billing_operation", AsyncMock())
-    pi = AsyncMock(side_effect=AssertionError("OpenCode may not fall back to Pi"))
+    pi = AsyncMock(side_effect=AssertionError("Native text may not fall back to Pi"))
     monkeypatch.setattr(chat_service, "_run_chat", pi)
 
     async with chat_db.kw["bind"].begin() as connection:
@@ -132,7 +155,7 @@ async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_histor
     req = {
         "request_id": str(uuid4()),
         "message": "Remember the words cedar lake",
-        "runtime_backend": "opencode",
+        "runtime_backend": backend,
         "model_option_id": selected_model,
     }
     async with httpx.AsyncClient(
@@ -140,16 +163,16 @@ async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_histor
         base_url="http://test",
         headers={"X-CSRF-Token": generate_csrf_token()},
     ) as browser:
-        assert not (await browser.get(f"{_BASE}/opencode")).json()["available"]
+        assert not (await browser.get(f"{_BASE}/{catalog_path}")).json()["available"]
         assert (await browser.post(f"{path}/turns", json=req)).status_code == 503
         async with chat_db() as db:
-            db.add(ConfigRevision(scope_key="runtime-catalog/opencode", revision=2))
-            db.add(RuntimeArtifact(id=50, source="sandboxd", **_ARTIFACT.model_dump()))
+            db.add(ConfigRevision(scope_key=f"runtime-catalog/{backend}", revision=2))
+            db.add(RuntimeArtifact(id=50, source="sandboxd", **artifact.model_dump()))
             await db.flush()
-            db.add(RuntimeSelection(backend="opencode", active_id=50))
+            db.add(RuntimeSelection(backend=backend, active_id=50))
             await db.commit()
-        options = (await browser.get(f"{_BASE}/opencode")).json()
-        assert options["available"] and options["version"] == "1.19.6"
+        options = (await browser.get(f"{_BASE}/{catalog_path}")).json()
+        assert options["available"] and options["version"] == artifact.version
         assert [item["id"] for item in options["models"]] == [selected_model]
         assert (
             await browser.post(f"{path}/turns", json={**req, "approval_mode": "bypass"})
@@ -166,7 +189,7 @@ async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_histor
                         f"Native turn ended before its session was bound: {events(await first)}"
                     )
             detail = (await browser.get(path)).json()
-            assert detail["running_runtime"] == "opencode"
+            assert detail["running_runtime"] == backend
             assert detail["active_pi_approval"] is None
             assert detail["running_model_option_id"] == selected_model
             turn_id = detail["turns"][0]["id"]
@@ -187,14 +210,14 @@ async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_histor
                 f"{path}/followups", json={**followup, "delivery": "queue"}
             )
             assert queued.status_code == 202
-            assert queued.json()["runtime_backend"] == "opencode"
+            assert queued.json()["runtime_backend"] == backend
             next_path = f"{path}/followups/{queued.json()['id']}/start"
         finally:
             allow_reply.set()
             if not ready.done():
                 ready.cancel()
         first_events = events(await first)
-        assert first_events[0]["runtime"] == "opencode"
+        assert first_events[0]["runtime"] == backend
         assert [frame["text"] for frame in first_events if frame["type"] == "text"] == [
             "Native ",
             "answer",
@@ -202,7 +225,7 @@ async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_histor
         assert first_events[-1]["status"] == "completed"
 
         async with chat_db() as db:
-            selection = await db.get(RuntimeSelection, "opencode")
+            selection = await db.get(RuntimeSelection, backend)
             selection.active_id = None
             await db.commit()
         assert (await browser.post(next_path)).status_code == 503
@@ -213,12 +236,15 @@ async def test_opencode_turn_and_queued_followup_keep_the_owned_model_and_histor
         assert wrong_runtime.status_code == 409
         assert len(prompts) == 1
         async with chat_db() as db:
-            (await db.get(RuntimeSelection, "opencode")).active_id = 50
+            (await db.get(RuntimeSelection, backend)).active_id = 50
             await db.commit()
         assert events(await browser.post(next_path))[-1]["status"] == "completed"
         saved = (await browser.get(path)).json()["turns"]
-        assert [item["runtime"] for item in saved] == ["opencode", "opencode"]
-        assert [item["runtime_version"] for item in saved] == ["1.19.6", "1.19.6"]
+        assert [item["runtime"] for item in saved] == [backend, backend]
+        assert [item["runtime_version"] for item in saved] == [
+            artifact.version,
+            artifact.version,
+        ]
         assert all("runtime_session_id" not in item for item in saved)
 
     assert prompts[0]["request"] == req["message"]

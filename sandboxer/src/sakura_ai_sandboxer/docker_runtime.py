@@ -1151,7 +1151,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
         workspace_mode = binding.workspace_mode if binding is not None else None
         workspace_edit = workspace_mode is not None
         metered_opencode = backend == OPENCODE_BACKEND and binding is not None
-        initialization = backend in _INIT_ENVIRONMENTS and not metered_opencode
+        metered_claude = backend == CLAUDE_BACKEND and binding is not None
+        initialization = backend in _INIT_ENVIRONMENTS and binding is None
         enrollment = self._managed_enrollment if backend == BACKEND else None
         executor_reference = (
             enrollment.executor_image_digest if workspace_edit and enrollment else None
@@ -1198,6 +1199,7 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             binding.runtime_id != request_id
             or not binding.model_id
             or (binding.opencode_profile is not None) != metered_opencode
+            or (binding.claude_profile is not None) != metered_claude
             or binding.isolated_executor != (executor_reference is not None)
         ):
             raise InvalidRequestError("managed provider binding does not match the session")
@@ -1208,6 +1210,13 @@ class DockerRuntimeAdapter(RuntimeAdapter):
             )
         ):
             raise RuntimeUnavailableError("managed OpenCode enrollment is unavailable")
+        if metered_claude and (
+            self._managed_claude_enrollment is None
+            or not self._managed_claude_enrollment.admits(
+                image_digest=launch.image_digest, model_id=binding.model_id
+            )
+        ):
+            raise RuntimeUnavailableError("managed Claude enrollment is unavailable")
         if enrollment is not None and (
             binding is None
             or not enrollment.admits(
@@ -1279,6 +1288,8 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 argv = command[1:]
             elif metered_opencode:
                 argv = (*_MANAGED_PROVIDER_ARGV, "opencode")
+            elif metered_claude:
+                argv = (*_MANAGED_PROVIDER_ARGV, "claude")
             else:
                 argv = _MANAGED_PROVIDER_ARGV if provider_socket else command
             create_argv = self._build_container_argv(
@@ -1512,6 +1523,11 @@ class DockerRuntimeAdapter(RuntimeAdapter):
                 not isinstance(labels, dict)
                 or labels.get("org.sakura-ai.claude.sdk.version") != CLAUDE_SDK_VERSION
                 or labels.get("org.opencontainers.image.source") != "https://github.com/anthropics/claude-agent-sdk-python"
+                or (
+                    self._managed_claude_enrollment is not None
+                    and self._managed_claude_enrollment.model_id is not None
+                    and labels.get("org.sakura-ai.claude.metered") != "v1"
+                )
             ):
                 raise ImageUnavailableError()
         return image_id

@@ -20,6 +20,7 @@ from backend.services.agent_team.sandbox_client import (
     sandbox_request,
 )
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
+from backend.services.claude_deployment import AppClaudeEnrollment
 from backend.services.claude_sandbox_transport import probe_claude_code
 from backend.services.codex_deployment import AppCodexEnrollment
 from backend.services.opencode_acp_contract import probe_opencode
@@ -85,6 +86,7 @@ class SandboxRuntimeHostRegistry:
         *,
         codex_enrollment: AppCodexEnrollment | None,
         opencode_enrollment: AppOpenCodeEnrollment | None = None,
+        claude_enrollment: AppClaudeEnrollment | None = None,
     ):
         self._client = SandboxExecutionConfig(
             socket_path=socket_path,
@@ -116,6 +118,13 @@ class SandboxRuntimeHostRegistry:
             self._claude = load_claude_enrollment(self._socket.parent)
         except EnrollmentUnavailable:
             self._claude = None
+        self._claude_factory = (
+            claude_enrollment
+            if claude_enrollment is not None
+            and claude_enrollment.socket_path == self._client.socket_path
+            and claude_enrollment.policy == self._claude
+            else None
+        )
 
     def _enrollment(self, backend: Backend) -> _Policy | None:
         if backend == "codex_app_server":
@@ -230,14 +239,18 @@ class SandboxRuntimeHostRegistry:
                 and (identity.version, identity.protocol) == _IDENTITIES["codex_app_server"]
                 and policy.current()
             )
-        if identity.backend != "opencode" or self._opencode_factory is None:
+        factory = {
+            "claude_code": self._claude_factory,
+            "opencode": self._opencode_factory,
+        }.get(identity.backend)
+        if factory is None:
             return False
-        policy = self._opencode_factory.policy
+        policy = factory.policy
         _, separator, manifest = policy.image_digest.partition("@")
         return bool(
             separator
             and identity.digest == manifest
-            and (identity.version, identity.protocol) == _IDENTITIES["opencode"]
+            and (identity.version, identity.protocol) == _IDENTITIES[identity.backend]
             and policy.admits(
                 image_digest=policy.image_digest, model_id=policy.model_id
             )
@@ -342,6 +355,7 @@ def create_runtime_host_registry(
     socket_path: str | None,
     codex_enrollment: AppCodexEnrollment | None,
     opencode_enrollment: AppOpenCodeEnrollment | None = None,
+    claude_enrollment: AppClaudeEnrollment | None = None,
 ) -> SandboxRuntimeHostRegistry | None:
     if socket_path is None:
         return None
@@ -350,6 +364,7 @@ def create_runtime_host_registry(
             socket_path,
             codex_enrollment=codex_enrollment,
             opencode_enrollment=opencode_enrollment,
+            claude_enrollment=claude_enrollment,
         )
     except OSError, ValueError:
         return None

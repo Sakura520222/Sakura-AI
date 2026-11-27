@@ -15,10 +15,12 @@ import httpx
 from backend.core.ai_protocol.models import ResolvedModel
 from backend.core.config import get_settings
 from backend.models import database
-from backend.models.chat_models import ChatTurn
 from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
 from backend.services.billing_context import get_billing_context
-from backend.services.chat_execution_scope import ChatExecutionScope, active_chat_turn
+from backend.services.chat_execution_scope import (
+    ChatExecutionScope,
+    native_chat_turn_is_live,
+)
 from backend.services.codex_registration_authority import CodexRegistrationAuthority
 from backend.services.managed_agent_scope import managed_agent_task_is_live
 from backend.services.opencode_acp_contract import (
@@ -156,19 +158,15 @@ class OpenCodeProviderControl:
         if self._chat is not None:
             if self._factory is None or self._pin is None:
                 return False
-            async with self._factory() as db:
-                scope = (
-                    active_chat_turn(self._chat, self._owner)
-                    .where(
-                        ChatTurn.runtime_workspace_key == self._runner.workspace_key,
-                        ChatTurn.runtime_model_option_id == self._model_option_id,
-                    )
-                    .with_only_columns(ChatTurn.runtime_pin)
-                )
-                if require_session:
-                    scope = scope.where(ChatTurn.runtime_session_id.is_not(None))
-                pin = await db.scalar(scope)
-            return pin == self._pin
+            return await native_chat_turn_is_live(
+                self._chat,
+                self._owner,
+                workspace_key=self._runner.workspace_key,
+                runtime_pin=self._pin,
+                model_option_id=self._model_option_id,
+                session_factory=self._factory,
+                require_session=require_session,
+            )
         assert self._task is not None and self._round is not None
         return await managed_agent_task_is_live(
             self._runner,

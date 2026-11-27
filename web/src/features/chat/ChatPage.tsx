@@ -206,6 +206,21 @@ function useErrorText() {
           "这条消息超出 OpenCode 的文本长度限制。请分段发送。",
           "This message exceeds the OpenCode text limit. Send it in smaller parts.",
         );
+      case "chat_claude_unavailable":
+        return t(
+          "Claude Code 暂不可用。请检查管理员启用的版本和主模型。",
+          "Claude Code is unavailable. Check the version and main model enabled by an administrator.",
+        );
+      case "chat_claude_text_required":
+        return t(
+          "Claude Code 支持发送文本和排队。",
+          "Claude Code supports text messages and queued replies.",
+        );
+      case "chat_claude_message_too_long":
+        return t(
+          "这条消息超出 Claude Code 的文本长度限制。请分段发送。",
+          "This message exceeds the Claude Code text limit. Send it in smaller parts.",
+        );
       case "chat_request_conflict":
         return t(
           "本次提交与已登记的请求冲突。请重新编辑消息后发送。",
@@ -457,6 +472,9 @@ export default function ChatPage() {
   const runtime = running ? runningRuntime ?? "pi" : nativeChoice?.runtime ?? "pi";
   const codexSelected = runtime === "codex_read_only";
   const opencodeSelected = runtime === "opencode";
+  const claudeSelected = runtime === "claude_code";
+  const managedTextSelected = opencodeSelected || claudeSelected;
+  const managedTextBackend = claudeSelected ? "claude_code" : "opencode";
   const nativeSelected = runtime !== "pi";
   const codexOptions = useQuery({
     queryKey: ["chat-codex-read-only", selected],
@@ -479,7 +497,7 @@ export default function ChatPage() {
   const opencodeOptions = useQuery({
     queryKey: ["chat-opencode"],
     queryFn: ({ signal }) =>
-      api<components["schemas"]["OpenCodeChatOptions"]>(
+      api<components["schemas"]["NativeTextChatOptions"]>(
         `${base}/opencode`,
         { signal },
       ),
@@ -489,8 +507,22 @@ export default function ChatPage() {
     !opencodeOptions.isError &&
     !!opencodeOptions.data?.available &&
     opencodeOptions.data.models.length > 0;
-  const nativeOptions = codexSelected ? codexOptions : opencodeOptions;
-  const nativeAvailable = codexSelected ? codexAvailable : opencodeAvailable;
+  const claudeOptions = useQuery({
+    queryKey: ["chat-claude"],
+    queryFn: ({ signal }) =>
+      api<components["schemas"]["NativeTextChatOptions"]>(`${base}/claude`, { signal }),
+    retry: false,
+  });
+  const claudeAvailable =
+    !claudeOptions.isError &&
+    !!claudeOptions.data?.available &&
+    claudeOptions.data.models.length > 0;
+  const nativeOptions = codexSelected
+    ? codexOptions
+    : claudeSelected ? claudeOptions : opencodeOptions;
+  const nativeAvailable = codexSelected
+    ? codexAvailable
+    : claudeSelected ? claudeAvailable : opencodeAvailable;
   const admittedNativeModel =
     live?.modelOptionId ?? active?.running_model_option_id ?? undefined;
   const nativeModel =
@@ -520,9 +552,9 @@ export default function ChatPage() {
   const canFollow =
     !!selected &&
     followups.isSuccess &&
-    (runningRuntime === "pi" || runningRuntime === "opencode") &&
+    (runningRuntime === "pi" || runningRuntime === "opencode" || runningRuntime === "claude_code") &&
     (live ? live.admitted : !!active?.running);
-  const followupDelivery = opencodeSelected ? "queue" : delivery;
+  const followupDelivery = managedTextSelected ? "queue" : delivery;
   const refresh = async () => {
     await Promise.all([
       client.invalidateQueries({ queryKey: ["chat-list"] }),
@@ -781,10 +813,10 @@ export default function ChatPage() {
     )
       return;
     const { model_option_id, reasoning_effort } = choice.overrides;
-    const body = opencodeSelected ? {
+    const body = managedTextSelected ? {
       message,
       delivery: "queue",
-      runtime_backend: "opencode",
+      runtime_backend: managedTextBackend,
       model_option_id: nativeModel,
     } : {
       message,
@@ -861,7 +893,7 @@ export default function ChatPage() {
       ? {
           message: draft.message,
           model_option_id: nativeModel,
-          runtime_backend: opencodeSelected ? "opencode" : undefined,
+          runtime_backend: managedTextSelected ? managedTextBackend : undefined,
         }
       : {
           message: draft.message,
@@ -954,13 +986,14 @@ export default function ChatPage() {
         [
           "chat_codex_read_only_unavailable",
           "chat_opencode_unavailable",
+          "chat_claude_unavailable",
           "chat_model_option_unavailable",
         ].includes(String(chatErrorCode(error)))
       ) {
         void client.invalidateQueries({
           queryKey: codexSelected
             ? ["chat-codex-read-only", selected]
-            : ["chat-opencode"],
+            : [claudeSelected ? "chat-claude" : "chat-opencode"],
         });
       }
     } finally {
@@ -998,7 +1031,8 @@ export default function ChatPage() {
     setNativeChoices((previous) => {
       if (
         (runtime === "codex_read_only" && codexAvailable) ||
-        (runtime === "opencode" && opencodeAvailable)
+        (runtime === "opencode" && opencodeAvailable) ||
+        (runtime === "claude_code" && claudeAvailable)
       ) {
         const selectedChoice = previous[selected];
         return {
@@ -1459,7 +1493,7 @@ export default function ChatPage() {
                       />
                     </label>
                   )}
-                  {(codexAvailable || opencodeAvailable || nativeChoice || nativeSelected) && (
+                  {(codexAvailable || opencodeAvailable || claudeAvailable || nativeChoice || nativeSelected) && (
                     <label className="chat-composer-choice chat-runtime-choice">
                       <span>{t("运行时", "Runtime")}</span>
                       <select
@@ -1474,6 +1508,11 @@ export default function ChatPage() {
                         {(opencodeAvailable || opencodeSelected) && (
                           <option value="opencode" disabled={!opencodeAvailable}>
                             {t("OpenCode 文本对话", "OpenCode text chat")}
+                          </option>
+                        )}
+                        {(claudeAvailable || claudeSelected) && (
+                          <option value="claude_code" disabled={!claudeAvailable}>
+                            {t("Claude Code 文本对话", "Claude Code text chat")}
                           </option>
                         )}
                         <option
@@ -1708,7 +1747,12 @@ export default function ChatPage() {
                   </div>
                   {nativeSelected ? (
                     <div id="chat-native-help" className="chat-composer-note">
-                      {opencodeSelected
+                      {claudeSelected
+                        ? t(
+                            "Claude Code 用于文本对话。图片、仓库工具和审批可在 Pi 中使用。",
+                            "Claude Code handles text chat. For images, repository tools, and approvals, use Pi.",
+                          )
+                        : opencodeSelected
                         ? t(
                             "OpenCode 用于文本对话。图片、仓库工具和审批可在 Pi 中使用。",
                             "OpenCode handles text chat. For images, repository tools, and approvals, use Pi.",
@@ -1727,7 +1771,9 @@ export default function ChatPage() {
                             {errorText(
                               nativeAvailable
                                 ? "chat_model_option_unavailable"
-                                : opencodeSelected
+                                : claudeSelected
+                                  ? "chat_claude_unavailable"
+                                  : opencodeSelected
                                   ? "chat_opencode_unavailable"
                                   : "chat_codex_read_only_unavailable",
                             )}
@@ -1768,7 +1814,7 @@ export default function ChatPage() {
                       id="chat-followup-keyboard"
                       className="chat-composer-note"
                     >
-                      {opencodeSelected
+                      {managedTextSelected
                         ? t("按 Enter 将消息排队。", "Press Enter to queue the message.")
                         : t(
                             "Enter 提交 · Ctrl+Enter 排队",
@@ -1874,6 +1920,11 @@ function TurnView({
         {runtime === "opencode" && (
           <p className="chat-composer-note">
             {runtimeVersion ? `OpenCode ${runtimeVersion}` : "OpenCode"}
+          </p>
+        )}
+        {runtime === "claude_code" && (
+          <p className="chat-composer-note">
+            {runtimeVersion ? `Claude Agent SDK ${runtimeVersion}` : "Claude Code"}
           </p>
         )}
         {!!guidance?.length && (

@@ -153,6 +153,48 @@ def adapter(transport, *, idle=1):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("custom_plugin", [False, True])
+async def test_pinned_safe_mode_accepts_only_the_builtin_inventory(custom_plugin):
+    def advertise(frames):
+        frames[0]["claude_code_version"] = "2.1.328"
+        frames[0]["agents"] = ["claude", "Explore", "general-purpose", "Plan"]
+        frames[0]["plugins"] = [
+            {"name": name, "path": "builtin", "source": f"{name}@builtin"}
+            for name in ("cc-plugin-agents-md", "cc-plugin-privacy", "cc-plugin-plugin-authoring")
+        ]
+        if custom_plugin:
+            frames[0]["plugins"][0]["path"] = "/workspace/plugin"
+
+    native = ClaudeCodeAdapter(
+        FixtureTransport(advertise),
+        model=MODEL,
+        cli_version="2.1.328",
+        read_idle_seconds=1,
+    )
+    if custom_plugin:
+        with pytest.raises(ClaudeCodeError, match="claude_unexpected_capability"):
+            await native.run("text")
+    else:
+        assert (await native.run("text")).text == "Hello 世界!"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["requesting", "compacting"])
+async def test_only_the_native_request_start_status_is_inert(status):
+    def notify(frames):
+        frames.insert(1, {
+            "type": "system", "subtype": "status", "status": status,
+            "session_id": frames[0]["session_id"],
+        })
+
+    if status == "requesting":
+        assert (await adapter(FixtureTransport(notify)).run("text")).text
+    else:
+        with pytest.raises(ClaudeCodeError, match="claude_unexpected_frame"):
+            await adapter(FixtureTransport(notify)).run("text")
+
+
+@pytest.mark.asyncio
 async def test_official_sdk_single_call_partitions_and_untrusted_totals():
     transport = FixtureTransport()
     deltas = []
@@ -252,6 +294,30 @@ async def test_reasoning_events_and_signatures_do_not_appear_in_transcript_or_us
     assert result.text == "!" and emitted == ["!"]
     assert result.evidence.usage.raw_usage == FINAL_USAGE
     assert "internal-signature" not in repr(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mismatch", [False, True])
+async def test_early_native_assistant_partitions_match_closed_blocks(mismatch):
+    def move_partitions(frames):
+        second = frames.pop(11)
+        first = frames.pop(5)
+        for item in (first, second):
+            item["message"]["stop_reason"] = None
+            item["message"]["usage"]["output_tokens"] = 0
+        if mismatch:
+            first["message"]["content"][0]["text"] = "different"
+        frames.insert(6, second)
+        frames.insert(4, first)
+
+    native = adapter(FixtureTransport(move_partitions))
+    if mismatch:
+        with pytest.raises(ClaudeCodeError, match="claude_call_mismatch"):
+            await native.run("text")
+    else:
+        result = await native.run("text")
+        assert result.text == "Hello 世界!"
+        assert result.evidence.usage.raw_usage == FINAL_USAGE
 
 
 @pytest.mark.asyncio

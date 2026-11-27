@@ -9,7 +9,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from .app import create_app
-from .claude_enrollment import load_claude_enrollment
+from .claude_enrollment import CLAUDE_BACKEND, load_claude_enrollment
 from .codex_enrollment import EnrollmentUnavailable, load_codex_enrollment
 from .config import SandboxdConfig, canonicalize_socket_path
 from .managed_protocol import BACKEND, OPENCODE_BACKEND
@@ -128,13 +128,20 @@ def create_deployment_app(config: SandboxdConfig):
         config, managed_enrollment=enrollment, managed_opencode_enrollment=opencode,
         managed_claude_enrollment=claude,
     )
-    if enrollment is None and (opencode is None or opencode.model_id is None):
+    if enrollment is None and all(
+        policy is None or policy.model_id is None for policy in (opencode, claude)
+    ):
         return create_app(config, runtime=runtime)
     authorities = {}
 
     async def authorize(scope):
         if scope.backend == OPENCODE_BACKEND:
             policy = opencode
+            admitted = policy is not None and policy.admits(
+                image_digest=scope.image_digest, model_id=scope.model_id
+            )
+        elif scope.backend == CLAUDE_BACKEND:
+            policy = claude
             admitted = policy is not None and policy.admits(
                 image_digest=scope.image_digest, model_id=scope.model_id
             )

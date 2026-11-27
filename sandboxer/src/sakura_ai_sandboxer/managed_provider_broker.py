@@ -12,6 +12,11 @@ from uuid import UUID
 
 from pydantic import Field, StrictFloat, StrictInt, StrictStr, model_validator
 
+from .claude_enrollment import (
+    CLAUDE_BACKEND,
+    CLAUDE_SESSION_PATTERN,
+    claude_provider_call_id,
+)
 from .codex_approvals import CodexApprovalMode
 from .codex_enrollment import codex_chat_provider_call_id, codex_provider_call_id
 from .codex_tool_policy import (
@@ -36,7 +41,12 @@ from .errors import (
     RequestConflictError,
     RuntimeUnavailableError,
 )
-from .managed_protocol import BACKEND, OPENCODE_BACKEND, ManagedBackendStart
+from .managed_protocol import (
+    BACKEND,
+    CLAUDE_MESSAGE_EVENT_TYPES,
+    OPENCODE_BACKEND,
+    ManagedBackendStart,
+)
 from .models import StrictModel
 from .opencode_profile import (
     OPENCODE_RELAY_MODEL,
@@ -171,6 +181,7 @@ class RegisteredProviderStart(ManagedBackendStart):
     opencode_limits: OpenCodeModelLimits | None = None
     workspace_mode: CodexApprovalMode | None = None
     workspace_context_window: StrictInt | None = Field(default=None, gt=0, le=2**53 - 1)
+    claude_session_id: StrictStr | None = Field(default=None, pattern=CLAUDE_SESSION_PATTERN)
 
     @model_validator(mode="after")
     def one_execution_carrier(self):
@@ -180,7 +191,17 @@ class RegisteredProviderStart(ManagedBackendStart):
             and self.task_id is None
             and self.execution_round is None
         )
-        if self.workspace_mode is not None:
+        if self.backend == CLAUDE_BACKEND:
+            valid = (
+                ((task and self.chat is None) or chat)
+                and self.claude_session_id is not None
+                and self.workspace_mode is None
+                and self.read_tool is None
+                and self.opencode_limits is None
+            )
+        elif self.claude_session_id is not None:
+            valid = False
+        elif self.workspace_mode is not None:
             valid = (
                 task
                 and self.backend == BACKEND
@@ -213,6 +234,13 @@ class RegisteredProviderStart(ManagedBackendStart):
         return self
 
     def provider_call_id(self, *, continuation: bool = False) -> str:
+        if self.backend == CLAUDE_BACKEND:
+            subject = (
+                f"chat:{self.chat.conversation_id}:{self.chat.turn_id}"
+                if self.chat is not None
+                else f"task:{self.task_id}:{self.execution_round}"
+            )
+            return claude_provider_call_id(subject, self.request_id)
         if self.chat is not None:
             if self.backend == OPENCODE_BACKEND:
                 return opencode_chat_provider_call_id(
@@ -346,6 +374,13 @@ class _ProviderCall:
         except ValueError, RecursionError:
             raise InvalidRequestError("managed provider event is invalid") from None
         data = b"data: " + raw + b"\n\n"
+        backend = self.registration.backend
+        if backend == CLAUDE_BACKEND and frame.kind == "event":
+            assert frame.event is not None
+            kind = frame.event.get("type")
+            if not isinstance(kind, str) or kind not in CLAUDE_MESSAGE_EVENT_TYPES:
+                raise InvalidRequestError("managed Claude Messages event is invalid")
+            data = b"event: " + kind.encode("ascii") + b"\n" + data
         if len(data) > MAX_FRAME_BYTES:
             raise InvalidRequestError("managed provider event exceeds its limit")
         digest = hashlib.sha256(frame.kind.encode() + b"\x00" + raw).digest()
@@ -358,7 +393,7 @@ class _ProviderCall:
         ):
             raise RequestConflictError("managed provider sequence does not match")
         completing = (
-            self.registration.backend == BACKEND
+            backend in {BACKEND, CLAUDE_BACKEND}
             and frame.kind == "completed"
             and self._completed_event
             and self._pending is not None
@@ -370,8 +405,12 @@ class _ProviderCall:
         if frame.kind == "event":
             assert frame.event is not None
             try:
-                if self.registration.backend == OPENCODE_BACKEND:
+                if backend == OPENCODE_BACKEND:
                     self._accept_opencode_event(frame.event)
+                elif backend == CLAUDE_BACKEND:
+                    if self._completed_event:
+                        raise InvalidRequestError("managed Claude Messages stream already stopped")
+                    self._completed_event = frame.event["type"] == "message_stop"
                 else:
                     self._accept_event(frame.event)
             except ToolWireRejected as error:
@@ -384,7 +423,7 @@ class _ProviderCall:
             self._encoded = (
                 b"data: [DONE]\n\n"
                 if frame.kind == "completed"
-                and self.registration.backend == OPENCODE_BACKEND
+                and backend == OPENCODE_BACKEND
                 else data
             )
         self._next_sequence += 1
@@ -579,6 +618,13 @@ class _ProviderCall:
             )
         elif not projected_tool and self.registration.backend == BACKEND:
             validate_provider_request(request, self.registration.model_id)
+        elif self.registration.backend == CLAUDE_BACKEND and (
+            request.get("model") != self.registration.model_id
+            or request.get("stream") is not True
+            or request.get("tools") not in (None, [])
+            or request.get("mcp_servers") not in (None, [])
+        ):
+            raise InvalidRequestError("managed Claude provider request is outside text scope")
         if (
             len(json.dumps(request, ensure_ascii=True).encode())
             > self._maximum_request_bytes
@@ -593,7 +639,7 @@ class _ProviderCall:
         try:
             while not self._revoked:
                 if self._pending is None or (
-                    self.registration.backend == BACKEND
+                    self.registration.backend in {BACKEND, CLAUDE_BACKEND}
                     and self._completed_event
                     and self._pending.kind == "event"
                 ):
@@ -702,6 +748,14 @@ class ProviderBroker:
             workspace_mode=self._workspace_mode,
             isolated_executor=self._isolated_executor,
             codex_workspace_catalog=workspace_catalog,
+            claude_profile=(
+                json.dumps({
+                    "model": self.registration.model_id,
+                    "session_id": self.registration.claude_session_id,
+                }, ensure_ascii=True).encode()
+                if self.registration.claude_session_id is not None
+                else None
+            ),
         )
 
     def revoke(self) -> None:

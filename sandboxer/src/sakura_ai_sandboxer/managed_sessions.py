@@ -30,6 +30,7 @@ from .managed_protocol import (
     MAX_LINE_BYTES,
     OPENCODE_BACKEND,
     ManagedBackendStart,
+    MeteredClaudeFrames,
     MeteredOpenCodeFrames,
     claude_initialize_response,
     claude_startup_notice,
@@ -116,6 +117,7 @@ class _Session:
     expires_at: float | None = None
     provider: ProviderBroker | None = None
     opencode: MeteredOpenCodeFrames | None = None
+    claude: MeteredClaudeFrames | None = None
     codex_workspace: MeteredCodexWorkspaceFrames | None = None
     registration_task: asyncio.Task | None = None
 
@@ -186,8 +188,8 @@ class ManagedBackendSessions:
         registration: RegisteredProviderStart | None = None,
     ) -> dict:
         diagnostic = request.backend in self._diagnostic_images
-        metered_opencode = (
-            registration is not None and request.backend == OPENCODE_BACKEND
+        metered_diagnostic = (
+            registration is not None and request.backend in {OPENCODE_BACKEND, CLAUDE_BACKEND}
         )
         image = (
             self._diagnostic_images[request.backend]
@@ -218,11 +220,11 @@ class ManagedBackendSessions:
         )
         if registration is not None:
             if (
-                (diagnostic and not metered_opencode)
+                (diagnostic and not metered_diagnostic)
                 or self._authorize_provider is None
                 or registration.image_digest != image
                 or registration.backend != request.backend
-                or (not metered_opencode and registration.model_id not in self._models)
+                or (not metered_diagnostic and registration.model_id not in self._models)
                 or registration.request_id != request.request_id
                 or registration.workspace_key != request.workspace_key
                 or await self._authorize_provider(registration) is not True
@@ -253,8 +255,11 @@ class ManagedBackendSessions:
                     registration.workspace_mode,
                     isolated_executor=isolated_executor,
                 )
-        if metered_opencode:
+        if registration is not None and request.backend == OPENCODE_BACKEND:
             record.opencode = MeteredOpenCodeFrames()
+        if registration is not None and request.backend == CLAUDE_BACKEND:
+            assert registration.claude_session_id is not None
+            record.claude = MeteredClaudeFrames(registration.claude_session_id)
         async with self._lock:
             now = _now()
             self._sessions = {
@@ -383,7 +388,8 @@ class ManagedBackendSessions:
             if record.opencode is None:
                 validate_opencode_initialize(line, self.max_line_bytes, sequence)
         elif record.request.backend == CLAUDE_BACKEND:
-            validate_claude_initialize(line, self.max_line_bytes, sequence)
+            if record.claude is None:
+                validate_claude_initialize(line, self.max_line_bytes, sequence)
         elif record.codex_workspace is None:
             allowed_models = (
                 frozenset({record.provider.registration.model_id})
@@ -403,6 +409,8 @@ class ManagedBackendSessions:
                 raise RequestConflictError("backend input sequence does not match")
             if record.opencode is not None:
                 record.opencode.admit_input(line, self.max_line_bytes, sequence)
+            if record.claude is not None:
+                record.claude.admit_input(line, self.max_line_bytes, sequence)
             if record.codex_workspace is not None:
                 steer_id = record.codex_workspace.admit_input(line, self.max_line_bytes)
                 if steer_id is not None:
@@ -451,6 +459,7 @@ class ManagedBackendSessions:
             if (
                 record.request.backend in self._diagnostic_images
                 and record.opencode is None
+                and record.claude is None
                 and (sequence != 0 or record.write_sequence != 1)
             ):
                 raise RequestConflictError("backend initialization is not pending")
@@ -478,7 +487,11 @@ class ManagedBackendSessions:
                 elif record.request.backend == OPENCODE_BACKEND:
                     decoded = opencode_initialize_response(frame)
                 elif record.request.backend == CLAUDE_BACKEND:
-                    decoded = claude_initialize_response(frame)
+                    decoded = (
+                        record.claude.admit_output(frame, line)
+                        if record.claude is not None
+                        else claude_initialize_response(frame)
+                    )
                 else:
                     decoded = line.decode()
                 if record.codex_workspace is not None:
@@ -580,8 +593,8 @@ class ManagedBackendSessions:
                 continue
             limit = idle_seconds
             if (
-                record.codex_workspace is not None
-                and record.codex_workspace.opening_thread
+                (record.codex_workspace is not None and record.codex_workspace.opening_thread)
+                or (record.claude is not None and record.claude.opening_session)
             ):
                 # Initializing the native thread can open the detached filesystem.
                 # It is control I/O before the provider has a stream to read.

@@ -1,4 +1,4 @@
-"""OpenCode text conversations through the shared Chat admission and billing lane."""
+"""Managed native text turns through the shared Chat admission and billing lane."""
 
 from __future__ import annotations
 
@@ -14,13 +14,15 @@ import httpx
 from sqlalchemy import update
 
 from backend.core.ai_protocol.errors import ReviewCancelledError
-from backend.core.ai_protocol.models import ResolvedModel
+from backend.core.ai_protocol.models import ProtocolFamily, ResolvedModel
 from backend.core.ai_protocol.role_config import ROLE_MAIN, resolve_role_from_config
 from backend.models import database
 from backend.models.chat_models import ChatTurn
 from backend.services.agent_team.sandbox_client import SandboxExecutionRunner
 from backend.services.agent_team.workspace_service import AgentTeamWorkspaceService
-from backend.services.chat_execution_scope import active_chat_turn
+from backend.services.chat_execution_scope import NativeTextBackend, active_chat_turn
+from backend.services.claude_code_contract import ClaudeCodeError
+from backend.services.claude_deployment import AppClaudeEnrollment
 from backend.services.opencode_acp_contract import OpenCodeError
 from backend.services.opencode_deployment import AppOpenCodeEnrollment
 from backend.services.runtime_catalog import (
@@ -46,16 +48,17 @@ _PROMPT_WIRE_BYTES = 60 * 1024
 
 
 @dataclass(frozen=True, slots=True)
-class OpenCodeChatRoute:
-    enrollment: AppOpenCodeEnrollment = field(repr=False)
+class NativeTextChatRoute:
+    enrollment: AppOpenCodeEnrollment | AppClaudeEnrollment = field(repr=False)
     registry: RuntimeHostRegistry = field(repr=False)
+    backend: NativeTextBackend
 
     def admits(self, identity: ArtifactIdentity) -> bool:
         policy = self.enrollment.policy
         _, separator, manifest = policy.image_digest.partition("@")
         return bool(
             separator
-            and identity.backend == "opencode"
+            and identity.backend == self.backend
             and identity.digest == manifest
             and policy.admits(
                 image_digest=policy.image_digest, model_id=policy.model_id
@@ -72,6 +75,15 @@ class OpenCodeChatRoute:
             and candidate.model.capabilities.chat
             and candidate.model.capabilities.streaming
             and candidate.model.capabilities.token_usage
+            and (
+                self.backend != "claude_code"
+                or (
+                    candidate.effective_protocol is ProtocolFamily.ANTHROPIC_NATIVE
+                    and candidate.endpoint.chat_path == "messages"
+                    and candidate.endpoint.base_url.startswith("https://")
+                    and candidate.model.model_id.startswith("claude-")
+                )
+            )
             and 0
             < candidate.model.max_output_tokens
             <= candidate.model.context_window_tokens
@@ -79,11 +91,13 @@ class OpenCodeChatRoute:
 
 
 async def available_models(
-    db: AsyncSession, route: OpenCodeChatRoute | None
+    db: AsyncSession, route: NativeTextChatRoute | None
 ) -> tuple[ArtifactIdentity | None, tuple[ResolvedModel, ...]]:
     if route is not None:
         try:
-            _, identity = await preview_active_runtime(db, "opencode", route.registry)
+            _, identity = await preview_active_runtime(
+                db, route.backend, route.registry
+            )
         except CatalogError:
             return None, ()
         if route.admits(identity) and (candidates := await route.candidates()):
@@ -91,16 +105,25 @@ async def available_models(
     return None, ()
 
 
+def text_error_code(backend: NativeTextBackend, key: str) -> str:
+    prefix = "claude" if backend == "claude_code" else "opencode"
+    return f"chat_{prefix}_{key}"
+
+
 async def admit(
-    db: AsyncSession, route: OpenCodeChatRoute | None, model_option_id: str | None
+    db: AsyncSession,
+    route: NativeTextChatRoute | None,
+    backend: NativeTextBackend,
+    model_option_id: str | None,
 ) -> tuple[RuntimePin, ResolvedModel]:
     from backend.services.chat_service import ChatError, chat_model_option_id
 
-    if route is None:
-        raise ChatError(503, "chat_opencode_unavailable")
+    unavailable = text_error_code(backend, "unavailable")
+    if route is None or route.backend != backend:
+        raise ChatError(503, unavailable)
     candidates = await route.candidates()
     if not candidates:
-        raise ChatError(503, "chat_opencode_unavailable")
+        raise ChatError(503, unavailable)
     candidate = next(
         (
             candidate
@@ -113,15 +136,15 @@ async def admit(
     if candidate is None:
         raise ChatError(422, "chat_model_option_unavailable")
     try:
-        pin = await pin_active_runtime(db, "opencode", route.registry)
+        pin = await pin_active_runtime(db, backend, route.registry)
     except CatalogError as exc:
-        raise ChatError(503, "chat_opencode_unavailable") from exc
+        raise ChatError(503, unavailable) from exc
     if not route.admits(pin.identity):
-        raise ChatError(503, "chat_opencode_unavailable")
+        raise ChatError(503, unavailable)
     return pin, candidate
 
 
-def _assemble_prompt(messages: list[dict]) -> str:
+def _assemble_prompt(messages: list[dict], backend: NativeTextBackend) -> str:
     from backend.services.chat_service import ChatError
 
     def render(context: list[dict]) -> str:
@@ -141,7 +164,7 @@ def _assemble_prompt(messages: list[dict]) -> str:
 
     prompt = render([])
     if not fits(prompt):
-        raise ChatError(422, "chat_opencode_message_too_long")
+        raise ChatError(422, text_error_code(backend, "message_too_long"))
     context = []
     for message in reversed(messages[:-1]):
         shown = [message, *context]
@@ -151,8 +174,8 @@ def _assemble_prompt(messages: list[dict]) -> str:
     return prompt
 
 
-def validate_message(message: str) -> None:
-    _assemble_prompt([{"content": message}])
+def validate_message(message: str, backend: NativeTextBackend) -> None:
+    _assemble_prompt([{"content": message}], backend)
 
 
 async def _bind_native_turn(
@@ -171,7 +194,7 @@ async def _bind_native_turn(
             scope.with_only_columns(ChatTurn.runtime_pin).with_for_update()
         )
         if pin != admission.runtime_pin.model_dump(mode="json"):
-            raise ReviewCancelledError("OpenCode Chat runtime pin no longer matches")
+            raise ReviewCancelledError("Chat runtime pin no longer matches")
         if session_id is None:
             match = ChatTurn.runtime_workspace_key.is_(None)
             values = {"runtime_workspace_key": workspace_key}
@@ -184,13 +207,13 @@ async def _bind_native_turn(
             update(ChatTurn).where(ChatTurn.id == admission.id, match).values(**values)
         )
         if result.rowcount != 1:
-            raise ReviewCancelledError("OpenCode Chat native session no longer matches")
+            raise ReviewCancelledError("Chat native session no longer matches")
         await db.commit()
 
 
 async def run_turn(
     admission: TurnAdmission,
-    route: OpenCodeChatRoute,
+    route: NativeTextChatRoute,
     emit: Callable[[dict], Awaitable[None]],
     *,
     max_answer: int,
@@ -200,17 +223,18 @@ async def run_turn(
     owner = current_service_execution_ownership("chat")
     pin, candidate = admission.runtime_pin, admission.model_candidate
     if owner is None or pin is None or candidate is None:
-        raise ReviewCancelledError("OpenCode Chat turn has no execution owner")
+        raise ReviewCancelledError("Native Chat turn has no execution owner")
+    unavailable = text_error_code(route.backend, "unavailable")
     try:
         async with database.async_session() as db:
             identity = await resolve_pinned_runtime(db, pin, route.registry)
     except CatalogError as exc:
-        raise ChatError(503, "chat_opencode_unavailable") from exc
+        raise ChatError(503, unavailable) from exc
     if not route.admits(identity) or candidate not in await route.candidates():
-        raise ChatError(503, "chat_opencode_unavailable")
+        raise ChatError(503, unavailable)
 
     history, _ = await build_chat_context(admission)
-    prompt = _assemble_prompt(history)
+    prompt = _assemble_prompt(history, route.backend)
     answer = ""
 
     async def on_text(delta: str) -> None:
@@ -221,7 +245,7 @@ async def run_turn(
 
     workspaces = AgentTeamWorkspaceService()
     with TemporaryDirectory(
-        prefix="opencode-chat-", dir=workspaces.base_dir
+        prefix=f"{route.backend}-chat-", dir=workspaces.base_dir
     ) as workspace:
         runner = SandboxExecutionRunner(
             workspace,
@@ -253,8 +277,10 @@ async def run_turn(
                     on_text=on_text,
                     on_session=on_session,
                 )
-            except OpenCodeError as exc:
-                if str(exc) == "opencode_stream_idle":
+            except (TimeoutError, httpx.TimeoutException) as exc:
+                raise ChatError(504, "chat_response_idle_timeout") from exc
+            except (ClaudeCodeError, OpenCodeError) as exc:
+                if str(exc) in {"opencode_stream_idle", "claude_stream_idle"}:
                     raise ChatError(504, "chat_response_idle_timeout") from exc
                 raise
     if result.stop_reason == "cancelled":

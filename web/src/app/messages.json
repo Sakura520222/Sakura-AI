@@ -3407,6 +3407,10 @@
     "正数增加，负数扣减。",
     "Positive adds Credits; negative deducts Credits."
   ],
+  "[\"这条消息超出 Claude Code 的文本长度限制。请分段发送。\",\"This message exceeds the Claude Code text limit. Send it in smaller parts.\"]": [
+    "这条消息超出 Claude Code 的文本长度限制。请分段发送。",
+    "This message exceeds the Claude Code text limit. Send it in smaller parts."
+  ],
   "[\"测试数据库与 Redis 连通性、查找 GitHub App Slug、重启当前实例或清空重置数据库。\",\"Probe active database/Redis connections, look up GitHub App slugs, restart Sakura AI or reset the database.\"]": [
     "测试数据库与 Redis 连通性、查找 GitHub App Slug、重启当前实例或清空重置数据库。",
     "Probe active database/Redis connections, look up GitHub App slugs, restart Sakura AI or reset the database."
@@ -5499,6 +5503,10 @@
     "这条消息已经送达。",
     "This message has already been delivered."
   ],
+  "[\"Claude Code 文本对话\",\"Claude Code text chat\"]": [
+    "Claude Code 文本对话",
+    "Claude Code text chat"
+  ],
   "[\"模型验证通过。\",\"Model verified.\"]": [
     "模型验证通过。",
     "Model verified."
@@ -5662,6 +5670,10 @@
   "[\"Agent 任务\",\"Agent task\"]": [
     "Agent 任务",
     "Agent task"
+  ],
+  "[\"Claude Code 支持发送文本和排队。\",\"Claude Code supports text messages and queued replies.\"]": [
+    "Claude Code 支持发送文本和排队。",
+    "Claude Code supports text messages and queued replies."
   ],
   "[\"选择币种\",\"Choose currency\"]": [
     "选择币种",
@@ -6210,6 +6222,10 @@
   "[\"每月\",\"Monthly\"]": [
     "每月",
     "Monthly"
+  ],
+  "[\"Claude Code 用于文本对话。图片、仓库工具和审批可在 Pi 中使用。\",\"Claude Code handles text chat. For images, repository tools, and approvals, use Pi.\"]": [
+    "Claude Code 用于文本对话。图片、仓库工具和审批可在 Pi 中使用。",
+    "Claude Code handles text chat. For images, repository tools, and approvals, use Pi."
   ],
   "[\"应用监听与运行基础\",\"Application listener & runtime\"]": [
     "应用监听与运行基础",
@@ -8122,6 +8138,10 @@
   "[\"管理用户、计费规则和操作记录。\",\"Manage users, billing configuration and audit history.\"]": [
     "管理用户、计费规则和操作记录。",
     "Manage users, billing configuration and audit history."
+  ],
+  "[\"Claude Code 暂不可用。请检查管理员启用的版本和主模型。\",\"Claude Code is unavailable. Check the version and main model enabled by an administrator.\"]": [
+    "Claude Code 暂不可用。请检查管理员启用的版本和主模型。",
+    "Claude Code is unavailable. Check the version and main model enabled by an administrator."
   ],
   "[\"短暂中断服务，以应用需要重启的设置\",\"Briefly interrupt service to apply settings that require a restart\"]": [
     "短暂中断服务，以应用需要重启的设置",

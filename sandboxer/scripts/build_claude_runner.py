@@ -12,6 +12,7 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 if __package__:
+    from .build_codex_runner import build_launcher, validate_static_elf
     from .runner_asset import (
         RUNNER_BASE_IMAGE,
         copy_verified_asset,
@@ -19,6 +20,7 @@ if __package__:
         write_docker_context,
     )
 else:
+    from build_codex_runner import build_launcher, validate_static_elf
     from runner_asset import (
         RUNNER_BASE_IMAGE,
         copy_verified_asset,
@@ -60,8 +62,9 @@ WHEELS = {
 }
 _DOCKERFILE = f"""FROM {RUNNER_BASE_IMAGE}
 LABEL org.opencontainers.image.source="https://github.com/anthropics/claude-agent-sdk-python" \\
-      org.sakura-ai.claude.sdk.version="{SDK_VERSION}"
-COPY --chmod=0555 claude /usr/local/bin/claude
+      org.sakura-ai.claude.sdk.version="{SDK_VERSION}" \\
+      org.sakura-ai.claude.metered="v1"
+COPY --chmod=0555 claude sakura-provider-launcher /usr/local/bin/
 ENV HOME=/home/agent XDG_CONFIG_HOME=/home/agent/.config \\
     XDG_CACHE_HOME=/home/agent/.cache DISABLE_AUTOUPDATER=1 \\
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
@@ -99,11 +102,18 @@ def stage_runner(source: Path, output: Path, release: ReleaseWheel) -> None:
         private = Path(temp)
         verified = private / "sdk.whl"
         binary = private / "claude"
+        launcher = private / "sakura-provider-launcher"
         context = private / "context.tar"
         copy_verified_asset(source, verified, release)
         extract_cli(verified, binary)
         validate_elf_architecture(binary, release.elf_machine)
-        write_docker_context(context, _DOCKERFILE, binary, "claude")
+        go_arch = {"x86_64": "amd64", "aarch64": "arm64"}[release.arch]
+        build_launcher(launcher, go_arch, private)
+        validate_static_elf(launcher, release.elf_machine)
+        write_docker_context(
+            context, _DOCKERFILE, binary, "claude",
+            additional_executables=(("sakura-provider-launcher", launcher),),
+        )
         os.link(context, output)
 
 

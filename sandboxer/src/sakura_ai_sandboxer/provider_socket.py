@@ -30,13 +30,14 @@ from .errors import (
     RequestConflictError,
     RuntimeUnavailableError,
 )
-from .managed_protocol import parse_line
+from .managed_protocol import CLAUDE_MESSAGE_EVENT_TYPES, parse_line
 
 logger = logging.getLogger(__name__)
 
 CONTAINER_PROVIDER_ROOT = "/run/sakura-provider"
 SOCKET_NAME = "responses.sock"
 OPENCODE_PROFILE_NAME = "opencode.json"
+CLAUDE_PROFILE_NAME = "claude.json"
 _CODEX_WORKSPACE_CATALOG_NAME = "codex-models.json"
 _CODEX_STARTUP_CONFIG_NAME = "codex-config.toml"
 _CODEX_STARTUP_CONFIG = (
@@ -47,6 +48,9 @@ _HEADER_LIMIT = 8192
 _BODY_LIMIT = 1024 * 1024
 PROVIDER_READ_PROGRESS_FRAME = b": upstream-progress\n\n"
 _FRAME_LIMIT = 256 * 1024
+_CLAUDE_EVENT_HEADERS = frozenset(
+    b"event: " + name.encode("ascii") for name in CLAUDE_MESSAGE_EVENT_TYPES
+)
 _RESPONSE_HEADERS = (
     b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
     b"Cache-Control: no-store\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
@@ -76,6 +80,7 @@ class ProviderSocketBinding:
     codex_workspace_catalog: bytes | None = field(
         default=None, kw_only=True, repr=False
     )
+    claude_profile: bytes | None = field(default=None, kw_only=True, repr=False)
 
     def __post_init__(self) -> None:
         if self.isolated_executor and self.workspace_mode is None:
@@ -86,7 +91,13 @@ class ProviderSocketBinding:
             raise InvalidRequestError("invalid workspace provider binding")
         if self.codex_workspace_catalog is not None and self.workspace_mode is None:
             raise InvalidRequestError("invalid workspace catalog binding")
-        for profile in (self.opencode_profile, self.codex_workspace_catalog):
+        if self.claude_profile is not None and (
+            self.opencode_profile is not None or self.workspace_mode is not None
+        ):
+            raise InvalidRequestError("invalid Claude provider binding")
+        for profile in (
+            self.opencode_profile, self.codex_workspace_catalog, self.claude_profile
+        ):
             if profile is None:
                 continue
             if (
@@ -299,11 +310,12 @@ class ProviderSocket:
         self.directory = directory
         self.path = directory / SOCKET_NAME
         self._binding = binding
-        self._request_line = (
-            b"POST /v1/chat/completions HTTP/1.1"
-            if binding.opencode_profile is not None
-            else b"POST /v1/responses HTTP/1.1"
-        )
+        if binding.claude_profile is not None:
+            self._request_line = b"POST /v1/messages HTTP/1.1"
+        elif binding.opencode_profile is not None:
+            self._request_line = b"POST /v1/chat/completions HTTP/1.1"
+        else:
+            self._request_line = b"POST /v1/responses HTTP/1.1"
         self._uid = uid
         self._gid = gid
         self._read_idle = read_idle
@@ -392,6 +404,8 @@ class ProviderSocket:
             os.chmod(directory, 0o710)
             if binding.opencode_profile is not None:
                 relay._install_profile(OPENCODE_PROFILE_NAME, binding.opencode_profile)
+            if binding.claude_profile is not None:
+                relay._install_profile(CLAUDE_PROFILE_NAME, binding.claude_profile)
             if binding.codex_workspace_catalog is not None:
                 relay._install_profile(
                     _CODEX_WORKSPACE_CATALOG_NAME, binding.codex_workspace_catalog
@@ -587,7 +601,10 @@ class ProviderSocket:
                 raise InvalidRequestError("managed provider body is incomplete")
             body.extend(chunk)
         request = parse_line(bytes(body) + b"\n", _BODY_LIMIT + 1)
-        if self._multiple_requests or self._binding.opencode_profile is not None:
+        if self._multiple_requests or (
+            self._binding.opencode_profile is not None
+            or self._binding.claude_profile is not None
+        ):
             # The registered App relay verifies this backend's request before egress.
             return request
         return normalize_provider_request(request, self._binding.model_id)
@@ -596,6 +613,19 @@ class ProviderSocket:
         writer.write(payload)
         async with asyncio.timeout(self._read_idle):
             await writer.drain()
+
+    def _valid_stream_frame(self, frame: bytes) -> bool:
+        if frame == PROVIDER_READ_PROGRESS_FRAME:
+            return True
+        if self._binding.claude_profile is not None:
+            event, separator, frame = frame.partition(b"\n")
+            if not separator or event not in _CLAUDE_EVENT_HEADERS:
+                return False
+        return (
+            frame.startswith(b"data: ")
+            and frame.endswith(b"\n\n")
+            and b"\n" not in frame[:-2]
+        )
 
     async def _send_stream(self, request: dict, writer: asyncio.StreamWriter) -> None:
         sent = 0
@@ -638,14 +668,7 @@ class ProviderSocket:
                 if (
                     not isinstance(frame, bytes)
                     or not 1 <= len(frame) <= _FRAME_LIMIT
-                    or (
-                        frame != PROVIDER_READ_PROGRESS_FRAME
-                        and (
-                            not frame.startswith(b"data: ")
-                            or not frame.endswith(b"\n\n")
-                            or b"\n" in frame[:-2]
-                        )
-                    )
+                    or not self._valid_stream_frame(frame)
                     or sent + len(frame) > self._response_limit
                 ):
                     return

@@ -15,14 +15,18 @@ from backend.models.telegram_models import TelegramUser
 if TYPE_CHECKING:
     from backend.services.service_execution_capacity import ExecutionOwnership
 
-ChatRuntime = Literal["pi", "codex_read_only", "opencode"]
-ChatComposerRuntime = Literal["pi", "opencode"]
+NativeTextBackend = Literal["opencode", "claude_code"]
+ChatRuntime = Literal["pi", "codex_read_only", "opencode", "claude_code"]
+ChatComposerRuntime = Literal["pi", "opencode", "claude_code"]
 
 
 def chat_runtime(
     codex_image_digest: str | None, runtime_pin: dict | None
 ) -> ChatRuntime:
     if runtime_pin is not None:
+        identity = runtime_pin.get("identity")
+        if isinstance(identity, dict) and identity.get("backend") == "claude_code":
+            return "claude_code"
         return "opencode"
     return "codex_read_only" if codex_image_digest else "pi"
 
@@ -83,3 +87,28 @@ def active_chat_turn(
             ServiceExecutionOwnership.expires_at > now,
         )
     )
+
+
+async def native_chat_turn_is_live(
+    scope: ChatExecutionScope,
+    ownership: ExecutionOwnership,
+    *,
+    workspace_key: str,
+    runtime_pin: dict,
+    model_option_id: str,
+    session_factory,
+    require_session: bool = False,
+    session_id: str | None = None,
+) -> bool:
+    if session_factory is None:
+        return False
+    statement = active_chat_turn(scope, ownership).where(
+        ChatTurn.runtime_workspace_key == workspace_key,
+        ChatTurn.runtime_model_option_id == model_option_id,
+    ).with_only_columns(ChatTurn.runtime_pin)
+    if session_id is not None:
+        statement = statement.where(ChatTurn.runtime_session_id == session_id)
+    elif require_session:
+        statement = statement.where(ChatTurn.runtime_session_id.is_not(None))
+    async with session_factory() as db:
+        return await db.scalar(statement) == runtime_pin

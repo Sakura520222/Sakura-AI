@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"runtime"
 	"strconv"
 	"syscall"
@@ -95,6 +96,43 @@ func openCodeCommand(ctx context.Context, profile []byte) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+var claudeModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$`)
+var claudeSession = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+func claudeCommand(ctx context.Context, profile []byte) (*exec.Cmd, error) {
+	var scope struct {
+		Model     string `json:"model"`
+		SessionID string `json:"session_id"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(profile))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&scope) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!claudeModel.MatchString(scope.Model) || !claudeSession.MatchString(scope.SessionID) {
+		return nil, errors.New("invalid managed Claude profile")
+	}
+	cmd := exec.CommandContext(ctx, "/usr/local/bin/claude",
+		"--session-id", scope.SessionID, "--model", scope.Model,
+		"--input-format", "stream-json", "--output-format", "stream-json",
+		"--verbose", "--include-partial-messages", "--max-turns", "1",
+		"--system-prompt", "", "--tools", "", "--disallowed-tools", "*", "--permission-mode", "dontAsk",
+		"--setting-sources", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
+		"--settings", `{"disableAllHooks":true}`, "--no-session-persistence",
+		"--disable-slash-commands", "--safe-mode")
+	setChildIsolation(cmd)
+	cmd.Dir = "/workspace"
+	cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
+	cmd.Env = []string{
+		"HOME=/home/agent", "XDG_CONFIG_HOME=/home/agent/.config",
+		"XDG_CACHE_HOME=/home/agent/.cache", "PATH=/usr/bin:/bin",
+		"LANG=C.UTF-8", "LC_ALL=C.UTF-8", "CI=true", "TERM=dumb",
+		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+		"CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1", "MAX_THINKING_TOKENS=0",
+		"ANTHROPIC_BASE_URL=http://" + listenAddress,
+		"ANTHROPIC_AUTH_TOKEN=sakura-local",
+	}
+	return cmd, nil
+}
+
 func bindPeer(ctx context.Context, conn net.Conn) context.Context {
 	if peer, ok := conn.(*localPeer); ok {
 		return context.WithValue(ctx, clientConnKey{}, peer)
@@ -104,11 +142,12 @@ func bindPeer(ctx context.Context, conn net.Conn) context.Context {
 
 func run() int {
 	runOpenCode := len(os.Args) == 2 && os.Args[1] == "opencode"
-	if (len(os.Args) != 1 && !runOpenCode) || checkRuntime() != nil {
+	runClaude := len(os.Args) == 2 && os.Args[1] == "claude"
+	if (len(os.Args) != 1 && !runOpenCode && !runClaude) || checkRuntime() != nil {
 		return 2
 	}
 	execution := os.Getenv(executionEnv)
-	if execution != "" && (execution != "1" || runOpenCode) {
+	if execution != "" && (execution != "1" || runOpenCode || runClaude) {
 		return 2
 	}
 	idle, err := parseIdle(os.Getenv(idleEnv))
@@ -139,6 +178,8 @@ func run() int {
 	route := responsesRoute
 	if runOpenCode {
 		route = chatCompletionsRoute
+	} else if runClaude {
+		route = messagesRoute
 	}
 	handler, closeTransport := providerHandler(idle, route)
 	defer closeTransport()
@@ -158,12 +199,16 @@ func run() int {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var cmd *exec.Cmd
-	if runOpenCode {
-		profile, profileErr := readOpenCodeProfile()
+	if runOpenCode || runClaude {
+		path, buildCommand := openCodeProfilePath, openCodeCommand
+		if runClaude {
+			path, buildCommand = claudeProfilePath, claudeCommand
+		}
+		profile, profileErr := readProtectedProfile(path)
 		if profileErr != nil {
 			return 2
 		}
-		cmd, err = openCodeCommand(ctx, profile)
+		cmd, err = buildCommand(ctx, profile)
 		if err != nil {
 			return 2
 		}

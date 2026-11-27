@@ -24,15 +24,25 @@ def wheel(path, release, *, mode=stat.S_IFREG, machine=None):
 
 
 @pytest.mark.parametrize("platform", ["linux/amd64", "linux/arm64"])
-def test_stages_verified_cli_with_fixed_user_and_base(tmp_path, platform):
+def test_stages_verified_cli_with_fixed_user_and_base(tmp_path, platform, monkeypatch):
     source = tmp_path / "sdk.whl"
     artifact = tmp_path / "context.tar"
     release = wheel(source, builder.WHEELS[platform])
+
+    def build(launcher, arch, _private):
+        assert arch == platform.removeprefix("linux/")
+        launcher.write_bytes(elf(release.elf_machine))
+
+    monkeypatch.setattr(builder, "build_launcher", build)
     builder.stage_runner(source, artifact, release)
     with tarfile.open(artifact) as package:
-        assert package.getnames() == ["Dockerfile", "claude"]
+        assert package.getnames() == ["Dockerfile", "claude", "sakura-provider-launcher"]
         assert package.getmember("claude").mode == 0o555
         assert package.extractfile("claude").read() == elf(release.elf_machine)
+        assert package.getmember("sakura-provider-launcher").mode == 0o555
+        assert package.extractfile("sakura-provider-launcher").read() == elf(
+            release.elf_machine
+        )
         recipe = package.extractfile("Dockerfile").read().decode()
     assert "@sha256:" in recipe.splitlines()[0]
     assert "USER 65532:65532" in recipe

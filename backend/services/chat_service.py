@@ -38,7 +38,7 @@ from backend.models.telegram_models import TelegramUser
 from backend.services import (
     chat_codex_read_only,
     chat_followups,
-    chat_opencode,
+    chat_native_text,
     chat_tools,
 )
 from backend.services.agent_team.cloud_tasks import read_owned_cloud_task
@@ -147,7 +147,7 @@ class TurnAdmission:
     )
     runtime_backend: ChatComposerRuntime = "pi"
     runtime_pin: RuntimePin | None = None
-    opencode_route: chat_opencode.OpenCodeChatRoute | None = field(
+    native_text_route: chat_native_text.NativeTextChatRoute | None = field(
         default=None, repr=False
     )
 
@@ -430,7 +430,7 @@ async def admit_turn(
     queued_followup: ChatFollowup | None = None,
     codex_routes: tuple[chat_codex_read_only.ReadOnlyRoute, ...] | None = None,
     runtime_backend: ChatComposerRuntime = "pi",
-    opencode_route: chat_opencode.OpenCodeChatRoute | None = None,
+    native_text_route: chat_native_text.NativeTextChatRoute | None = None,
 ) -> TurnAdmission:
     owner_id = user["user_id"]
     conversation = await get_conversation(db, conversation_id, owner_id, locked=True)
@@ -456,15 +456,15 @@ async def admit_turn(
         ):
             raise ChatError(422, "chat_codex_read_only_required")
         intent += (CODEX_READ_ONLY,)
-    if runtime_backend == "opencode":
+    if runtime_backend in ("opencode", "claude_code"):
         if (
             image is not None
             or image_mime_type is not None
             or reasoning_effort is not None
             or approval_mode != "ask"
         ):
-            raise ChatError(422, "chat_opencode_text_required")
-        chat_opencode.validate_message(message)
+            raise ChatError(422, chat_native_text.text_error_code(runtime_backend, "text_required"))
+        chat_native_text.validate_message(message, runtime_backend)
         intent += (runtime_backend,)
     digest = hashlib.sha256(json.dumps(intent, ensure_ascii=False).encode()).hexdigest()
     lookup = select(ChatTurn).where(
@@ -499,9 +499,9 @@ async def admit_turn(
         raise ChatError(409, "chat_request_conflict")
 
     candidate = codex_read_only = runtime_pin = None
-    if runtime_backend == "opencode":
-        runtime_pin, candidate = await chat_opencode.admit(
-            db, opencode_route, model_option_id
+    if runtime_backend in ("opencode", "claude_code"):
+        runtime_pin, candidate = await chat_native_text.admit(
+            db, native_text_route, runtime_backend, model_option_id
         )
     elif codex_routes is None:
         candidate = await _admit_chat_model(
@@ -623,7 +623,7 @@ async def admit_turn(
         codex_read_only=codex_read_only,
         runtime_backend=runtime_backend,
         runtime_pin=runtime_pin,
-        opencode_route=opencode_route,
+        native_text_route=native_text_route,
     )
 
 
@@ -1273,9 +1273,13 @@ async def _execute_turn(
     )
 
     async def invoke():
-        if admission.opencode_route is not None:
-            return await chat_opencode.run_turn(
-                admission, admission.opencode_route, emit, max_answer=_MAX_ANSWER
+        if admission.runtime_backend in ("opencode", "claude_code"):
+            if admission.native_text_route is None:
+                raise ChatError(
+                    503, chat_native_text.text_error_code(admission.runtime_backend, "unavailable")
+                )
+            return await chat_native_text.run_turn(
+                admission, admission.native_text_route, emit, max_answer=_MAX_ANSWER
             )
         if admission.codex_read_only is not None:
             return await chat_codex_read_only.run_turn(
@@ -1339,8 +1343,8 @@ async def stream_turn(admission: TurnAdmission) -> AsyncIterator[dict]:
     }
     if admission.codex_read_only is not None:
         admitted["runtime"] = CODEX_READ_ONLY
-    elif admission.runtime_backend == "opencode":
-        admitted["runtime"] = "opencode"
+    elif admission.runtime_backend in ("opencode", "claude_code"):
+        admitted["runtime"] = admission.runtime_backend
         if admission.model_candidate is not None:
             admitted["model_option_id"] = chat_model_option_id(
                 admission.model_candidate

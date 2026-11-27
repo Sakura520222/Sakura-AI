@@ -13362,7 +13362,28 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OpenCodeChatOptions"
+                  "$ref": "#/components/schemas/NativeTextChatOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chat/claude": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Claude Options",
+        "operationId": "claude_options_api_v1_chat_claude_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeTextChatOptions"
                 }
               }
             }
@@ -16475,7 +16496,8 @@
                 "enum": [
                   "pi",
                   "codex_read_only",
-                  "opencode"
+                  "opencode",
+                  "claude_code"
                 ]
               },
               {
@@ -17967,7 +17989,8 @@
             "type": "string",
             "enum": [
               "pi",
-              "opencode"
+              "opencode",
+              "claude_code"
             ],
             "title": "Runtime Backend",
             "default": "pi"
@@ -18012,7 +18035,8 @@
             "type": "string",
             "enum": [
               "pi",
-              "opencode"
+              "opencode",
+              "claude_code"
             ],
             "title": "Runtime Backend"
           }
@@ -18862,6 +18886,39 @@
         ],
         "title": "NativeChatModel"
       },
+      "NativeTextChatOptions": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/NativeChatModel"
+            },
+            "type": "array",
+            "title": "Models"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "version",
+          "models"
+        ],
+        "title": "NativeTextChatOptions"
+      },
       "NewConversation": {
         "properties": {
           "title": {
@@ -18914,39 +18971,6 @@
         ],
         "title": "OAuthCallbackRequest",
         "description": "OAuth 回调请求（移动端）"
-      },
-      "OpenCodeChatOptions": {
-        "properties": {
-          "available": {
-            "type": "boolean",
-            "title": "Available"
-          },
-          "version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version"
-          },
-          "models": {
-            "items": {
-              "$ref": "#/components/schemas/NativeChatModel"
-            },
-            "type": "array",
-            "title": "Models"
-          }
-        },
-        "type": "object",
-        "required": [
-          "available",
-          "version",
-          "models"
-        ],
-        "title": "OpenCodeChatOptions"
       },
       "PaymentEventResolutionRequest": {
         "properties": {
@@ -20545,7 +20569,8 @@
             "type": "string",
             "enum": [
               "pi",
-              "opencode"
+              "opencode",
+              "claude_code"
             ],
             "title": "Runtime Backend",
             "default": "pi"
