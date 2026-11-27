@@ -222,6 +222,8 @@
 - `c0df3ff6` 的 Web 与 sandboxd 镜像在 `ssh server` 的 PostgreSQL 和 Redis 隔离实例上启动成功。核对两个镜像的提交标签、Web 健康探针及 `/api/v1/chat/claude` 路由，固定版本的原生 Claude Code 通过独立 sandboxd 的实际初始化握手和镜像身份校验。
 
 - 生产 `43707e49` 对测试 PR #38 完成真实 GitHub `check_run` 自动修复。原始提交 `a5fbcc27` 在断网容器运行 5 个用例，2 个下界用例失败。GitHub 向现有公网 App Webhook 送达失败检查 `140294758346`，原投递和 GitHub 重投均返回 200，只产生一个失败记录和一个修复任务。Agent 推送 `7d68ea45`，仅修改允许的 `sakura_ci_745_live.py`。对远端实际提交独立检查 Python 3.14.10 语法，5 个单测和 625 组边界输入均通过。GitHub 成功检查 `140295736432` 的 Webhook 返回 200，生产任务从 `waiting_ci` 进入 `completed`。草稿 PR 保留两笔提交，`main` 保持 `736d9fe2`，临时仓库策略已恢复。11 次 `glm-5.3-flash` 流式调用各保留一份供应商用量，缺少定价且该任务未启用扣费。71 项 CI 和云端任务定向回归通过。[测试 PR #38](https://github.com/Sakura520222/sakura-ai-test/pull/38) · [失败检查](https://github.com/Sakura520222/sakura-ai-test/runs/140294758346) · [成功检查](https://github.com/Sakura520222/sakura-ai-test/runs/140295736432)
+- `34ec9a11` 在 SSH 隔离 PostgreSQL、Redis 和独立 sandboxd 上完成真实 GitHub Actions 修复。测试 PR #40 的提交 `bbf05024` 触发运行 `45958240809:1`，五个边界用例有两个失败。GitHub API 补查绑定 PR、仓库 ID、分支、SHA、Workflow ID 和尝试编号，只准入一个任务。默认 Pi 使用测试网关的 `gpt-5.6-luna` 完成六次流式模型调用，依次验证并推送 `1cabe822`，只修改获准的 Python 文件。远端提交通过语法、五个单测及 625 组独立边界组合。GitHub 真实复跑 `45961175429:1` 成功，隔离实例执行一次补查后把任务从 `waiting_ci` 置为 `completed`。127 项定向回归通过。[草稿 PR #40](https://github.com/Sakura520222/sakura-ai-test/pull/40) · [失败运行](https://github.com/Sakura520222/sakura-ai-test/actions/runs/45958240809) · [成功运行](https://github.com/Sakura520222/sakura-ai-test/actions/runs/45961175429)
+- 现有生产 App 的 `workflow_run` 订阅为关闭。独立的签名入口验收使用上述真实 GitHub 运行数据构造测试请求。无效签名返回 403，错误仓库和分支被忽略，两次签名重放仍只有一条失败和一个任务。
 
 - `61210323` 在 Linux Docker 实测两次正常 SIGTERM 停机，保留退出码 143，两次都清理了自身控制 socket。使用同一配置重启后，sandboxd 健康检查通过。竞争进程绑定失败时，原监听者的 socket 文件保持原 inode。隔离 Web 与 sandboxd 同步重启后，授权 socket 能重新登记，PostgreSQL 的任务和计量数据保留。
 
@@ -234,5 +236,5 @@
 - M3 的模型中心统一 Chat、Embedding 和 Rerank 的账号、凭据及能力。启用收费时，新模型调用按当前价格与供应商实际报告的 Token 结算。已实测统一网关的嵌入与重排；其他协议的检索模型仍待实测。
 - M4 的持久会话提供图片能力检查和带工具轮次的实时文本。Pi 仓库 Chat 已支持请求批准、自动审批和完全访问。Chat 与云端任务共享仓库只读工具，包括精确作业的 Actions 日志预览。真实用户委托提交、其余工作流的工具接入及其他供应商的工具流仍待验收。
 - M5 的 PR 补丁从本地可信 Git 对象生成，Issue 和扫描的代码工具固定在本地 Git SHA。PR 的差异证据、行内锚点和发布均以同一 head 校验，自动批准前复核完整补丁。历史深度样例和其余原生后端覆盖仍需验收。
-- M6 已实测 Issue-to-Draft-PR、自动发布范围及部署后继续已暂停任务。恢复服务可续跑发布前中断的任务，并按准备好的提交核对不明确的发布结果。CI 修复绑定仓库、PR、精确 SHA、触发事件和仓库策略，生产公网入口已通过真实 GitHub `check_run` 的失败、重复投递、分支更新和成功回执验收。GitHub Actions `workflow_run`、其他 CI 事件和多副本恢复仍待联合验收。
+- M6 已实测 Issue-to-Draft-PR、自动发布范围及部署后继续已暂停任务。恢复服务可续跑发布前中断的任务，并按准备好的提交核对不明确的发布结果。CI 修复绑定仓库、PR、精确 SHA、触发事件和仓库策略。生产公网入口通过真实 GitHub `check_run` 测试，隔离实例通过真实 GitHub Actions `workflow_run` 的 API 补查、自动修复和复跑核对。真实 `workflow_run` Webhook 投递、其他 CI 事件和多副本恢复仍待联合验收。
 - M7 已实测两种数据库的空库初始化、架构准入、当前备份恢复和多进程回执竞争，并使用真实供应商用量验证即时定价与钱包对账。完整的多副本部署恢复与公开 Webhook 入口仍需验收。
