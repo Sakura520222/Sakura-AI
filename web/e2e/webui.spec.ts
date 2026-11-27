@@ -1,19 +1,24 @@
 import { expect, test } from '@playwright/test';
 
+const communityStyles = /\/app\/assets\/CommunityPage-[^/]+\.css$/;
+const communityApi = /\/api\/v1\/community(?:\?.*)?$/;
+const emptyCommunity = {
+  feature_enabled: true, auto_star_enabled: false, is_admin: false, is_super_admin: false,
+  member: null, credential_status: 'unauthorized', daily_star_used: 0, daily_star_limit: 0,
+  available_repos: [], displayed_repos: [], public_repos: [], admin_members: null,
+  admin_member_page: null, admin_repository_page: null,
+};
+
 test('a failed page asset keeps navigation and allows retry', async ({ page }) => {
-  const communityStyles = /\/app\/assets\/CommunityPage-[^/]+\.css$/;
   await page.route(communityStyles, route => route.abort());
-  await page.route(/\/api\/v1\/community(?:\?.*)?$/, route => route.fulfill({ json: {
-    feature_enabled: true, auto_star_enabled: false, is_admin: false, is_super_admin: false,
-    member: null, credential_status: 'unauthorized', daily_star_used: 0, daily_star_limit: 0,
-    available_repos: [], displayed_repos: [], public_repos: [], admin_members: null,
-    admin_member_page: null, admin_repositories: null, admin_repository_page: null,
-  } }));
+  await page.route(communityApi, route => route.fulfill({ json: emptyCommunity }));
   await page.goto('/app/');
 
   const navigation = page.locator('.primary-nav');
   const community = navigation.getByRole('link', { name: 'Star 互助' });
+  const revisionCheck = page.waitForResponse(response => response.url().endsWith('/app/login'));
   await community.click();
+  expect((await revisionCheck).ok()).toBeTruthy();
   const error = page.getByRole('alert').filter({ hasText: '暂时无法加载' });
   await expect(error).toBeVisible();
   await expect(navigation).toBeVisible();
@@ -24,6 +29,28 @@ test('a failed page asset keeps navigation and allows retry', async ({ page }) =
   await page.unroute(communityStyles);
   await error.getByRole('button', { name: '重试' }).click();
   await expect(page.getByRole('heading', { name: '仓库互助', exact: true })).toBeVisible();
+});
+
+test('an outdated tab reloads the selected route with the new entry', async ({ page }) => {
+  const shell = await (await page.request.get('/app/login')).text();
+  const entry = shell.match(/\/app\/assets\/index-[\w-]+\.js/)?.[0];
+  if (!entry) throw new Error('The current WebUI entry is missing');
+  const nextEntry = '/app/assets/index-next-deployment.js';
+  const nextShell = shell.replace(entry, nextEntry);
+  await page.route(communityApi, route => route.fulfill({ json: emptyCommunity }));
+  await page.route(communityStyles, route => route.fulfill({ status: 404 }), { times: 1 });
+  await page.route('**/app/login', route => route.fulfill({ contentType: 'text/html', body: nextShell }));
+  await page.route('**/app/community', route => route.fulfill({ contentType: 'text/html', body: nextShell }));
+  await page.route('**' + nextEntry, async route => route.fulfill({ response: await page.request.get(entry) }));
+  await page.goto('/app/');
+
+  const documentReload = page.waitForRequest(request => request.isNavigationRequest() && request.url().endsWith('/app/community'));
+  await page.locator('.primary-nav').getByRole('link', { name: 'Star 互助' }).click();
+  await documentReload;
+  await expect(page.locator('script[type="module"][src="' + nextEntry + '"]')).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: '仓库互助', exact: true })).toBeVisible();
+  await page.locator('.primary-nav').getByRole('link', { name: '代码审查' }).click();
+  await expect(page.getByRole('heading', { name: 'Pull Request 审查' })).toBeVisible();
 });
 
 test('settings persist through the real API, guard dirty navigation, and reset', async ({ page }) => {

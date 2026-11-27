@@ -8,8 +8,9 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "./app/auth";
 import { ErrorBoundary } from "./app/ErrorBoundary";
+import { RouteError } from "./app/RouteError";
 import AppShell from "./components/layout/AppShell";
-import { EmptyState, ErrorState, LoadingState } from "./components/common/states";
+import { EmptyState, LoadingState } from "./components/common/states";
 import { ConfirmProvider } from "./components/ui/ConfirmProvider";
 import "./styles.css";
 
@@ -130,7 +131,7 @@ const router = createBrowserRouter(
       ),
       children: [
         {
-          errorElement: <ErrorState retry={() => window.location.reload()} />,
+          errorElement: <RouteError />,
           children: [
             { index: true, element: <DashboardPage /> },
             { path: "repositories", element: <RepositoriesPage /> },
