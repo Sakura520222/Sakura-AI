@@ -258,6 +258,23 @@ def _ensure_text_event(
                 )
 
 
+def _strip_null_tool_output_schema(event: dict) -> None:
+    """Normalize an absent function result schema before checking the tool echo."""
+    response = event.get("response")
+    if not isinstance(response, dict):
+        return
+    tools = response.get("tools")
+    if not isinstance(tools, list):
+        return
+    for tool in tools:
+        if (
+            isinstance(tool, dict)
+            and tool.get("type") == "function"
+            and tool.get("output_schema") is None
+        ):
+            tool.pop("output_schema", None)
+
+
 async def _event_frames(
     chunks: AsyncIterator[bytes],
     *,
@@ -297,6 +314,7 @@ async def _event_frames(
                 data.clear()
                 if not isinstance(event, dict):
                     raise CodexResponsesRejected("Malformed upstream Responses event")
+                _strip_null_tool_output_schema(event)
                 if check_event is None:
                     _ensure_text_event(event, read_tool=read_tool)
                 else:

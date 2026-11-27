@@ -200,13 +200,15 @@ async def test_broker_exposes_only_an_admitted_workspace_stream_replacement(stee
             await successor
 
 
-def events(ordinal, *, corrupt=False, call=CALL):
+def events(ordinal, *, corrupt=False, call=CALL, tools=None):
     root = {
         "model": MODEL,
         "id": f"resp-{ordinal}",
         "status": "in_progress",
         "output": [],
     }
+    if tools is not None:
+        root["tools"] = tools
     yield {"type": "response.created", "response": root}
     if ordinal == 0:
         position = {"output_index": 0}
@@ -297,10 +299,19 @@ async def test_workspace_reviewer_and_continuation_each_settle_and_never_resend(
         return httpx.Response(
             200,
             headers={"Content-Type": "text/event-stream"},
-            stream=_Stream(events(ordinal)),
+            stream=_Stream(
+                events(
+                    ordinal,
+                    tools=[
+                        {**tool, "output_schema": None} for tool in projected["tools"]
+                    ],
+                )
+            ),
         )
 
     async def publish(event):
+        if "response" in event:
+            assert event["response"]["tools"] == [TOOL]
         if event.get("item", {}).get("type") == "function_call":
             with Session(engine) as db:
                 assert (
@@ -399,3 +410,29 @@ async def test_unverified_workspace_tool_frames_never_reach_the_native_executor(
                     1, request(continuation=True), client=client, emit=publish
                 )
     assert emitted == ["response.created"]
+
+
+@pytest.mark.asyncio
+async def test_workspace_rejects_an_unsolicited_tool_output_schema(sql_runtime):
+    await _price(sql_runtime)
+    emitted = []
+
+    def upstream(incoming):
+        tools = json.loads(incoming.content)["tools"]
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            stream=_Stream(
+                events(0, tools=[{**tools[0], "output_schema": {"type": "string"}}])
+            ),
+        )
+
+    async def publish(event):
+        emitted.append(event)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        with bind_billing_context(_CONTEXT):
+            with pytest.raises(CodexResponsesRejected, match="outside its tool scope"):
+                await relay().forward(0, request(), client=client, emit=publish)
+
+    assert emitted == []
