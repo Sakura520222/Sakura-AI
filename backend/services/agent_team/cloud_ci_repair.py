@@ -98,6 +98,23 @@ def _parse_ci_signal(event: str, payload: dict) -> CISignal | None:
             if not isinstance(app, dict) or not app.get("slug"):
                 return None
             name = f"suite:{app['slug']}"
+        elif event == "workflow_run":
+            repository = payload.get("repository")
+            origin = item.get("repository")
+            head_repository = item.get("head_repository")
+            branch = item.get("head_branch")
+            if (
+                not isinstance(repository, dict)
+                or not _positive_id(repository.get("id"))
+                or not isinstance(origin, dict)
+                or not isinstance(head_repository, dict)
+                or origin.get("id") != repository["id"]
+                or head_repository.get("id") != repository["id"]
+                or not isinstance(branch, str)
+                or not 0 < len(branch) <= 255
+                or not _positive_id(item.get("workflow_id"))
+            ):
+                return None
     identifier = item.get("id")
     attempt = (
         item.get("run_attempt") if event in {"workflow_run", "workflow_job"} else None
@@ -139,9 +156,24 @@ async def record_cloud_ci_signal(event: str, payload: dict) -> bool:
         return False
     item = payload if event == "status" else payload[event]
     owner, repo = full_name.split("/", 1)
-    pull = await resolve_pr_number_for_ci(
-        owner, repo, full_name, signal.sha, item.get("pull_requests", [])
-    )
+    if event == "workflow_run":
+        configured_id = (
+            rule.recovery.workflows.get(signal.name) if rule.recovery else None
+        )
+        if configured_id is not None and item["workflow_id"] != configured_id:
+            return False
+        pull = await asyncio.to_thread(
+            _workflow_run_pr_number,
+            full_name,
+            repository["id"],
+            item["head_branch"],
+            signal.sha,
+            rule,
+        )
+    else:
+        pull = await resolve_pr_number_for_ci(
+            owner, repo, full_name, signal.sha, item.get("pull_requests", [])
+        )
     if not _positive_id(pull) or pull > 2**31 - 1:
         return False
     external_id = str(signal.event_id)
@@ -367,6 +399,38 @@ def _repair_pr_matches_policy(repo, pr, rule: CIRepairRule) -> bool:
     )
 
 
+def _workflow_run_pr_number(
+    repo_full_name: str,
+    repository_id: int,
+    head_branch: str,
+    head_sha: str,
+    rule: CIRepairRule,
+) -> int | None:
+    if not head_branch.startswith(tuple(rule.head_prefixes)):
+        return None
+    repo = _repair_repository(repo_full_name)
+    if repo is None or repo.id != repository_id:
+        return None
+    owner, _ = repo.full_name.split("/", 1)
+    pulls = list(
+        islice(
+            repo.get_pulls(state="open", head=f"{owner}:{head_branch}"),
+            _FOLLOWUP_SCAN_LIMIT + 1,
+        )
+    )
+    if len(pulls) > _FOLLOWUP_SCAN_LIMIT:
+        return None
+    matches = [
+        pr.number
+        for pr in pulls
+        if _repair_pr_matches_policy(repo, pr, rule)
+        and pr.head.repo.id == pr.base.repo.id == repo.id
+        and pr.head.ref == head_branch
+        and pr.head.sha == head_sha
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _current_repair_pr(
     repo_full_name: str,
     pr_number: int,
@@ -481,28 +545,39 @@ def _verify_failure(
         producer = f"app:{check.app.id}"
     elif row.source == "workflow_run":
         run = repo.get_workflow_run(external_id)
+        configured_id = rule.recovery.workflows.get(row.name) if rule.recovery else None
         if (
             not signed_attempt.isdecimal()
+            or run.id != external_id
+            or not _positive_id(run.workflow_id)
+            or not _positive_id(run.run_attempt)
+            or (configured_id is not None and run.workflow_id != configured_id)
             or run.name != row.name
             or run.head_sha != row.head_sha
-            or run.status != "completed"
-            or run.conclusion not in conclusions
-            or run.run_attempt != int(signed_attempt)
+            or run.head_branch != pr.head.ref
+            or pr.head.repo.id != repo.id
+            or pr.base.repo.id != repo.id
+            or not _workflow_run_is_same_repository(repo, run)
         ):
             return None
-        if observation is not None:
-            latest = _latest_workflow_run(
-                repo, observation.workflow_id, row.head_sha, head_branch=pr.head.ref
-            )
-            if (
-                run.workflow_id != observation.workflow_id
-                or run.head_branch != pr.head.ref
-                or not _workflow_run_is_same_repository(repo, run)
-                or latest is None
-                or latest.id != external_id
-                or latest.run_attempt != run.run_attempt
-            ):
-                return None
+        expected_attempt = int(signed_attempt)
+        if run.run_attempt > expected_attempt:
+            return None
+        if run.run_attempt < expected_attempt or run.status != "completed":
+            raise PendingGitHubFailure()
+        if run.conclusion != row.conclusion:
+            return None
+        latest = _latest_workflow_run(
+            repo, run.workflow_id, row.head_sha, head_branch=pr.head.ref
+        )
+        if latest is None or latest.id < external_id:
+            raise PendingGitHubFailure()
+        if latest.id != external_id or not _positive_id(latest.run_attempt):
+            return None
+        if latest.run_attempt > expected_attempt:
+            return None
+        if latest.run_attempt < expected_attempt or latest.status != "completed":
+            raise PendingGitHubFailure()
         run_id, run_attempt = run.id, run.run_attempt
         producer = f"workflow:{run.workflow_id}"
     elif row.source == "check_suite":
@@ -554,15 +629,15 @@ def _verify_failure(
 
 def _workflow_run_is_same_repository(repo, run) -> bool:
     return (
-        getattr(run.repository, "id", None) == repo.id
-        and getattr(run.head_repository, "id", None) == repo.id
+        getattr(getattr(run, "repository", None), "id", None) == repo.id
+        and getattr(getattr(run, "head_repository", None), "id", None) == repo.id
     )
 
 
-def _latest_workflow_run(
-    repo, workflow_id: int, head_sha: str, *, head_branch: str | None = None
-):
-    runs = repo.get_workflow(workflow_id).get_runs(head_sha=head_sha)
+def _latest_workflow_run(repo, workflow_id: int, head_sha: str, *, head_branch: str):
+    runs = repo.get_workflow(workflow_id).get_runs(
+        branch=head_branch, head_sha=head_sha
+    )
     bounded = list(islice(runs, _FOLLOWUP_SCAN_LIMIT + 1))
     if len(bounded) > _FOLLOWUP_SCAN_LIMIT:
         return None
@@ -573,13 +648,8 @@ def _latest_workflow_run(
             if run.workflow_id == workflow_id
             and run.head_sha == head_sha
             and _positive_id(run.id)
-            and (
-                head_branch is None
-                or (
-                    run.head_branch == head_branch
-                    and _workflow_run_is_same_repository(repo, run)
-                )
-            )
+            and run.head_branch == head_branch
+            and _workflow_run_is_same_repository(repo, run)
         ),
         key=lambda run: run.id,
         default=None,
@@ -608,7 +678,7 @@ def _discover_followup(
     )
     if resolved is None:
         return None
-    repo, _ = resolved
+    repo, pr = resolved
     attempt = None
     if kind == "status" and source == "status":
         statuses = repo.get_commit(task.pr_head_sha).get_statuses()
@@ -656,7 +726,9 @@ def _discover_followup(
             ):
                 return None
         elif kind == "workflow" and source in {"workflow_run", "workflow_job"}:
-            run = _latest_workflow_run(repo, producer_id, task.pr_head_sha)
+            run = _latest_workflow_run(
+                repo, producer_id, task.pr_head_sha, head_branch=pr.head.ref
+            )
             if (
                 run is None
                 or run.status != "completed"
@@ -690,16 +762,32 @@ def _discover_followup(
 def _verify_followup(
     task: AgentTeamTask, repair: AgentCloudCIRepair, rule: CIRepairRule
 ) -> CISignal | None:
-    if repair.observed_conclusion is None:
-        signal = _discover_followup(task, repair, rule)
-    else:
-        signal = CISignal(
-            repair.check_name,
-            task.pr_head_sha,
-            repair.observed_event_id,
-            repair.observed_conclusion,
-            repair.observed_run_attempt,
+    if repair.observed_conclusion is not None:
+        observed = _verify_followup_signal(
+            task,
+            repair,
+            rule,
+            CISignal(
+                repair.check_name,
+                task.pr_head_sha,
+                repair.observed_event_id,
+                repair.observed_conclusion,
+                repair.observed_run_attempt,
+            ),
         )
+        if observed is not None or repair.event_type != "workflow_run":
+            return observed
+    return _verify_followup_signal(
+        task, repair, rule, _discover_followup(task, repair, rule)
+    )
+
+
+def _verify_followup_signal(
+    task: AgentTeamTask,
+    repair: AgentCloudCIRepair,
+    rule: CIRepairRule,
+    signal: CISignal | None,
+) -> CISignal | None:
     if signal is None or not _positive_id(signal.event_id):
         return None
     identifier = str(signal.event_id)
@@ -804,9 +892,18 @@ async def _resolve_claim(key, token, row, rule, verified, *, retry=False):
     if verified is not None:
         actor = await _authorized_administrator(rule, verified.repo_name)
         current_rule = (await _load_policy()).get(key[0])
+        configured_id = (
+            current_rule.recovery.workflows.get(row.name)
+            if current_rule and current_rule.recovery and row.source == "workflow_run"
+            else None
+        )
         if (
             current_rule is None
             or current_rule.digest() != rule.digest()
+            or (
+                configured_id is not None
+                and verified.producer_key != f"workflow:{configured_id}"
+            )
             or (
                 row.webhook_observed is False
                 and _authorized_workflow_observation(row, current_rule) is None
@@ -992,6 +1089,13 @@ async def record_cloud_ci_outcome(event: str, payload: dict) -> None:
             .all()
         )
         for repair in rows:
+            if event == "workflow_run":
+                run = payload["workflow_run"]
+                if (
+                    repair.head_branch != run["head_branch"]
+                    or repair.producer_key != f"workflow:{run['workflow_id']}"
+                ):
+                    continue
             if (signal.event_id, signal.attempt or 0) <= (
                 repair.observed_event_id or 0,
                 repair.observed_run_attempt or 0,
@@ -1172,15 +1276,19 @@ async def reconcile_cloud_ci_outcomes() -> None:
                     current.error_message = (
                         "The configured GitHub check failed on the repair commit."
                     )
-            elif eligible and not has_observation and checked_at < deadline:
+            elif has_observation and transient and receipt.outcome_check_attempts <= 4:
+                receipt.outcome_check_after = checked_at + timedelta(minutes=2)
+            elif (
+                eligible
+                and (not has_observation or receipt.event_type == "workflow_run")
+                and checked_at < deadline
+            ):
                 # Signed webhooks bypass this delay. This is a sparse fallback
                 # for published repairs, limited to their original producer.
                 minutes = 15 * 2 ** min(receipt.outcome_check_attempts - 1, 5)
                 receipt.outcome_check_after = min(
                     checked_at + timedelta(minutes=minutes), deadline
                 )
-            elif has_observation and transient and receipt.outcome_check_attempts <= 4:
-                receipt.outcome_check_after = checked_at + timedelta(minutes=2)
             else:
                 receipt.outcome_check_after = None
                 current.status = "waiting_human"

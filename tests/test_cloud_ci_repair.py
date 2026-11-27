@@ -253,8 +253,10 @@ async def test_next_failure_is_durable_and_returns_control_without_second_fix(
 
 
 def _published_ci_repository(monkeypatch):
-    repo = Mock(full_name="Owner1/Project", archived=False, default_branch="main")
-    ref_repo = SimpleNamespace(full_name=repo.full_name)
+    repo = Mock(
+        full_name="Owner1/Project", id=24, archived=False, default_branch="main"
+    )
+    ref_repo = SimpleNamespace(full_name=repo.full_name, id=repo.id)
     pr = SimpleNamespace(
         state="open",
         head=SimpleNamespace(repo=ref_repo, ref="feature/fixture", sha=REPAIR_SHA),
@@ -289,7 +291,7 @@ def _published_ci_repository(monkeypatch):
 def test_missing_webhook_checks_only_the_confirmed_producer_on_the_repair_commit(
     monkeypatch, source, check, producer, conclusion, identifier, attempt
 ):
-    repo, _, task = _published_ci_repository(monkeypatch)
+    repo, pr, task = _published_ci_repository(monkeypatch)
     commit = repo.get_commit.return_value
     app = SimpleNamespace(id=11, slug="trusted")
     check_run = SimpleNamespace(
@@ -308,6 +310,9 @@ def test_missing_webhook_checks_only_the_confirmed_producer_on_the_repair_commit
         id=102,
         workflow_id=44,
         head_sha=REPAIR_SHA,
+        head_branch=pr.head.ref,
+        repository=pr.base.repo,
+        head_repository=pr.head.repo,
         status="completed",
         run_attempt=2,
         conclusion="success" if source == "workflow_run" else "timed_out",
@@ -351,9 +356,13 @@ def test_missing_webhook_checks_only_the_confirmed_producer_on_the_repair_commit
     )
     assert repo.get_pull.call_count == 2  # Revalidate after the discovery listing.
     if source.startswith("workflow"):
-        repo.get_workflow.assert_called_once_with(44)
-        repo.get_workflow.return_value.get_runs.assert_called_once_with(
-            head_sha=REPAIR_SHA
+        checks = 2 if source == "workflow_run" else 1
+        assert repo.get_workflow.call_count == checks
+        assert all(call.args == (44,) for call in repo.get_workflow.call_args_list)
+        assert repo.get_workflow.return_value.get_runs.call_count == checks
+        assert all(
+            call.kwargs == {"branch": pr.head.ref, "head_sha": REPAIR_SHA}
+            for call in repo.get_workflow.return_value.get_runs.call_args_list
         )
     else:
         assert all(
@@ -362,10 +371,17 @@ def test_missing_webhook_checks_only_the_confirmed_producer_on_the_repair_commit
 
 
 def test_followup_refuses_to_use_old_workflow_when_the_latest_is_pending(monkeypatch):
-    repo, _, task = _published_ci_repository(monkeypatch)
+    repo, pr, task = _published_ci_repository(monkeypatch)
+    scope = {
+        "head_sha": REPAIR_SHA,
+        "head_branch": pr.head.ref,
+        "repository": pr.base.repo,
+        "head_repository": pr.head.repo,
+        "workflow_id": 44,
+    }
     runs = [
-        SimpleNamespace(id=90, workflow_id=44, head_sha=REPAIR_SHA, status="completed"),
-        SimpleNamespace(id=91, workflow_id=44, head_sha=REPAIR_SHA, status="queued"),
+        SimpleNamespace(id=90, status="completed", **scope),
+        SimpleNamespace(id=91, status="queued", **scope),
     ]
     repo.get_workflow.return_value.get_runs.return_value = runs
     repair = SimpleNamespace(
@@ -378,6 +394,41 @@ def test_followup_refuses_to_use_old_workflow_when_the_latest_is_pending(monkeyp
     rule = cloud_ci_repair.CIRepairRule.model_validate(CONFIG)
     assert cloud_ci_repair._verify_followup(task, repair, rule) is None
     repo.get_workflow_run.assert_not_called()
+
+
+def test_followup_recovers_latest_terminal_workflow_after_a_stale_signed_one(
+    monkeypatch,
+):
+    repo, pr, task = _published_ci_repository(monkeypatch)
+    prior = SimpleNamespace(
+        id=90,
+        workflow_id=44,
+        name="tests",
+        head_sha=REPAIR_SHA,
+        head_branch=pr.head.ref,
+        repository=pr.base.repo,
+        head_repository=pr.head.repo,
+        status="completed",
+        conclusion="success",
+        run_attempt=1,
+    )
+    latest = SimpleNamespace(**{**vars(prior), "id": 91, "conclusion": "failure"})
+    repo.get_workflow.return_value.get_runs.return_value = [latest, prior]
+    repo.get_workflow_run.side_effect = {90: prior, 91: latest}.__getitem__
+    repair = SimpleNamespace(
+        pr_number=12,
+        head_branch=pr.head.ref,
+        event_type="workflow_run",
+        check_name="tests",
+        producer_key="workflow:44",
+        observed_event_id=90,
+        observed_conclusion="success",
+        observed_run_attempt=1,
+    )
+    rule = cloud_ci_repair.CIRepairRule.model_validate(CONFIG)
+    assert cloud_ci_repair._verify_followup(task, repair, rule) == (
+        cloud_ci_repair.CISignal("tests", REPAIR_SHA, 91, "failure", 1)
+    )
 
 
 def test_followup_ignores_wrong_producer_and_a_pr_head_changed_during_discovery(

@@ -1,11 +1,15 @@
 import json
 from datetime import UTC, datetime, timedelta
+from hmac import digest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
+from backend.api import webhook
 from backend.core.github_app import GitHubAppClient
 from backend.models.agent_team_models import (
     AgentCloudCIRepair,
@@ -83,11 +87,19 @@ def github(monkeypatch):
 
     pull = opened(12, "feature/fixture")
     repo.get_pull.return_value = pull
-    repo.get_pulls.side_effect = lambda *, base, **_: (
-        [opened(10, "feature/fork", fork), opened(11, "private/fixture"), pull]
-        if base == "main"
-        else []
-    )
+
+    def pulls(*, base=None, head=None, **_):
+        if head == "Owner1:feature/fixture":
+            return [opened(10, "feature/fixture", fork), pull]
+        if base == "main":
+            return [
+                opened(10, "feature/fork", fork),
+                opened(11, "private/fixture"),
+                pull,
+            ]
+        return []
+
+    repo.get_pulls.side_effect = pulls
     run = SimpleNamespace(
         id=23,
         workflow_id=WORKFLOW_ID,
@@ -214,28 +226,74 @@ async def test_api_observation_can_admit_once_without_claiming_webhook_provenanc
         submission = await db.scalar(select(AgentCloudSubmission))
         assert submission.reference_context.startswith("GitHub API observation:")
 
-    monkeypatch.setattr(
-        "backend.api.webhook.resolve_pr_number_for_ci", AsyncMock(return_value=12)
-    )
-    assert await cloud_ci_repair.record_cloud_ci_signal(
-        "workflow_run",
-        {
-            "action": "completed",
-            "repository": {"full_name": REPO},
-            "workflow_run": {
-                "id": 23,
-                "name": "tests",
-                "head_sha": SHA,
-                "run_attempt": 2,
-                "conclusion": "failure",
-            },
+    secret = "workflow-fixture-secret"
+    monkeypatch.setattr(webhook.settings, "github_webhook_secret", secret)
+    web = FastAPI()
+    web.include_router(webhook.router, prefix="/api/webhook")
+    payload = {
+        "action": "completed",
+        "repository": {"full_name": REPO, "id": repo.id},
+        "workflow_run": {
+            "id": 23,
+            "workflow_id": WORKFLOW_ID,
+            "name": "tests",
+            "head_branch": "feature/fixture",
+            "head_sha": SHA,
+            "run_attempt": 2,
+            "conclusion": "failure",
+            "repository": {"id": repo.id},
+            "head_repository": {"id": repo.id},
+            "pull_requests": [{"number": 10}],  # A payload hint from a fork.
         },
-    )
+    }
+    body = json.dumps(payload).encode()
+    headers = {
+        "X-GitHub-Event": "workflow_run",
+        "X-GitHub-Delivery": "workflow-run-fixture",
+        "X-Hub-Signature-256": "sha256="
+        + digest(secret.encode(), body, "sha256").hex(),
+    }
+    async with AsyncClient(
+        transport=ASGITransport(app=web), base_url="https://webhook.test"
+    ) as client:
+        for _ in range(2):
+            response = await client.post(
+                "/api/webhook/github", content=body, headers=headers
+            )
+            assert response.status_code == 200
+            assert response.json() == {"status": "accepted"}
+    repo.get_pulls.assert_called_with(state="open", head="Owner1:feature/fixture")
+    await cloud_ci_repair.admit_pending_ci_repairs()
     async with factory() as db:
         rows = (await db.execute(select(CIFailure))).scalars().all()
         assert len(rows) == 1
         assert rows[0].webhook_observed is True
         assert rows[0].api_observation_json is not None
+        assert rows[0].pr_number == 12
+        assert len((await db.execute(select(AgentTeamTask))).scalars().all()) == 1
+
+
+def test_workflow_run_needs_one_open_pr_for_the_exact_branch_and_sha(github):
+    _, repo, pull, _ = github
+    rule = cloud_ci_repair.CIRepairRule.model_validate(POLICY)
+    other_branch = SimpleNamespace(
+        **{
+            **vars(pull),
+            "number": 13,
+            "head": SimpleNamespace(**{**vars(pull.head), "ref": "feature/other"}),
+        }
+    )
+    repo.get_pulls.side_effect = None
+    repo.get_pulls.return_value = [other_branch, pull]
+    assert (
+        cloud_ci_repair._workflow_run_pr_number(REPO, repo.id, pull.head.ref, SHA, rule)
+        == pull.number
+    )
+    repo.get_pulls.return_value.append(SimpleNamespace(**{**vars(pull), "number": 14}))
+    assert (
+        cloud_ci_repair._workflow_run_pr_number(REPO, repo.id, pull.head.ref, SHA, rule)
+        is None
+    )
 
 
 def test_reverification_rejects_replaced_installation_policy_and_superseded_run(github):
@@ -268,4 +326,42 @@ def test_reverification_rejects_replaced_installation_policy_and_superseded_run(
     newer = SimpleNamespace(**{**vars(run), "id": 24, "status": "queued"})
     repo.get_workflow.return_value.get_runs.return_value = [run, newer]
     rule = cloud_ci_repair.CIRepairRule.model_validate(POLICY)
+    assert cloud_ci_repair._verify_failure(row, rule) is None
+
+
+def test_signed_workflow_run_checks_exact_branch_repository_and_latest_attempt(github):
+    _, repo, pull, run = github
+    row = CIFailure(
+        repo_full_name=REPO,
+        pr_number=12,
+        head_sha=SHA,
+        source="workflow_run",
+        name="tests",
+        conclusion="failure",
+        external_id="23:2",
+        webhook_observed=True,
+    )
+    rule = cloud_ci_repair.CIRepairRule.model_validate(POLICY)
+    other_branch = SimpleNamespace(
+        **{**vars(run), "id": 25, "head_branch": "feature/other"}
+    )
+    repo.get_workflow.return_value.get_runs.return_value = [other_branch, run]
+    verified = cloud_ci_repair._verify_failure(row, rule)
+    assert (verified.run_id, verified.run_attempt) == (23, 2)
+    repo.get_workflow.return_value.get_runs.assert_called_once_with(
+        branch=pull.head.ref, head_sha=SHA
+    )
+    run.head_branch = other_branch.head_branch
+    assert cloud_ci_repair._verify_failure(row, rule) is None
+    run.head_branch = pull.head.ref
+    run.head_repository = SimpleNamespace(id=repo.id + 1)
+    assert cloud_ci_repair._verify_failure(row, rule) is None
+    run.head_repository = run.repository
+    run.workflow_id = WORKFLOW_ID + 1
+    assert cloud_ci_repair._verify_failure(row, rule) is None
+    run.workflow_id = WORKFLOW_ID
+    run.run_attempt = 1
+    with pytest.raises(cloud_ci_repair.PendingGitHubFailure):
+        cloud_ci_repair._verify_failure(row, rule)
+    run.run_attempt = 3
     assert cloud_ci_repair._verify_failure(row, rule) is None
