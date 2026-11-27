@@ -1,7 +1,16 @@
 from __future__ import annotations
 
+import errno
 import math
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+from contextlib import suppress
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 from sakura_ai_sandboxer.config import (
@@ -51,6 +60,78 @@ def test_server_rejects_existing_parent_symlink_or_reparse(monkeypatch, tmp_path
     monkeypatch.setattr(server, "_is_link_or_reparse", lambda path: path == root)
     with pytest.raises(RuntimeError, match="symlink or reparse"):
         validate_socket_filesystem(config)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Requires a Linux Unix listener")
+def test_failed_bind_keeps_the_existing_listener():
+    from sakura_ai_sandboxer import server
+
+    with TemporaryDirectory(prefix="sakura-sock-") as directory:
+        path = Path(directory) / "sandboxd.sock"
+        config = SandboxdConfig(socket_path=path, socket_root=path.parent)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as original:
+            original.bind(str(path))
+            original.listen()
+            identity = path.lstat()
+            with pytest.raises(OSError) as error:
+                server._bind_secure_socket(config, path)
+            assert error.value.errno == errno.EADDRINUSE
+            assert os.path.samestat(path.lstat(), identity)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Requires a Linux Unix listener")
+def test_server_cleans_up_its_socket_on_graceful_sigterm():
+    from sakura_ai_sandboxer import server
+
+    source = r"""
+import os
+import sys
+from pathlib import Path
+
+from fastapi import FastAPI
+from sakura_ai_sandboxer import server
+from sakura_ai_sandboxer.config import SandboxdConfig
+
+path = Path(sys.argv[1])
+server.create_deployment_app = lambda config: FastAPI()
+server.serve(SandboxdConfig(
+    socket_path=path, socket_root=path.parent,
+    socket_owner=os.getuid(), socket_group=os.getgid(),
+))
+"""
+    package_root = Path(server.__file__).resolve().parents[1]
+    env = os.environ | {"PYTHONPATH": str(package_root)}
+    with TemporaryDirectory(prefix="sakura-sock-") as directory:
+        path = Path(directory) / "sandboxd.sock"
+        with subprocess.Popen(
+            [sys.executable, "-c", source, str(path)],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as process:
+            try:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    assert process.poll() is None
+                    with (
+                        suppress(OSError),
+                        socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client,
+                    ):
+                        client.settimeout(0.25)
+                        client.connect(str(path))
+                        client.sendall(b"GET / HTTP/1.0\r\n\r\n")
+                        if client.recv(64):
+                            break
+                    time.sleep(0.05)
+                else:
+                    pytest.fail("sandboxd did not accept requests")
+                process.terminate()
+                assert process.wait(timeout=10) in (0, 128 + signal.SIGTERM)
+                assert not path.exists()
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
 
 
 def test_daemon_config_rejects_non_finite_deadline_settings():

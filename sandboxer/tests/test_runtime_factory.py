@@ -103,8 +103,12 @@ def test_server_serve_injects_factory_runtime_before_uvicorn(monkeypatch, tmp_pa
         def close(self) -> None:
             captured["closed"] = True
 
+    def fake_bind(_config, path):
+        path.touch()
+        return _Listener()
+
     monkeypatch.setattr(server, "validate_socket_filesystem", lambda _config: (root, socket_path))
-    monkeypatch.setattr(server, "_bind_secure_socket", lambda _config, _path: _Listener())
+    monkeypatch.setattr(server, "_bind_secure_socket", fake_bind)
 
     import uvicorn
 

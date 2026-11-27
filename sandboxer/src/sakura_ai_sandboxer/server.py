@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import os
+import signal
 import socket
 import stat
-from contextlib import suppress
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from .app import create_app
@@ -68,6 +71,13 @@ def validate_socket_filesystem(config: SandboxdConfig) -> tuple[Path, Path]:
     return root_path, socket_path
 
 
+def _unlink_bound_socket(path: Path, bound: os.stat_result) -> None:
+    with suppress(FileNotFoundError):
+        current = path.lstat()
+        if stat.S_ISSOCK(current.st_mode) and os.path.samestat(current, bound):
+            path.unlink()
+
+
 def _bind_secure_socket(config: SandboxdConfig, socket_path: Path) -> socket.socket:
     """Bind the UDS before uvicorn starts accepting requests.
 
@@ -77,16 +87,18 @@ def _bind_secure_socket(config: SandboxdConfig, socket_path: Path) -> socket.soc
     """
 
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    bound = None
     try:
         listener.bind(str(socket_path))
+        bound = socket_path.lstat()
         os.chown(str(socket_path), config.socket_owner, config.socket_group)
         os.chmod(str(socket_path), config.socket_mode)
         listener.listen(128)
         return listener
     except BaseException:
         listener.close()
-        with suppress(FileNotFoundError):
-            socket_path.unlink()
+        if bound is not None:
+            _unlink_bound_socket(socket_path, bound)
         raise
 
 
@@ -114,7 +126,11 @@ def create_deployment_app(config: SandboxdConfig):
     enrollment = _deployment_enrollment(config, load_codex_enrollment)
     opencode = _deployment_enrollment(config, load_opencode_enrollment)
     claude = _deployment_enrollment(config, load_claude_enrollment)
-    if enrollment is not None and opencode is not None and enrollment.image_digest == opencode.image_digest:
+    if (
+        enrollment is not None
+        and opencode is not None
+        and enrollment.image_digest == opencode.image_digest
+    ):
         opencode = None
     if claude is not None and any(
         policy is not None and policy.image_digest == claude.image_digest
@@ -125,7 +141,9 @@ def create_deployment_app(config: SandboxdConfig):
         return create_app(config, runtime=create_runtime(config))
 
     runtime = create_runtime(
-        config, managed_enrollment=enrollment, managed_opencode_enrollment=opencode,
+        config,
+        managed_enrollment=enrollment,
+        managed_opencode_enrollment=opencode,
         managed_claude_enrollment=claude,
     )
     if enrollment is None and all(
@@ -148,7 +166,8 @@ def create_deployment_app(config: SandboxdConfig):
         elif scope.backend == BACKEND:
             policy = enrollment
             admitted = policy is not None and policy.admits(
-                image_digest=scope.image_digest, model_id=scope.model_id,
+                image_digest=scope.image_digest,
+                model_id=scope.model_id,
                 read_tool_requested=scope.read_tool is not None,
                 chat_requested=scope.chat is not None,
                 workspace_mode=scope.workspace_mode,
@@ -182,6 +201,27 @@ def create_deployment_app(config: SandboxdConfig):
     )
 
 
+def _exit_after_sigterm(signum: int, _frame) -> None:
+    raise SystemExit(128 + signum)
+
+
+@contextmanager
+def _cleanup_on_sigterm() -> Iterator[None]:
+    if (
+        threading.current_thread() is not threading.main_thread()
+        or signal.getsignal(signal.SIGTERM) != signal.SIG_DFL
+    ):
+        yield
+        return
+    # Uvicorn re-raises captured signals after restoring the previous handler.
+    # Preserve the exit status while allowing our socket cleanup to run.
+    previous = signal.signal(signal.SIGTERM, _exit_after_sigterm)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def serve(config: SandboxdConfig) -> None:
     """Run the daemon on its dedicated Unix socket through uvicorn."""
 
@@ -194,15 +234,18 @@ def serve(config: SandboxdConfig) -> None:
     root_path, socket_path = validate_socket_filesystem(config)
     root_path.mkdir(parents=True, exist_ok=True)
     _assert_no_link_components(root_path)
-    listener = _bind_secure_socket(config, socket_path)
-    try:
-        # Pass the already-bound descriptor so uvicorn never recreates the
-        # socket with an uncontrolled umask/ownership.
-        uvicorn.run(app, fd=listener.fileno(), log_level="info")
-    finally:
-        listener.close()
-        with suppress(FileNotFoundError):
-            socket_path.unlink()
+    with _cleanup_on_sigterm():
+        listener = _bind_secure_socket(config, socket_path)
+        bound = None
+        try:
+            bound = socket_path.lstat()
+            # Pass the already-bound descriptor so uvicorn never recreates the
+            # socket with an uncontrolled umask/ownership.
+            uvicorn.run(app, fd=listener.fileno(), log_level="info")
+        finally:
+            listener.close()
+            if bound is not None:
+                _unlink_bound_socket(socket_path, bound)
 
 
 __all__ = ["create_deployment_app", "serve", "validate_socket_filesystem"]
