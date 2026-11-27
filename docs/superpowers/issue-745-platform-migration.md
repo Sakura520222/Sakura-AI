@@ -214,6 +214,10 @@
 
 - Claude Code 文本轮次接入普通 Chat 和管理员目录。隔离 Linux 实测 SDK 0.2.185 打包的 CLI 2.1.328，经 sandboxd 私有套接字在 Agent 和 Chat SQL 租约下各完成一轮。上游夹具持续发送 SSE 字节超过 8 秒空闲窗口后返回 21 输入和 4 输出 Token，各落库一次请求及 8,200 微 Credits 扣款。Chat 原生会话在供应商调用前已绑定。浏览器验证运行时选择、文本发送和历史显示，API 验证排队、归属和停用行为。54 项 Chromium、129 项 Vitest 和 2,073 条双语消息校验通过。真实 Anthropic 主模型仍待联合验收。
 
+- 生产 WebUI 热修复 `43707e49` 在原 `c9cfe398` 实例上部署，保留 APP 配置、持久卷及 PostgreSQL、Redis、sandboxd 容器。已下线的静态资源从重定向到 HTML 错误页改为返回不可缓存的纯文本 404。使用 Chromium 和测试账号夹具访问生产公网资源，成功切换代码审查、Issue 分析和 Star 互助。同版本 CSS 缺失时侧栏和手动重试仍可用。旧构建请求生产环境已下线的 JS 收到真实 404 后，新构建自动恢复至原目标页。制品通过 73 个静态资源的 HTTP 和摘要检查，9 项 WebUI 浏览器回归和 14 项后端 SPA 测试通过。
+
+- `c0df3ff6` 的 Web 与 sandboxd 镜像在 `ssh server` 的 PostgreSQL 和 Redis 隔离实例上启动成功。核对两个镜像的提交标签、Web 健康探针及 `/api/v1/chat/claude` 路由，固定版本的原生 Claude Code 通过独立 sandboxd 的实际初始化握手和镜像身份校验。
+
 ## 尚待端到端验收的里程碑
 
 - M1 容器内置 Pi Agent Core 1.5.2，作为 PR、Issue、扫描、Agent、云端任务、Chat 和记忆提炼的默认运行时。Codex 的仓库 Chat 只读证据查询和 OpenCode 的文本对话已部署并通过真实模型及账本验证。Claude Code 文本 Chat 已接入普通入口并通过原生 CLI 与合成上游的账单验收。云端任务已接入 Codex 原生文件编辑、人工审批和实时引导，实测审批后续跑验证并发布 GitHub 草稿。三种 Codex 原生命令审批模式和常规云端任务迭代已通过真实供应商验收，命令组合制品已在测试实例激活。命令任务从仓库授权到发布的全流程，以及 Claude Code 和 OpenCode 的通用工具和工作区调度，仍待验收。
