@@ -293,7 +293,9 @@ async def _seal_native_workspace(
         row, binding, result = completed
         if (
             binding["resume_count"] != current.resume_count
-            or not await ConversationCheckpointService._runtime_lease_live(db, binding)
+            or not await ConversationCheckpointService._runtime_lease_live(
+                db, binding["ownership_token"], current.billing_operation_id
+            )
             or {change.path for change in changes} != set(result.modified_files)
         ):
             raise RuntimeBindingConflict(

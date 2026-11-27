@@ -152,6 +152,104 @@ async def test_native_publication_checks_bind_the_verified_snapshot(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("same_operation", [True, False])
+async def test_native_publication_seals_only_under_its_bound_lease(
+    sql_runtime, same_operation
+):
+    factory, _, _ = sql_runtime
+    owner = ExecutionOwnership(
+        "fixture-ownership", "fixture-operation", "agent", "fixture-worker", 60
+    )
+    pin = RuntimePin(
+        artifact_id=1,
+        admitted_revision=1,
+        identity=ArtifactIdentity(
+            backend="codex_app_server",
+            version="0.170.0",
+            protocol="jsonl",
+            digest="sha256:" + "a" * 64,
+        ),
+    )
+    task = AgentTeamTask(
+        id=7,
+        source_type="cloud",
+        repo_full_name="owner/repo",
+        repo_owner="owner",
+        repo_name="repo",
+        title="Fixture",
+        started_by="owner",
+        status="editing",
+        workspace_path="/fixture",
+        execution_round=1,
+        billing_operation_id=owner.operation_id,
+        ai_config_snapshot=json.dumps({"pin": pin.model_dump(mode="json")}),
+    )
+    async with factory() as db:
+        db.add(task)
+        db.add(
+            AgentTeamSession(id=10, task_id=7, iteration_number=1, role_name="agent")
+        )
+        db.add(
+            ServiceExecutionOwnership(
+                token=owner.token,
+                operation_id=owner.operation_id,
+                feature="agent",
+                owner_id=owner.owner_id,
+                state="running",
+                expires_at=now_utc() + timedelta(minutes=1),
+            )
+        )
+        await db.commit()
+    checkpoint = ConversationCheckpointService(
+        7, native_admission=NativeExecutionAdmission(1, 0, "/fixture", False, owner)
+    )
+    await checkpoint.bind_native_turn(
+        10,
+        pin,
+        "fixture-workspace",
+        native_session_id="fixture_thread",
+        native_turn_id="fixture_turn",
+    )
+    change = cloud_publication._ApiCommitChange("docs/smoke.md", "100644", b"verified")
+    async with factory() as db:
+        task = await db.get(AgentTeamTask, 7)
+        task.status = "validating"
+        task.iteration_count = 1
+        session = await db.get(AgentTeamSession, 10)
+        session.status = "completed"
+        session.result_payload = json.dumps(
+            {
+                "success": True,
+                "outcome": "success",
+                "summary": "Updated docs",
+                "modified_files": [change.path],
+                "risk_level": "low",
+                "test_result": "",
+                "tool_calls_count": 1,
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+            }
+        )
+        if not same_operation:
+            lease = await db.get(ServiceExecutionOwnership, owner.token)
+            lease.operation_id = "other-operation"
+        await db.commit()
+
+    if same_operation:
+        await cloud_publication._seal_native_workspace(task, [change])
+    else:
+        with pytest.raises(RuntimeBindingConflict, match="does not match the task"):
+            await cloud_publication._seal_native_workspace(task, [change])
+
+    async with factory() as db:
+        session = await db.get(AgentTeamSession, 10)
+        digest = json.loads(session.result_payload).get("workspace_digest")
+        assert digest == (
+            cloud_publication._workspace_digest([change]) if same_operation else None
+        )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("execution_round", "generation", "matches"),
     [(1, 0, True), (2, 1, True), (3, 2, True), (3, 1, False), (1, 1, False)],
