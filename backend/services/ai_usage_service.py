@@ -186,7 +186,27 @@ def extract_provider_usage(
                     return parsed
             return None
 
-        input_tokens = from_candidates(input_aliases)
+        input_tokens = None
+        for candidate in candidates:
+            input_tokens = _counter_from_mapping(candidate, input_aliases)
+            if input_tokens is None:
+                continue
+            # An input-only gateway can add a default zero `input_tokens` to
+            # an upstream `prompt_tokens` receipt. Accept the prompt count when
+            # the same receipt confirms it as the total without output tokens.
+            if input_only and input_tokens == 0:
+                prompt_tokens = _counter_from_mapping(candidate, ("prompt_tokens",))
+                total_tokens = _counter_from_mapping(candidate, ("total_tokens",))
+                if (
+                    prompt_tokens
+                    and prompt_tokens == total_tokens
+                    and all(
+                        _counter_from_mapping(candidate, (alias,)) in (None, 0)
+                        for alias in output_aliases
+                    )
+                ):
+                    input_tokens = prompt_tokens
+            break
         if input_tokens is None and input_only:
             input_tokens = from_candidates(("total_tokens",))
         return ProviderUsageCounters(

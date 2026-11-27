@@ -206,11 +206,13 @@
 - 生产 `c9cfe398` 通过测试 PR #37 验证双轨审查、真实 `opened` Webhook、Review 发布回执和 GitHub 行内建议。GitHub 将两条建议合为提交 `3abab847` 并解决原讨论。该提交通过 Python 3.14 语法、6 个需求用例、81 组容量组合和 441 组区间组合。`synchronize` Webhook 触发对新 SHA 的生产复审，明确确认两处边界修正。[首次审查](https://github.com/Sakura520222/sakura-ai-test/pull/37#pullrequestreview-6076556081) · [应用建议后的复审](https://github.com/Sakura520222/sakura-ai-test/pull/37#pullrequestreview-6076766779)
 - 生产复审的需求轨道完成写入曾因 PostgreSQL 死锁中断，模型尝试保留 `running`。Activity 写事务统一先锁会话，再锁 Invocation、Work Unit 和子记录。隔离 PostgreSQL 对相同并行用例复跑，原生产镜像触发死锁，修复代码保留三个通道的用量和完成事件、连续的 Activity 序号及唯一发布回执。回归为 `tests/test_activity_observability_live_db.py`，通过 `SCHEMA_GENERATION_TEST_ADMIN_URL` 指向本机回环的隔离数据库运行。
 
+- 生产统一模型中心同一自定义网关的 `BAAI/bge-m3` 和 `BAAI/bge-reranker-v2-m3` 均完成真实调用。嵌入返回 1024 维向量并报告 11 Token，重排把相关文档排在首位。重排回执同时带 `input_tokens=0`、`prompt_tokens=39` 与 `total_tokens=39`。输入专用调用在提示和总量相符且输出为零或缺失时采用已报告的提示用量，保留真实零和未报告用量语义。定向用量、严格重排与账单回归通过 59 项。
+
 ## 尚待端到端验收的里程碑
 
 - M1 容器内置 Pi Agent Core 1.5.2，作为 PR、Issue、扫描、Agent、云端任务、Chat 和记忆提炼的默认运行时。Codex 的仓库 Chat 只读证据查询和 OpenCode 的文本对话已部署并通过真实模型及账本验证。云端任务已接入 Codex 原生文件编辑、人工审批和实时引导，实测审批后续跑验证并发布 GitHub 草稿。三种 Codex 原生命令审批模式和常规云端任务迭代已通过真实供应商验收，命令组合制品已在测试实例激活。命令任务从仓库授权到发布的全流程，以及 Claude Code 和 OpenCode 的通用任务调度，仍待验收。
 - M2 提供项目、用户和全局经验三种数据库记忆。用户可以按仓库作用域从 Chat 原话创建、确认、编辑、跨会话检索和删除记忆，也可允许当前会话自动建议候选。PR、Issue、Chat、Agent、云端任务和扫描能检索当前发布的全局经验。各类记忆支持各自作用域内的冲突合并。其他原生后端接入后需复验共用记忆和授权语义。
-- M3 的模型中心统一 Chat、Embedding 和 Rerank 的账号、凭据及能力。启用收费时，新模型调用按当前价格与供应商实际报告的 Token 结算。检索适配器使用隔离供应商夹具测试，真实检索模型与非兼容协议的验收尚待完成。
+- M3 的模型中心统一 Chat、Embedding 和 Rerank 的账号、凭据及能力。启用收费时，新模型调用按当前价格与供应商实际报告的 Token 结算。已实测统一网关的嵌入与重排；其他协议的检索模型仍待实测。
 - M4 的持久会话提供图片能力检查和带工具轮次的实时文本。Pi 仓库 Chat 已支持请求批准、自动审批和完全访问。Chat 与云端任务共享仓库只读工具，包括精确作业的 Actions 日志预览。真实用户委托提交、其余工作流的工具接入及其他供应商的工具流仍待验收。
 - M5 的 PR 补丁从本地可信 Git 对象生成，Issue 和扫描的代码工具固定在本地 Git SHA。PR 的差异证据、行内锚点和发布均以同一 head 校验，自动批准前复核完整补丁。历史深度样例和其余原生后端覆盖仍需验收。
 - M6 已实测 Issue-to-Draft-PR、CI 修复成功回执、去重、自动发布范围及部署后继续已暂停任务。恢复服务可续跑发布前中断的任务，并按准备好的提交核对不明确的发布结果。CI 修复绑定仓库、PR、精确 SHA、触发事件和仓库策略。真实事件的数据由签名夹具转发，公开 Webhook 入口和多副本恢复尚待验收。

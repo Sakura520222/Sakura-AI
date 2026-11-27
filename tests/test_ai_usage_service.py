@@ -130,6 +130,63 @@ def test_extract_provider_usage_accepts_embedding_and_rerank_envelopes():
     assert rerank.output_tokens is None
 
 
+@pytest.mark.parametrize(
+    ("usage", "input_only", "expected"),
+    [
+        (
+            {
+                "usage": {
+                    "input_tokens": 0,
+                    "prompt_tokens": 39,
+                    "completion_tokens": 0,
+                    "total_tokens": 39,
+                }
+            },
+            True,
+            39,
+        ),
+        (
+            {"usage": {"input_tokens": 0, "prompt_tokens": 0, "total_tokens": 0}},
+            True,
+            0,
+        ),
+        (
+            {
+                "usage": {
+                    "input_tokens": 0,
+                    "prompt_tokens": 39,
+                    "output_tokens": 0,
+                    "completion_tokens": 12,
+                    "total_tokens": 39,
+                }
+            },
+            True,
+            0,
+        ),
+        (
+            {"usage": {"input_tokens": 0, "prompt_tokens": 39, "total_tokens": 39}},
+            False,
+            0,
+        ),
+        (
+            {
+                "usage": {"input_tokens": 0, "prompt_tokens": 39},
+                "meta": {"total_tokens": 39},
+            },
+            True,
+            0,
+        ),
+    ],
+)
+def test_input_only_usage_prefers_corroborated_prompt_over_gateway_zero(
+    usage, input_only, expected
+):
+    counters = extract_provider_usage(usage, input_only=input_only)
+    assert counters.input_tokens == expected
+    if input_only:
+        assert counters.output_tokens is None
+
+
 def test_usage_record_key_is_stable_and_mysql_index_safe():
     key = build_usage_record_key("chat", "x" * 400)
 
