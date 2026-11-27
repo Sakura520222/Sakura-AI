@@ -220,9 +220,13 @@
 
 - 生产 `43707e49` 对测试 PR #38 完成真实 GitHub `check_run` 自动修复。原始提交 `a5fbcc27` 在断网容器运行 5 个用例，2 个下界用例失败。GitHub 向现有公网 App Webhook 送达失败检查 `140294758346`，原投递和 GitHub 重投均返回 200，只产生一个失败记录和一个修复任务。Agent 推送 `7d68ea45`，仅修改允许的 `sakura_ci_745_live.py`。对远端实际提交独立检查 Python 3.14.10 语法，5 个单测和 625 组边界输入均通过。GitHub 成功检查 `140295736432` 的 Webhook 返回 200，生产任务从 `waiting_ci` 进入 `completed`。草稿 PR 保留两笔提交，`main` 保持 `736d9fe2`，临时仓库策略已恢复。11 次 `glm-5.3-flash` 流式调用各保留一份供应商用量，缺少定价且该任务未启用扣费。71 项 CI 和云端任务定向回归通过。[测试 PR #38](https://github.com/Sakura520222/sakura-ai-test/pull/38) · [失败检查](https://github.com/Sakura520222/sakura-ai-test/runs/140294758346) · [成功检查](https://github.com/Sakura520222/sakura-ai-test/runs/140295736432)
 
+- `61210323` 在 Linux Docker 实测两次正常 SIGTERM 停机，保留退出码 143，两次都清理了自身控制 socket。使用同一配置重启后，sandboxd 健康检查通过。竞争进程绑定失败时，原监听者的 socket 文件保持原 inode。隔离 Web 与 sandboxd 同步重启后，授权 socket 能重新登记，PostgreSQL 的任务和计量数据保留。
+
+- `5a632bd8` 与隔离 sandboxd `61210323` 完成 Codex 0.170.0 命令任务的实际发布验收。普通鉴权 API 受理任务 #10，同一请求 ID 复用任务，超出测试仓库范围的请求返回 403。使用真实 `gpt-6.2-sol` Responses，完全访问模式完成三条成功命令和一次原生补丁，审批事件为零。执行器与控制器均为非 root、断网、只读根文件系统。只有执行器挂载可写工作区，Git 元数据只读，Provider socket 仅挂载到控制器。七次供应商调用各有唯一用量和定价记录，隔离账本以平台承担结算 0.016680 Credits。任务从仓库 `736d9fe2` 发布提交 `be228dd0` 和草稿 PR #39，仅新增 `docs/codex-command-745-20261127.md`。GitHub 回读确认正文从 `## Summary` 开始，独立取回 PR head 核对了文件内容与 `git diff --check`。125 项定向回归通过，1 项按环境条件跳过。[草稿 PR #39](https://github.com/Sakura520222/sakura-ai-test/pull/39)
+
 ## 尚待端到端验收的里程碑
 
-- M1 容器内置 Pi Agent Core 1.5.2，作为 PR、Issue、扫描、Agent、云端任务、Chat 和记忆提炼的默认运行时。Codex 的仓库 Chat 只读证据查询和 OpenCode 的文本对话已部署并通过真实模型及账本验证。Claude Code 文本 Chat 已接入普通入口并通过原生 CLI 与合成上游的账单验收。云端任务已接入 Codex 原生文件编辑、人工审批和实时引导，实测审批后续跑验证并发布 GitHub 草稿。三种 Codex 原生命令审批模式和常规云端任务迭代已通过真实供应商验收，命令组合制品已在测试实例激活。命令任务从仓库授权到发布的全流程，以及 Claude Code 和 OpenCode 的通用工具和工作区调度，仍待验收。
+- M1 容器内置 Pi Agent Core 1.5.2，作为 PR、Issue、扫描、Agent、云端任务、Chat 和记忆提炼的默认运行时。Codex 的仓库 Chat 只读证据查询和 OpenCode 的文本对话已部署并通过真实模型及账本验证。Claude Code 文本 Chat 已接入普通入口并通过原生 CLI 与合成上游的账单验收。云端任务已接入 Codex 原生文件编辑、人工审批和实时引导，实测审批后续跑验证并发布 GitHub 草稿。三种 Codex 原生命令审批模式和常规云端任务迭代已通过真实供应商验收，完全访问的命令任务已通过从鉴权和仓库授权到 GitHub 草稿发布的全流程。Claude Code 和 OpenCode 的通用工具及工作区调度仍待验收。
 - M2 提供项目、用户和全局经验三种数据库记忆。用户可以按仓库作用域从 Chat 原话创建、确认、编辑、跨会话检索和删除记忆，也可允许当前会话自动建议候选。PR、Issue、Chat、Agent、云端任务和扫描能检索当前发布的全局经验。各类记忆支持各自作用域内的冲突合并。其他原生后端接入后需复验共用记忆和授权语义。
 - M3 的模型中心统一 Chat、Embedding 和 Rerank 的账号、凭据及能力。启用收费时，新模型调用按当前价格与供应商实际报告的 Token 结算。已实测统一网关的嵌入与重排；其他协议的检索模型仍待实测。
 - M4 的持久会话提供图片能力检查和带工具轮次的实时文本。Pi 仓库 Chat 已支持请求批准、自动审批和完全访问。Chat 与云端任务共享仓库只读工具，包括精确作业的 Actions 日志预览。真实用户委托提交、其余工作流的工具接入及其他供应商的工具流仍待验收。
