@@ -35,6 +35,10 @@ from backend.models.activity_observability_models import (
     ActivityWorkUnitResult,
 )
 from backend.models.database import utc_now
+from backend.services.activity_observability.locking import (
+    lock_activity_session,
+    lock_activity_work_unit,
+)
 from backend.services.activity_observability.outbox_service import (
     append_event_and_outbox,
 )
@@ -419,22 +423,36 @@ class PublicationService:
                 raise
 
     async def _chain(self, db: AsyncSession, result_id: int, *, lock: bool = False):
-        result = await db.get(ActivityWorkUnitResult, result_id, with_for_update=lock)
+        if lock:
+            work_unit_id = (
+                await db.execute(
+                    select(ActivityWorkUnitResult.work_unit_id).where(
+                        ActivityWorkUnitResult.id == result_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if work_unit_id is None:
+                raise ValueError("work unit result does not exist")
+            invocation, work_unit = await lock_activity_work_unit(db, work_unit_id)
+            result = await db.get(
+                ActivityWorkUnitResult,
+                result_id,
+                with_for_update=True,
+                populate_existing=True,
+            )
+        else:
+            result = await db.get(ActivityWorkUnitResult, result_id)
+            if result is None:
+                raise ValueError("work unit result does not exist")
+            work_unit = await db.get(ActivityInvocationWorkUnit, result.work_unit_id)
+            if work_unit is None:
+                raise ValueError("work unit parent does not exist")
+            invocation = await db.get(ActivityInvocation, work_unit.invocation_id)
         if result is None:
             raise ValueError("work unit result does not exist")
-        work_unit = await db.get(
-            ActivityInvocationWorkUnit, result.work_unit_id, with_for_update=lock
-        )
-        if work_unit is None:
-            raise ValueError("work unit parent does not exist")
-        invocation = await db.get(
-            ActivityInvocation, work_unit.invocation_id, with_for_update=lock
-        )
         if invocation is None or invocation.session_id != work_unit.session_id:
             raise ValueError("invocation parent chain is invalid")
-        session = await db.get(
-            ActivityObservabilitySession, work_unit.session_id, with_for_update=lock
-        )
+        session = await db.get(ActivityObservabilitySession, work_unit.session_id)
         if session is None:
             raise ValueError("session parent chain is invalid")
         if result.thread_id is not None and result.thread_id != work_unit.thread_id:
@@ -471,23 +489,8 @@ class PublicationService:
         context_thread_id = getattr(context, "thread_id", None)
         thread_id = int(context_thread_id) if context_thread_id is not None else None
         async with self._scope() as db:
-            work_unit = await db.get(
-                ActivityInvocationWorkUnit,
-                work_unit_id,
-                with_for_update=True,
-            )
-            invocation = await db.get(
-                ActivityInvocation,
-                invocation_id,
-                with_for_update=True,
-            )
-            if (
-                work_unit is None
-                or invocation is None
-                or work_unit.invocation_id != invocation.id
-                or work_unit.session_id != invocation.session_id
-                or work_unit.thread_id != thread_id
-            ):
+            invocation, work_unit = await lock_activity_work_unit(db, work_unit_id)
+            if invocation.id != invocation_id or work_unit.thread_id != thread_id:
                 raise ValueError("InvocationContext parent chain is invalid")
             revision_id = None
             if thread_id is not None:
@@ -620,13 +623,31 @@ class PublicationService:
     async def _locked(
         self, db: AsyncSession, publication_id: int
     ) -> ActivityPublication:
-        publication = (
+        session_id = (
             await db.execute(
-                select(ActivityPublication)
+                select(ActivityInvocationWorkUnit.session_id)
+                .join(
+                    ActivityWorkUnitResult,
+                    ActivityWorkUnitResult.work_unit_id
+                    == ActivityInvocationWorkUnit.id,
+                )
+                .join(
+                    ActivityPublication,
+                    ActivityPublication.work_unit_result_id
+                    == ActivityWorkUnitResult.id,
+                )
                 .where(ActivityPublication.id == publication_id)
-                .with_for_update()
             )
         ).scalar_one_or_none()
+        if session_id is None:
+            raise ValueError("publication does not exist")
+        await lock_activity_session(db, session_id)
+        publication = await db.get(
+            ActivityPublication,
+            publication_id,
+            with_for_update=True,
+            populate_existing=True,
+        )
         if publication is None:
             raise ValueError("publication does not exist")
         return publication
@@ -880,20 +901,38 @@ class PublicationService:
         count = 0
         async with self._scope() as db:
             rows = (
-                (
-                    await db.execute(
-                        select(ActivityPublication)
-                        .where(
-                            ActivityPublication.status == "sending",
-                            ActivityPublication.started_at <= cutoff,
-                        )
-                        .with_for_update()
+                await db.execute(
+                    select(
+                        ActivityPublication.id, ActivityInvocationWorkUnit.session_id
+                    )
+                    .select_from(ActivityPublication)
+                    .join(
+                        ActivityWorkUnitResult,
+                        ActivityPublication.work_unit_result_id
+                        == ActivityWorkUnitResult.id,
+                    )
+                    .join(
+                        ActivityInvocationWorkUnit,
+                        ActivityWorkUnitResult.work_unit_id
+                        == ActivityInvocationWorkUnit.id,
+                    )
+                    .where(
+                        ActivityPublication.status == "sending",
+                        ActivityPublication.started_at <= cutoff,
+                    )
+                    .order_by(
+                        ActivityInvocationWorkUnit.session_id, ActivityPublication.id
                     )
                 )
-                .scalars()
-                .all()
-            )
-            for publication in rows:
+            ).all()
+            for publication_id, _session_id in rows:
+                publication = await self._locked(db, publication_id)
+                if (
+                    publication.status != "sending"
+                    or publication.started_at is None
+                    or publication.started_at > cutoff
+                ):
+                    continue
                 publication.status = "unknown"
                 publication.timed_out_at = now or utc_now()
                 publication.error_category = "timeout"

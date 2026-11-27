@@ -203,6 +203,9 @@
 - 真实模型的云端任务迭代夹具 #10 从当前运行时目录取得固定制品，通过 `IterationLoopService` 执行完全访问任务。检查点保存原生会话、轮次和制品身份，审计记录两条退出码为 0 的原生命令。宿主 Git 核对仅新增预期标记文件，工作树指针和基准提交通过核对。三条供应商用量为 4014/277、4340/87 和 4534/206 个输入/输出 Token，完成一笔平台结算，两只隔离容器均清理完成。
 - `e20ff53c` 的 Windows 全量回归通过 7,137 项，按平台和环境条件跳过 357 项。短临时路径复验通过原本受 Windows 路径长度影响的虚拟环境及 Git worktree 用例。
 
+- 生产 `c9cfe398` 通过测试 PR #37 验证双轨审查、真实 `opened` Webhook、Review 发布回执和 GitHub 行内建议。GitHub 将两条建议合为提交 `3abab847` 并解决原讨论。该提交通过 Python 3.14 语法、6 个需求用例、81 组容量组合和 441 组区间组合。`synchronize` Webhook 触发对新 SHA 的生产复审，明确确认两处边界修正。[首次审查](https://github.com/Sakura520222/sakura-ai-test/pull/37#pullrequestreview-6076556081) · [应用建议后的复审](https://github.com/Sakura520222/sakura-ai-test/pull/37#pullrequestreview-6076766779)
+- 生产复审的需求轨道完成写入曾因 PostgreSQL 死锁中断，模型尝试保留 `running`。Activity 写事务统一先锁会话，再锁 Invocation、Work Unit 和子记录。隔离 PostgreSQL 对相同并行用例复跑，原生产镜像触发死锁，修复代码保留三个通道的用量和完成事件、连续的 Activity 序号及唯一发布回执。回归为 `tests/test_activity_observability_live_db.py`，通过 `SCHEMA_GENERATION_TEST_ADMIN_URL` 指向本机回环的隔离数据库运行。
+
 ## 尚待端到端验收的里程碑
 
 - M1 容器内置 Pi Agent Core 1.5.2，作为 PR、Issue、扫描、Agent、云端任务、Chat 和记忆提炼的默认运行时。Codex 的仓库 Chat 只读证据查询和 OpenCode 的文本对话已部署并通过真实模型及账本验证。云端任务已接入 Codex 原生文件编辑、人工审批和实时引导，实测审批后续跑验证并发布 GitHub 草稿。三种 Codex 原生命令审批模式和常规云端任务迭代已通过真实供应商验收，命令组合制品已在测试实例激活。命令任务从仓库授权到发布的全流程，以及 Claude Code 和 OpenCode 的通用任务调度，仍待验收。

@@ -984,6 +984,16 @@ class ActivityIntegrationService:
 
         snapshot = role_snapshot or await self._resolve_snapshot(role)
         async with self._session_scope() as db:
+            session = await db.get(
+                ActivityObservabilitySession,
+                session_id,
+                with_for_update=True,
+                populate_existing=True,
+            )
+            if session is None:
+                raise AdmissionError(
+                    f"ActivityObservabilitySession not found: {session_id}"
+                )
             invocation = await db.get(
                 ActivityInvocation,
                 invocation_id,
@@ -995,12 +1005,6 @@ class ActivityIntegrationService:
                 raise AdmissionError(
                     "auxiliary invocation does not belong to the requested session"
                 )
-            session = await db.get(ActivityObservabilitySession, session_id)
-            if session is None:
-                raise AdmissionError(
-                    f"ActivityObservabilitySession not found: {session_id}"
-                )
-
             lane_purpose = purpose or role
             thread = await self._ensure_thread(db, session_id, lane_purpose)
             observability = ActivityObservabilityService(db=db)

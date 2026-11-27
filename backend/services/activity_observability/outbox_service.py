@@ -26,11 +26,11 @@ from backend.models.activity_observability_models import (
     ActivityInvocation,
     ActivityInvocationWorkUnit,
     ActivityObservabilityEvent,
-    ActivityObservabilitySession,
     ActivityOutbox,
 )
 from backend.models.database import utc_now
 from backend.services.activity_observability.contracts import PublicActivityNotification
+from backend.services.activity_observability.locking import lock_activity_session
 
 _ALLOWED_VISIBILITIES = frozenset({"public", "admin_only", "internal", "hidden"})
 _PUBLIC_PROJECTION_VERSION = 1
@@ -234,18 +234,7 @@ async def append_event_and_outbox(
         raise ValueError("projection_version must be a positive integer")
     payload_json = _safe_json(payload)
 
-    session = (
-        await db.execute(
-            select(ActivityObservabilitySession)
-            .where(ActivityObservabilitySession.id == session_id)
-            .with_for_update()
-            # A lifecycle writer may have loaded the ORM row before acquiring
-            # the lock. Allocate the next sequence from the current DB row.
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
-    if session is None:
-        raise ValueError(f"ActivityObservabilitySession not found: {session_id}")
+    session = await lock_activity_session(db, session_id)
 
     invocation = None
     if invocation_id is not None:

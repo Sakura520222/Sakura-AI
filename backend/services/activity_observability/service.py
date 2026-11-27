@@ -31,6 +31,10 @@ from backend.services.activity_observability.contracts import (
     RoleConfigSnapshot,
 )
 from backend.services.activity_observability.event_service import append_lifecycle_event
+from backend.services.activity_observability.locking import (
+    lock_activity_invocation,
+    lock_activity_work_unit,
+)
 
 
 class ConflictError(RuntimeError):
@@ -484,11 +488,7 @@ class ActivityObservabilityService:
         if len(normalized_ids) != len(tuple(trigger_ids)):
             raise ValueError("trigger_ids must not contain duplicates")
         async with self._session_scope() as db:
-            invocation = await db.get(
-                ActivityInvocation, invocation_id, with_for_update=True
-            )
-            if invocation is None:
-                raise ValueError(f"ActivityInvocation not found: {invocation_id}")
+            invocation = await lock_activity_invocation(db, invocation_id)
             if invocation.status not in {"queued", "running"}:
                 raise ConflictError(
                     f"invocation {invocation_id} is terminal: {invocation.status}"
@@ -589,11 +589,7 @@ class ActivityObservabilityService:
             )
 
         async with self._session_scope() as db:
-            invocation = await db.get(
-                ActivityInvocation, invocation_id, with_for_update=True
-            )
-            if invocation is None:
-                raise ValueError(f"ActivityInvocation not found: {invocation_id}")
+            invocation = await lock_activity_invocation(db, invocation_id)
 
             if (
                 normalized_requirement != "detached"
@@ -687,29 +683,7 @@ class ActivityObservabilityService:
             raise ValueError(f"terminal status must be one of: {allowed}")
 
         async with self._session_scope() as db:
-            # Lock the parent first to serialize all transitions for this invocation.
-            work_unit_ref = await db.execute(
-                select(ActivityInvocationWorkUnit.invocation_id).where(
-                    ActivityInvocationWorkUnit.id == work_unit_id
-                )
-            )
-            invocation_id = work_unit_ref.scalar_one_or_none()
-            if invocation_id is None:
-                raise ValueError(
-                    f"ActivityInvocationWorkUnit not found: {work_unit_id}"
-                )
-            invocation = await db.get(
-                ActivityInvocation, invocation_id, with_for_update=True
-            )
-            if invocation is None:
-                raise ValueError(f"ActivityInvocation not found: {invocation_id}")
-            work_unit = await db.get(
-                ActivityInvocationWorkUnit, work_unit_id, with_for_update=True
-            )
-            if work_unit is None:
-                raise ValueError(
-                    f"ActivityInvocationWorkUnit not found: {work_unit_id}"
-                )
+            invocation, work_unit = await lock_activity_work_unit(db, work_unit_id)
 
             if work_unit.status in _WORK_UNIT_TERMINAL_STATUSES:
                 same_payload = (

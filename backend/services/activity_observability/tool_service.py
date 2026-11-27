@@ -39,6 +39,7 @@ from backend.services.activity_observability.context_service import (
 )
 from backend.services.activity_observability.contracts import ALLOWED_MESSAGE_KINDS
 from backend.services.activity_observability.event_service import append_lifecycle_event
+from backend.services.activity_observability.locking import lock_activity_work_unit
 from backend.services.activity_observability.reasoning import (
     REASONING_ENCRYPTED_OPAQUE,
     REASONING_PROVIDER_EXPOSED,
@@ -447,26 +448,7 @@ class ToolService:
 
     @staticmethod
     async def _get_parent_chain(db, work_unit_id: int, thread_id: int | None):
-        invocation_id = (
-            await db.execute(
-                select(ActivityInvocationWorkUnit.invocation_id).where(
-                    ActivityInvocationWorkUnit.id == work_unit_id
-                )
-            )
-        ).scalar_one_or_none()
-        if invocation_id is None:
-            raise ValueError("work unit not found")
-        invocation = await db.get(
-            ActivityInvocation, invocation_id, with_for_update=True
-        )
-        work_unit = await db.get(
-            ActivityInvocationWorkUnit,
-            work_unit_id,
-            with_for_update=True,
-            populate_existing=True,
-        )
-        if work_unit is None:
-            raise ValueError("work unit not found")
+        invocation, work_unit = await lock_activity_work_unit(db, work_unit_id)
         if work_unit.thread_id != thread_id:
             raise ValueError("work unit and thread do not match")
         thread = None
@@ -474,8 +456,6 @@ class ToolService:
             thread = await db.get(ActivityThread, thread_id, with_for_update=True)
             if thread is None or thread.session_id != work_unit.session_id:
                 raise ValueError("invalid work unit thread parent")
-        if invocation is None or invocation.session_id != work_unit.session_id:
-            raise ValueError("invalid work unit invocation parent")
         return work_unit, thread, invocation
 
     async def create_tool_execution(

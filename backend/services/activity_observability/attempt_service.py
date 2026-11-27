@@ -31,6 +31,11 @@ from backend.services.activity_observability.contracts import (
     InvocationContext,
 )
 from backend.services.activity_observability.event_service import append_lifecycle_event
+from backend.services.activity_observability.locking import (
+    lock_activity_invocation,
+    lock_activity_session,
+    lock_activity_work_unit,
+)
 
 TERMINAL_ATTEMPT_STATUSES = frozenset({"completed", "failed", "cancelled"})
 ATTEMPT_STATUSES = frozenset({"running", *TERMINAL_ATTEMPT_STATUSES})
@@ -324,8 +329,10 @@ class AttemptService:
                 invocation.status = "running"
             if invocation.started_at is None:
                 invocation.started_at = now
-        work_unit.current_phase = phase
-        invocation.current_phase = phase
+        if work_unit.status in {"queued", "running"}:
+            work_unit.current_phase = phase
+        if invocation.status in {"queued", "running"}:
+            invocation.current_phase = phase
         session = await db.get(ActivityObservabilitySession, invocation.session_id)
         if session is not None:
             session.last_active_at = now
@@ -368,21 +375,22 @@ class AttemptService:
             _nonempty(values["provider"], f"{name}.provider")
             _nonempty(values["model"], f"{name}.model")
         async with self._session_scope() as db:
-            # Parent-first locking prevents attempts from being attached across
-            # Invocation/Session/Thread chains and serializes attempt allocation.
-            invocation = await db.get(
-                ActivityInvocation, context.invocation_id, with_for_update=True
-            )
+            invocation = await lock_activity_invocation(db, context.invocation_id)
             work_unit = await db.get(
-                ActivityInvocationWorkUnit, context.work_unit_id, with_for_update=True
+                ActivityInvocationWorkUnit,
+                context.work_unit_id,
+                with_for_update=True,
+                populate_existing=True,
             )
-            if invocation is None or work_unit is None:
+            if work_unit is None:
                 raise ValueError("InvocationContext parent does not exist")
             if (
                 work_unit.invocation_id != invocation.id
                 or work_unit.session_id != invocation.session_id
             ):
                 raise ValueError("work unit does not belong to invocation")
+            if work_unit.status not in {"queued", "running"}:
+                raise AttemptConflictError("terminal work unit cannot begin an attempt")
             if context.thread_id != work_unit.thread_id:
                 raise ValueError("InvocationContext thread does not match work unit")
             if purpose == "embedding" and work_unit.purpose != "embedding":
@@ -566,10 +574,29 @@ class AttemptService:
             return attempt
 
     async def _load(self, db: AsyncSession, attempt_id: int) -> ActivityModelAttempt:
-        attempt = await db.get(ActivityModelAttempt, attempt_id, with_for_update=True)
+        attempt = await db.get(
+            ActivityModelAttempt,
+            attempt_id,
+            with_for_update=True,
+            populate_existing=True,
+        )
         if attempt is None:
             raise ValueError(f"ActivityModelAttempt not found: {attempt_id}")
         return attempt
+
+    async def _lock_attempt_parents(
+        self, db: AsyncSession, attempt_id: int
+    ) -> tuple[ActivityInvocation, ActivityInvocationWorkUnit]:
+        work_unit_id = (
+            await db.execute(
+                select(ActivityModelAttempt.work_unit_id).where(
+                    ActivityModelAttempt.id == attempt_id
+                )
+            )
+        ).scalar_one_or_none()
+        if work_unit_id is None:
+            raise ValueError(f"ActivityModelAttempt not found: {attempt_id}")
+        return await lock_activity_work_unit(db, work_unit_id)
 
     @staticmethod
     def _same(current: Any, value: Any) -> bool:
@@ -594,6 +621,25 @@ class AttemptService:
         availability = availability if availability in allowed else "omitted"
         safe_metadata = _safe_reasoning_metadata(provider_event_metadata)
         async with self._session_scope() as db:
+            parent = (
+                await db.execute(
+                    select(
+                        ActivityInvocationWorkUnit.session_id,
+                        ActivityInvocationWorkUnit.invocation_id,
+                        ActivityInvocationWorkUnit.id,
+                    )
+                    .join(
+                        ActivityModelAttempt,
+                        ActivityModelAttempt.work_unit_id
+                        == ActivityInvocationWorkUnit.id,
+                    )
+                    .where(ActivityModelAttempt.id == attempt_id)
+                )
+            ).one_or_none()
+            if parent is None:
+                raise ValueError(f"ActivityModelAttempt not found: {attempt_id}")
+            session_id, invocation_id, work_unit_id = parent
+            await lock_activity_session(db, session_id)
             attempt = await self._load(db, attempt_id)
             if event_type == "reasoning_start" and attempt.reasoning_started_at is None:
                 attempt.reasoning_started_at = utc_now()
@@ -605,19 +651,17 @@ class AttemptService:
                     safe_metadata, separators=(",", ":"), sort_keys=True
                 )
             await db.flush()
-            work_unit = await db.get(ActivityInvocationWorkUnit, attempt.work_unit_id)
-            if work_unit is not None:
-                await append_lifecycle_event(
-                    db,
-                    session_id=work_unit.session_id,
-                    invocation_id=work_unit.invocation_id,
-                    work_unit_id=work_unit.id,
-                    event_type="reasoning_status",
-                    payload={
-                        "attempt_status": attempt.status,
-                        "reasoning_availability": availability,
-                    },
-                )
+            await append_lifecycle_event(
+                db,
+                session_id=session_id,
+                invocation_id=invocation_id,
+                work_unit_id=work_unit_id,
+                event_type="reasoning_status",
+                payload={
+                    "attempt_status": attempt.status,
+                    "reasoning_availability": availability,
+                },
+            )
             await self._finish_owned(db)
             return attempt
 
@@ -662,6 +706,7 @@ class AttemptService:
             # not copy arbitrary nested response objects.
             safe_normalized = _safe_usage_payload(usage)
         async with self._session_scope() as db:
+            invocation, work_unit = await self._lock_attempt_parents(db, attempt_id)
             attempt = await self._load(db, attempt_id)
             values = {
                 "provider_request_id": _safe_identifier(provider_request_id),
@@ -690,40 +735,25 @@ class AttemptService:
             for key, value in values.items():
                 setattr(attempt, key, value)
             self._apply_usage(attempt, safe_raw, safe_normalized)
-            work_unit = await db.get(
-                ActivityInvocationWorkUnit,
-                attempt.work_unit_id,
-                with_for_update=True,
+            await self._set_execution_phase(
+                db, work_unit, invocation, "processing_response"
             )
-            if work_unit is not None:
-                invocation = await db.get(
-                    ActivityInvocation,
-                    work_unit.invocation_id,
-                    with_for_update=True,
-                )
-                if invocation is not None:
-                    await self._set_execution_phase(
-                        db,
-                        work_unit,
-                        invocation,
-                        "processing_response",
-                    )
-                    await append_lifecycle_event(
-                        db,
-                        session_id=invocation.session_id,
-                        invocation_id=invocation.id,
-                        work_unit_id=work_unit.id,
-                        event_type="attempt_completed",
-                        payload={
-                            "status": "completed",
-                            "attempt_status": "completed",
-                            "phase": "processing_response",
-                            "input_tokens": attempt.input_tokens,
-                            "output_tokens": attempt.output_tokens,
-                            "reasoning_tokens": attempt.reasoning_tokens,
-                            "cached_input_tokens": attempt.cached_input_tokens,
-                        },
-                    )
+            await append_lifecycle_event(
+                db,
+                session_id=invocation.session_id,
+                invocation_id=invocation.id,
+                work_unit_id=work_unit.id,
+                event_type="attempt_completed",
+                payload={
+                    "status": "completed",
+                    "attempt_status": "completed",
+                    "phase": "processing_response",
+                    "input_tokens": attempt.input_tokens,
+                    "output_tokens": attempt.output_tokens,
+                    "reasoning_tokens": attempt.reasoning_tokens,
+                    "cached_input_tokens": attempt.cached_input_tokens,
+                },
+            )
             await db.flush()
             await self._finish_owned(db)
             return attempt
@@ -744,6 +774,7 @@ class AttemptService:
         category = _safe_error_category(error, error_category)
         message = _safe_error_message(category, status)
         async with self._session_scope() as db:
+            invocation, work_unit = await self._lock_attempt_parents(db, attempt_id)
             attempt = await self._load(db, attempt_id)
             values = {
                 "error_category": category,
@@ -765,36 +796,16 @@ class AttemptService:
                 attempt.error_category = category
             for key, value in values.items():
                 setattr(attempt, key, value)
-            work_unit = await db.get(
-                ActivityInvocationWorkUnit,
-                attempt.work_unit_id,
-                with_for_update=True,
+            phase = "retry_wait" if retryable else "provider_error"
+            await self._set_execution_phase(db, work_unit, invocation, phase)
+            await append_lifecycle_event(
+                db,
+                session_id=invocation.session_id,
+                invocation_id=invocation.id,
+                work_unit_id=work_unit.id,
+                event_type="attempt_failed",
+                payload={"status": status, "attempt_status": status, "phase": phase},
             )
-            if work_unit is not None:
-                invocation = await db.get(
-                    ActivityInvocation,
-                    work_unit.invocation_id,
-                    with_for_update=True,
-                )
-                if invocation is not None:
-                    await self._set_execution_phase(
-                        db,
-                        work_unit,
-                        invocation,
-                        "retry_wait" if retryable else "provider_error",
-                    )
-                    await append_lifecycle_event(
-                        db,
-                        session_id=invocation.session_id,
-                        invocation_id=invocation.id,
-                        work_unit_id=work_unit.id,
-                        event_type="attempt_failed",
-                        payload={
-                            "status": status,
-                            "attempt_status": status,
-                            "phase": "retry_wait" if retryable else "provider_error",
-                        },
-                    )
             await db.flush()
             await self._finish_owned(db)
             return attempt

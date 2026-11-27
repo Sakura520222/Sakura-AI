@@ -263,14 +263,22 @@ class ContextService:
             raise StaleThreadLeaseError("lease has no expiry")
         return value
 
-    async def _validate_work_unit(
-        self, db: AsyncSession, thread: ActivityThread, work_unit_id: int
-    ) -> ActivityInvocationWorkUnit:
+    async def _lock_work_unit_thread(
+        self, db: AsyncSession, thread_id: int, work_unit_id: int
+    ) -> tuple[ActivityInvocationWorkUnit, ActivityThread]:
         work_unit = await db.get(
-            ActivityInvocationWorkUnit, work_unit_id, with_for_update=True
+            ActivityInvocationWorkUnit,
+            work_unit_id,
+            with_for_update=True,
+            populate_existing=True,
         )
         if work_unit is None:
             raise ValueError(f"ActivityInvocationWorkUnit not found: {work_unit_id}")
+        thread = await db.get(
+            ActivityThread, thread_id, with_for_update=True, populate_existing=True
+        )
+        if thread is None:
+            raise ValueError(f"ActivityThread not found: {thread_id}")
         if (
             work_unit.thread_id != thread.id
             or work_unit.session_id != thread.session_id
@@ -278,7 +286,7 @@ class ContextService:
             raise ValueError(
                 "work unit and thread do not belong to the same session/thread"
             )
-        return work_unit
+        return work_unit, thread
 
     async def _validate_token(
         self,
@@ -324,10 +332,9 @@ class ContextService:
         if duration <= timedelta(0):
             raise ValueError("lease duration must be positive")
         async with self._transaction() as db:
-            thread = await db.get(ActivityThread, thread_id, with_for_update=True)
-            if thread is None:
-                raise ValueError(f"ActivityThread not found: {thread_id}")
-            await self._validate_work_unit(db, thread, work_unit_id)
+            _work_unit, thread = await self._lock_work_unit_thread(
+                db, thread_id, work_unit_id
+            )
             lease = await self._scalar(
                 db,
                 select(ActivityThreadLease)
@@ -418,13 +425,15 @@ class ContextService:
             allowed = ", ".join(sorted(VALID_LEASE_TERMINAL_STATUSES))
             raise ValueError(f"invalid terminal_status; expected one of: {allowed}")
         async with self._transaction() as db:
-            thread = await db.get(ActivityThread, token.thread_id, with_for_update=True)
-            if thread is None:
-                raise StaleThreadLeaseError("thread no longer exists")
+            try:
+                work_unit, thread = await self._lock_work_unit_thread(
+                    db, token.thread_id, token.owner_work_unit_id
+                )
+            except ValueError as exc:
+                raise StaleThreadLeaseError(
+                    "thread lease parent no longer exists"
+                ) from exc
             lease = await self._validate_token(db, thread, token)
-            work_unit = await self._validate_work_unit(
-                db, thread, lease.owner_work_unit_id
-            )
             if terminal_status is not None:
                 work_unit.status = terminal_status
                 work_unit.completed_at = utc_now()
@@ -649,6 +658,25 @@ class ContextService:
             await db.flush()
             return operation
 
+    async def _lock_context_operation(
+        self, db: AsyncSession, operation_id: int
+    ) -> tuple[ActivityContextOperation, ActivityInvocationWorkUnit, ActivityThread]:
+        ref = await db.get(ActivityContextOperation, operation_id)
+        if ref is None:
+            raise ValueError(f"ActivityContextOperation not found: {operation_id}")
+        work_unit, thread = await self._lock_work_unit_thread(
+            db, ref.thread_id, ref.work_unit_id
+        )
+        operation = await db.get(
+            ActivityContextOperation,
+            operation_id,
+            with_for_update=True,
+            populate_existing=True,
+        )
+        if operation is None:
+            raise ValueError(f"ActivityContextOperation not found: {operation_id}")
+        return operation, work_unit, thread
+
     async def complete_operation(
         self,
         operation_id: int,
@@ -665,18 +693,8 @@ class ContextService:
             else (str(summary_artifact_id) if summary_artifact_id is not None else None)
         )
         async with self._transaction() as db:
-            operation = await db.get(
-                ActivityContextOperation, operation_id, with_for_update=True
-            )
-            if operation is None:
-                raise ValueError(f"ActivityContextOperation not found: {operation_id}")
-            thread = await db.get(
-                ActivityThread, operation.thread_id, with_for_update=True
-            )
-            if thread is None:
-                raise ValueError("operation thread no longer exists")
-            work_unit = await self._validate_work_unit(
-                db, thread, operation.work_unit_id
+            operation, work_unit, thread = await self._lock_context_operation(
+                db, operation_id
             )
             if token is not None:
                 await self._validate_token(db, thread, token)
@@ -727,16 +745,9 @@ class ContextService:
         if not error_message:
             raise ValueError("error_message must be non-empty")
         async with self._transaction() as db:
-            operation = await db.get(
-                ActivityContextOperation, operation_id, with_for_update=True
+            operation, _work_unit, thread = await self._lock_context_operation(
+                db, operation_id
             )
-            if operation is None:
-                raise ValueError(f"ActivityContextOperation not found: {operation_id}")
-            thread = await db.get(
-                ActivityThread, operation.thread_id, with_for_update=True
-            )
-            if thread is None:
-                raise ValueError("operation thread no longer exists")
             if token is not None:
                 await self._validate_token(db, thread, token)
             if operation.status == "failed":
@@ -767,17 +778,15 @@ class ContextService:
         if snapshot_kind not in VALID_SNAPSHOT_KINDS:
             raise ValueError(f"unknown snapshot_kind: {snapshot_kind}")
         async with self._transaction() as db:
-            revision = await db.get(
-                ActivityCanonicalContextRevision, revision_id, with_for_update=True
-            )
+            # Snapshots only verify immutable parent identities. The insert's
+            # foreign keys protect those rows without taking exclusive locks.
+            revision = await db.get(ActivityCanonicalContextRevision, revision_id)
             if revision is None:
                 raise ValueError(
                     f"ActivityCanonicalContextRevision not found: {revision_id}"
                 )
             if attempt_id is not None:
-                attempt = await db.get(
-                    ActivityModelAttempt, attempt_id, with_for_update=True
-                )
+                attempt = await db.get(ActivityModelAttempt, attempt_id)
                 if attempt is None:
                     raise ValueError(f"ActivityModelAttempt not found: {attempt_id}")
                 work_unit = await db.get(
@@ -786,9 +795,7 @@ class ContextService:
                 if work_unit is None or work_unit.thread_id != revision.thread_id:
                     raise ValueError("attempt and revision do not share a thread")
             else:
-                operation = await db.get(
-                    ActivityContextOperation, operation_id, with_for_update=True
-                )
+                operation = await db.get(ActivityContextOperation, operation_id)
                 if operation is None:
                     raise ValueError(
                         f"ActivityContextOperation not found: {operation_id}"
@@ -833,10 +840,9 @@ class ContextService:
         payload.pop("reasoning_content", None)
         payload.pop("reasoning", None)
         async with self._transaction() as db:
-            thread = await db.get(ActivityThread, thread_id, with_for_update=True)
-            if thread is None:
-                raise ValueError(f"ActivityThread not found: {thread_id}")
-            work_unit = await self._validate_work_unit(db, thread, work_unit_id)
+            work_unit, _thread = await self._lock_work_unit_thread(
+                db, thread_id, work_unit_id
+            )
             revision = await db.get(ActivityCanonicalContextRevision, revision_id)
             if revision is None or revision.thread_id != thread_id:
                 raise ValueError("message revision does not belong to thread")
