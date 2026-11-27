@@ -270,12 +270,31 @@ class _WorkspaceResponse:
                 pending.fragments.append(value)
             pending.input_done = True
 
+    def _matches_tool_declarations(self, tools: object, tool_choice: object) -> bool:
+        if not isinstance(tools, list):
+            return False
+        if not tools or canonical(tools) == canonical(self._declarations):
+            return True
+        # A gateway may advertise its built-in image tool even when the echoed
+        # selection explicitly excludes it. Only the native declarations are
+        # forwarded, and streamed items still have to match an admitted tool.
+        trailing = tools[-1]
+        return (
+            tool_choice == self._provider_tool_choice
+            and len(tools) == len(self._declarations) + 1
+            and isinstance(trailing, dict)
+            and trailing.get("type") == "image_generation"
+            and trailing.get("name") is None
+            and "parameters" not in trailing
+            and canonical(tools[:-1]) == canonical(self._declarations)
+        )
+
     def _check_response(self, response: object, *, complete: bool) -> None:
         if not isinstance(response, dict):
             raise CodexResponsesRejected("Workspace Responses body is invalid")
         tools, output = response.get("tools", []), response.get("output", [])
         if (
-            (tools != [] and canonical(tools) != canonical(self._declarations))
+            not self._matches_tool_declarations(tools, response.get("tool_choice"))
             or (
                 "tool_choice" in response
                 and response["tool_choice"] != self._provider_tool_choice

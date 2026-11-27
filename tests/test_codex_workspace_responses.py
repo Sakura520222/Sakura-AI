@@ -42,6 +42,7 @@ TOOL = {
     "parameters": {"type": "object"},
     "strict": False,
 }
+GATEWAY_IMAGE_TOOL = {"type": "image_generation", "size": "auto"}
 CALL = {
     "type": "function_call",
     "id": "fc_workspace",
@@ -312,7 +313,11 @@ async def test_workspace_reviewer_and_continuation_each_settle_and_never_resend(
                 events(
                     ordinal,
                     tools=[
-                        {**tool, "output_schema": None} for tool in projected["tools"]
+                        *(
+                            {**tool, "output_schema": None}
+                            for tool in projected["tools"]
+                        ),
+                        GATEWAY_IMAGE_TOOL,
                     ],
                     tool_choice=projected["tool_choice"],
                 )
@@ -429,10 +434,16 @@ async def test_unverified_workspace_tool_frames_never_reach_the_native_executor(
     "changes",
     [
         {"tools": [{**TOOL, "output_schema": {"type": "string"}}]},
-        {"tools": [TOOL, {"type": "image_generation"}]},
+        {"tools": [TOOL, {"type": "web_search"}]},
+        {"tools": [TOOL, GATEWAY_IMAGE_TOOL], "tool_choice": None},
         {"tool_choice": "auto"},
     ],
-    ids=["unrequested-schema", "provider-added-tool", "unrestricted-choice"],
+    ids=[
+        "unrequested-schema",
+        "provider-added-tool",
+        "unverified-image-tool",
+        "unrestricted-choice",
+    ],
 )
 async def test_workspace_rejects_changes_to_the_provider_tool_scope(
     sql_runtime, changes
@@ -462,3 +473,39 @@ async def test_workspace_rejects_changes_to_the_provider_tool_scope(
                 await relay().forward(0, request(), client=client, emit=publish)
 
     assert emitted == []
+
+
+@pytest.mark.asyncio
+async def test_workspace_does_not_forward_an_image_tool_item(sql_runtime):
+    await _price(sql_runtime)
+    emitted = []
+
+    def upstream(incoming):
+        request_body = json.loads(incoming.content)
+        created = next(
+            events(
+                0,
+                tools=[*request_body["tools"], GATEWAY_IMAGE_TOOL],
+                tool_choice=request_body["tool_choice"],
+            )
+        )
+        image_item = {
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": {"id": "ig_fixture", "type": "image_generation_call"},
+        }
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            stream=_Stream([created, image_item]),
+        )
+
+    async def publish(event):
+        emitted.append(event["type"])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        with bind_billing_context(_CONTEXT):
+            with pytest.raises(CodexResponsesRejected, match="workspace tool identity"):
+                await relay().forward(0, request(), client=client, emit=publish)
+
+    assert emitted == ["response.created"]
