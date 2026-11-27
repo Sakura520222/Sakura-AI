@@ -177,7 +177,6 @@ WebUI「配置管理 → 备份」支持按节导出/恢复 `app_config`：
 | WebUI「AI 配置」 | 每模型上下文窗口 | 按模型设置；自动压缩策略同页配置 |
 | WebUI「AI 配置」 | `enable_context_compression` | 自动压缩开关 |
 | WebUI「AI 配置」 | `context_compression_threshold` | 压缩触发阈值 |
-| WebUI 配置管理 | `enable_ai_tools` | AI 工具开关 |
 | —（无上限） | `context_enhancement.max_tool_iterations`（已移除） | PR 审查工具循环不设轮次上限，依赖模型自然停止 |
 | WebUI 配置管理 | `web_search_provider` | `duckduckgo`（免费，使用 `duckduckgo-search`）/ `tavily`（高级） |
 | WebUI 审查策略 | `context_enhancement.search_in_files` | 跨文件搜索：GitHub Search API 优先策略、上下文行数、最大结果数 |

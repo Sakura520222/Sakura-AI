@@ -152,6 +152,7 @@ async def test_unconfigured_secondary_model_roles_show_their_effective_defaults(
 @pytest.mark.asyncio
 async def test_retired_task_config_is_not_editable(config_db):
     from backend.core.config import RETIRED_CORE_TASK_CONFIG_KEYS, Settings
+    from backend.services.section_config_service import SectionConfigValidationError
 
     assert RETIRED_CORE_TASK_CONFIG_KEYS.isdisjoint(Settings.model_fields)
     service = ConfigCenterService()
@@ -159,8 +160,14 @@ async def test_retired_task_config_is_not_editable(config_db):
         visible = {item["id"] for item in await service.describe(db, ADMIN)}
         for key in RETIRED_CORE_TASK_CONFIG_KEYS:
             assert f"global/{key}" not in visible
+        assert "section/strategy.context_enhancement/enable_ai_tools" not in visible
         with pytest.raises(ConfigError, match="unknown_field"):
             await service.save_app_updates(db, {"enable_auto_review": False})
+        with pytest.raises(SectionConfigValidationError) as error:
+            await service.save_section(
+                db, "strategy.context_enhancement", {"enable_ai_tools": False}
+            )
+        assert error.value.code == "unknown_field"
 
 
 @pytest.mark.asyncio
@@ -710,7 +717,7 @@ async def test_two_sessions_and_aba_reset_keep_durable_versions(config_db):
         ("global/web_search_provider", "invalid"),
         ("global/service_execution_lease_seconds", float("inf")),
         ("section/strategy.file_filters/code_extensions", [1]),
-        ("section/strategy.context_enhancement/enable_ai_tools", 1),
+        ("section/strategy.context_enhancement/enable_project_structure", 1),
     ],
 )
 @pytest.mark.asyncio

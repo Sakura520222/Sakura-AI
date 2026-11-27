@@ -191,7 +191,6 @@ coverage limitations in the summary without inventing findings.
         # 项目结构最大文件数
         "max_structure_files": 1000,
         # 是否启用 AI 函数工具（让 AI 自主查看文件）
-        "enable_ai_tools": True,
         # 单个文件最大读取大小（字节），500KB
         "max_file_size": 500000,
         # deep 策略下包含的最大文件数（按变更量排序取前 N 个）

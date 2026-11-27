@@ -173,9 +173,6 @@ class Settings(BaseSettings):
     # 审查策略配置
     batch_size: int = 20
 
-    # AI工具配置
-    enable_ai_tools: bool = True
-
     # 活动可观测性可靠投递配置
     activity_cursor_signing_secret: str = Field(
         "",
@@ -1141,6 +1138,7 @@ RETIRED_CORE_TASK_CONFIG_KEYS = frozenset(
     {
         "enable_auto_review",
         "enable_issue_analysis",
+        "enable_ai_tools",
         "agent_team_enabled",
         "max_concurrent_reviews",
         "max_concurrent_issues",

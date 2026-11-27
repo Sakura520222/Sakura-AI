@@ -338,7 +338,6 @@ def _validate_file_filters(data: dict) -> None:
 # context_enhancement 中 WebUI 表单可编辑的字段（等价迁移旧表单校验：
 # 类型检查；不设数值上下限）。sakura_memory / ci_failure_injection 等
 # 运行时开关不由表单编辑，交由运行时容错，不做结构强校验。
-_CE_BOOL_FIELDS = ("enable_project_structure", "enable_ai_tools")
 _CE_INT_FIELDS = (
     "max_structure_files",
     "max_file_size",
@@ -352,9 +351,14 @@ _CE_INT_FIELDS = (
 
 def _validate_context_enhancement(data: dict) -> None:
     """上下文增强：布尔/数值字段类型校验（存在时）。"""
-    for field in _CE_BOOL_FIELDS:
-        if field in data:
-            _validate_bool(data[field], f"context_enhancement.{field}")
+    if "enable_ai_tools" in data:
+        raise _error(
+            "context_enhancement.enable_ai_tools", "包含不支持的字段", "unknown_field"
+        )
+    if "enable_project_structure" in data:
+        _validate_bool(
+            data["enable_project_structure"], "context_enhancement.enable_project_structure"
+        )
     for field in _CE_INT_FIELDS:
         if field in data:
             _validate_int(data[field], f"context_enhancement.{field}")

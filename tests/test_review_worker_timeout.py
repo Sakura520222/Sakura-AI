@@ -980,7 +980,6 @@ async def test_incremental_review_restores_messages_and_passes_pending_callback(
         "enable_rag": settings.enable_rag,
         "enable_pr_summary": settings.enable_pr_summary,
         "enable_pr_dependency_graph": settings.enable_pr_dependency_graph,
-        "enable_ai_tools": getattr(settings, "enable_ai_tools", True),
         "enable_pr_issue_linking": getattr(
             settings,
             "enable_pr_issue_linking",
@@ -996,7 +995,6 @@ async def test_incremental_review_restores_messages_and_passes_pending_callback(
     settings.enable_rag = False
     settings.enable_pr_summary = False
     settings.enable_pr_dependency_graph = False
-    settings.enable_ai_tools = True
     monkeypatch.setattr(
         review_worker,
         "get_sakura_memory_config",
@@ -1195,7 +1193,6 @@ async def test_incremental_review_migrates_check_run_to_new_head(
         "enable_rag": settings.enable_rag,
         "enable_pr_summary": settings.enable_pr_summary,
         "enable_pr_dependency_graph": settings.enable_pr_dependency_graph,
-        "enable_ai_tools": getattr(settings, "enable_ai_tools", True),
         "enable_pr_issue_linking": getattr(settings, "enable_pr_issue_linking", False),
         "enable_semantic_issue_linking": getattr(
             settings, "enable_semantic_issue_linking", False
@@ -1205,7 +1202,6 @@ async def test_incremental_review_migrates_check_run_to_new_head(
     settings.enable_rag = False
     settings.enable_pr_summary = False
     settings.enable_pr_dependency_graph = False
-    settings.enable_ai_tools = True
     monkeypatch.setattr(
         review_worker,
         "get_sakura_memory_config",
@@ -1436,7 +1432,6 @@ async def test_review_record_created_before_code_indexing(monkeypatch):
         "enable_rag": settings.enable_rag,
         "enable_pr_summary": settings.enable_pr_summary,
         "enable_pr_dependency_graph": settings.enable_pr_dependency_graph,
-        "enable_ai_tools": getattr(settings, "enable_ai_tools", True),
         "enable_pr_issue_linking": getattr(settings, "enable_pr_issue_linking", False),
         "enable_semantic_issue_linking": getattr(
             settings, "enable_semantic_issue_linking", False
@@ -1447,7 +1442,6 @@ async def test_review_record_created_before_code_indexing(monkeypatch):
     settings.enable_rag = False
     settings.enable_pr_summary = False
     settings.enable_pr_dependency_graph = False
-    settings.enable_ai_tools = True
     monkeypatch.setattr(
         review_worker,
         "get_sakura_memory_config",
@@ -1764,7 +1758,7 @@ def pr_relation_runtime_worker(monkeypatch):
     worker.ai_reviewer = SimpleNamespace(
         _refresh_ai_clients=lambda: None,
         api_client=None,
-        review_pr=AsyncMock(
+        review_pr_with_tools=AsyncMock(
             side_effect=ReviewCancelledError("stop after main call starts")
         ),
     )
@@ -1793,7 +1787,6 @@ def pr_relation_runtime_worker(monkeypatch):
         "enable_pr_summary",
         "enable_pr_dependency_graph",
         "enable_pr_issue_linking",
-        "enable_ai_tools",
     ):
         monkeypatch.setattr(review_worker.settings, key, False)
     monkeypatch.setattr(
@@ -1842,7 +1835,7 @@ async def test_actual_worker_fresh_optional_config_failure_reaches_main_review(
     inference = AsyncMock()
     monkeypatch.setattr(pr_link_sync, "PRRelationSyncService", inference)
     await worker.process_review_task(info)
-    worker.ai_reviewer.review_pr.assert_awaited_once()
+    worker.ai_reviewer.review_pr_with_tools.assert_awaited_once()
     inference.assert_not_called()
     assert context["pr_issue_relation_status"] == "configuration:RuntimeError"
     assert PRStatus.FAILED not in [
@@ -1878,7 +1871,7 @@ async def test_actual_worker_relation_event_cancellation_persists_cancelled(
     statuses = [call.args[1] for call in worker._update_review_status.await_args_list]
     assert PRStatus.CANCELLED in statuses
     assert PRStatus.FAILED not in statuses
-    worker.ai_reviewer.review_pr.assert_not_awaited()
+    worker.ai_reviewer.review_pr_with_tools.assert_not_awaited()
     worker.comment_service.delete_placeholder_comment.assert_awaited_once()
     assert execution.finish_calls == [("cancelled", None)]
 
@@ -1984,7 +1977,7 @@ async def test_actual_worker_task_cancel_survives_failed_drained_relation_edit(
         if not task.done():
             await task
     rollback.assert_awaited_once()
-    worker.ai_reviewer.review_pr.assert_not_awaited()
+    worker.ai_reviewer.review_pr_with_tools.assert_not_awaited()
     assert execution.finish_calls == [("cancelled", None)]
 
 
@@ -2011,7 +2004,7 @@ async def test_actual_worker_optional_policy_preserves_cancellation(
             await task
     else:
         await task
-    worker.ai_reviewer.review_pr.assert_not_awaited()
+    worker.ai_reviewer.review_pr_with_tools.assert_not_awaited()
     assert execution.finish_calls == [("cancelled", None)]
     statuses = [call.args[1] for call in worker._update_review_status.await_args_list]
     if mode == "domain":
@@ -2048,7 +2041,7 @@ async def test_actual_worker_preserves_old_candidate_links_and_continues_main_re
     )
     await worker.process_review_task(info)
     assert context["pr_issue_relation_status"] == failure
-    worker.ai_reviewer.review_pr.assert_awaited_once()
+    worker.ai_reviewer.review_pr_with_tools.assert_awaited_once()
     assert PRStatus.FAILED not in [
         call.args[1] for call in worker._update_review_status.await_args_list
     ]

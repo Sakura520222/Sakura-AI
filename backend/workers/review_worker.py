@@ -1444,43 +1444,25 @@ class ReviewWorker:
                             exc,
                         )
 
-                # 根据配置决定是否使用AI工具
-                enable_tools = (
-                    settings.enable_ai_tools
-                    if hasattr(settings, "enable_ai_tools")
-                    else True
-                )
-
                 async def run_primary_review():
                     await attach_code_review(evidence, pr_info)
-                    if enable_tools:
-                        logger.info(f"[{task_id}] 使用AI工具驱动模式进行审查")
-                        return await self.ai_reviewer.review_pr_with_tools(
+                    return await self.ai_reviewer.review_pr_with_tools(
                             context,
                             analysis.strategy,
-                            repo,
-                            pr,
-                            event_callback=_review_event_callback,
-                            pending_user_message_callback=(
-                                _pending_incremental_message
-                                if analysis.is_incremental
-                                else None
-                            ),
-                            initial_messages=initial_messages or None,
+                        repo,
+                        pr,
+                        event_callback=_review_event_callback,
+                        pending_user_message_callback=(
+                            _pending_incremental_message
+                            if analysis.is_incremental
+                            else None
+                        ),
+                        initial_messages=initial_messages or None,
                             cancel_event=self._cancel_events.get(task_key),
                             invocation_context=execution.invocation_context,
                             observer=execution.observer,
                             publication_coordinator=execution.publication_coordinator,
-                            head_evidence=lambda: evidence,
-                        )
-                    logger.info("[{}] 使用标准模式进行审查", task_id)
-                    return await self.ai_reviewer.review_pr(
-                            context,
-                            analysis.strategy,
-                            cancel_event=self._cancel_events.get(task_key),
-                            invocation_context=execution.invocation_context,
-                            observer=execution.observer,
-                            publication_coordinator=execution.publication_coordinator,
+                        head_evidence=lambda: evidence,
                     )
 
                 tasks = [run_primary_review()]
@@ -1649,8 +1631,7 @@ class ReviewWorker:
                     )
                     check_run_stages.append("reporting")
                     # Analysis Check 定格（success）：进入 reporting 即审查分析完成。
-                    # 仅工具模式（有 progress 快照）才 finalize；标准模式无 Analysis Check，
-                    # 避免误建一个空壳 completed Analysis。
+                    # 仅在收到过进度快照时结束 Analysis Check。
                     if last_analysis_snapshot is not None:
                         _elapsed = time.monotonic() - analysis_start_ts
                         _base = last_analysis_snapshot

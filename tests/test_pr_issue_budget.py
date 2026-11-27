@@ -486,7 +486,7 @@ async def test_actual_worker_continues_main_review_after_optional_budget_failure
     )
     await worker.process_review_task(info)
     assert context["pr_issue_relation_status"] == failure
-    worker.ai_reviewer.review_pr.assert_awaited_once()
+    worker.ai_reviewer.review_pr_with_tools.assert_awaited_once()
     call.assert_not_awaited()
     assert_old_state(pr, session)
 
