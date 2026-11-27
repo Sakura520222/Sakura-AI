@@ -50,6 +50,9 @@ _TOOL_EVENTS = {
     "response.custom_tool_call_input.delta": ("custom_tool_call", False),
     "response.custom_tool_call_input.done": ("custom_tool_call", True),
 }
+_RESPONSE_EVENTS = frozenset(
+    {"response.created", "response.in_progress", "response.completed"}
+)
 _HELD_BYTES = 1024 * 1024
 WorkspaceUsageHandler = Callable[[str, UnifiedUsage | None], Awaitable[None]]
 
@@ -139,6 +142,18 @@ class _WorkspaceResponse:
             _patch_function(tool) if tool["name"] == "apply_patch" else tool
             for tool in tools
         ]
+        self._provider_tool_choice = (
+            {
+                "type": "allowed_tools",
+                "mode": "auto",
+                "tools": [
+                    {"type": tool["type"], "name": tool["name"]}
+                    for tool in self._declarations
+                ],
+            }
+            if self._declarations
+            else "none"
+        )
         self._names = frozenset(tool["name"] for tool in tools)
         self._previous_calls = previous_calls
         self._items: dict[int, _ToolItem] = {}
@@ -150,6 +165,7 @@ class _WorkspaceResponse:
         return {
             **body,
             "tools": self._declarations,
+            "tool_choice": self._provider_tool_choice,
             "input": [_provider_input(item) for item in body["input"]],
         }
 
@@ -169,7 +185,7 @@ class _WorkspaceResponse:
                 raise CodexResponsesRejected(
                     "Workspace response content is not supported"
                 )
-        elif kind in {"response.created", "response.completed"}:
+        elif kind in _RESPONSE_EVENTS:
             self._check_response(
                 event.get("response"), complete=kind == "response.completed"
             )
@@ -260,6 +276,10 @@ class _WorkspaceResponse:
         tools, output = response.get("tools", []), response.get("output", [])
         if (
             (tools != [] and canonical(tools) != canonical(self._declarations))
+            or (
+                "tool_choice" in response
+                and response["tool_choice"] != self._provider_tool_choice
+            )
             or not isinstance(output, list)
             or "attachments" in response
             or (not complete and output)
@@ -323,10 +343,12 @@ class _WorkspaceResponse:
                     "input": _patch_text(event["arguments"]),
                     "name": "apply_patch",
                 }
-        if kind in {"response.created", "response.completed"}:
+        if kind in _RESPONSE_EVENTS:
             response = event["response"].copy()
             if response.get("tools"):
                 response["tools"] = self._native_tools
+            if "tool_choice" in response:
+                response["tool_choice"] = "auto"
             if response.get("output"):
                 response["output"] = [
                     _native_item(item, complete=True) for item in response["output"]

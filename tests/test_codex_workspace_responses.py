@@ -200,7 +200,7 @@ async def test_broker_exposes_only_an_admitted_workspace_stream_replacement(stee
             await successor
 
 
-def events(ordinal, *, corrupt=False, call=CALL, tools=None):
+def events(ordinal, *, corrupt=False, call=CALL, tools=None, tool_choice=None):
     root = {
         "model": MODEL,
         "id": f"resp-{ordinal}",
@@ -209,7 +209,11 @@ def events(ordinal, *, corrupt=False, call=CALL, tools=None):
     }
     if tools is not None:
         root["tools"] = tools
+    if tool_choice is not None:
+        root["tool_choice"] = tool_choice
     yield {"type": "response.created", "response": root}
+    if tool_choice is not None:
+        yield {"type": "response.in_progress", "response": root}
     if ordinal == 0:
         position = {"output_index": 0}
         yield {
@@ -287,6 +291,11 @@ async def test_workspace_reviewer_and_continuation_each_settle_and_never_resend(
         ordinal = len(routed)
         projected = json.loads(incoming.content)
         assert projected["tools"] == [TOOL]
+        assert projected["tool_choice"] == {
+            "type": "allowed_tools",
+            "mode": "auto",
+            "tools": [{"type": "function", "name": "exec_command"}],
+        }
         assert (
             "client_metadata" not in projected and "prompt_cache_key" not in projected
         )
@@ -305,6 +314,7 @@ async def test_workspace_reviewer_and_continuation_each_settle_and_never_resend(
                     tools=[
                         {**tool, "output_schema": None} for tool in projected["tools"]
                     ],
+                    tool_choice=projected["tool_choice"],
                 )
             ),
         )
@@ -312,6 +322,7 @@ async def test_workspace_reviewer_and_continuation_each_settle_and_never_resend(
     async def publish(event):
         if "response" in event:
             assert event["response"]["tools"] == [TOOL]
+            assert event["response"]["tool_choice"] == "auto"
         if event.get("item", {}).get("type") == "function_call":
             with Session(engine) as db:
                 assert (
@@ -354,6 +365,7 @@ async def test_workspace_reviewer_and_continuation_each_settle_and_never_resend(
         and routed[2]["input"][-1]["type"] == "function_call_output"
     )
     assert len(routed) == emitted.count("response.completed") == 3
+    assert emitted.count("response.in_progress") == 3
     assert progress
     async with factory() as db:
         await BillingService(db).finish_operation(_CONTEXT.operation_id, "completed")
@@ -413,18 +425,32 @@ async def test_unverified_workspace_tool_frames_never_reach_the_native_executor(
 
 
 @pytest.mark.asyncio
-async def test_workspace_rejects_an_unsolicited_tool_output_schema(sql_runtime):
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"tools": [{**TOOL, "output_schema": {"type": "string"}}]},
+        {"tools": [TOOL, {"type": "image_generation"}]},
+        {"tool_choice": "auto"},
+    ],
+    ids=["unrequested-schema", "provider-added-tool", "unrestricted-choice"],
+)
+async def test_workspace_rejects_changes_to_the_provider_tool_scope(
+    sql_runtime, changes
+):
     await _price(sql_runtime)
     emitted = []
 
     def upstream(incoming):
-        tools = json.loads(incoming.content)["tools"]
+        request_body = json.loads(incoming.content)
+        echoed = {
+            "tools": request_body["tools"],
+            "tool_choice": request_body["tool_choice"],
+            **changes,
+        }
         return httpx.Response(
             200,
             headers={"Content-Type": "text/event-stream"},
-            stream=_Stream(
-                events(0, tools=[{**tools[0], "output_schema": {"type": "string"}}])
-            ),
+            stream=_Stream(events(0, **echoed)),
         )
 
     async def publish(event):
