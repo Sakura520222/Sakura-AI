@@ -645,8 +645,6 @@ class Settings(BaseSettings):
     issue_suggest_milestones: bool = True
     protocol_repair_max_attempts: int = 3
     issue_max_files_per_analysis: int = 500
-    issue_price_per_1k_prompt: float = 0.0
-    issue_price_per_1k_completion: float = 0.0
     # Module A: 向量存储元数据增强
     issue_vector_store_rich_metadata: bool = True
     issue_corpus_freshness_seconds: int = 60
@@ -678,8 +676,6 @@ class Settings(BaseSettings):
     )
 
     # ========== PR 审查价格配置 ==========
-    review_price_per_1k_prompt: float = 0.0
-    review_price_per_1k_completion: float = 0.0
 
     # ========== Web 搜索配置 ==========
     web_search_enabled: bool = True  # 是否启用 Web 搜索工具

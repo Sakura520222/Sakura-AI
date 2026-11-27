@@ -31,26 +31,22 @@ def usage(prompt=1000, completion=200):
 def totals(engine):
     with Session(engine) as db:
         task = db.get(models.AgentTeamTask, 1)
-        return task.prompt_tokens, task.completion_tokens, task.estimated_cost
+        return task.prompt_tokens, task.completion_tokens
 
 
 @pytest.mark.asyncio
 async def test_receipt_retry_preserves_existing_totals_and_rolls_back_together(
     persistence, monkeypatch
 ):
-    from backend.core.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "review_price_per_1k_prompt", 1.0)
-    monkeypatch.setattr(get_settings(), "review_price_per_1k_completion", 2.0)
     checkpoint, engine = persistence
     parent = await checkpoint.create_session(1, "agent")
     with Session(engine) as db:
         task = db.get(models.AgentTeamTask, 1)
-        task.prompt_tokens, task.completion_tokens, task.estimated_cost = 77, 33, 15
+        task.prompt_tokens, task.completion_tokens = 77, 33
         db.commit()
     await checkpoint.record_usage(parent.id, "request-1", usage())
     first = totals(engine)
-    assert first == (1077, 233, 155)
+    assert first == (1077, 233)
     await checkpoint.record_usage(parent.id, "request-1", usage())
     assert totals(engine) == first
 
@@ -67,7 +63,7 @@ async def test_receipt_retry_preserves_existing_totals_and_rolls_back_together(
     assert totals(engine) == first
     monkeypatch.setattr(adapter, "commit", original)
     await checkpoint.record_usage(parent.id, "request-2", usage(4, 5))
-    assert totals(engine)[:2] == (1081, 238)
+    assert totals(engine) == (1081, 238)
     with Session(engine) as db:
         assert len(db.scalars(select(models.AgentTeamUsage)).all()) == 2
 
@@ -88,10 +84,10 @@ async def test_uncertain_successful_commit_retry_does_not_repeat_increment(
     monkeypatch.setattr(adapter, "commit", committed_but_disconnected)
     with pytest.raises(RuntimeError, match="after commit"):
         await checkpoint.record_usage(parent.id, "uncertain", usage(41, 13))
-    assert totals(engine)[:2] == (41, 13)
+    assert totals(engine) == (41, 13)
     monkeypatch.setattr(adapter, "commit", original)
     await checkpoint.record_usage(parent.id, "uncertain", usage(41, 13))
-    assert totals(engine)[:2] == (41, 13)
+    assert totals(engine) == (41, 13)
     with Session(engine) as db:
         assert len(db.scalars(select(models.AgentTeamUsage)).all()) == 1
 
@@ -113,7 +109,7 @@ async def test_usage_durable_before_tools_and_resume_does_not_double_count(
     agent = runtime.FullStackExpertAgent(tmp_path, service, checkpoint, parent.id)
     result = await agent.execute("title", "summary")
     assert result.success
-    assert totals(engine)[:2] == (17, 9)
+    assert totals(engine) == (17, 9)
     resumed = runtime.FullStackExpertAgent(
         tmp_path,
         service,
@@ -124,7 +120,7 @@ async def test_usage_durable_before_tools_and_resume_does_not_double_count(
     result = await resumed.execute("title", "summary")
     assert result.success
     assert (result.prompt_tokens, result.completion_tokens) == (17, 9)
-    assert totals(engine)[:2] == (17, 9)
+    assert totals(engine) == (17, 9)
 
 
 @pytest.mark.asyncio
@@ -164,7 +160,7 @@ async def test_parent_recovers_child_usage_in_any_state_and_iterations_add_once(
     iteration = await resumed.create_session(2, "agent")
     await resumed.record_usage(iteration.id, "iteration-request", usage(7, 3))
     assert await resumed.load_usage(iteration.id) == (7, 3)
-    assert totals(engine)[:2] == (37, 9)
+    assert totals(engine) == (37, 9)
 
 
 @pytest.mark.asyncio
@@ -176,9 +172,7 @@ async def test_worker_state_updates_cannot_overwrite_durable_usage(persistence):
     await checkpoint.record_usage(parent.id, "request", usage(1000, 200))
     before = totals(engine)
     worker = AgentTeamWorker()
-    await worker._update_task(
-        1, prompt_tokens=5, completion_tokens=6, estimated_cost=999
-    )
+    await worker._update_task(1, prompt_tokens=5, completion_tokens=6)
     assert totals(engine) == before
 
 
@@ -195,7 +189,7 @@ async def test_missing_and_partially_reported_usage_never_estimated(persistence)
         reported_fields={"output_tokens"},
     )
     await checkpoint.record_usage(parent.id, "partial", partial)
-    assert totals(engine)[:2] == (0, 7)
+    assert totals(engine) == (0, 7)
     with Session(engine) as db:
         assert db.get(models.AgentTeamUsage, "absent").prompt_tokens is None
         assert db.get(models.AgentTeamUsage, "partial").prompt_tokens is None
@@ -230,7 +224,7 @@ async def test_failed_usage_commit_prevents_model_selected_write(
     with pytest.raises(RuntimeError, match="usage persistence failed"):
         await agent.execute("title", "summary")
     assert not (tmp_path / "written.txt").exists()
-    assert totals(engine)[:2] == (0, 0)
+    assert totals(engine) == (0, 0)
     with Session(engine) as db:
         assert not db.scalars(select(models.AgentTeamUsage)).all()
 
@@ -272,7 +266,7 @@ async def test_cancel_during_usage_commit_drains_receipt_and_reports_known_work(
         await running
     assert running.cancelled()
     assert await checkpoint.load_usage(parent.id) == (13, 5)
-    assert totals(engine)[:2] == (13, 5)
+    assert totals(engine) == (13, 5)
     assert not (tmp_path / "written.txt").exists()
 
 
@@ -306,7 +300,7 @@ async def test_parent_runtime_aggregates_already_finished_child_without_replayin
     assert result.success
     assert len(requests) == 1
     assert (result.prompt_tokens, result.completion_tokens) == (17, 10)
-    assert totals(engine)[:2] == (17, 10)
+    assert totals(engine) == (17, 10)
 
 
 @pytest.mark.asyncio
@@ -332,7 +326,7 @@ async def test_failed_provider_after_known_work_keeps_usage(
     )
     with pytest.raises(RuntimeError, match="provider unavailable"):
         await agent.execute("parent", "task")
-    assert totals(engine)[:2] == (19, 6)
+    assert totals(engine) == (19, 6)
 
 
 @pytest.mark.asyncio
@@ -345,7 +339,7 @@ async def test_receipts_validate_task_ownership_and_replay_identity(persistence)
     await checkpoint.record_usage(parent.id, "stable", usage(8, 2))
     with pytest.raises(ValueError, match="changed"):
         await checkpoint.record_usage(parent.id, "stable", usage(9, 2))
-    assert totals(engine)[:2] == (8, 2)
+    assert totals(engine) == (8, 2)
 
 
 @pytest.mark.asyncio
@@ -385,28 +379,10 @@ async def test_child_runtime_preserves_prior_usage_through_termination(
         assert result["result"]["outcome"] == ending
         assert result["result"]["prompt_tokens"] == 29
         assert result["result"]["completion_tokens"] == 11
-        assert totals(engine)[:2] == (29, 11)
+        assert totals(engine) == (29, 11)
         assert await checkpoint.load_usage(parent_id) == (29, 11)
     finally:
         await manager.close()
-
-
-@pytest.mark.asyncio
-async def test_pr_accounting_reads_latest_receipts_instead_of_adding_result_again(
-    persistence,
-):
-    from backend.workers.agent_team_worker import AgentTeamWorker
-
-    checkpoint, engine = persistence
-    worker = AgentTeamWorker()
-    old_snapshot = await worker._load_task(1)
-    parent = await checkpoint.create_session(1, "agent")
-    await checkpoint.record_usage(parent.id, "once", usage(31, 12))
-    outcome = SimpleNamespace(iterations=1, prompt_tokens=31, completion_tokens=12)
-    for _ in range(2):
-        counts = await worker._accumulate_iteration_cost(old_snapshot, outcome)
-        assert counts[:3] == (1, 31, 12)
-    assert totals(engine)[:2] == (31, 12)
 
 
 @pytest.mark.asyncio
@@ -427,7 +403,7 @@ async def test_summary_usage_commits_before_audit_and_main_request(
     async def reported_chat(*args, **kwargs):
         request = args[-1]
         if "compress" not in (request.messages[0].content or "").lower():
-            assert totals(engine)[:2] == (8, 4)
+            assert totals(engine) == (8, 4)
             assert any(
                 "context_compaction" in m.get("metadata", {})
                 for m in await checkpoint.load_messages(parent.id)
@@ -455,7 +431,7 @@ async def test_summary_usage_commits_before_audit_and_main_request(
             receipts = db.scalars(select(models.AgentTeamUsage)).all()
             assert len(receipts) == 1
             assert receipts[0].prompt_tokens == 8
-        assert totals(engine)[:2] == (8, 4)
+        assert totals(engine) == (8, 4)
         assert any(
             "context_compaction" in m.get("metadata", {})
             for m in await checkpoint.load_messages(parent.id)
@@ -516,7 +492,7 @@ async def test_summary_receipt_failure_aborts_inner_client_before_main_request(
             error.value.__context__
         )
         assert provider.main_calls == (1 if path in {"overflow", "fallback"} else 0)
-        assert totals(engine)[:2] == (0, 0)
+        assert totals(engine) == (0, 0)
     finally:
         await client.aclose()
         await compressor.aclose()
@@ -603,7 +579,7 @@ async def test_fullstack_accounts_for_summary_and_main_responses_once(
             8 * len(provider.requests),
             4 * len(provider.requests),
         )
-        assert totals(engine)[:2] == (result.prompt_tokens, result.completion_tokens)
+        assert totals(engine) == (result.prompt_tokens, result.completion_tokens)
     finally:
         for client in clients:
             await client.aclose()

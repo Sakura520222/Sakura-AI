@@ -109,7 +109,6 @@ async def get_stats(
     module_stats = await fetch_module_token_stats(db, module_scope_user)
     total_prompt = module_stats["total_prompt"]
     total_completion = module_stats["total_completion"]
-    total_cost = module_stats["total_cost"]
 
     result = {
         "total": int(stats_row.total or 0),
@@ -123,7 +122,6 @@ async def get_stats(
         "comment_count": comment_count,
         "total_prompt_tokens": total_prompt,
         "total_completion_tokens": total_completion,
-        "total_estimated_cost": total_cost,
         "token_usage_available": module_stats["token_usage_available"],
     }
 

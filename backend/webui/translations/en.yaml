@@ -200,7 +200,6 @@ issue:
   token_usage: "Token Usage"
   input_token: "Input Tokens"
   output_token: "Output Tokens"
-  estimated_cost: "Estimated Cost"
   related_pr: "Related PRs"
   duplicate_detected: "Possible Duplicate"
   relations: "Issue relationships"

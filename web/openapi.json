@@ -15232,17 +15232,6 @@
             ],
             "title": "Completion Tokens"
           },
-          "estimated_cost": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estimated Cost"
-          },
           "error_message": {
             "anyOf": [
               {
@@ -15530,17 +15519,6 @@
               }
             ],
             "title": "Completion Tokens"
-          },
-          "estimated_cost": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estimated Cost"
           },
           "error_message": {
             "anyOf": [

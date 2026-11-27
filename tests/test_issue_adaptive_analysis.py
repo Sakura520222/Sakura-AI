@@ -263,8 +263,6 @@ async def test_scripted_issue_types_support_tool_free_and_deep_analysis(
     )
     settings = SimpleNamespace(
         output_language=language,
-        issue_price_per_1k_prompt=0,
-        issue_price_per_1k_completion=0,
     )
     monkeypatch.setattr(analyzer_module, "get_settings", lambda: settings)
     monkeypatch.setattr(analyzer_module, "get_strategy_config", lambda: strategy)

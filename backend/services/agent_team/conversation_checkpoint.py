@@ -402,8 +402,6 @@ class ConversationCheckpointService:
         failed commit leaves both the receipt and the counters unchanged;
         retrying an uncertain commit with the same request ID is safe.
         """
-        from backend.core.config import get_settings
-        from backend.services.ai_reviewer.token_tracker import TokenTracker
         from backend.services.ai_usage_service import extract_provider_usage
 
         counters = extract_provider_usage(usage)
@@ -433,21 +431,12 @@ class ConversationCheckpointService:
                     completion_tokens=counters.output_tokens,
                 )
             )
-            settings = get_settings()
-            tracker = TokenTracker()
-            tracker.add_tokens(task.prompt_tokens or 0, task.completion_tokens or 0)
-            old_cost = tracker.calculate_cost(
-                settings.review_price_per_1k_prompt,
-                settings.review_price_per_1k_completion,
+            task.prompt_tokens = (task.prompt_tokens or 0) + (
+                counters.input_tokens or 0
             )
-            tracker.add_tokens(counters.input_tokens or 0, counters.output_tokens or 0)
-            new_cost = tracker.calculate_cost(
-                settings.review_price_per_1k_prompt,
-                settings.review_price_per_1k_completion,
+            task.completion_tokens = (task.completion_tokens or 0) + (
+                counters.output_tokens or 0
             )
-            task.prompt_tokens = tracker.prompt_tokens
-            task.completion_tokens = tracker.completion_tokens
-            task.estimated_cost = (task.estimated_cost or 0) + new_cost - old_cost
             task.updated_at = utc_now()
             await db.commit()
 

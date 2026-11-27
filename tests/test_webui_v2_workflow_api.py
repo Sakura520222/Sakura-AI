@@ -73,6 +73,7 @@ async def test_review_list_count_and_export_share_repo_date_and_permission_filte
             data = response.json()["data"]
             assert data["total"] == 1
             assert [item["id"] for item in data["items"]] == [1]
+            assert "estimated_cost" not in data["items"][0]
             exported = await client.get("/api/v1/reviews/export", params=params)
             assert exported.status_code == 200
             assert "Review 1" in exported.text
@@ -102,8 +103,14 @@ async def test_issue_detail_preserves_usage_version_and_persisted_lifecycle():
                     issue_state="closed",
                     prompt_tokens=123,
                     completion_tokens=45,
-                    estimated_cost=6,
                 )
+            )
+            await db.flush()
+            # An existing physical value in this schema generation is inert.
+            await db.execute(
+                IssueAnalysis.__table__.update()
+                .where(IssueAnalysis.__table__.c.id == 1)
+                .values(estimated_cost=6)
             )
             await db.commit()
         app = FastAPI()
@@ -129,7 +136,7 @@ async def test_issue_detail_preserves_usage_version_and_persisted_lifecycle():
             assert data["analysis_version"] == 3
             assert data["prompt_tokens"] == 123
             assert data["completion_tokens"] == 45
-            assert data["estimated_cost"] == 6
+            assert "estimated_cost" not in data
     finally:
         await engine.dispose()
 

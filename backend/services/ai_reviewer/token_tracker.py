@@ -176,15 +176,6 @@ class TokenTracker:
         tracker.api_call_count = data.get("api_call_count", 0)
         return tracker
 
-    def calculate_cost(self, price_prompt: float, price_completion: float) -> int:
-        """计算预估成本，返回 int(cost * 100) 与 Issue 保持一致"""
-        if self.prompt_tokens == 0 and self.completion_tokens == 0:
-            return 0
-        cost = (self.prompt_tokens / 1000) * price_prompt + (
-            self.completion_tokens / 1000
-        ) * price_completion
-        return int(cost * 100)
-
     def to_dict(self) -> dict:
         """序列化为字典（仅持久化 token 统计，context_usage_log 仅用于运行时日志）"""
         return {

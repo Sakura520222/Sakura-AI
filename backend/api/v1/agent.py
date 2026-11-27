@@ -77,7 +77,6 @@ class AgentTask(BaseModel):
     started_by: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
-    estimated_cost: int | None = None
     error_message: str | None = None
     created_at: datetime
     updated_at: datetime

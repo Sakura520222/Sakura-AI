@@ -133,7 +133,6 @@ class ReviewResponse(BaseModel):
     decision_reason: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
-    estimated_cost: int | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     completed_at: datetime | None = None
@@ -183,7 +182,6 @@ class IssueAnalysisResponse(BaseModel):
     issue_state: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
-    estimated_cost: int | None = None
     created_at: datetime | None = None
     completed_at: datetime | None = None
 

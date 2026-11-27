@@ -20,7 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import declarative_base, relationship
+from sqlalchemy.orm import Unmapped, declarative_base, relationship, unmapped_column
 
 from backend.core.time_service import now_utc
 from backend.models.time_types import UTCDateTime
@@ -217,10 +217,14 @@ class PRReview(Base):
     decision = Column(String(50), nullable=True)
     decision_reason = Column(Text, nullable=True)
 
-    # Token 消耗与成本
+    # Token 消耗
     prompt_tokens = Column(Integer, default=0, nullable=True)
     completion_tokens = Column(Integer, default=0, nullable=True)
-    estimated_cost = Column(Integer, default=0, nullable=True)
+
+    # Retain the column in the deployed schema checkpoint without mapping it.
+    _retired_cost: Unmapped[int | None] = unmapped_column(
+        "estimated_cost", Integer, nullable=True
+    )
 
     # 时间戳
     created_at = Column(UTCDateTime, default=utc_now, nullable=False)
@@ -630,10 +634,14 @@ class IssueAnalysis(Base):
     # 版本
     analysis_version = Column(Integer, default=1, nullable=False)
 
-    # Token 消耗与成本
+    # Token 消耗
     prompt_tokens = Column(Integer, default=0, nullable=True)
     completion_tokens = Column(Integer, default=0, nullable=True)
-    estimated_cost = Column(Integer, default=0, nullable=True)
+
+    # Retain the column in the deployed schema checkpoint without mapping it.
+    _retired_cost: Unmapped[int | None] = unmapped_column(
+        "estimated_cost", Integer, nullable=True
+    )
 
     # 状态
     status = Column(

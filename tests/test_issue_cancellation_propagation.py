@@ -26,8 +26,6 @@ def _configure_analyzer(monkeypatch, analyzer, client):
 
     class _Settings:
         ai_temperature = 0.2
-        issue_price_per_1k_prompt = 1
-        issue_price_per_1k_completion = 1
         issue_vision_enabled = False
 
     analyzer.api_client = client

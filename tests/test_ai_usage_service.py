@@ -263,12 +263,9 @@ async def test_global_totals_only_include_accounted_ledger_calls_without_cache_d
 
 
 @pytest.mark.asyncio
-async def test_dashboard_uses_global_ledger_for_admin_and_keeps_cost_separate(
+async def test_dashboard_uses_global_ledger_for_admin(
     monkeypatch,
 ):
-    async def fake_cost(_db, _scope_user=None):
-        return 77
-
     async def fake_global(_db):
         return GlobalTokenTotals(
             input_tokens=900,
@@ -279,34 +276,26 @@ async def test_dashboard_uses_global_ledger_for_admin_and_keeps_cost_separate(
 
     monkeypatch.setattr(
         dashboard_stats_service,
-        "fetch_estimated_cost",
-        fake_cost,
-    )
-    monkeypatch.setattr(
-        dashboard_stats_service,
         "fetch_global_token_totals",
         fake_global,
     )
 
     result = await dashboard_stats_service.fetch_module_token_stats(object())
 
-    assert result["total_prompt"] == 900
-    assert result["total_completion"] == 100
-    assert result["total_cost"] == 77
-    assert result["token_usage_available"] is True
+    assert result == {
+        "total_prompt": 900,
+        "total_completion": 100,
+        "token_usage_available": True,
+    }
 
 
 @pytest.mark.asyncio
 async def test_dashboard_never_falls_back_to_legacy_token_columns_for_scoped_user(
     monkeypatch,
 ):
-    async def fake_cost(_db, _scope_user=None):
-        return 31
-
     async def fail_if_called(_db):
         raise AssertionError("scoped dashboard must not read global ledger")
 
-    monkeypatch.setattr(dashboard_stats_service, "fetch_estimated_cost", fake_cost)
     monkeypatch.setattr(
         dashboard_stats_service,
         "fetch_global_token_totals",
@@ -318,6 +307,5 @@ async def test_dashboard_never_falls_back_to_legacy_token_columns_for_scoped_use
     assert result == {
         "total_prompt": None,
         "total_completion": None,
-        "total_cost": 31,
         "token_usage_available": False,
     }

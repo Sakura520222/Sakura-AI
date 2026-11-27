@@ -5371,8 +5371,6 @@ export interface components {
             prompt_tokens?: number | null;
             /** Completion Tokens */
             completion_tokens?: number | null;
-            /** Estimated Cost */
-            estimated_cost?: number | null;
             /** Error Message */
             error_message?: string | null;
             /**
@@ -5446,8 +5444,6 @@ export interface components {
             prompt_tokens?: number | null;
             /** Completion Tokens */
             completion_tokens?: number | null;
-            /** Estimated Cost */
-            estimated_cost?: number | null;
             /** Error Message */
             error_message?: string | null;
             /**

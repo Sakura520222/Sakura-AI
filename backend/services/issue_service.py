@@ -243,7 +243,6 @@ class IssueService:
                 status=IssueAnalysisStatus.COMPLETED.value,
                 prompt_tokens=analysis_data.get("prompt_tokens", 0),
                 completion_tokens=analysis_data.get("completion_tokens", 0),
-                estimated_cost=analysis_data.get("estimated_cost", 0),
                 completed_at=now_utc(),
             )
         )
@@ -957,14 +956,6 @@ class IssueService:
         )
         total = total_result.scalar() or 0
 
-        total_cost_result = await db.execute(
-            _apply_scope_filter(
-                select(func.coalesce(func.sum(IssueAnalysis.estimated_cost), 0)),
-                scope_filter,
-            )
-        )
-        total_cost = total_cost_result.scalar() or 0
-
         total_prompt_result = await db.execute(
             _apply_scope_filter(
                 select(func.coalesce(func.sum(IssueAnalysis.prompt_tokens), 0)),
@@ -1017,7 +1008,6 @@ class IssueService:
 
         return {
             "total": total,
-            "total_cost": total_cost,
             "total_prompt_tokens": total_prompt_tokens,
             "total_completion_tokens": total_completion_tokens,
             "by_category": category_stats,

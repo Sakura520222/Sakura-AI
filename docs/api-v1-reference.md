@@ -841,9 +841,11 @@ Setup 阶段按 AI 厂商获取模型列表，并尽可能提取上下文窗口�
 | `data.changes_requested` | int | 需修改数 |
 | `data.avg_score` | float | 平均评分 |
 | `data.comment_count` | int | 评论总数 |
-| `data.total_prompt_tokens` | int | Prompt Token 总消耗 |
-| `data.total_completion_tokens` | int | Completion Token 总消耗 |
-| `data.total_estimated_cost` | int | 预估总费用 |
+| `data.total_prompt_tokens` | int \| null | Usage 账本的输入 Token 总量 |
+| `data.total_completion_tokens` | int \| null | Usage 账本的输出 Token 总量 |
+| `data.token_usage_available` | bool | 当前权限范围是否可查看全局 Token 总量 |
+
+费用和结算状态通过 `GET /billing/usage` 和 `GET /billing/operations` 查询。
 
 **响应示例**：
 
@@ -863,7 +865,7 @@ Setup 阶段按 AI 厂商获取模型列表，并尽可能提取上下文窗口�
     "comment_count": 420,
     "total_prompt_tokens": 1500000,
     "total_completion_tokens": 800000,
-    "total_estimated_cost": 2300
+    "token_usage_available": true
   }
 }
 ```
@@ -1032,7 +1034,6 @@ PR 审查列表，支持分页、搜索和过滤。
 | `decision_reason` | string \| null | 决策理由 |
 | `prompt_tokens` | int \| null | Prompt Token 数 |
 | `completion_tokens` | int \| null | Completion Token 数 |
-| `estimated_cost` | int \| null | 预估费用 |
 | `created_at` | string \| null | 创建时间 |
 | `updated_at` | string \| null | 更新时间 |
 | `completed_at` | string \| null | 完成时间 |

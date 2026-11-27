@@ -1299,8 +1299,6 @@ async def test_analyze_issue_attaches_images_and_sanitizes_callback(monkeypatch)
 
     class _Settings:
         ai_temperature = 0.2
-        issue_price_per_1k_prompt = 1
-        issue_price_per_1k_completion = 1
         issue_vision_enabled = True
 
     class _FakeClient:
@@ -1445,8 +1443,6 @@ async def test_analyze_issue_skips_images_when_disabled(monkeypatch):
 
     class _Settings:
         ai_temperature = 0.2
-        issue_price_per_1k_prompt = 1
-        issue_price_per_1k_completion = 1
         # The persisted dynamic value below must win over this stale process value.
         issue_vision_enabled = True
 
@@ -1561,8 +1557,6 @@ async def test_analyze_issue_collects_images_when_only_fallback_sees_vision(
 
     class _Settings:
         ai_temperature = 0.2
-        issue_price_per_1k_prompt = 1
-        issue_price_per_1k_completion = 1
         issue_vision_enabled = True
 
     def _candidate(model_id: str, vision: bool) -> SimpleNamespace:

@@ -68,7 +68,6 @@ class _FakeAnalysis:
     error_message = None
     prompt_tokens = 0
     completion_tokens = 0
-    estimated_cost = 0
     comment_posted = False
     comment_url = None
     analysis_detail = None

@@ -48,8 +48,6 @@ def _fake_settings():
         agent_team_branch_index_delay=0,
         agent_team_draft_pr=True,
         agent_team_pr_closed_loop_enabled=True,
-        review_price_per_1k_prompt=0.001,
-        review_price_per_1k_completion=0.002,
     )
 
 
@@ -133,7 +131,6 @@ def _make_task(**overrides):
         "max_iterations": 3,
         "prompt_tokens": 0,
         "completion_tokens": 0,
-        "estimated_cost": 0,
         "error_message": "old error",
         "failed_phase": "old phase",
         "failed_role": "old role",
@@ -322,7 +319,7 @@ async def test_agent_worker_leaves_draft_pr_opened_without_submitting_review(
     assert final_update["pr_number"] == 42
     assert final_update["pr_url"] == "https://github.example/owner/repo/pull/42"
     assert final_update["pr_head_sha"] == "head-sha"
-    assert final_update["estimated_cost"] >= 0
+    assert "estimated_cost" not in final_update
     assert final_update["error_message"] is None
     assert final_update["failed_phase"] is None
     assert final_update["failed_role"] is None
@@ -698,8 +695,9 @@ async def test_external_review_iteration_pushes_same_branch_and_waits_for_synchr
     assert final_update["status"] == AgentTeamTaskStatus.EXTERNAL_REVIEWING.value
     assert final_update["current_phase"] == "external_reviewing"
     assert final_update["pr_head_sha"] == "new-sha"
-    assert final_update["prompt_tokens"] == 110
-    assert final_update["completion_tokens"] == 55
+    assert "prompt_tokens" not in final_update
+    assert "completion_tokens" not in final_update
+    assert (task.prompt_tokens, task.completion_tokens) == (110, 55)
     assert final_update["error_message"] is None
     assert final_update["failed_phase"] is None
     assert final_update["failed_role"] is None

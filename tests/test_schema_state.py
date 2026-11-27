@@ -5,6 +5,8 @@ import pytest
 from sqlalchemy import create_engine, event, inspect, select, text
 
 from backend.models import database, schema_state
+from backend.models.agent_team_models import AgentTeamTask
+from backend.models.scan_models import RepoScan
 
 
 @pytest.fixture
@@ -28,6 +30,20 @@ def test_fresh_generation_records_schema_and_restart_is_read_only(schema_connect
         "app_version"
     ]
     assert "sakura_memory_states" not in inspect(connection).get_table_names()
+    assert {"runtime_artifacts", "runtime_selections"} <= set(
+        inspect(connection).get_table_names()
+    )
+    assert {
+        key["name"]
+        for key in inspect(connection).get_foreign_keys("runtime_selections")
+    } == {
+        "fk_runtime_selection_active",
+        "fk_runtime_selection_previous",
+    }
+    for model in (database.PRReview, database.IssueAnalysis, RepoScan, AgentTeamTask):
+        assert "estimated_cost" in model.__table__.columns
+        assert "estimated_cost" not in select(model).selected_columns
+        assert model.__table__.c.estimated_cost.default is None
     connection.rollback()
 
     statements = []

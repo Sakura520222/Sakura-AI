@@ -114,7 +114,6 @@ def test_format_issue_analysis_context_parses_json_fields():
         error_message=None,
         prompt_tokens=10,
         completion_tokens=5,
-        estimated_cost=3,
         comment_posted=True,
         comment_url="https://example.test/comment",
         analysis_detail=json.dumps({"summary": "Detail summary"}),

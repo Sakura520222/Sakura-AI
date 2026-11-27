@@ -473,13 +473,6 @@ class ScanWorker:
                 "completion_tokens": tracker.completion_tokens,
                 "output_language": output_language or "zh-CN",
             }
-            # 14. 计算 estimated_cost
-            s = get_settings()
-            estimated_cost = tracker.calculate_cost(
-                s.review_price_per_1k_prompt,
-                s.review_price_per_1k_completion,
-            )
-
             # The next report from this repository must see the outcome of
             # the current publication, even when their analyses ran together.
             async with _report_locks.setdefault(repo_name.casefold(), asyncio.Lock()):
@@ -491,18 +484,16 @@ class ScanWorker:
                     progress=100,
                     report_issue_number=report_info.get("issue_number"),
                     report_issue_url=report_info.get("issue_url"),
-                    estimated_cost=estimated_cost,
                     completed_at=now_utc(),
                 )
 
             logger.info(
-                "扫描完成: {} | 轮数={}, tokens={}+{}, cost={} | "
+                "扫描完成: {} | 轮数={}, tokens={}+{} | "
                 "发现 {} 个问题, 健康评分 {}/100",
                 repo_name,
                 scan_rounds,
                 tracker.prompt_tokens,
                 tracker.completion_tokens,
-                estimated_cost,
                 aggregated["total_findings"],
                 aggregated["health_score"],
             )

@@ -637,20 +637,14 @@ class AgentTeamWorker:
                     completion_tokens=result.completion_tokens,
                 )
 
-            # Provider receipts already settled parent/child usage atomically.
-            # A resumed result is a report, never another accounting increment.
-            accounted_task = await self._load_task(task_id)
-            estimated_cost = getattr(accounted_task, "estimated_cost", 0) or 0
-
             logger.info(
                 "Agent 迭代循环完成: success={}, iterations={}, tool_calls={}, "
-                "tokens={}+{}, cost={}",
+                "tokens={}+{}",
                 outcome.success,
                 outcome.iterations,
                 outcome.total_tool_calls,
                 outcome.prompt_tokens,
                 outcome.completion_tokens,
-                estimated_cost,
             )
 
             # 迭代循环被取消
@@ -677,8 +671,6 @@ class AgentTeamWorker:
             await self._update_task(
                 task_id,
                 iteration_count=outcome.iterations,
-                prompt_tokens=outcome.prompt_tokens,
-                completion_tokens=outcome.completion_tokens,
                 current_phase="iteration_complete",
             )
 
@@ -686,7 +678,6 @@ class AgentTeamWorker:
                 await self._update_task(
                     task_id,
                     **_runtime_failure_fields(outcome),
-                    estimated_cost=estimated_cost,
                 )
                 return task_id
 
@@ -759,7 +750,6 @@ class AgentTeamWorker:
                             current_phase="waiting_human",
                             failed_phase="validating",
                             error_message=sanitize_exception_text(exc)[:2000],
-                            estimated_cost=estimated_cost,
                         )
                         return task_id
                     if cancel_event.is_set():
@@ -858,7 +848,6 @@ class AgentTeamWorker:
                             task_id,
                             status=AgentTeamTaskStatus.WAITING_HUMAN.value,
                             current_phase="waiting_human",
-                            estimated_cost=estimated_cost,
                             error_message=_DIRECT_PR_NOOP_MESSAGE,
                         )
                         return task_id
@@ -874,7 +863,6 @@ class AgentTeamWorker:
                         task_id=task_id,
                         task=task,
                         commit_sha=commit_sha,
-                        estimated_cost=estimated_cost,
                     )
                     return task_id
 
@@ -1012,7 +1000,6 @@ class AgentTeamWorker:
                     pr_number=pr_result.pr_number,
                     pr_url=pr_result.pr_url,
                     pr_head_sha=getattr(pr_result, "head_sha", "") or None,
-                    estimated_cost=estimated_cost,
                     error_message=None,
                     failed_phase=None,
                     failed_role=None,
@@ -1025,7 +1012,6 @@ class AgentTeamWorker:
                         status=AgentTeamTaskStatus.COMPLETED.value,
                         current_phase="completed",
                         completed_at=_utc_now(),
-                        estimated_cost=estimated_cost,
                         error_message=None,
                         failed_phase=None,
                         failed_role=None,
@@ -1034,7 +1020,7 @@ class AgentTeamWorker:
 
                 logger.info(
                     "Agent PR 已创建: task_id={}, pr=#{} ({}) | "
-                    "closed_loop={}, iterations={}, tool_calls={}, tokens={}+{}, cost={}",
+                    "closed_loop={}, iterations={}, tool_calls={}, tokens={}+{}",
                     task_id,
                     pr_result.pr_number,
                     pr_result.pr_url,
@@ -1043,7 +1029,6 @@ class AgentTeamWorker:
                     outcome.total_tool_calls,
                     outcome.prompt_tokens,
                     outcome.completion_tokens,
-                    estimated_cost,
                 )
             else:
                 # 迭代未能通过审查
@@ -1055,18 +1040,16 @@ class AgentTeamWorker:
                     current_phase="iteration_failed",
                     error_message=reason,
                     failed_phase="iteration_failed",
-                    estimated_cost=estimated_cost,
                 )
                 logger.warning(
                     "Agent 任务失败: task_id={}, reason={} | "
-                    "iterations={}, tool_calls={}, tokens={}+{}, cost={}",
+                    "iterations={}, tool_calls={}, tokens={}+{}",
                     task_id,
                     reason,
                     outcome.iterations,
                     outcome.total_tool_calls,
                     outcome.prompt_tokens,
                     outcome.completion_tokens,
-                    estimated_cost,
                 )
 
         except asyncio.CancelledError:
@@ -1262,12 +1245,7 @@ class AgentTeamWorker:
                 iteration_offset=task.iteration_count or 0,
             )
 
-            (
-                new_iteration_count,
-                prompt_tokens,
-                completion_tokens,
-                estimated_cost,
-            ) = await self._accumulate_iteration_cost(task, outcome)
+            new_iteration_count = (task.iteration_count or 0) + outcome.iterations
 
             if cancel_event.is_set():
                 terminal = True
@@ -1276,9 +1254,6 @@ class AgentTeamWorker:
                     status=AgentTeamTaskStatus.CANCELLED.value,
                     current_phase="cancelled",
                     iteration_count=new_iteration_count,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    estimated_cost=estimated_cost,
                     error_message="任务在 PR 闭环迭代阶段被取消",
                 )
                 return task_id
@@ -1294,8 +1269,6 @@ class AgentTeamWorker:
             await self._update_task(
                 task_id,
                 iteration_count=new_iteration_count,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
                 current_phase="iteration_complete",
             )
 
@@ -1304,7 +1277,6 @@ class AgentTeamWorker:
                 await self._update_task(
                     task_id,
                     **_runtime_failure_fields(outcome),
-                    estimated_cost=estimated_cost,
                 )
                 return task_id
 
@@ -1314,7 +1286,6 @@ class AgentTeamWorker:
                     task_id,
                     status=AgentTeamTaskStatus.WAITING_HUMAN.value,
                     current_phase="waiting_human",
-                    estimated_cost=estimated_cost,
                     error_message="Agent 未根据 Sakura PR Review 产生新修改",
                 )
                 return task_id
@@ -1373,7 +1344,6 @@ class AgentTeamWorker:
                     task_id,
                     status=AgentTeamTaskStatus.WAITING_HUMAN.value,
                     current_phase="waiting_human",
-                    estimated_cost=estimated_cost,
                     error_message=_DIRECT_PR_NOOP_MESSAGE,
                 )
                 return task_id
@@ -1386,9 +1356,6 @@ class AgentTeamWorker:
                 current_phase="external_reviewing",
                 pr_head_sha=new_sha,
                 iteration_count=new_iteration_count,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                estimated_cost=estimated_cost,
                 error_message=None,
                 failed_phase=None,
                 failed_role=None,
@@ -1567,12 +1534,7 @@ class AgentTeamWorker:
                 iteration_offset=task.iteration_count or 0,
             )
 
-            (
-                new_iteration_count,
-                prompt_tokens,
-                completion_tokens,
-                estimated_cost,
-            ) = await self._accumulate_iteration_cost(task, outcome)
+            new_iteration_count = (task.iteration_count or 0) + outcome.iterations
 
             if cancel_event.is_set():
                 terminal = True
@@ -1581,9 +1543,6 @@ class AgentTeamWorker:
                     status=AgentTeamTaskStatus.CANCELLED.value,
                     current_phase="cancelled",
                     iteration_count=new_iteration_count,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    estimated_cost=estimated_cost,
                     error_message="任务在 follow-up 迭代阶段被取消",
                 )
                 return task_id
@@ -1599,8 +1558,6 @@ class AgentTeamWorker:
             await self._update_task(
                 task_id,
                 iteration_count=new_iteration_count,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
                 current_phase="followup_complete",
             )
 
@@ -1609,7 +1566,6 @@ class AgentTeamWorker:
                 await self._update_task(
                     task_id,
                     **_runtime_failure_fields(outcome),
-                    estimated_cost=estimated_cost,
                 )
                 return task_id
 
@@ -1619,7 +1575,6 @@ class AgentTeamWorker:
                     task_id,
                     status=AgentTeamTaskStatus.WAITING_HUMAN.value,
                     current_phase="waiting_human",
-                    estimated_cost=estimated_cost,
                     error_message="Agent 未根据管理员要求产生新修改",
                 )
                 return task_id
@@ -1674,7 +1629,6 @@ class AgentTeamWorker:
                     task_id,
                     status=AgentTeamTaskStatus.WAITING_HUMAN.value,
                     current_phase="waiting_human",
-                    estimated_cost=estimated_cost,
                     error_message=_DIRECT_PR_NOOP_MESSAGE,
                 )
                 return task_id
@@ -1687,9 +1641,6 @@ class AgentTeamWorker:
                 current_phase="external_reviewing",
                 pr_head_sha=new_sha,
                 iteration_count=new_iteration_count,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                estimated_cost=estimated_cost,
                 error_message=None,
                 failed_phase=None,
                 failed_role=None,
@@ -1790,26 +1741,12 @@ class AgentTeamWorker:
             )
             return ""
 
-    async def _accumulate_iteration_cost(
-        self, task: AgentTeamTask, outcome
-    ) -> tuple[int, int, int, int]:
-        """Read settled totals; only the iteration counter is additive here."""
-        new_iteration_count = (task.iteration_count or 0) + outcome.iterations
-        current = await self._load_task(task.id)
-        return (
-            new_iteration_count,
-            current.prompt_tokens or 0,
-            current.completion_tokens or 0,
-            current.estimated_cost or 0,
-        )
-
     async def _finalize_original_pr_task(
         self,
         *,
         task_id: int,
         task: AgentTeamTask,
         commit_sha: str,
-        estimated_cost: int,
     ) -> None:
         """Record a commit pushed to the original PR instead of opening a PR."""
 
@@ -1833,7 +1770,6 @@ class AgentTeamWorker:
             pr_number=pr_number,
             pr_url=pr_url,
             pr_head_sha=commit_sha,
-            estimated_cost=estimated_cost,
             error_message=None,
             failed_phase=None,
             failed_role=None,
@@ -1845,7 +1781,6 @@ class AgentTeamWorker:
                 status=AgentTeamTaskStatus.COMPLETED.value,
                 current_phase="completed",
                 completed_at=_utc_now(),
-                estimated_cost=estimated_cost,
                 error_message=None,
                 failed_phase=None,
                 failed_role=None,
@@ -1993,7 +1928,7 @@ class AgentTeamWorker:
     async def _update_task(self, task_id: int, **kwargs) -> None:
         # Accounting belongs exclusively to checkpoint.record_usage. Status
         # updates may carry an old snapshot after a child commits new usage.
-        for field in ("prompt_tokens", "completion_tokens", "estimated_cost"):
+        for field in ("prompt_tokens", "completion_tokens"):
             kwargs.pop(field, None)
         async with db_module.async_session() as session:
             from sqlalchemy import select

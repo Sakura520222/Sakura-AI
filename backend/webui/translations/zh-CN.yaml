@@ -200,7 +200,6 @@ issue:
   token_usage: "Token 消耗"
   input_token: "输入 Token"
   output_token: "输出 Token"
-  estimated_cost: "预估成本"
   related_pr: "相关 PR"
   duplicate_detected: "可能重复"
   relations: "Issue 关系"

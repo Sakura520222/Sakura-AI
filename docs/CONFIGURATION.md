@@ -139,7 +139,7 @@ WebUI「配置管理 → 备份」支持按节导出/恢复 `app_config`：
 | WebUI 配置管理 | `enable_pr_summary` | PR 变更自动总结 |
 | WebUI 配置管理 | `enable_inline_comments` | 是否在 PR diff 上发布行内评论，默认开启 |
 | —（固定开启） | `enable_incremental_history_context`（已移除） | 增量审查历史，AI 自动学习历史审查记录；不再可关闭，历史记录全量读取，摘要输出上限跟随 summary 角色实际绑定模型 |
-| WebUI 配置管理 | `review_price_per_1k_prompt` / `review_price_per_1k_completion` | Token 消耗与成本追踪 |
+| WebUI → 管理 → 模型定价 | AI 账号、模型及调用类型对应的当前价格 | 保存后用于新请求，费用可在「用量与账单」查询 |
 
 ### PR 依赖图
 

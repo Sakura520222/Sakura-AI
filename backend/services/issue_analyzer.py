@@ -527,7 +527,6 @@ class IssueAnalyzer:
         self._refresh_ai_client()
         self._refresh_runtime_config()
 
-        settings = get_settings()
         output_language = await get_user_dynamic_config(
             "output_language", issue_info.get("user_id")
         )
@@ -793,10 +792,6 @@ class IssueAnalyzer:
             result["prompt_tokens"] = tracker.prompt_tokens
             result["completion_tokens"] = tracker.completion_tokens
             result["tool_rounds"] = iteration
-            result["estimated_cost"] = tracker.calculate_cost(
-                settings.issue_price_per_1k_prompt,
-                settings.issue_price_per_1k_completion,
-            )
             if publication_coordinator is not None and invocation_context is not None:
                 result = await coordinate_publication(
                     publication_coordinator,
@@ -841,10 +836,6 @@ class IssueAnalyzer:
                     "prompt_tokens": tracker.prompt_tokens,
                     "completion_tokens": tracker.completion_tokens,
                     "tool_rounds": iteration,
-                    "estimated_cost": tracker.calculate_cost(
-                        settings.issue_price_per_1k_prompt,
-                        settings.issue_price_per_1k_completion,
-                    ),
                     "issue_relations": relation_context.to_dict(),
                 }
             )

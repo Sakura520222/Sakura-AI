@@ -10,7 +10,7 @@ from sqlalchemy import (
     String,
     Text,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import Unmapped, relationship, unmapped_column
 
 from backend.models.database import Base, utc_now
 from backend.models.time_types import UTCDateTime
@@ -88,10 +88,14 @@ class RepoScan(Base):
     summary = Column(Text, nullable=True)  # AI 一句话扫描总结
     scan_rounds = Column(Integer, nullable=True)  # AI 工具调用轮次
 
-    # Token 消耗与成本
+    # Token 消耗
     prompt_tokens = Column(Integer, default=0)
     completion_tokens = Column(Integer, default=0)
-    estimated_cost = Column(Integer, default=0)  # 单位：分
+
+    # Retain the column in the deployed schema checkpoint without mapping it.
+    _retired_cost: Unmapped[int | None] = unmapped_column(
+        "estimated_cost", Integer, nullable=True
+    )
 
     # GitHub Issue 报告
     report_issue_number = Column(BigInteger, nullable=True, index=True)

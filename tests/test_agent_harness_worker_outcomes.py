@@ -52,7 +52,6 @@ async def test_runtime_outcome_survives_worker_and_cannot_publish(
         iteration_count=0,
         prompt_tokens=0,
         completion_tokens=0,
-        estimated_cost=0,
         pr_number=42,
         error_message=None,
     )

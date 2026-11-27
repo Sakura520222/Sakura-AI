@@ -84,7 +84,6 @@ def format_issue_analysis_context(analysis: IssueAnalysis | None) -> dict | None
         "error_message": analysis.error_message,
         "prompt_tokens": analysis.prompt_tokens or 0,
         "completion_tokens": analysis.completion_tokens or 0,
-        "estimated_cost": analysis.estimated_cost or 0,
         "comment_posted": analysis.comment_posted,
         "comment_url": analysis.comment_url,
         "analysis_detail_json": detail_json,

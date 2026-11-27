@@ -13,7 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.dialects.mysql import LONGTEXT as MYSQL_LONGTEXT
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import Unmapped, relationship, unmapped_column
 
 from backend.models.database import Base, utc_now
 from backend.models.time_types import UTCDateTime
@@ -131,7 +131,10 @@ class AgentTeamTask(Base):
 
     prompt_tokens = Column(Integer, default=0)
     completion_tokens = Column(Integer, default=0)
-    estimated_cost = Column(Integer, default=0)
+    # Retain the column in the deployed schema checkpoint without mapping it.
+    _retired_cost: Unmapped[int | None] = unmapped_column(
+        "estimated_cost", Integer, nullable=True
+    )
     error_message = Column(Text, nullable=True)
 
     created_at = Column(UTCDateTime, default=utc_now, nullable=False, index=True)

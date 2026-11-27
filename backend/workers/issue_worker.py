@@ -1550,14 +1550,13 @@ class IssueWorker:
                         )
 
                     logger.info(
-                        "[{}] Issue 分析完成: {}#{} | 轮数={}, tokens={}+{}, cost={}",
+                        "[{}] Issue 分析完成: {}#{} | 轮数={}, tokens={}+{}",
                         task_id,
                         repo_full_name,
                         issue_number,
                         analysis_result.get("tool_rounds", "?"),
                         analysis_result.get("prompt_tokens", 0),
                         analysis_result.get("completion_tokens", 0),
-                        analysis_result.get("estimated_cost", 0),
                     )
                     self._raise_if_cancelled(cancel_event)
                     if execution is not None:

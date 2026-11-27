@@ -41,7 +41,6 @@ from backend.services.activity_observability.integration_service import (
 from backend.services.agent_team.review_skill_access import review_skill_context
 from backend.services.ai_reviewer import AIReviewer
 from backend.services.ai_reviewer.reviewer import ACTIVITY_TOOL_ERROR_FIELD
-from backend.services.ai_reviewer.token_tracker import TokenTracker
 from backend.services.ai_usage_service import finish_billing_operation
 from backend.services.billing_context import (
     billable_payload,
@@ -2159,15 +2158,6 @@ class ReviewWorker:
                     token_usage = review_result.get("token_usage", {})
                     record.prompt_tokens = token_usage.get("prompt_tokens", 0)
                     record.completion_tokens = token_usage.get("completion_tokens", 0)
-
-                    # 计算预估成本
-                    s = get_settings()
-                    tracker = TokenTracker()
-                    tracker.prompt_tokens = record.prompt_tokens
-                    tracker.completion_tokens = record.completion_tokens
-                    record.estimated_cost = tracker.calculate_cost(
-                        s.review_price_per_1k_prompt, s.review_price_per_1k_completion
-                    )
 
                 # 保存整体评论
                 comments = review_result.get("comments", [])
