@@ -1,5 +1,31 @@
 import { expect, test } from '@playwright/test';
 
+test('a failed page asset keeps navigation and allows retry', async ({ page }) => {
+  const communityStyles = /\/app\/assets\/CommunityPage-[^/]+\.css$/;
+  await page.route(communityStyles, route => route.abort());
+  await page.route(/\/api\/v1\/community(?:\?.*)?$/, route => route.fulfill({ json: {
+    feature_enabled: true, auto_star_enabled: false, is_admin: false, is_super_admin: false,
+    member: null, credential_status: 'unauthorized', daily_star_used: 0, daily_star_limit: 0,
+    available_repos: [], displayed_repos: [], public_repos: [], admin_members: null,
+    admin_member_page: null, admin_repositories: null, admin_repository_page: null,
+  } }));
+  await page.goto('/app/');
+
+  const navigation = page.locator('.primary-nav');
+  const community = navigation.getByRole('link', { name: 'Star 互助' });
+  await community.click();
+  const error = page.getByRole('alert').filter({ hasText: '暂时无法加载' });
+  await expect(error).toBeVisible();
+  await expect(navigation).toBeVisible();
+
+  await navigation.getByRole('link', { name: '代码审查' }).click();
+  await expect(page.getByRole('heading', { name: 'Pull Request 审查' })).toBeVisible();
+  await community.click();
+  await page.unroute(communityStyles);
+  await error.getByRole('button', { name: '重试' }).click();
+  await expect(page.getByRole('heading', { name: '仓库互助', exact: true })).toBeVisible();
+});
+
 test('settings persist through the real API, guard dirty navigation, and reset', async ({ page }) => {
   await page.goto('/app/settings/review');
   const row = page.locator('[id="setting-global/service_execution_lease_seconds"]');
