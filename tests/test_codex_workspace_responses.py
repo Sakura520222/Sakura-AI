@@ -387,6 +387,59 @@ async def test_workspace_reviewer_and_continuation_each_settle_and_never_resend(
 
 
 @pytest.mark.asyncio
+async def test_workspace_projects_native_patch_result_as_inline_function_output(
+    sql_runtime,
+):
+    await _price(sql_runtime)
+    patch = "*** Begin Patch\n*** Add File: fixture.md\n+Fixture\n*** End Patch"
+    call = {**CALL, "name": "apply_patch", "arguments": json.dumps({"patch": patch})}
+    emitted = []
+    routed = []
+
+    def upstream(incoming):
+        ordinal = len(routed)
+        routed.append(json.loads(incoming.content))
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            stream=_Stream(events(ordinal, call=call)),
+        )
+
+    async def publish(event):
+        emitted.append(event)
+
+    initial = {**request(), "tools": [PATCH_TOOL]}
+    worker = relay("apply_patch")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        with bind_billing_context(_CONTEXT):
+            await worker.forward(0, initial, client=client, emit=publish)
+            (native_call,) = emitted[-1]["response"]["output"]
+            assert native_call["type"] == "custom_tool_call"
+            native_output = {
+                "type": "custom_tool_call_output",
+                "id": "ctco_native_fixture",
+                "call_id": native_call["call_id"],
+                "output": "Fixture written",
+            }
+            await worker.forward(
+                1,
+                {**initial, "input": [*initial["input"], native_call, native_output]},
+                client=client,
+                emit=publish,
+            )
+
+    projected_call, projected_output = routed[1]["input"][-2:]
+    assert projected_call["type"] == "function_call"
+    assert json.loads(projected_call["arguments"]) == {"patch": patch}
+    assert projected_output == {
+        "type": "function_call_output",
+        "call_id": call["call_id"],
+        "output": "Fixture written",
+    }
+    assert emitted[-1]["type"] == "response.completed"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", ["exec_command", "apply_patch"])
 async def test_unverified_workspace_tool_frames_never_reach_the_native_executor(
     sql_runtime, tool_name

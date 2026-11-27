@@ -85,7 +85,13 @@ def _provider_input(item: dict) -> dict:
             "arguments": canonical({"patch": item["input"]}),
         }
     if item["type"] == "custom_tool_call_output":
-        return {**item, "type": "function_call_output"}
+        # The native custom output ID belongs to a different Responses item
+        # type. The inline function result is paired by the verified call ID.
+        return {
+            "type": "function_call_output",
+            "call_id": item["call_id"],
+            "output": item["output"],
+        }
     return item
 
 
