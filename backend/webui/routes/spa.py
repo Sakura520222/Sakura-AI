@@ -10,6 +10,14 @@ from backend.webui.deps import get_current_user, require_auth
 router = APIRouter(tags=["WebUI App"])
 
 
+def _asset_not_found() -> PlainTextResponse:
+    return PlainTextResponse(
+        "Not Found",
+        status_code=404,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 def unavailable_frontend():
     return PlainTextResponse(
         "暂时无法获取当前版本的前端资源，请稍后刷新。\n"
@@ -52,7 +60,7 @@ async def app_asset(asset_path: str):
     if not asset_path or any(
         part.startswith(".") for part in asset_path.replace("\\", "/").split("/")
     ):
-        raise HTTPException(status_code=404)
+        return _asset_not_found()
     try:
         dist = await get_distribution(get_settings().sakura_update_repo)
     except WebUIDistributionError:
@@ -60,7 +68,7 @@ async def app_asset(asset_path: str):
     root = (dist / "assets").resolve()
     path = (root / asset_path).resolve()
     if not path.is_relative_to(root) or not path.is_file():
-        raise HTTPException(status_code=404)
+        return _asset_not_found()
     return FileResponse(
         path,
         headers={

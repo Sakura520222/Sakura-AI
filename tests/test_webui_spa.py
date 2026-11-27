@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from backend.api.v1 import repos, webui
@@ -184,6 +184,9 @@ def test_logout_requires_csrf_and_clears_expired_session_without_renewal(app, cl
 
 
 def test_spa_deep_links_assets_and_missing_build(dist, app, client):
+    from backend.main import auth_exception_handler
+
+    app.add_exception_handler(HTTPException, auth_exception_handler)
     authorize(app)
     response = client.get("/app/settings/ai")
     assert response.status_code == 503
@@ -197,7 +200,12 @@ def test_spa_deep_links_assets_and_missing_build(dist, app, client):
     assert response.headers["cache-control"] == "no-store"
     assert "React shell" in response.text
     assert client.get("/app/repositories/owner/repo.name").status_code == 200
-    assert client.get("/app/assets/missing.js").status_code == 404
+    response = client.get("/app/assets/missing.js", follow_redirects=False)
+    assert response.status_code == 404
+    assert "location" not in response.headers
+    assert response.headers["content-type"].startswith("text/plain")
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
     assert client.get("/api/v1/not-a-route").status_code == 404
     response = client.get("/app/assets/app-123.js")
     assert response.status_code == 200
