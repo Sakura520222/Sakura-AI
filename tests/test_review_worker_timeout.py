@@ -4,7 +4,7 @@ import asyncio
 from builtins import BaseExceptionGroup
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -1176,9 +1176,9 @@ async def test_incremental_review_restores_messages_and_passes_pending_callback(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("stub_review_worker_dependencies")
-@pytest.mark.parametrize("stale_base", [False, True])
+@pytest.mark.parametrize("publish_conflict", [None, "base", "head"])
 async def test_incremental_review_migrates_check_run_to_new_head(
-    monkeypatch, stale_base
+    monkeypatch, publish_conflict
 ):
     """增量消费时 PR head 变化，check run 应迁移到新 head。
 
@@ -1248,21 +1248,16 @@ async def test_incremental_review_migrates_check_run_to_new_head(
         async def prepare_review_context(self, analysis, pr, *, code_repo):
             return {"files": [], "analysis": analysis}
 
-    class FakeCommentService:
-        async def create_placeholder_comment(self, pr, strategy, output_language=None):
-            return SimpleNamespace(id=1)
-
-        async def delete_placeholder_comment(self, review_obj):
-            return None
+    pull = SimpleNamespace(
+        base=SimpleNamespace(repo=SimpleNamespace(full_name="owner/repo")),
+        number=7,
+        create_issue_comment=Mock(),
+    )
 
     class FakeGitHubApp:
         def get_repo_client(self, repo_owner, repo_name):
             return SimpleNamespace(
-                get_repo=lambda rf: SimpleNamespace(
-                    get_pull=lambda pn: SimpleNamespace(
-                        base=SimpleNamespace(repo=SimpleNamespace())
-                    )
-                )
+                get_repo=lambda rf: SimpleNamespace(get_pull=lambda pn: pull)
             )
 
     class FakeQueueService:
@@ -1303,7 +1298,13 @@ async def test_incremental_review_migrates_check_run_to_new_head(
         return 99
 
     async def fake_make_decision(*a, **kw):
-        refused = {"success": False, "evidence_changed": True} if stale_base else None
+        refused = None
+        if publish_conflict:
+            refused = {
+                "success": False,
+                "evidence_changed": True,
+                "head_changed": publish_conflict == "head",
+            }
         return ReviewDecision.APPROVE, "ok", refused
 
     async def fail_history(*a, **kw):
@@ -1320,7 +1321,6 @@ async def test_incremental_review_migrates_check_run_to_new_head(
         monkeypatch.setattr(review_worker, "GitHubAppClient", FakeGitHubApp)
         monkeypatch.setattr(review_worker, "PRAnalyzer", FakeAnalyzer)
         monkeypatch.setattr(review_worker, "AIReviewer", FakeAIReviewer)
-        monkeypatch.setattr(review_worker, "CommentService", FakeCommentService)
         monkeypatch.setattr(review_worker, "_get_label_rec_setting", lambda *_: False)
         monkeypatch.setattr(
             review_worker, "get_user_dynamic_config", fake_dynamic_config
@@ -1357,11 +1357,11 @@ async def test_incremental_review_migrates_check_run_to_new_head(
             get_cached_check_run_id=AsyncMock(return_value=None),
         )
         monkeypatch.setattr(worker, "_create_review_record", fake_create_review_record)
-        monkeypatch.setattr(worker, "_update_review_status", fake_noop)
+        monkeypatch.setattr(worker, "_update_review_status", AsyncMock())
         monkeypatch.setattr(worker, "_save_review_results", fake_noop)
         monkeypatch.setattr(worker, "_make_and_submit_decision", fake_make_decision)
         monkeypatch.setattr(worker, "_notify_agent_team_review_completed", fake_noop)
-        monkeypatch.setattr(worker, "_save_error_record", fake_noop)
+        monkeypatch.setattr(worker, "_save_error_record", AsyncMock())
         monkeypatch.setattr(worker, "_persist_error_reference", fake_noop)
 
         pr_info = {
@@ -1378,7 +1378,7 @@ async def test_incremental_review_migrates_check_run_to_new_head(
             "head_sha": OLD_SHA,
         }
 
-        if stale_base:
+        if publish_conflict == "base":
             with pytest.raises(
                 review_worker.PRSnapshotUnavailable, match="changed before publishing"
             ):
@@ -1386,10 +1386,12 @@ async def test_incremental_review_migrates_check_run_to_new_head(
         else:
             await worker.process_review_task(pr_info)
 
+        pull.create_issue_comment.assert_not_called()
+
         # 旧 head 收尾为 cancelled（增量取代）：cancel_active_runs_by_sha(owner, repo, sha)
         worker.check_run_service.cancel_active_runs_by_sha.assert_awaited()
         assert (
-            worker.check_run_service.cancel_active_runs_by_sha.call_args.args[2]
+            worker.check_run_service.cancel_active_runs_by_sha.await_args_list[0].args[2]
             == OLD_SHA
         )
 
@@ -1400,11 +1402,22 @@ async def test_incremental_review_migrates_check_run_to_new_head(
         ]
         assert NEW_SHA in progress_heads
 
-        if stale_base:
+        if publish_conflict == "base":
             worker.check_run_service.report_completed.assert_not_awaited()
             failed = worker.check_run_service.finalize_review_run.await_args
             assert failed.args[0].head_sha == NEW_SHA
             assert failed.args[1] == "failure"
+            return
+
+        if publish_conflict == "head":
+            worker._save_error_record.assert_not_awaited()
+            worker._update_review_status.assert_awaited_with(99, PRStatus.CANCELLED)
+            worker.check_run_service.report_completed.assert_not_awaited()
+            worker.check_run_service.report_failed.assert_not_awaited()
+            worker.check_run_service.finalize_review_run.assert_not_awaited()
+            cancelled = worker.check_run_service.cancel_active_runs_by_sha.await_args
+            assert cancelled.args[2] == NEW_SHA
+            assert cancelled.kwargs["cancel_reason"] == "superseded"
             return
         # 最终 completed 体现在新 head：report_completed(run_key, ...)
         assert (
@@ -1872,7 +1885,7 @@ async def test_actual_worker_relation_event_cancellation_persists_cancelled(
     assert PRStatus.CANCELLED in statuses
     assert PRStatus.FAILED not in statuses
     worker.ai_reviewer.review_pr_with_tools.assert_not_awaited()
-    worker.comment_service.delete_placeholder_comment.assert_awaited_once()
+    worker.comment_service.create_placeholder_comment.assert_not_awaited()
     assert execution.finish_calls == [("cancelled", None)]
 
 

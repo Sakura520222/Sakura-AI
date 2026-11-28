@@ -12,6 +12,10 @@ _COMPARE_FILE_LIMIT = 300
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
+class PRHeadChanged(RuntimeError):
+    """GitHub moved the PR to a newer head while work was in flight."""
+
+
 @dataclass
 class PRDiffScope:
     files: list[Any]
@@ -42,7 +46,7 @@ def load_pr_diff_scope(
     snapshot_head = pr.head.sha
     snapshot_base = pr.base.sha
     if head_sha and snapshot_head != head_sha:
-        raise RuntimeError("PR head changed before loading review evidence")
+        raise PRHeadChanged("PR head changed before loading review evidence")
 
     pr_files = list(pr.get_files())
     pr_commits = list(pr.get_commits())
@@ -111,8 +115,10 @@ def load_pr_diff_scope(
     # The paginated files/commits endpoints are live, unlike the SHA-pinned
     # compare. Reject mixed snapshots instead of publishing mismatched evidence.
     pr.update()
-    if (pr.base.sha, pr.head.sha) != (snapshot_base, snapshot_head):
-        raise RuntimeError("PR base or head changed while loading review evidence")
+    if pr.head.sha != snapshot_head:
+        raise PRHeadChanged("PR head changed while loading review evidence")
+    if pr.base.sha != snapshot_base:
+        raise RuntimeError("PR base changed while loading review evidence")
     if all(
         isinstance(sha, str) and _COMMIT.fullmatch(sha)
         for sha in (snapshot_base, snapshot_head)

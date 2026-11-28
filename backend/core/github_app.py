@@ -10,7 +10,7 @@ from github import Github, GithubIntegration
 from loguru import logger
 
 from backend.core.ai_protocol.errors import ReviewCancelledError
-from backend.core.branding import append_review_signature
+from backend.core.branding import append_review_signature, trim_review_sentence_end
 from backend.core.config import get_settings
 
 settings = get_settings()
@@ -1013,12 +1013,16 @@ class GitHubAppClient:
             )
             head_changed = review_sha is not None and pr.head.sha != review_sha
             if base_changed or head_changed:
-                logger.warning("PR evidence changed before publishing review")
+                if head_changed:
+                    logger.info("PR head changed before publishing review")
+                else:
+                    logger.warning("PR base changed before publishing review")
                 if expected_head_sha is not None:
                     return {
                         "success": False,
                         "status_code": 409,
                         "evidence_changed": True,
+                        "head_changed": head_changed,
                     }
                 return False
             if review_sha is not None:
@@ -1065,7 +1069,8 @@ class GitHubAppClient:
                         "line": line_number,
                         "side": "RIGHT",
                         "body": append_review_signature(
-                            comment.get("body", ""), is_english
+                            trim_review_sentence_end(comment.get("body", "")),
+                            is_english,
                         ),
                     }
                     # 添加 start_line 支持（跨多行评论）

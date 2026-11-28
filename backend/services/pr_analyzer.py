@@ -16,7 +16,11 @@ from backend.core.config import get_strategy_config
 from backend.core.github_app import GitHubAppClient
 from backend.models import database as db_module
 from backend.models.database import PRReview, PRStatus, ReviewStrategy
-from backend.services.pr_diff_scope import PRDiffScope, load_pr_diff_scope
+from backend.services.pr_diff_scope import (
+    PRDiffScope,
+    PRHeadChanged,
+    load_pr_diff_scope,
+)
 from backend.services.pr_local_diff import load_local_pr_diff
 
 
@@ -184,6 +188,8 @@ class PRAnalyzer:
             )
             return self.analyze_scope(pr_info, scope)
 
+        except PRHeadChanged:
+            raise
         except Exception as e:
             logger.opt(exception=True).error(f"分析PR时出错: {e}")
             raise

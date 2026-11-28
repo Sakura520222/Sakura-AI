@@ -15,6 +15,11 @@ AI reviewer stack) would silently cost them startup time and memory.
 SAKURA_AI_REPO_URL = "https://github.com/Sakura520222/Sakura-AI"
 
 
+def trim_review_sentence_end(value: str) -> str:
+    """Remove terminal punctuation from a standalone review text field."""
+    return value.rstrip().rstrip("。．.!！?？…").rstrip()
+
+
 def review_signature_footer(is_english: bool) -> str:
     """Build the localized review signature, without its divider."""
     return f"*[Sakura AI]({SAKURA_AI_REPO_URL})*"

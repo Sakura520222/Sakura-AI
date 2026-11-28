@@ -4,7 +4,7 @@ from typing import Any
 
 from loguru import logger
 
-from backend.core.branding import append_review_signature
+from backend.core.branding import append_review_signature, trim_review_sentence_end
 from backend.core.config import get_settings, get_strategy_config
 from backend.core.config_section_defaults import (
     LEGACY_REVIEW_TEMPLATES,
@@ -315,12 +315,13 @@ class DecisionEngine:
                 else:
                     location = file_path
                 severity = str(comment.get("severity", "suggestion"))
-                comment_body = str(comment.get("body", "")).strip()
+                comment_body = str(comment.get("body", ""))
             else:
                 location = "unknown"
                 severity = "suggestion"
-                comment_body = str(comment).strip()
+                comment_body = str(comment)
 
+            comment_body = trim_review_sentence_end(comment_body.lstrip())
             if comment_body:
                 inline_parts.append(
                     f"#### `{location}` · `{severity}`\n\n{comment_body}"
@@ -349,8 +350,10 @@ class DecisionEngine:
         if template.strip() == legacy.strip():
             template = fallback
 
-        summary = (review_result.get("summary") or "").strip()
-        decision_reason = decision_reason.strip()
+        summary = trim_review_sentence_end(
+            (review_result.get("summary") or "").lstrip()
+        )
+        decision_reason = trim_review_sentence_end(decision_reason.lstrip())
         if decision_reason.casefold() == summary.casefold():
             decision_reason = ""
 
@@ -368,7 +371,11 @@ class DecisionEngine:
             ("minor", "Minor issues" if english else "次要问题"),
             ("suggestions", "Suggestions" if english else "优化建议"),
         ):
-            values = [str(value).strip() for value in issues.get(key, []) if value]
+            values = [
+                trim_review_sentence_end(str(value).lstrip())
+                for value in issues.get(key, [])
+                if value
+            ]
             values = list(
                 dict.fromkeys(value for value in values if value and value != summary)
             )

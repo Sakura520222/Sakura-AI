@@ -223,7 +223,7 @@ class TestReviewBodyFormatting:
         assert "### 📍 行内评论" not in body
         assert "#### `backend/example.py:10-12` · `minor`" in body
         assert "**边界错误**" in body
-        assert "循环会多执行一次。" in body
+        assert "循环会多执行一次\n" in body
 
     def test_inline_comment_shows_severity_as_text(self, engine):
         """Each inline comment heading includes its severity."""
@@ -284,7 +284,7 @@ class TestReviewBodyFormatting:
 
         assert "### 📍 行内评论" not in body
         assert "#### `backend/example.py:59` · `major`" in body
-        assert "Avoid blocking the executor." in body
+        assert "Avoid blocking the executor\n" in body
         assert "### 重要问题" in body
         assert "- Executor join blocks heartbeat" in body
 
@@ -315,7 +315,7 @@ class TestReviewBodyFormatting:
         # Inline comments must render inside the <details> block. Locate by
         # the comment body text since the section heading is no longer rendered.
         details_close_idx = body.index("</details>")
-        inline_idx = body.index("可简化此逻辑。")
+        inline_idx = body.index("可简化此逻辑\n")
         assert inline_idx < details_close_idx, (
             "inline comments should render inside the <details> block"
         )

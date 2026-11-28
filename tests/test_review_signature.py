@@ -102,6 +102,38 @@ def test_format_review_body_ends_with_en_signature(engine):
     assert body.endswith(SIGNATURE_EN)
 
 
+@pytest.mark.parametrize(
+    ("language", "template_name", "summary", "reason", "finding"),
+    [
+        ("zh-CN", "review_templates", "检查完成。", "可以合并！", "建议精简分支。"),
+        (
+            "en",
+            "review_templates_en",
+            "Review finished.",
+            "Ready to merge!",
+            "Simplify the branch.",
+        ),
+    ],
+)
+def test_review_body_trims_sentence_endings(
+    engine, language, template_name, summary, reason, finding
+):
+    engine.policy[template_name] = {
+        "approve": "{summary}\n\n{decision_reason}\n\n{comment_summary}"
+    }
+    result = _review_result()
+    result["summary"] = summary
+    result["issues"]["suggestions"] = [finding]
+
+    body = engine.format_review_body(
+        ReviewDecision.APPROVE, result, reason, output_language=language
+    )
+
+    assert body.splitlines()[0] == summary[:-1]
+    assert body.splitlines()[2] == reason[:-1]
+    assert f"- {finding[:-1]}\n" in body
+
+
 # ---------------------------------------------------------------------------
 # github_app: 行内评论落款 / Inline comment signature (worker path)
 # ---------------------------------------------------------------------------
@@ -120,9 +152,11 @@ def _make_client_with_pull(monkeypatch):
 
 def test_inline_comments_get_signature_in_output_language(monkeypatch):
     client, pull = _make_client_with_pull(monkeypatch)
+    suggestion = 'Use the full message\n\n```suggestion\n    return "Keep this!"\n```'
     inline = [
         {"file_path": "src/a.py", "line_number": 10, "body": "**问题**\n\n描述。"},
         {"file_path": "src/b.py", "line_number": 20, "body": "English finding."},
+        {"file_path": "src/c.py", "line_number": 30, "body": suggestion},
     ]
 
     result = client.submit_review_with_inline_comments(
@@ -138,8 +172,9 @@ def test_inline_comments_get_signature_in_output_language(monkeypatch):
 
     assert result["success"] is True
     posted = pull.create_review.call_args.kwargs["comments"]
-    assert posted[0]["body"] == f"**问题**\n\n描述。\n\n---\n\n{SIGNATURE_ZH}"
-    assert posted[1]["body"] == f"English finding.\n\n---\n\n{SIGNATURE_ZH}"
+    assert posted[0]["body"] == f"**问题**\n\n描述\n\n---\n\n{SIGNATURE_ZH}"
+    assert posted[1]["body"] == f"English finding\n\n---\n\n{SIGNATURE_ZH}"
+    assert posted[2]["body"] == f"{suggestion}\n\n---\n\n{SIGNATURE_ZH}"
 
 
 def test_inline_comments_signature_follows_english(monkeypatch):
@@ -159,7 +194,7 @@ def test_inline_comments_signature_follows_english(monkeypatch):
     )
 
     posted = pull.create_review.call_args.kwargs["comments"]
-    assert posted[0]["body"] == f"Finding.\n\n---\n\n{SIGNATURE_EN}"
+    assert posted[0]["body"] == f"Finding\n\n---\n\n{SIGNATURE_EN}"
 
 
 def test_inline_comments_signature_not_duplicated_on_retry(monkeypatch):

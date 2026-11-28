@@ -64,7 +64,6 @@ async def test_cancel_and_cleanup_reports_cancelled_with_head_sha():
         "tid",
         "o/r#1",
         None,
-        None,
         "reason",
         pr_info=pr_info,
         output_language="zh",
@@ -88,7 +87,6 @@ async def test_cancel_and_cleanup_updates_status_and_reports_when_review_id():
     await worker._cancel_and_cleanup(
         "tid",
         "o/r#1",
-        None,
         42,
         "reason",
         pr_info=pr_info,
@@ -108,7 +106,6 @@ async def test_cancel_and_cleanup_skips_check_run_when_no_head_sha():
         "tid",
         "o/r#1",
         None,
-        None,
         "reason",
         pr_info=pr_info,
     )
@@ -120,6 +117,6 @@ async def test_cancel_and_cleanup_skips_check_run_when_no_head_sha():
 async def test_cancel_and_cleanup_skips_check_run_when_no_pr_info():
     worker = _worker_with_mock_check_run()
 
-    await worker._cancel_and_cleanup("tid", "o/r#1", None, None, "reason")
+    await worker._cancel_and_cleanup("tid", "o/r#1", None, "reason")
 
     worker.check_run_service.cancel_active_runs_by_sha.assert_not_awaited()

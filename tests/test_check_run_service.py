@@ -212,12 +212,14 @@ async def test_report_completed_approve_success(svc):
         overall_score=9,
         findings_count=5,
         severity_counts={"minor": 3, "suggestion": 2},
+        summary_excerpt="没有阻塞项。",
         output_language="zh",
     )
 
     kw = svc._app.update_check_run.call_args.kwargs
     assert kw["status"] == "completed"
     assert kw["conclusion"] == "success"
+    assert kw["output_text"].endswith("\n没有阻塞项")
     assert "通过" in kw["output_summary"]
     assert "9/10" in kw["output_summary"]
     assert "发现: 5" in kw["output_summary"]

@@ -65,6 +65,7 @@ from backend.services.database_reset_runtime_service import (
 from backend.services.decision_engine import get_decision_engine
 from backend.services.label_service import label_service
 from backend.services.pr_analyzer import PRAnalysis, PRAnalyzer
+from backend.services.pr_diff_scope import PRHeadChanged
 from backend.services.pr_repository_snapshot import (
     PRHeadEvidence,
     PRSnapshotUnavailable,
@@ -107,7 +108,6 @@ def _review_admission_cleanup(function):
                     return await self._cancel_and_cleanup(
                         uuid.uuid4().hex[:8],
                         task_key,
-                        None,
                         None,
                         "PR review cancelled during admission",
                         pr_info=pr_info,
@@ -409,24 +409,20 @@ class ReviewWorker:
         self,
         task_id: str,
         task_key: str,
-        review_obj,
         review_id: int | None,
         reason: str,
         pr_info: dict[str, Any] | None = None,
         output_language: str | None = None,
         head_sha: str | None = None,
+        *,
+        cancel_reason: str = "worker_cancelled",
     ):
         """Common cleanup for all cancel checkpoints.
 
-        Deletes placeholder comment and updates DB status to CANCELLED.
-        Safe to call when review_obj/review_id are None (early checkpoints).
-        Also updates the GitHub Check Run to cancelled; head_sha 显式传入以跟踪
-        增量消费后的最新 head（pr_info["head_sha"] 是审查开始时的静态值，增量
-        推进后会过时，用它会在旧 commit 留下悬挂 check run）。
+        Updates the review record and GitHub Check Run to cancelled.
+        The supplied head SHA can advance as the worker consumes new commits.
         """
         logger.info("[{}] 任务已被取消，{}: {}", task_id, reason, task_key)
-        if review_obj:
-            await self.comment_service.delete_placeholder_comment(review_obj)
         if review_id:
             await self._update_review_status(review_id, PRStatus.CANCELLED)
         if pr_info and head_sha:
@@ -434,7 +430,7 @@ class ReviewWorker:
                 pr_info["repo_owner"],
                 pr_info["repo_name"],
                 head_sha,
-                cancel_reason="worker_cancelled",
+                cancel_reason=cancel_reason,
                 output_language=output_language,
             )
         return task_id
@@ -588,7 +584,6 @@ class ReviewWorker:
         task_key = self._make_task_key(pr_info)
         if task_key not in getattr(self, "_cancel_events", {}):
             self._register_task(task_key)
-        review_obj = None  # 用于保存 GitHub Review 对象
         review_id = None  # 用于保存数据库审查记录 ID
         execution = None
         execution_status = None
@@ -641,7 +636,6 @@ class ReviewWorker:
                     return await self._cancel_and_cleanup(
                         task_id,
                         task_key,
-                        None,
                         None,
                         "PR 已关闭/合并，跳过审查",
                         pr_info=pr_info,
@@ -772,7 +766,6 @@ class ReviewWorker:
                     return await self._cancel_and_cleanup(
                         task_id,
                         task_key,
-                        None,
                         None,
                         "跳过代码索引",
                         pr_info=pr_info,
@@ -982,7 +975,6 @@ class ReviewWorker:
                     return await self._cancel_and_cleanup(
                         task_id,
                         task_key,
-                        review_obj,
                         review_id,
                         "跳过 PR 总结和 AI 审查",
                         pr_info=pr_info,
@@ -1043,12 +1035,6 @@ class ReviewWorker:
                         )
 
                 # output_language 已在 _create_review_record 之后提前获取
-
-                # 5. 【第一阶段】创建占位评论
-                logger.info("[{}] 创建占位评论...", task_id)
-                review_obj = await self.comment_service.create_placeholder_comment(
-                    pr, analysis.strategy, output_language=output_language
-                )
 
                 # 6. 准备审查上下文
                 context = await self.analyzer.prepare_review_context(
@@ -1156,7 +1142,6 @@ class ReviewWorker:
                     return await self._cancel_and_cleanup(
                         task_id,
                         task_key,
-                        review_obj,
                         review_id,
                         "跳过 AI 审查",
                         pr_info=pr_info,
@@ -1613,11 +1598,8 @@ class ReviewWorker:
                     else:
                         label_results = results[1]
 
-                # 9. 【第二阶段】删除占位评论，准备创建最终Review
+                # GitHub Checks report progress while the Review is prepared.
                 self._mark_task_reporting(task_key)
-                if review_obj:
-                    logger.info("[{}] 删除占位评论...", task_id)
-                    await self.comment_service.delete_placeholder_comment(review_obj)
 
                 # 10. 【新增】决策引擎：做出审查决定并提交到GitHub（包含行内评论）
                 logger.info("[{}] 执行决策引擎...", task_id)
@@ -1696,6 +1678,8 @@ class ReviewWorker:
                     cancel_event=self._cancel_events.get(task_key),
                 )
                 if publish_result and publish_result.get("evidence_changed"):
+                    if publish_result.get("head_changed"):
+                        raise PRHeadChanged("PR head changed before publishing review")
                     raise PRSnapshotUnavailable(
                         "PR evidence changed before publishing review"
                     )
@@ -1842,21 +1826,18 @@ class ReviewWorker:
                 )
                 return task_id
 
-            except ReviewCancelledError:
-                # AI 工具循环 / 退避等待响应了外部取消信号（如 PR 关闭）：
-                # 复用 _cancel_and_cleanup 走 CANCELLED 收尾（删占位评论 +
-                # 状态置 CANCELLED + Check Run 置 cancelled），避免被通用
-                # except Exception 当作 FAILED 处理。
+            except (PRHeadChanged, ReviewCancelledError) as exc:
+                superseded = isinstance(exc, PRHeadChanged)
                 execution_target_status = "cancelled"
                 await self._cancel_and_cleanup(
                     task_id,
                     task_key,
-                    review_obj,
                     review_id,
-                    "AI 审查被外部取消",
+                    str(exc),
                     pr_info=pr_info,
                     output_language=output_language,
                     head_sha=head_sha,
+                    cancel_reason="superseded" if superseded else "worker_cancelled",
                 )
                 await _finish_execution("cancelled")
                 return task_id
@@ -1914,23 +1895,6 @@ class ReviewWorker:
                     )
                     if review_id:
                         await self._persist_error_reference(review_id, _error_reference)
-
-                # 【错误处理】更新占位评论为错误消息
-                if review_obj:
-                    try:
-                        await self.comment_service.update_review_with_error(
-                            review_obj,
-                            str(e),
-                            pr,
-                            output_language=output_language,
-                        )
-                        logger.info("[{}] 已更新占位评论为错误状态", task_id)
-                    except Exception as update_error:
-                        logger.error(
-                            "[{}] 更新错误消息失败: {}",
-                            task_id,
-                            str(update_error),
-                        )
 
                 # 保存错误信息到数据库
                 try:
@@ -2529,7 +2493,7 @@ class ReviewWorker:
                         f"[{task_id}] 成功提交Review到GitHub: {review_event.lower()} "
                         f"(无行内评论)"
                     )
-            else:
+            elif not _submit_result.get("head_changed"):
                 logger.warning(f"[{task_id}] 提交Review到GitHub失败，但已保存到数据库")
 
             # 发布结果（Findings Check 数据来源）：total = publishable_findings 数，
@@ -2552,6 +2516,7 @@ class ReviewWorker:
             }
             if _submit_result.get("evidence_changed"):
                 _publish_result["evidence_changed"] = True
+                _publish_result["head_changed"] = bool(_submit_result.get("head_changed"))
             return decision, decision_reason, _publish_result
 
         except ReviewCancelledError:

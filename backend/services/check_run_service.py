@@ -29,6 +29,7 @@ from typing import Any
 
 from loguru import logger
 
+from backend.core.branding import trim_review_sentence_end
 from backend.core.config import get_settings
 from backend.core.github_app import GitHubAppClient
 
@@ -535,9 +536,9 @@ class CheckRunService:
             sev_line = self._render_severity_inline(severity_counts, is_en)
             if sev_line:
                 lines.append(sev_line)
-            if summary_excerpt:
+            if excerpt := trim_review_sentence_end(summary_excerpt):
                 lines.append("")
-                lines.append(summary_excerpt)
+                lines.append(excerpt)
             text = "\n".join(lines)
 
             await self._find_or_create(

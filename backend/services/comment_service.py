@@ -32,53 +32,6 @@ class CommentService:
         )
         return effective_language == "en"
 
-    async def create_placeholder_comment(
-        self, pr: Any, strategy: str, output_language: str | None = None
-    ) -> Any:
-        """创建占位评论（使用 Issue Comment）
-
-        使用 Issue Comment 而不是 PR Review，因为 COMMENT 类型的 review 无法被 dismiss。
-
-        Args:
-            pr: GitHub PR 对象
-            strategy: 审查策略名称
-
-        Returns:
-            GitHub Issue Comment 对象，用于后续删除
-        """
-        try:
-            is_english = self._is_english(output_language)
-            placeholder_body = (
-                "Review in progress." if is_english else "正在审查此 PR。"
-            )
-
-            # 使用 Issue Comment（可编辑、可删除）
-            comment = await asyncio.to_thread(pr.create_issue_comment, placeholder_body)
-
-            logger.info(
-                f"已创建占位评论到PR: {pr.base.repo.full_name}#{pr.number} "
-                f"(Comment ID: {comment.id})"
-            )
-
-            return comment
-
-        except Exception as e:
-            logger.opt(exception=True).error("创建占位评论时出错: {}", e)
-            raise
-
-    async def delete_placeholder_comment(self, comment: Any):
-        """删除占位评论
-
-        Args:
-            comment: GitHub Issue Comment 对象（占位评论）
-        """
-        try:
-            await asyncio.to_thread(comment.delete)
-            logger.info("已删除占位评论 (Comment ID: {})", comment.id)
-        except Exception as e:
-            logger.opt(exception=True).error("删除占位评论时出错: {}", e)
-            # 不抛出异常，因为占位评论删除失败不应影响主流程
-
     async def update_review(
         self,
         comment: Any,
@@ -197,53 +150,6 @@ class CommentService:
         except Exception as e:
             logger.opt(exception=True).error("更新评论时出错: {}", e)
             raise
-
-    async def update_review_with_error(
-        self,
-        comment: Any,
-        error_message: str,
-        pr: Any = None,
-        output_language: str | None = None,
-    ):
-        """将占位评论更新为错误消息
-
-        使用删除占位 comment + 创建错误评论的策略。
-
-        Args:
-            comment: GitHub Issue Comment 对象（占位评论）
-            error_message: 错误信息
-            pr: GitHub PR 对象
-        """
-        try:
-            is_english = self._is_english(output_language)
-            title = "Review could not finish" if is_english else "审查未完成"
-            error_body = append_review_signature(
-                f"## {title}\n\n{error_message.strip()}", is_english
-            )
-
-            if pr:
-                try:
-                    # 1. 删除占位 comment
-                    await asyncio.to_thread(comment.delete)
-                    logger.info("已删除占位评论 (Comment ID: {})", comment.id)
-
-                    # 2. 创建错误评论
-                    await asyncio.to_thread(pr.create_issue_comment, error_body)
-                    logger.info("已创建错误评论")
-
-                except Exception as e:
-                    logger.opt(exception=True).error(
-                        "删除评论并创建错误评论失败: {}", e
-                    )
-                    # 降级方案：直接创建新的错误评论
-                    await asyncio.to_thread(pr.create_issue_comment, error_body)
-                    logger.info("已降级为直接创建错误评论")
-            else:
-                logger.warning("无法更新错误评论：没有 PR 对象")
-
-        except Exception as e:
-            logger.opt(exception=True).error("更新错误消息时出错: {}", e)
-            # 如果更新失败，尝试记录日志但不中断流程
 
     async def post_review_comment(
         self,

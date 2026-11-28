@@ -13,7 +13,11 @@ from backend.services.ai_reviewer.token_tracker import TokenTracker
 from backend.services.ai_reviewer.tools.diff_tool import DiffToolHandler
 from backend.services.issues import repository_snapshot
 from backend.services.pr_analyzer import PRAnalyzer
-from backend.services.pr_diff_scope import PRDiffScope
+from backend.services.pr_diff_scope import (
+    PRDiffScope,
+    PRHeadChanged,
+    load_pr_diff_scope,
+)
 from backend.services.pr_repository_snapshot import (
     PRHeadEvidence,
     PRSnapshotUnavailable,
@@ -158,6 +162,26 @@ def test_incremental_scope_retains_only_github_net_line_anchors():
     assert analysis.changed_lines_map == {"a.py": {1}}
 
 
+@pytest.mark.parametrize("before_load", [True, False])
+def test_diff_reads_identify_superseded_head(before_load):
+    old_head = "a" * 40
+    new_head = "b" * 40
+    pr = SimpleNamespace(
+        head=SimpleNamespace(sha=new_head if before_load else old_head),
+        base=SimpleNamespace(sha="c" * 40),
+        changed_files=0,
+        get_files=Mock(return_value=[]),
+        get_commits=Mock(return_value=[]),
+    )
+    pr.update = lambda: setattr(pr.head, "sha", new_head)
+    repo = SimpleNamespace(get_pull=lambda _: pr)
+
+    with pytest.raises(PRHeadChanged, match="PR head changed"):
+        load_pr_diff_scope(repo, 3, head_sha=old_head)
+
+    assert pr.get_files.call_count == (0 if before_load else 1)
+
+
 @pytest.mark.parametrize("current", [True, False])
 @pytest.mark.parametrize("base_current", [True, False])
 @pytest.mark.parametrize("event", ["APPROVE", "COMMENT", "REQUEST_CHANGES"])
@@ -194,6 +218,7 @@ def test_review_publication_checks_the_exact_reviewed_head(
             "success": False,
             "status_code": 409,
             "evidence_changed": True,
+            "head_changed": not current,
         }
         create_review.assert_not_called()
         repo.get_commit.assert_not_called()
