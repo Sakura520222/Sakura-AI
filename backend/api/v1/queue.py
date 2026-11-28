@@ -84,6 +84,12 @@ async def resume_incremental_queue(
             raise BillingError("GitHub repository identity changed since admission")
         payload["source_system_instance"] = source_host
         payload["repository_external_id"] = repo_id
+        installation = await asyncio.to_thread(
+            github.integration.get_installation,
+            owner=payload["repo_owner"],
+            repo=payload["repo_name"],
+        )
+        payload["installation_id"] = installation.id
         report = await recover_increment_dispatch(
             db,
             item_id,

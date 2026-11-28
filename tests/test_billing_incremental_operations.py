@@ -732,6 +732,11 @@ async def test_operator_resume_checks_pr_state_and_uses_stored_payer(
             )
         ),
     )
+    monkeypatch.setattr(
+        GitHubAppClient(),
+        "integration",
+        SimpleNamespace(get_installation=lambda **_: SimpleNamespace(id=47)),
+    )
     submitted = []
 
     async def capture(value):
@@ -768,6 +773,7 @@ async def test_operator_resume_checks_pr_state_and_uses_stored_payer(
         )
         assert identity.source_system_instance == "github.com"
         assert identity.repository_external_id == "123"
+        assert submitted[0]["installation_id"] == 47
 
 
 @pytest.mark.asyncio
