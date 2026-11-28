@@ -303,6 +303,10 @@ class CheckRunService:
             else None
         )
 
+        # A review that did not render a verdict provides no failing code signal.
+        if conclusion in {"failure", "cancelled"}:
+            conclusion = "neutral"
+
         update_kwargs = {
             "status": status,
             "conclusion": conclusion,
@@ -564,12 +568,14 @@ class CheckRunService:
         completed_stages: Iterable[str] | None = None,
         output_language: str | None = None,
     ) -> None:
-        """审查失败（completed + failure）。错误信息脱敏，仅显故障编号。"""
+        """Report an incomplete review with its diagnostic reference."""
         if not get_settings().enable_check_runs:
             return
         try:
             is_en = self._is_english(output_language)
-            title = "Sakura AI Review Failed" if is_en else "Sakura AI 审查失败"
+            title = (
+                "Sakura AI Review Incomplete" if is_en else "Sakura AI 审查未完成"
+            )
             stage_desc = self._failed_stage_label(failed_stage, is_en)
             ref_part = f" · Ref {error_reference}" if error_reference else ""
             ref_part_zh = f" · 故障编号 {error_reference}" if error_reference else ""
@@ -616,7 +622,7 @@ class CheckRunService:
         completed_stages: Iterable[str] | None = None,
         output_language: str | None = None,
     ) -> None:
-        """审查取消（completed + cancelled）。结构化 reason，三 Check 复用。"""
+        """Report a cancelled review with a structured reason."""
         if not get_settings().enable_check_runs:
             return
         try:
@@ -941,7 +947,7 @@ class CheckRunService:
         """主 Review 终态 + 同步收敛本次已登记且仍非 completed 的副 Check。
 
         conclusion 映射：
-        - failure → 主 failure + Analysis/Findings 按自身状态（未 finalized 才收敛）
+        - failure → 主 Check 显示故障编号，未完成的 Analysis/Findings 一并收尾
         - cancelled → 主 cancelled + 副 cancelled（保留最后快照，不强制刷新）
         - success/neutral → 直接走 report_completed / report_skipped，不调本方法。
         error_reference 由本次失败统一传入，主/副 Check 共用同一编号。
@@ -1038,7 +1044,7 @@ class CheckRunService:
                     repo_name,
                     existing_id,
                     status="completed",
-                    conclusion="cancelled",
+                    conclusion="neutral",
                     output_title=title,
                     output_summary=summary,
                     skip_if_completed=True,

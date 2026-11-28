@@ -669,12 +669,20 @@ async def test_maintenance_preserves_expired_but_recoverable_queued_admission(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize("has_activity_identity", [False, True])
 async def test_operator_resume_checks_pr_state_and_uses_stored_payer(
-    sql_runtime, monkeypatch, closed
+    sql_runtime, monkeypatch, closed, has_activity_identity
 ):
     from backend.api.v1.queue import IncrementalResumeRequest, resume_incremental_queue
     from backend.core.github_app import GitHubAppClient
+    from backend.models.activity_observability_models import (
+        ActivityObservabilitySession,
+        ActivityResourceIdentity,
+    )
     from backend.models.telegram_models import TelegramUser
+    from backend.services.activity_observability.integration_service import (
+        ActivityIntegrationService,
+    )
     from backend.workers import review_worker
 
     factory, engine, _ = sql_runtime
@@ -682,6 +690,21 @@ async def test_operator_resume_checks_pr_state_and_uses_stored_payer(
     context, queue_id = await add_increment(factory, "queued-B", 2)
     async with factory() as db:
         (await db.get(TelegramUser, 1)).role = "super_admin"
+        if has_activity_identity:
+            identity = ActivityResourceIdentity(
+                source_system_instance="github.com",
+                repository_external_id="123",
+                resource_type="pr",
+                resource_number="7",
+                repo_full_name="owner1/repo",
+            )
+            activity = ActivityObservabilitySession(
+                resource_identity=identity, session_kind="pr_review"
+            )
+            db.add(activity)
+            await db.flush()
+            item = await db.get(PRReviewIncrementalQueue, queue_id)
+            item.observability_session_id = activity.id
         db.add(
             PRReview(
                 pr_id=42,
@@ -701,6 +724,8 @@ async def test_operator_resume_checks_pr_state_and_uses_stored_payer(
         "get_repo_client",
         lambda *_: SimpleNamespace(
             get_repo=lambda _: SimpleNamespace(
+                id=123,
+                html_url="https://github.com/owner1/repo",
                 get_pull=lambda _: SimpleNamespace(
                     state="closed" if closed else "open", merged=False
                 )
@@ -738,6 +763,11 @@ async def test_operator_resume_checks_pr_state_and_uses_stored_payer(
         assert context_for_payload(submitted[0], "pr_review") == context
         assert submitted[0]["pr_id"] == 42
         assert submitted[0]["author"] == "trusted-author"
+        identity = ActivityIntegrationService.normalize_resource(
+            submitted[0], resource_type="pr"
+        )
+        assert identity.source_system_instance == "github.com"
+        assert identity.repository_external_id == "123"
 
 
 @pytest.mark.asyncio

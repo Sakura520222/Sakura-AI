@@ -163,8 +163,8 @@ def test_cleanup_stale_keeps_latest_and_finalizes_others(app_with_repo):
     latest_id = app.cleanup_stale_check_runs("o", "r", "sha", "Sakura AI Review")
 
     assert latest_id == 300
-    cr_stale1.edit.assert_called_once_with(status="completed", conclusion="cancelled")
-    cr_stale2.edit.assert_called_once_with(status="completed", conclusion="cancelled")
+    cr_stale1.edit.assert_called_once_with(status="completed", conclusion="neutral")
+    cr_stale2.edit.assert_called_once_with(status="completed", conclusion="neutral")
     cr_latest.edit.assert_not_called()  # 最新的保留不动
 
 
@@ -196,7 +196,7 @@ def test_cleanup_stale_with_external_id_cancels_webhook_placeholder(app_with_rep
 
     assert latest_id == 300
     cr_placeholder.edit.assert_called_once_with(
-        status="completed", conclusion="cancelled"
+        status="completed", conclusion="neutral"
     )
     cr_match.edit.assert_not_called()  # 匹配的 latest 保留不动
 

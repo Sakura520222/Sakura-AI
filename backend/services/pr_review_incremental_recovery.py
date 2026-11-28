@@ -5,6 +5,10 @@ import json
 from sqlalchemy import select
 
 from backend.core.time_service import now_utc
+from backend.models.activity_observability_models import (
+    ActivityObservabilitySession,
+    ActivityResourceIdentity,
+)
 from backend.models.admin_action_log import AdminActionLog
 from backend.models.billing_models import BillingCallAttempt
 from backend.models.database import PRReview, PRReviewIncrementalQueue
@@ -229,7 +233,7 @@ async def incremental_recovery_payload(db, queue_id):
     ).scalar_one_or_none()
     if review is None:
         raise BillingError("Trusted PR source record is missing")
-    return {
+    payload = {
         "repo_owner": item.repo_owner,
         "repo_name": item.repo_name,
         "repo_full_name": item.repo_full_name,
@@ -244,3 +248,19 @@ async def incremental_recovery_payload(db, queue_id):
         "head_sha": item.head_sha,
         "incremental_resume_queue_id": item.id,
     }
+    if item.observability_session_id is not None:
+        identity = await db.scalar(
+            select(ActivityResourceIdentity)
+            .join(ActivityObservabilitySession)
+            .where(ActivityObservabilitySession.id == item.observability_session_id)
+        )
+        if (
+            identity is None
+            or identity.resource_type != "pr"
+            or identity.resource_number != str(item.pr_number)
+            or identity.repo_full_name.casefold() != item.repo_full_name.casefold()
+        ):
+            raise BillingError("Trusted incremental PR identity is missing or invalid")
+        payload["source_system_instance"] = identity.source_system_instance
+        payload["repository_external_id"] = identity.repository_external_id
+    return payload

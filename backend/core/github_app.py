@@ -1472,12 +1472,12 @@ class GitHubAppClient:
                             self._call_with_rate_limit(
                                 stale.edit,
                                 status="completed",
-                                conclusion="cancelled",
+                                conclusion="neutral",
                             )
                             logger.info(
                                 f"已收敛 webhook 占位 Check Run {name} id={stale.id} "
                                 f"({repo_owner}/{repo_name}@{head_sha}) "
-                                f"-> cancelled(superseded)"
+                                f"-> neutral(superseded)"
                             )
                         except Exception as e:
                             logger.warning(
@@ -1497,11 +1497,11 @@ class GitHubAppClient:
             for stale in active[1:]:
                 try:
                     self._call_with_rate_limit(
-                        stale.edit, status="completed", conclusion="cancelled"
+                        stale.edit, status="completed", conclusion="neutral"
                     )
                     logger.info(
                         f"已收敛悬挂 Check Run {name} id={stale.id} "
-                        f"({repo_owner}/{repo_name}@{head_sha}) -> completed+cancelled(superseded)"
+                        f"({repo_owner}/{repo_name}@{head_sha}) -> completed+neutral(superseded)"
                     )
                 except Exception as e:
                     logger.warning(f"收敛悬挂 Check Run id={stale.id} 失败: {e}")

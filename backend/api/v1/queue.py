@@ -1,6 +1,7 @@
 """API v1 队列监控端点"""
 
 import asyncio
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query
 from loguru import logger
@@ -74,6 +75,15 @@ async def resume_incremental_queue(
                 reason=body.reason,
             )
             return success_response(data={"queue_id": item_id, "status": "cancelled"})
+        repo_id = str(repo.id or "")
+        source_host = urlsplit(repo.html_url).hostname
+        if not repo_id or not source_host or (
+            payload.get("repository_external_id", repo_id) != repo_id
+            or payload.get("source_system_instance", source_host) != source_host
+        ):
+            raise BillingError("GitHub repository identity changed since admission")
+        payload["source_system_instance"] = source_host
+        payload["repository_external_id"] = repo_id
         report = await recover_increment_dispatch(
             db,
             item_id,

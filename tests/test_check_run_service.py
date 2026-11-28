@@ -261,7 +261,8 @@ async def test_report_failed_shows_error_reference(svc):
 
     kw = svc._app.update_check_run.call_args.kwargs
     assert kw["status"] == "completed"
-    assert kw["conclusion"] == "failure"
+    assert kw["conclusion"] == "neutral"
+    assert "审查未完成" in kw["output_title"]
     assert "8f3c2a17" in kw["output_summary"]
     # 失败步用 ✗，后续未执行步仍显 ○
     text = kw["output_text"]
@@ -280,7 +281,7 @@ async def test_report_cancelled_with_reason(svc):
 
     kw = svc._app.update_check_run.call_args.kwargs
     assert kw["status"] == "completed"
-    assert kw["conclusion"] == "cancelled"
+    assert kw["conclusion"] == "neutral"
     assert "PR 已关闭或合并" in kw["output_summary"]
 
 
@@ -340,6 +341,26 @@ async def test_finalize_idempotent_no_rewrite(svc):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["failure", "cancelled"])
+async def test_incomplete_review_and_auxiliary_checks_are_nonblocking(svc, outcome):
+    svc._app.cleanup_stale_check_runs.return_value = 1
+    svc._check_run_ids[(_key(), CheckRunService.CHECK_RUN_NAME_ANALYSIS)] = 2
+    svc._check_run_ids[(_key(), CheckRunService.CHECK_RUN_NAME_FINDINGS)] = 3
+
+    await svc.finalize_review_run(
+        _key(), outcome, failed_stage="reporting", error_reference="deadbeef"
+    )
+
+    updates = svc._app.update_check_run.call_args_list
+    assert len(updates) == 3
+    assert [update.kwargs["conclusion"] for update in updates] == ["neutral"] * 3
+    if outcome == "failure":
+        assert "deadbeef" in updates[0].kwargs["output_summary"]
+        assert "deadbeef" in updates[1].kwargs["output_summary"]
+        assert "Review" in updates[2].kwargs["output_text"]
+
+
+@pytest.mark.asyncio
 async def test_finalize_review_run_does_not_rewrite_completed_sub(svc):
     """finalize_review_run(failure) 不追溯改写已 completed 的副 Check。"""
     svc._app.cleanup_stale_check_runs.return_value = 1
@@ -371,7 +392,7 @@ async def test_finalize_review_run_does_not_rewrite_completed_sub(svc):
 
 @pytest.mark.asyncio
 async def test_cancel_active_runs_by_sha(svc):
-    """按 sha 收敛：遍历 OWNED_CHECK_NAMES，cleanup 返回 id 则 update cancelled。"""
+    """Complete each matching active check without blocking the commit."""
     svc._app.cleanup_stale_check_runs.return_value = 42  # 三个 name 都命中
 
     await svc.cancel_active_runs_by_sha(
@@ -379,10 +400,10 @@ async def test_cancel_active_runs_by_sha(svc):
     )
 
     assert svc._app.cleanup_stale_check_runs.call_count == 3  # 三个 name
-    # 每个 update 都是 cancelled + skip_if_completed
+    # Cover the direct update path, which does not use _find_or_create.
     for call in svc._app.update_check_run.call_args_list:
         assert call.kwargs["status"] == "completed"
-        assert call.kwargs["conclusion"] == "cancelled"
+        assert call.kwargs["conclusion"] == "neutral"
         assert call.kwargs["skip_if_completed"] is True
 
 
