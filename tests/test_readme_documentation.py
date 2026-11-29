@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import pytest
 
 ROOT = Path(__file__).parents[1]
-SITE = "https://sakura520222.github.io/Sakura-AI/"
+SITE = "https://sakura-ai.pyabunny.com/"
 READMES = ("README.md", "README_EN.md")
 GUIDES = ("features", "issue-analysis", "development")
 
@@ -15,16 +15,16 @@ GUIDES = ("features", "issue-analysis", "development")
 def _site_pages(text: str) -> set[str]:
     links = re.findall(re.escape(SITE) + r'[^\s)"<>]*', text)
     return {
-        urlsplit(link).path.removeprefix("/Sakura-AI/").removesuffix(".html")
-        for link in links
+        urlsplit(link).path.removeprefix("/").removesuffix(".html") for link in links
     }
 
 
 @pytest.mark.parametrize("filename", READMES)
 def test_readme_documentation_links_resolve_to_site_sources(filename: str) -> None:
     text = (ROOT / filename).read_text(encoding="utf-8")
+    assert "https://sakura520222.github.io/Sakura-AI/" not in text
     pages = _site_pages(text)
-    assert {"quick-start", "DEPLOYMENT", *GUIDES} <= pages
+    assert {"", "README", "quick-start", "DEPLOYMENT", *GUIDES} <= pages
     for page in pages:
         source = ROOT / "docs" / f"{page or 'index'}.md"
         assert source.is_file(), f"{filename}: {page}"

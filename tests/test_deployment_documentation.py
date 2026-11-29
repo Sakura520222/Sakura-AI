@@ -13,7 +13,7 @@ def test_recommended_readme_deployment_bootstraps_host_updater() -> None:
         assert "bash -s -- --prod" in text
         assert "raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.sh" in text
         assert "Host Updater" in text
-        assert "https://sakura520222.github.io/Sakura-AI/DEPLOYMENT.html" in text
+        assert "](https://sakura-ai.pyabunny.com/DEPLOYMENT)" in text
 
     guide = (ROOT / "docs" / "DEPLOYMENT.md").read_text(encoding="utf-8")
     assert "/opt/sakura-ai" in guide
@@ -38,7 +38,7 @@ def test_updater_sync_documents_health_as_a_manual_prerequisite() -> None:
     guide = (ROOT / "docs" / "DEPLOYMENT.md").read_text(encoding="utf-8")
 
     for text in (readme_zh, readme_en):
-        assert "https://sakura520222.github.io/Sakura-AI/DEPLOYMENT.html" in text
+        assert "](https://sakura-ai.pyabunny.com/DEPLOYMENT)" in text
     assert "它本身**不提供应用健康门禁**" in guide
     assert (
         "直接使用 WebUI 更新时，确认上述响应中的 `version` 等于目标版本后，可手动同步 updater"
