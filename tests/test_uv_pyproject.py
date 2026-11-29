@@ -104,6 +104,6 @@ def test_development_guide_installs_updater_for_pip_tests() -> None:
     assert "python -m pip install -r requirements-dev.txt" in guide
     assert "updater[dev]" in guide
 
-    for name in ("README.md", "README_EN.md"):
+    for name, fragment in (("README.md", ""), ("README_EN.md", "#english-summary")):
         text = (ROOT / name).read_text(encoding="utf-8")
-        assert "https://sakura520222.github.io/Sakura-AI/development.html" in text
+        assert f"](https://sakura-ai.pyabunny.com/development{fragment})" in text

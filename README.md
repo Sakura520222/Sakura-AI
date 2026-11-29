@@ -82,7 +82,7 @@ curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.s
 | 运行与扩展 Agent | [运行机制](https://sakura-ai.pyabunny.com/AGENT_HARNESS_RUNTIME) · [仓库规则与 Skills](https://sakura-ai.pyabunny.com/AGENT_REPOSITORY_CONTEXT) · [插件](https://sakura-ai.pyabunny.com/AGENT_PLUGINS) |
 | 参与开发或接入客户端 | [开发指南](https://sakura-ai.pyabunny.com/development) · [技术架构](https://sakura-ai.pyabunny.com/ARCHITECTURE) · [API](https://sakura-ai.pyabunny.com/api-v1-reference) |
 
-后端使用 Python 3.14 与 FastAPI，前端使用 React 与 TypeScript，数据存储使用 MySQL、Redis 和 ChromaDB。完整目录可在[文档站](https://sakura-ai.pyabunny.com/)浏览，Markdown 原文保存在 [docs/](docs/)。
+后端使用 Python 3.14 与 FastAPI，前端使用 React 与 TypeScript，数据存储使用 MySQL、Redis 和 ChromaDB。完整目录可在[文档站](https://sakura-ai.pyabunny.com/README)浏览，Markdown 原文保存在 [docs/](docs/)。
 
 欢迎提交代码、文档和问题反馈。贡献请从 `develop` 创建特性分支，PR 目标选择 `develop`，具体流程见[贡献指南](CONTRIBUTING.md)。另有 [Android 客户端](https://github.com/Sakura520222/Sakura-AI-APP)正在开发。
 
