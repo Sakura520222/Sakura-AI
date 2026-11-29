@@ -6,7 +6,7 @@
 
 GitHub PR 代码审查、Issue 分析与 Agent 修复
 
-[在线体验](https://ai.firefly520.top/) · [文档站](https://sakura520222.github.io/Sakura-AI/) · [快速开始](https://sakura520222.github.io/Sakura-AI/quick-start.html)
+[在线体验](https://ai.firefly520.top/) · [文档站](https://sakura-ai.pyabunny.com/) · [快速开始](https://sakura-ai.pyabunny.com/quick-start)
 
 [English](README_EN.md) | **中文**
 
@@ -32,7 +32,7 @@ Sakura AI 接入 GitHub 仓库，在 PR 和 Issue 中参与日常维护。审查
 
 支持多家 AI 提供商与自定义兼容端点，可为审查、摘要和 Agent 分别选择模型，配置回退链。Agent 支持仓库规则、Skills、MCP 与 Hooks；生产部署使用独立的 Linux 容器沙箱执行命令。
 
-功能细节与使用限制见[功能指南](https://sakura520222.github.io/Sakura-AI/features.html)。
+功能细节与使用限制见[功能指南](https://sakura-ai.pyabunny.com/features)。
 
 ## 界面预览
 
@@ -63,7 +63,7 @@ Sakura AI 接入 GitHub 仓库，在 PR 和 Issue 中参与日常维护。审查
 
 使用[在线服务](https://ai.firefly520.top/)无需准备服务器。自建完整实例需要 Linux x86_64/arm64、glibc ≥ 2.36、Docker 与作为 PID 1 运行的 systemd，推荐 Debian 12+ 或 Ubuntu 24.04+。
 
-先阅读[部署要求](https://sakura520222.github.io/Sakura-AI/quick-start.html)，检查安装脚本内容并确认管理员权限，再执行：
+先阅读[部署要求](https://sakura-ai.pyabunny.com/quick-start)，检查安装脚本内容并确认管理员权限，再执行：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.sh | sudo bash -s -- --prod
@@ -71,18 +71,18 @@ curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.s
 
 默认部署 stable 频道，包含 Web、MySQL、Redis、Host Updater 与 Agent 沙箱。完成后按脚本提示打开 `/setup`，使用本机私有文件中的验证 Token 初始化；Token 不会写入应用日志。
 
-其他安装方式、开发频道、升级与卸载见[部署指南](https://sakura520222.github.io/Sakura-AI/DEPLOYMENT.html)。Windows/macOS 源码开发见[开发指南](https://sakura520222.github.io/Sakura-AI/development.html)；仅运行 Web 容器不包含 Linux Agent 沙箱或 Host Updater。
+其他安装方式、开发频道、升级与卸载见[部署指南](https://sakura-ai.pyabunny.com/DEPLOYMENT)。Windows/macOS 源码开发见[开发指南](https://sakura-ai.pyabunny.com/development)；仅运行 Web 容器不包含 Linux Agent 沙箱或 Host Updater。
 
 ## 文档与开发
 
 | 想了解什么 | 入口 |
 | --- | --- |
-| 功能与使用方式 | [功能指南](https://sakura520222.github.io/Sakura-AI/features.html) · [PR 审查](https://sakura520222.github.io/Sakura-AI/PR_FEATURES_GUIDE.html) · [Issue 分析](https://sakura520222.github.io/Sakura-AI/issue-analysis.html) |
-| 配置自己的实例 | [配置参考](https://sakura520222.github.io/Sakura-AI/CONFIGURATION.html) · [配置中心](https://sakura520222.github.io/Sakura-AI/configuration-center.html) |
-| 运行与扩展 Agent | [运行机制](https://sakura520222.github.io/Sakura-AI/AGENT_HARNESS_RUNTIME.html) · [仓库规则与 Skills](https://sakura520222.github.io/Sakura-AI/AGENT_REPOSITORY_CONTEXT.html) · [插件](https://sakura520222.github.io/Sakura-AI/AGENT_PLUGINS.html) |
-| 参与开发或接入客户端 | [开发指南](https://sakura520222.github.io/Sakura-AI/development.html) · [技术架构](https://sakura520222.github.io/Sakura-AI/ARCHITECTURE.html) · [API](https://sakura520222.github.io/Sakura-AI/api-v1-reference.html) |
+| 功能与使用方式 | [功能指南](https://sakura-ai.pyabunny.com/features) · [PR 审查](https://sakura-ai.pyabunny.com/PR_FEATURES_GUIDE) · [Issue 分析](https://sakura-ai.pyabunny.com/issue-analysis) |
+| 配置自己的实例 | [配置参考](https://sakura-ai.pyabunny.com/CONFIGURATION) · [配置中心](https://sakura-ai.pyabunny.com/configuration-center) |
+| 运行与扩展 Agent | [运行机制](https://sakura-ai.pyabunny.com/AGENT_HARNESS_RUNTIME) · [仓库规则与 Skills](https://sakura-ai.pyabunny.com/AGENT_REPOSITORY_CONTEXT) · [插件](https://sakura-ai.pyabunny.com/AGENT_PLUGINS) |
+| 参与开发或接入客户端 | [开发指南](https://sakura-ai.pyabunny.com/development) · [技术架构](https://sakura-ai.pyabunny.com/ARCHITECTURE) · [API](https://sakura-ai.pyabunny.com/api-v1-reference) |
 
-后端使用 Python 3.14 与 FastAPI，前端使用 React 与 TypeScript，数据存储使用 MySQL、Redis 和 ChromaDB。完整目录可在[文档站](https://sakura520222.github.io/Sakura-AI/README.html)浏览，Markdown 原文保存在 [docs/](docs/)。
+后端使用 Python 3.14 与 FastAPI，前端使用 React 与 TypeScript，数据存储使用 MySQL、Redis 和 ChromaDB。完整目录可在[文档站](https://sakura-ai.pyabunny.com/)浏览，Markdown 原文保存在 [docs/](docs/)。
 
 欢迎提交代码、文档和问题反馈。贡献请从 `develop` 创建特性分支，PR 目标选择 `develop`，具体流程见[贡献指南](CONTRIBUTING.md)。另有 [Android 客户端](https://github.com/Sakura520222/Sakura-AI-APP)正在开发。
 
