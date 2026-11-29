@@ -7,9 +7,6 @@ hero:
   name: Sakura AI
   text: 官方文档中心
   tagline: 部署实例、配置审查与 Agent，或参与项目开发。
-  image:
-    src: /logo.svg
-    alt: Sakura AI
   actions:
     - theme: brand
       text: 快速开始

@@ -142,7 +142,7 @@ def test_deployment_guide_documents_two_uninstall_levels():
 
     for name in ("README.md", "README_EN.md"):
         readme = (ROOT / name).read_text(encoding="utf-8")
-        assert "https://sakura520222.github.io/Sakura-AI/DEPLOYMENT.html" in readme
+        assert "](https://sakura-ai.pyabunny.com/DEPLOYMENT)" in readme
 
 
 def test_start_script_is_bash_valid_when_bash_is_available():
