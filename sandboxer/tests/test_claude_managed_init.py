@@ -41,6 +41,26 @@ _NOTICE = {
     "session_id": "private-session",
     "uuid": "fixture-uuid",
 }
+_PERMISSION_REQUEST = {
+    "type": "control_request",
+    "request_id": "req_native_permission",
+    "request": {
+        "subtype": "can_use_tool",
+        "tool_name": "Read",
+        "tool_use_id": "toolu_fixture",
+        "input": {"file_path": "fixture.md"},
+        "permission_suggestions": None,
+        "blocked_path": None,
+    },
+}
+_PERMISSION_ALLOW = {
+    "type": "control_response",
+    "response": {
+        "subtype": "success",
+        "request_id": _PERMISSION_REQUEST["request_id"],
+        "response": {"behavior": "allow", "updatedInput": {"file_path": "fixture.md"}},
+    },
+}
 
 
 def _reply(*, version=CLAUDE_CLI_VERSION, mode="dontAsk", permission=None):
@@ -121,10 +141,11 @@ async def test_daemon_rejects_user_model_permission_and_extra_init_frames(worksp
         for frame in (
             {"type": "user", "message": {"role": "user", "content": "fixture"}},
             {**_INIT, "request": {"subtype": "set_model", "model": "fixture"}},
-            {
-                **_INIT,
-                "request": {"subtype": "set_permission_mode", "mode": "acceptEdits"},
-            },
+            *(
+                {**_INIT, "request": {"subtype": "set_permission_mode", "mode": mode}}
+                for mode in ("default", "acceptEdits", "auto", "bypassPermissions")
+            ),
+            _PERMISSION_ALLOW,
             {
                 **_INIT,
                 "request": {"subtype": "initialize", "hooks": [], "mcpServers": {}},
@@ -141,6 +162,13 @@ async def test_daemon_rejects_user_model_permission_and_extra_init_frames(worksp
         assert (
             await client.post(f"{scope}/stdin/1", content=line(_INIT), headers=headers)
         ).status_code == 403
+        assert (
+            await client.post(
+                f"{scope}/stdin/1", content=line(_PERMISSION_ALLOW), headers=headers
+            )
+        ).status_code == 403
+        assert runtime.runtime_channel.sent.get_nowait() == line(_INIT)
+        assert runtime.runtime_channel.sent.empty()
         runtime.runtime_channel.outputs.put_nowait(line(_reply()))
         accepted = await client.get(f"{scope}/stdout/0", headers=headers)
         assert accepted.status_code == 200 and "private-peer-value" not in accepted.text
@@ -157,8 +185,12 @@ async def test_daemon_rejects_user_model_permission_and_extra_init_frames(worksp
     "frames",
     [
         [_reply(version="0.0.0")],
+        [_reply(mode="default")],
         [_reply(mode="acceptEdits")],
+        [_reply(mode="auto")],
+        [_reply(mode="bypassPermissions")],
         [_reply(permission=[{"tool": "fixture"}])],
+        [_PERMISSION_REQUEST],
         [_NOTICE, _NOTICE],
     ],
 )
