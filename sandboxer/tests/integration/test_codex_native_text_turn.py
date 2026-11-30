@@ -573,7 +573,7 @@ async def _run_native_text_turn(
         factory, provider=candidate.provider.id, model=model_id
     )
     async with factory() as db:
-        await BillingService(db).publish_price(
+        current_price = await BillingService(db).publish_price(
             candidate.provider.id,
             model_id,
             "chat",
@@ -582,6 +582,8 @@ async def _run_native_text_turn(
             account_id=candidate.account_id,
         )
         await db.commit()
+        price_id = current_price.id
+        price_snapshot = dict(current_price.config)
 
     label = "s745-native-" + uuid4().hex[:14]
     context = BillingContext(1, "native-codex-fixture", "agent", {"agent_task_id": 73})
@@ -1090,6 +1092,13 @@ async def _run_native_text_turn(
                                     raise NativeFixtureError(
                                         "The isolated ledger recorded a different account"
                                     )
+                                if (
+                                    attempt.price_profile_id != price_id
+                                    or attempt.price_snapshot != price_snapshot
+                                ):
+                                    raise NativeFixtureError(
+                                        "The isolated ledger did not freeze the current account price"
+                                    )
                                 complete_usage = (
                                     usage is not None
                                     and usage.usage_complete
@@ -1114,6 +1123,11 @@ async def _run_native_text_turn(
                                         complete_usage
                                         and charge is not None
                                         and charge.usage_record_key == usage.record_key
+                                        and charge.price_profile_id == price_id
+                                        and all(
+                                            charge.snapshot.get(key) == value
+                                            for key, value in price_snapshot.items()
+                                        )
                                     ),
                                     "native_usage_diagnostic": result.usage_event_observed,
                                     "network_none": True,

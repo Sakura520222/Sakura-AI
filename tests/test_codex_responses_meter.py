@@ -87,7 +87,7 @@ async def _price(sql_runtime):
         factory, provider="provider", model=_SCOPE.model_id
     )
     async with factory() as db:
-        await BillingService(db).publish_price(
+        current = await BillingService(db).publish_price(
             "provider",
             _SCOPE.model_id,
             "chat",
@@ -96,6 +96,7 @@ async def _price(sql_runtime):
             account_id="codex-test-account",
         )
         await db.commit()
+        return current.id, dict(current.config)
 
 
 class Harness:
@@ -175,6 +176,44 @@ async def test_durable_attempt_exists_before_send_and_replay_cannot_send_again(
     assert usages[0].output_tokens == 30
     assert usages[0].cached_input_tokens == 200
     assert usages[0].reasoning_tokens == 0
+
+
+@pytest.mark.asyncio
+async def test_scoped_codex_call_keeps_its_price_if_the_single_current_row_changes(
+    sql_runtime, evidence
+):
+    factory, _, _ = sql_runtime
+    price_id, configuration = await _price(sql_runtime)
+    fixture = Harness()
+
+    async def reprice_after_admission():
+        attempt = evidence()[0][0]
+        assert attempt.price_profile_id == price_id
+        assert attempt.price_snapshot == configuration
+        async with factory() as db:
+            current = await BillingService(db).publish_price(
+                "provider",
+                _SCOPE.model_id,
+                "chat",
+                {**configuration, "input_price": "25"},
+                actor_id=1,
+                account_id="codex-test-account",
+                expected_price_id=price_id,
+            )
+            await db.commit()
+            assert current.id == price_id and current.config["input_price"] == "25"
+        async for frame in fixture.frames():
+            yield frame
+
+    with bind_billing_context(_CONTEXT):
+        await fixture.call().run(
+            _SCOPE, open_frames=reprice_after_admission, emit=fixture.emit
+        )
+    attempts, usages, charges = evidence()
+    assert len(attempts) == len(usages) == len(charges) == 1
+    assert attempts[0].price_snapshot == configuration
+    assert charges[0].price_profile_id == price_id
+    assert charges[0].snapshot["input_price"] == configuration["input_price"]
 
 
 @pytest.mark.asyncio
