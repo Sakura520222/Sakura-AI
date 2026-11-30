@@ -63,7 +63,7 @@ dependencies = [
     "python-slugify>=9.2.0",
 
     # 支付网关
-    "stripe>=15.6.1",
+    "stripe>=17.1.0",
     "paddle-python-sdk>=1.18.0",
 
     # WebUI
