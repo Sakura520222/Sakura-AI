@@ -28,17 +28,17 @@ from backend.models.billing_models import (
 )
 from backend.services.billing_context import bind_billing_context
 from backend.services.billing_service import BillingService
-from backend.services.opencode_acp_contract import (
-    OPENCODE_RELAY_MODEL,
-    OpenCodeAdapter,
-    OpenCodeProviderRelay,
-)
+from backend.services.opencode_acp_contract import OpenCodeAdapter
 from backend.services.opencode_provider_relay import OpenCodeProviderCall
 from sandboxer.scripts.build_opencode_runner import ASSETS
 from sandboxer.scripts.runner_asset import (
     copy_verified_asset,
     extract_executable,
     validate_elf_architecture,
+)
+from sandboxer.src.sakura_ai_sandboxer.opencode_profile import (
+    OPENCODE_RELAY_MODEL,
+    OpenCodeProviderRelay,
 )
 from sandboxer.tests import opencode_native_meter_fixture as loopback
 from tests.test_opencode_provider_relay import _CONTEXT, _price, _route, _Stream
