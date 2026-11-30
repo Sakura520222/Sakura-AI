@@ -50,7 +50,7 @@ python-slugify>=9.2.0  # Collection 名称 slugify
 
 # 支付网关
 stripe>=17.1.0
-paddle-python-sdk>=1.18.0
+paddle-python-sdk>=1.19.0
 
 # WebUI
 python-jose[cryptography]>=3.5.0
