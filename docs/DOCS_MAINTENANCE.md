@@ -1,6 +1,6 @@
 # 文档维护说明
 
-本仓库使用 VitePress 构建文档站，由 Cloudflare Pages 托管；**Markdown 原文仍保存在 `docs/`，无需复制到其他仓库。**
+本仓库使用 VitePress 构建文档站，由 GitHub Pages 托管。Markdown 原文保存在 `docs/`。
 
 ## 目录原则
 
@@ -33,16 +33,8 @@ npm run build --prefix docs
 2. 如需在侧边栏公开新文档，更新 `docs/.vitepress/config.mjs` 中的 `sidebar`。
 3. 检查所有相对链接、图片路径、标题锚点；链接到仓库根目录（如 `AGENTS.md`）时使用 GitHub 完整 URL。GitHub 与文档站共用的章节入口可添加显式 HTML 锚点，并保留原有标题，避免依赖两个平台不同的标题 slug。
 4. 提交目标为 `develop` 的 PR，并通过文档站构建检查。
-5. 推送到 `develop` 后，Cloudflare Pages 的 Git 集成自动构建并部署文档。`main` 的改动通过 Gitflow 同步到 `develop` 后进入同一发布流程。
+5. 改动进入 `main` 后，GitHub Actions 自动构建并部署文档。也可以从 `main` 手动运行 `Docs · VitePress Pages`。
 
-GitHub 的 `.github/workflows/docs-pages.yml` 仅执行构建检查，按事件和 ref 分组；不启用或部署 GitHub Pages。
+## GitHub Pages 配置
 
-## Cloudflare Pages 配置
-
-项目 `sakura-ai-docs` 连接本仓库，生产分支为 `develop`，自动生产部署已启用。正式站点为 <https://sakura-ai.pyabunny.com/>，默认域名为 <https://sakura-ai-docs.pages.dev/>。
-
-- 根目录：`docs`
-- 构建命令：`npm ci --no-audit --no-fund && npm run build -- --base /`
-- 输出目录：`.vitepress/dist`
-
-Cloudflare 的构建参数 `--base /` 覆盖配置中历史保留的 `/Sakura-AI/` 子路径；GitHub 构建检查使用同一参数。排查未发布的新提交时，先确认其已进入 `develop`，再检查 Cloudflare 项目的部署记录。
+仓库的 Pages 发布源设为 GitHub Actions，`github-pages` 环境允许 `main` 部署。`.github/workflows/docs-pages.yml` 将 `docs/.vitepress/dist` 上传为 Pages 构建产物。工作流从 Pages 读取站点路径，默认项目站使用 `/Sakura-AI/`，绑定独立域名时使用 `/`。排查发布问题时，先确认提交已进入 `main`，再查看该工作流的构建和部署记录。

@@ -5,6 +5,7 @@ export default defineConfig({
   title: 'Sakura AI 文档',
   description: 'Sakura AI 官方文档：部署、配置、PR 审查、Issue 分析、Agent、计费和 API',
   base: '/Sakura-AI/',
+  cleanUrls: true,
   lastUpdated: true,
   srcExclude: [
     'superpowers/**',

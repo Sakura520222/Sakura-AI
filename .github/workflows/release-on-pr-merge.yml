@@ -3,6 +3,14 @@ name: main 推送自动发布 Release
 on:
   push:
     branches: [main]
+    # Documentation and publishing configuration can ship without rebuilding the app.
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'README_EN.md'
+      - 'AGENTS.md'
+      - '.github/workflows/docs-pages.yml'
+      - '.github/workflows/release-on-pr-merge.yml'
   workflow_dispatch:
 
 concurrency:
