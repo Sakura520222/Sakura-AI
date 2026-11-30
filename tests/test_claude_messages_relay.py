@@ -16,11 +16,14 @@ from backend.models.billing_models import BillingCallAttempt, BillingUsageCharge
 from backend.services.billing_context import BillingContext, bind_billing_context
 from backend.services.billing_service import BillingError, BillingService
 from backend.services.claude_messages_relay import (
+    CLAUDE_TOOL_DENIAL,
     ClaudeMessagesRejected,
     ClaudeMessagesRelay,
-    ClaudeReadInvocation,
-    ClaudeReadTool,
+    ClaudeToolInvocation,
+    ClaudeToolResult,
+    ClaudeToolSpec,
 )
+from backend.services.claude_tool_control import SERVER_NAME, ClaudeToolControl
 from sandboxer.tests import claude_native_approval_fixture as native
 from tests.test_billing_usage_attribution import fund_and_price
 from tests.test_billing_usage_attribution import sql_runtime as runtime_fixture
@@ -29,7 +32,7 @@ from tests.test_unified_client_fallback import _candidate
 sql_runtime = runtime_fixture
 
 _SCOPE = BillingContext(1, "claude-fixture-operation", "chat", {"chat_turn_id": 42})
-_TOOL = ClaudeReadTool(
+_TOOL = ClaudeToolSpec(
     native._TOOL,
     "Add two fixture integers.",
     {
@@ -39,7 +42,7 @@ _TOOL = ClaudeReadTool(
         "additionalProperties": False,
     },
 )
-_CALL = ClaudeReadInvocation(native._TOOL_USE, _TOOL.name, native._INPUT.copy())
+_CALL = ClaudeToolInvocation(native._TOOL_USE, _TOOL.name, native._INPUT.copy())
 
 
 async def _setup(sql_runtime):
@@ -81,14 +84,14 @@ async def _nothing(_):
     pass
 
 
-def _relay(candidate, live, *, read_tool=_TOOL):
+def _relay(candidate, live, *, tools=(_TOOL,)):
     return ClaudeMessagesRelay(
         execution_id="trusted-chat-turn-42",
         billing=_SCOPE,
         candidate=candidate,
         check_live=live,
         cancel_event=asyncio.Event(),
-        read_tool=read_tool,
+        tools=tools,
         read_timeout=1,
     )
 
@@ -114,7 +117,9 @@ async def test_fixture_read_is_fenced_and_both_actual_legs_are_metered(
 
     async def effect(call):
         effects.append(call)
-        return str(call.arguments["left"] + call.arguments["right"])
+        return ClaudeToolResult(
+            call.tool_use_id, str(call.arguments["left"] + call.arguments["right"])
+        )
 
     async def emit(event):
         if event.get("content_block", {}).get("type") == "tool_use":
@@ -144,40 +149,36 @@ async def test_fixture_read_is_fenced_and_both_actual_legs_are_metered(
                 await replacement.initial(native._PROMPT, client=client, emit=emit)
             assert replay.value.code == "duplicate_actual_request"
             with pytest.raises(ClaudeMessagesRejected, match="not authorized"):
-                await relay.execute_read(_CALL, effect)
+                await relay.execute_tool(_CALL, effect)
             forged = replace(_CALL, arguments={"left": 99, "right": 23})
             with pytest.raises(ClaudeMessagesRejected, match="does not match"):
-                await relay.authorize_read(forged, decide)
-            assert await relay.authorize_read(_CALL, decide) is allow
+                await relay.authorize_tool(forged, decide)
+            assert await relay.authorize_tool(_CALL, decide) is allow
             with pytest.raises(ClaudeMessagesRejected, match="already used"):
-                await relay.authorize_read(_CALL, decide)
+                await relay.authorize_tool(_CALL, decide)
             if allow:
-                result = await relay.execute_read(_CALL, effect)
-                assert result == native._OUTPUT
+                result = await relay.execute_tool(_CALL, effect)
+                assert result.content == native._OUTPUT
             else:
-                result = "Tool execution was not approved."
+                result = ClaudeToolResult(
+                    _CALL.tool_use_id, CLAUDE_TOOL_DENIAL, is_error=True
+                )
             with pytest.raises(ClaudeMessagesRejected, match="not authorized"):
-                await relay.execute_read(_CALL, effect)
-            with pytest.raises(ClaudeMessagesRejected, match="authorized result"):
+                await relay.execute_tool(_CALL, effect)
+            with pytest.raises(ClaudeMessagesRejected, match="authorized results"):
                 await relay.continuation(
-                    _CALL,
-                    result="changed",
-                    denied=not allow,
+                    [replace(result, content="changed")],
                     client=client,
                     emit=emit,
                 )
             await relay.continuation(
-                _CALL,
-                result=result,
-                denied=not allow,
+                [result],
                 client=client,
                 emit=emit,
             )
-            with pytest.raises(ClaudeMessagesRejected, match="already used"):
+            with pytest.raises(ClaudeMessagesRejected, match="authorized results"):
                 await relay.continuation(
-                    _CALL,
-                    result=result,
-                    denied=not allow,
+                    [result],
                     client=client,
                     emit=emit,
                 )
@@ -186,8 +187,7 @@ async def test_fixture_read_is_fenced_and_both_actual_legs_are_metered(
     assert len(payloads) == 2
     initial, continuation = payloads
     assert initial["tools"] == continuation["tools"]
-    assert initial["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
-    assert continuation["tool_choice"] == {"type": "none"}
+    assert initial["tool_choice"] == continuation["tool_choice"] == {"type": "auto"}
     assert continuation["messages"] == [
         *initial["messages"],
         {
@@ -207,7 +207,7 @@ async def test_fixture_read_is_fenced_and_both_actual_legs_are_metered(
                 {
                     "type": "tool_result",
                     "tool_use_id": _CALL.tool_use_id,
-                    "content": result,
+                    "content": result.content,
                     "is_error": not allow,
                 }
             ],
@@ -265,7 +265,7 @@ async def test_incomplete_tool_never_escapes_and_partial_usage_is_kept(
     async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
         with (
             bind_billing_context(_SCOPE),
-            pytest.raises(ClaudeMessagesRejected, match="terminal|first-leg usage"),
+            pytest.raises(ClaudeMessagesRejected, match="terminal|complete usage"),
         ):
             await _relay(candidate, live).initial(
                 native._PROMPT, client=client, emit=emit
@@ -300,7 +300,260 @@ async def test_scope_revocation_between_permission_and_tool_effect(sql_runtime):
         with bind_billing_context(_SCOPE):
             relay = _relay(candidate, live)
             await relay.initial(native._PROMPT, client=client, emit=_nothing)
-            assert await relay.authorize_read(_CALL, approve)
+            assert await relay.authorize_tool(_CALL, approve)
             active = False
             with pytest.raises(ReviewCancelledError):
-                await relay.execute_read(_CALL, pytest.fail)
+                await relay.execute_tool(_CALL, pytest.fail)
+
+
+def _tool_round(index, *calls):
+    events = list(native._events(0, True))
+    events[0]["message"]["id"] = f"msg_fixture_{index}"
+    if not calls:
+        terminal = list(native._events(1, True))
+        terminal[0]["message"]["id"] = f"msg_fixture_{index}"
+        return terminal
+    result = events[:1]
+    for block, call in enumerate(calls):
+        result.extend(
+            [
+                {
+                    "type": "content_block_start",
+                    "index": block,
+                    "content_block": {
+                        "type": "tool_use",
+                        "name": call.name,
+                        "id": call.tool_use_id,
+                        "input": {},
+                    },
+                },
+                {
+                    "type": "content_block_delta",
+                    "index": block,
+                    "delta": {
+                        "type": "input_json_delta",
+                        "partial_json": json.dumps(call.arguments),
+                    },
+                },
+                {"type": "content_block_stop", "index": block},
+            ]
+        )
+    return [*result, *events[-2:]]
+
+
+@pytest.mark.asyncio
+async def test_native_tool_batch_and_followup_require_each_persisted_result(sql_runtime):
+    candidate, engine, _ = await _setup(sql_runtime)
+    second_tool = replace(_TOOL, name="mcp__sakura_fixture__check")
+    second = ClaudeToolInvocation("toolu_fixture_second", second_tool.name, _CALL.arguments)
+    third = replace(_CALL, tool_use_id="toolu_fixture_third")
+    frames = [_tool_round(1, _CALL, second), _tool_round(2, third), _tool_round(3)]
+    requests = []
+    effects = []
+
+    async def live():
+        return True
+
+    async def allow(_):
+        return True
+
+    async def deny(_):
+        return False
+
+    async def upstream(request):
+        frame = frames[len(requests)]
+        requests.append(json.loads(await request.aread()))
+        return httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, stream=_SSE(frame)
+        )
+
+    async def emit(event):
+        if event.get("content_block", {}).get("type") != "tool_use":
+            return
+        with Session(engine) as db:
+            rows = db.scalars(select(AIUsageRecord)).all()
+            assert len(rows) == len(requests) and rows[-1].usage_complete
+
+    async def effect(call):
+        effects.append(call.tool_use_id)
+        return ClaudeToolResult(call.tool_use_id, f"result for {call.tool_use_id}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        with bind_billing_context(_SCOPE):
+            relay = _relay(candidate, live, tools=(_TOOL, second_tool))
+            await relay.initial(native._PROMPT, client=client, emit=emit)
+            await relay.authorize_tool(_CALL, allow)
+            await relay.authorize_tool(second, deny)
+            first_result = await relay.execute_tool(_CALL, effect)
+            refusal = ClaudeToolResult(second.tool_use_id, CLAUDE_TOOL_DENIAL, True)
+            with pytest.raises(ClaudeMessagesRejected, match="authorized results"):
+                await relay.continuation([first_result], client=client, emit=emit)
+            with pytest.raises(ClaudeMessagesRejected, match="Invalid.*continuation"):
+                await relay.continuation(
+                    [first_result, first_result, refusal], client=client, emit=emit
+                )
+            await relay.continuation([refusal, first_result], client=client, emit=emit)
+            with pytest.raises(ClaudeMessagesRejected, match="does not match"):
+                await relay.authorize_tool(_CALL, allow)
+            await relay.authorize_tool(third, allow)
+            last = await relay.execute_tool(third, effect)
+            await relay.continuation([last], client=client, emit=emit)
+
+    assert effects == [_CALL.tool_use_id, third.tool_use_id]
+    assert [len(request["messages"]) for request in requests] == [1, 3, 5]
+    assert [tool["name"] for tool in requests[-1]["tools"]] == [_TOOL.name, second_tool.name]
+    first_outputs = requests[-1]["messages"][2]["content"]
+    assert [output["tool_use_id"] for output in first_outputs] == [
+        _CALL.tool_use_id, second.tool_use_id,
+    ]
+    assert [output["is_error"] for output in first_outputs] == [False, True]
+    with Session(engine) as db:
+        rows = db.scalars(select(AIUsageRecord)).all()
+        assert len(rows) == len({row.actual_call_id for row in rows}) == 3
+
+
+@pytest.mark.asyncio
+async def test_duplicate_native_tool_id_in_later_turn_never_reaches_executor(sql_runtime):
+    candidate, engine, _ = await _setup(sql_runtime)
+    emitted = []
+
+    async def live():
+        return True
+
+    async def allow(_):
+        return True
+
+    async def upstream(_):
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            stream=_SSE(_tool_round(1, _CALL)),
+        )
+
+    async def emit(event):
+        emitted.append(event["type"])
+
+    async def effect(call):
+        return ClaudeToolResult(call.tool_use_id, "observed result")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        with bind_billing_context(_SCOPE):
+            relay = _relay(candidate, live)
+            await relay.initial(native._PROMPT, client=client, emit=emit)
+            await relay.authorize_tool(_CALL, allow)
+            output = await relay.execute_tool(_CALL, effect)
+            assert emitted[-1] == "message_stop"
+            emitted.clear()
+            with pytest.raises(ClaudeMessagesRejected, match="tool call was already used"):
+                await relay.continuation([output], client=client, emit=emit)
+            assert emitted == ["message_start"]
+            with pytest.raises(ClaudeMessagesRejected, match="does not match"):
+                await relay.execute_tool(_CALL, pytest.fail)
+
+    with Session(engine) as db:
+        rows = db.scalars(select(AIUsageRecord)).all()
+        assert len(rows) == 2 and all(row.usage_complete for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_native_mcp_dispatch_requires_exact_permission_and_single_effect(sql_runtime):
+    candidate, _, _ = await _setup(sql_runtime)
+    tool = replace(_TOOL, name=f"mcp__{SERVER_NAME}__add")
+    call = replace(_CALL, name=tool.name)
+    requests = []
+    effects = []
+
+    async def live():
+        return True
+
+    async def approve(invocation):
+        assert invocation == call
+        return True
+
+    async def execute(invocation):
+        effects.append(invocation)
+        return ClaudeToolResult(invocation.tool_use_id, "tool observed")
+
+    async def upstream(request):
+        events = _tool_round(1, call) if not requests else _tool_round(2)
+        requests.append(json.loads(await request.aread()))
+        return httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, stream=_SSE(events)
+        )
+
+    def control_frame(request_id, request):
+        return {
+            "type": "control_request",
+            "request_id": request_id,
+            "request": request,
+        }
+
+    def mcp(request_id, method, params, *, server=SERVER_NAME):
+        message = {"jsonrpc": "2.0", "method": method, "params": params}
+        if method != "notifications/initialized":
+            message["id"] = request_id
+        return control_frame(
+            request_id,
+            {"subtype": "mcp_message", "server_name": server, "message": message},
+        )
+
+    initial = {
+        "model": native._MODEL,
+        "stream": True,
+        "system": "native data must stay in the controller",
+        "tools": [{"name": tool.name}],
+        "messages": [{"role": "user", "content": native._PROMPT}],
+    }
+    invoke = {"name": "add", "arguments": call.arguments}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        with bind_billing_context(_SCOPE):
+            relay = _relay(candidate, live, tools=(tool,))
+            control = ClaudeToolControl(relay, mode="default", execute=execute, decide=approve)
+            await control.reply(mcp("init", "initialize", {"protocolVersion": "2025-03-26"}))
+            await control.reply(mcp("ready", "notifications/initialized", {}))
+            listing = await control.reply(mcp("list", "tools/list", {}))
+            assert listing["response"]["response"]["mcp_response"]["result"]["tools"] == [
+                {"name": "add", "description": tool.description, "inputSchema": tool.input_schema}
+            ]
+            await relay.forward_native_request(
+                initial, prompt=native._PROMPT, client=client, emit=_nothing
+            )
+            with pytest.raises(ClaudeMessagesRejected, match="not authorized"):
+                await control.reply(mcp("before", "tools/call", invoke))
+            with pytest.raises(ClaudeMessagesRejected, match="outside its scope"):
+                await control.reply(mcp("wrong-server", "tools/call", invoke, server="other"))
+            permission = {
+                "subtype": "can_use_tool", "tool_use_id": call.tool_use_id,
+                "tool_name": call.name, "input": call.arguments,
+            }
+            with pytest.raises(ClaudeMessagesRejected, match="does not match"):
+                await control.reply(
+                    control_frame("changed-args", {**permission, "input": {"left": 100}})
+                )
+            await control.reply(control_frame("approve", permission))
+            use = mcp("use", "tools/call", invoke)
+            response = await control.reply(use)
+            with pytest.raises(ClaudeMessagesRejected, match="already used"):
+                await control.reply(use)
+            wire_result = response["response"]["response"]["mcp_response"]["result"]
+            continued = {
+                **initial,
+                "messages": [
+                    *initial["messages"],
+                    {"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": call.tool_use_id,
+                         "content": wire_result["content"]},
+                        {"type": "text", "text": "native-only reminder"},
+                    ]},
+                ],
+            }
+            await relay.forward_native_request(
+                continued, prompt=native._PROMPT, client=client, emit=_nothing
+            )
+
+    assert effects == [call]
+    assert len(requests) == 2 and all("system" not in request for request in requests)
+    assert requests[-1]["messages"][-1]["content"] == [
+        {"type": "tool_result", "tool_use_id": call.tool_use_id,
+         "content": "tool observed", "is_error": False}
+    ]

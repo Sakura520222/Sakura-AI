@@ -40,8 +40,9 @@ _USAGE_KEYS = (
 )
 _EVENT_BYTES = 256 * 1024
 _TOOL_BYTES = 32 * 1024
+_REQUEST_BYTES = 1024 * 1024
 _MAX_COUNTER = 2**53 - 1
-_DENIAL = "Tool execution was not approved."
+CLAUDE_TOOL_DENIAL = "Tool execution was not approved."
 
 Emit = Callable[[dict], Awaitable[None]]
 
@@ -51,17 +52,33 @@ class ClaudeMessagesRejected(RuntimeError):
 
 
 @dataclass(frozen=True)
-class ClaudeReadTool:
+class ClaudeToolSpec:
     name: str
     description: str
     input_schema: dict = field(repr=False)
 
 
 @dataclass(frozen=True)
-class ClaudeReadInvocation:
+class ClaudeToolInvocation:
     tool_use_id: str
     name: str
     arguments: dict = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ClaudeToolResult:
+    tool_use_id: str
+    content: str = field(repr=False)
+    is_error: bool = False
+
+
+@dataclass
+class _ToolCall:
+    invocation: ClaudeToolInvocation
+    permission_requested: bool = False
+    approved: bool = False
+    started: bool = False
+    result: ClaudeToolResult | None = None
 
 
 def _bounded_text(value: object, maximum: int, *, empty=False) -> bool:
@@ -94,6 +111,41 @@ def _decode(data: bytes | str) -> dict:
     if not isinstance(value, dict):
         raise ClaudeMessagesRejected("Malformed Claude Messages frame")
     return value
+
+
+def _initial_prompt_matches(messages: list, prompt: str) -> bool:
+    if (
+        len(messages) != 1
+        or not isinstance(message := messages[0], dict)
+        or message.get("role") != "user"
+    ):
+        return False
+    content = message.get("content")
+    if isinstance(content, str):
+        return content == prompt
+    # The native client may append text reminders. The admitted prompt is
+    # the only text in this envelope that goes to the provider.
+    return (
+        isinstance(content, list)
+        and all(
+            isinstance(block, dict)
+            and block.get("type") == "text"
+            and isinstance(block.get("text"), str)
+            for block in content
+        )
+        and sum(block["text"] == prompt for block in content) == 1
+    )
+
+
+def _same_arguments(left: dict, right: dict) -> bool:
+    try:
+        return (
+            isinstance(left, dict)
+            and json.dumps(left, sort_keys=True, allow_nan=False)
+            == json.dumps(right, sort_keys=True, allow_nan=False)
+        )
+    except TypeError, ValueError, RecursionError:
+        return False
 
 
 async def _frames(chunks: AsyncIterator[bytes]) -> AsyncGenerator[dict | None]:
@@ -140,24 +192,23 @@ async def _frames(chunks: AsyncIterator[bytes]) -> AsyncGenerator[dict | None]:
 class _Message:
     """Validate one upstream message and its private tool evidence."""
 
-    def __init__(self, model: str, tool: ClaudeReadTool | None, validator) -> None:
+    def __init__(self, model: str, validators: dict[str, Draft202012Validator]) -> None:
         self.model = model
-        self.tool = tool
-        self.validator = validator
+        self.validators = validators
         self.started = False
         self.open_block = None
-        self.tool_use_id = None
+        self.tool_name = self.tool_use_id = None
         self.index = 0
         self.stop_reason = None
         self.usage = {}
         self.usage_valid = True
         self.final_output = False
-        self.call = None
+        self.calls: dict[str, ClaudeToolInvocation] = {}
         self.argument_fragments = []
         self.argument_bytes = 0
         self.held_frames = []
         self.held_bytes = 0
-        self.assistant_text = []
+        self.assistant_content = []
         self.text_fragments = []
         self.text_bytes = 0
 
@@ -190,7 +241,7 @@ class _Message:
                     "refusal",
                     "tool_use",
                 }
-                or (self.stop_reason == "tool_use") != (self.call is not None)
+                or (self.stop_reason == "tool_use") != bool(self.calls)
             ):
                 raise ClaudeMessagesRejected(
                     "Claude Messages terminal evidence is incomplete"
@@ -259,7 +310,7 @@ class _Message:
         return "output_tokens" in snapshot
 
     def _start_block(self, block):
-        if not isinstance(block, dict) or self.call is not None:
+        if not isinstance(block, dict):
             raise ClaudeMessagesRejected("Unsupported Claude Messages content")
         if block.get("type") == "text" and _bounded_text(
             block.get("text"), _EVENT_BYTES, empty=True
@@ -267,18 +318,23 @@ class _Message:
             self.open_block = "text"
             self._text(block["text"])
             return
+        tool_name = block.get("name")
         if (
-            self.tool is None
-            or block.get("type") != "tool_use"
-            or block.get("name") != self.tool.name
+            block.get("type") != "tool_use"
+            or not isinstance(tool_name, str)
+            or tool_name not in self.validators
             or not isinstance(block.get("id"), str)
             or not _IDENTIFIER.fullmatch(block["id"])
             or not block["id"].startswith("toolu_")
+            or block["id"] in self.calls
             or block.get("input") != {}
         ):
             raise ClaudeMessagesRejected("Unapproved Claude Messages tool output")
         self.open_block = "tool_use"
+        self.tool_name = tool_name
         self.tool_use_id = block["id"]
+        self.argument_fragments.clear()
+        self.argument_bytes = 0
 
     def _delta(self, delta):
         if not isinstance(delta, dict):
@@ -304,21 +360,30 @@ class _Message:
 
     def _close_block(self):
         if self.open_block == "tool_use":
+            assert self.tool_name is not None and self.tool_use_id is not None
             arguments = _decode("".join(self.argument_fragments) or "{}")
             try:
                 json.dumps(arguments, allow_nan=False)
-                valid = self.validator.is_valid(arguments)
+                valid = self.validators[self.tool_name].is_valid(arguments)
             except Exception:
                 valid = False
             if not valid:
                 raise ClaudeMessagesRejected(
                     "Unapproved Claude Messages tool arguments"
                 )
-            self.call = ClaudeReadInvocation(
-                self.tool_use_id, self.tool.name, arguments
+            self.calls[self.tool_use_id] = ClaudeToolInvocation(
+                self.tool_use_id, self.tool_name, arguments
             )
-        elif self.tool is not None:
-            self.assistant_text.append(
+            self.assistant_content.append(
+                {
+                    "type": "tool_use",
+                    "id": self.tool_use_id,
+                    "name": self.tool_name,
+                    "input": arguments,
+                }
+            )
+        elif self.validators:
+            self.assistant_content.append(
                 {"type": "text", "text": "".join(self.text_fragments)}
             )
             self.text_fragments.clear()
@@ -326,7 +391,7 @@ class _Message:
         self.open_block = None
 
     def _text(self, fragment):
-        if self.tool is not None:
+        if self.validators:
             self.text_bytes += len(fragment.encode())
             if self.text_bytes > _EVENT_BYTES:
                 raise ClaudeMessagesRejected("Claude Messages text exceeds its limit")
@@ -346,7 +411,7 @@ class _Message:
 
 
 class ClaudeMessagesRelay:
-    """Relay one initial call and, after an exact App decision, one continuation.
+    """Meter a native turn and accept continuations with exact tool results.
 
     The trusted controller derives execution_id from durable ownership and
     supplies its live lease check. No native request selects an account, URL,
@@ -361,7 +426,7 @@ class ClaudeMessagesRelay:
         candidate: ResolvedModel,
         check_live: Callable[[], Awaitable[bool]],
         cancel_event: asyncio.Event,
-        read_tool: ClaudeReadTool | None = None,
+        tools: tuple[ClaudeToolSpec, ...] = (),
         read_timeout: float | None = None,
     ):
         scope_key = {"agent": "agent_task_id", "chat": "chat_turn_id"}.get(
@@ -394,7 +459,7 @@ class ClaudeMessagesRelay:
             or not candidate.model.capabilities.chat
             or not candidate.model.capabilities.streaming
             or not candidate.model.capabilities.token_usage
-            or (read_tool is not None and not candidate.model.capabilities.tools)
+            or (tools and not candidate.model.capabilities.tools)
             or type(candidate.model.max_output_tokens) is not int
             or candidate.model.max_output_tokens <= 0
             or source.scheme != "https"
@@ -415,24 +480,28 @@ class ClaudeMessagesRelay:
         self._check_live = check_live
         self._cancel_event = cancel_event
         self._read_timeout = read_timeout
-        self._tool = deepcopy(read_tool)
-        self._validator = self._admit_tool(self._tool)
-        self._attempted = set()
-        self._messages = None
-        self._assistant_text = []
-        self._call = None
-        self._requested_permission = False
-        self._allowed = None
-        self._executing = False
-        self._result = None
+        self._tools = deepcopy(tools)
+        self._validators: dict[str, Draft202012Validator] = {}
+        for tool in self._tools:
+            validator = self._admit_tool(tool)
+            if tool.name in self._validators:
+                raise ClaudeMessagesRejected("Duplicate Claude Messages tool")
+            self._validators[tool.name] = validator
+        self._next_leg = 0
+        self._messages = []
+        self._assistant_content = []
+        self._calls: dict[str, _ToolCall] = {}
+        self._seen_call_ids: set[str] = set()
+
+    @property
+    def tools(self) -> tuple[ClaudeToolSpec, ...]:
+        return deepcopy(self._tools)
 
     @staticmethod
-    def _admit_tool(tool):
-        if tool is None:
-            return None
-        if not isinstance(tool, ClaudeReadTool):
+    def _admit_tool(tool: ClaudeToolSpec) -> Draft202012Validator:
+        if not isinstance(tool, ClaudeToolSpec):
             raise ClaudeMessagesRejected(
-                "Claude Messages tool definition is outside read scope"
+                "Claude Messages tool definition is outside its admitted scope"
             )
         schema = tool.input_schema
         if (
@@ -444,7 +513,7 @@ class ClaudeMessagesRelay:
             or schema.get("additionalProperties") is not False
         ):
             raise ClaudeMessagesRejected(
-                "Claude Messages tool definition is outside read scope"
+                "Claude Messages tool definition is outside its admitted scope"
             )
         try:
             if len(json.dumps(schema, allow_nan=False)) > 4096:
@@ -465,117 +534,218 @@ class ClaudeMessagesRelay:
         emit_progress: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         await self._require_live()
+        if self._next_leg:
+            raise ClaudeMessagesRejected("Claude Messages attempt was already used")
         if not _bounded_text(prompt, _EVENT_BYTES) or not prompt.strip():
             raise ClaudeMessagesRejected("Invalid Claude Messages prompt")
-        self._claim_leg(0)
-        self._messages = [
-            {"role": "user", "content": [{"type": "text", "text": prompt}]}
-        ]
-        await self._relay(0, self._messages, client, emit, emit_progress, self._tool)
+        await self._relay(
+            [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
+            client,
+            emit,
+            emit_progress,
+        )
 
-    async def authorize_read(
+    async def forward_native_request(
         self,
-        invocation: ClaudeReadInvocation,
-        decide: Callable[[ClaudeReadInvocation], Awaitable[bool]],
+        payload: dict,
+        *,
+        prompt: str,
+        client: httpx.AsyncClient,
+        emit: Emit,
+        emit_progress: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        """Accept one request from the native client and rebuild its history."""
+        if (
+            not isinstance(payload, dict)
+            or payload.get("model") != self._candidate.model.model_id
+            or payload.get("stream") is not True
+            or payload.get("mcp_servers") not in (None, [])
+            or not isinstance(messages := payload.get("messages"), list)
+            or not messages
+        ):
+            raise ClaudeMessagesRejected("Claude Messages native request is outside its scope")
+        declarations = payload.get("tools")
+        if declarations is None:
+            declarations = []
+        if (
+            not isinstance(declarations, list)
+            or len(declarations) != len(self._validators)
+            or any(
+                not isinstance(tool, dict) or not isinstance(tool.get("name"), str)
+                for tool in declarations
+            )
+            or {tool["name"] for tool in declarations} != self._validators.keys()
+        ):
+            raise ClaudeMessagesRejected("Claude Messages native tools are outside their scope")
+        if not self._next_leg:
+            if not _initial_prompt_matches(messages, prompt):
+                raise ClaudeMessagesRejected("Claude Messages native prompt does not match")
+            await self.initial(
+                prompt, client=client, emit=emit, emit_progress=emit_progress
+            )
+            return
+        await self.continuation(
+            self._native_results(messages[-1]),
+            client=client,
+            emit=emit,
+            emit_progress=emit_progress,
+        )
+
+    @staticmethod
+    def _native_results(message: object) -> list[ClaudeToolResult]:
+        if (
+            not isinstance(message, dict)
+            or message.get("role") != "user"
+            or not isinstance(content := message.get("content"), list)
+        ):
+            raise ClaudeMessagesRejected("Invalid Claude Messages native tool results")
+        results = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                # Reminders are local decorations and never become upstream input.
+                continue
+            if (
+                not isinstance(block, dict)
+                or block.get("type") != "tool_result"
+                or not isinstance(identifier := block.get("tool_use_id"), str)
+                or type(is_error := block.get("is_error", False)) is not bool
+            ):
+                raise ClaudeMessagesRejected("Invalid Claude Messages native tool results")
+            output = block.get("content")
+            if isinstance(output, list) and len(output) == 1 and isinstance(output[0], dict):
+                piece = output[0]
+                if piece.get("type") == "text":
+                    output = piece.get("text")
+            if not _bounded_text(output, _TOOL_BYTES):
+                raise ClaudeMessagesRejected("Invalid Claude Messages native tool results")
+            results.append(ClaudeToolResult(identifier, output, is_error))
+        return results
+
+    def resolve_native_tool(self, name: str, arguments: dict) -> ClaudeToolInvocation:
+        """Map an MCP call without a tool-use ID to exactly one metered effect."""
+        calls = [
+            call.invocation
+            for call in self._calls.values()
+            if call.invocation.name == name
+            and _same_arguments(arguments, call.invocation.arguments)
+        ]
+        if len(calls) != 1:
+            raise ClaudeMessagesRejected("Claude Messages MCP call is ambiguous or unknown")
+        return deepcopy(calls[0])
+
+    async def authorize_tool(
+        self,
+        invocation: ClaudeToolInvocation,
+        decide: Callable[[ClaudeToolInvocation], Awaitable[bool]],
     ) -> bool:
         await self._require_live()
-        self._require_call(invocation)
-        if self._requested_permission:
+        call = self._require_call(invocation)
+        if call.permission_requested:
             raise ClaudeMessagesRejected(
                 "Claude Messages tool permission was already used"
             )
-        self._requested_permission = True
+        call.permission_requested = True
         allowed = await UnifiedAIClient._await_with_cancel(
-            decide(deepcopy(self._call)), self._cancel_event
+            decide(deepcopy(call.invocation)), self._cancel_event
         )
         await self._require_live()
         if type(allowed) is not bool:
             raise ClaudeMessagesRejected("Invalid Claude Messages tool permission")
-        self._allowed = allowed
+        call.approved = allowed
         if not allowed:
-            self._result = _DENIAL
+            call.result = ClaudeToolResult(
+                invocation.tool_use_id, CLAUDE_TOOL_DENIAL, is_error=True
+            )
         return allowed
 
-    async def execute_read(
+    async def execute_tool(
         self,
-        invocation: ClaudeReadInvocation,
-        execute: Callable[[ClaudeReadInvocation], Awaitable[str]],
-    ) -> str:
+        invocation: ClaudeToolInvocation,
+        execute: Callable[[ClaudeToolInvocation], Awaitable[ClaudeToolResult]],
+    ) -> ClaudeToolResult:
         await self._require_live()
-        self._require_call(invocation)
-        if self._allowed is not True or self._executing:
-            raise ClaudeMessagesRejected("Claude Messages read was not authorized")
-        self._executing = True
+        call = self._require_call(invocation)
+        if not call.approved or call.started:
+            raise ClaudeMessagesRejected("Claude Messages tool was not authorized")
+        call.started = True
         result = await UnifiedAIClient._await_with_cancel(
-            execute(deepcopy(self._call)), self._cancel_event
+            execute(deepcopy(call.invocation)), self._cancel_event
         )
         await self._require_live()
-        if not _bounded_text(result, _TOOL_BYTES) or not result.strip():
+        if (
+            not isinstance(result, ClaudeToolResult)
+            or result.tool_use_id != invocation.tool_use_id
+            or type(result.is_error) is not bool
+            or not _bounded_text(result.content, _TOOL_BYTES)
+            or not result.content.strip()
+        ):
             raise ClaudeMessagesRejected("Invalid Claude Messages tool result")
-        self._result = result
+        call.result = result
         return result
 
     async def continuation(
         self,
-        invocation: ClaudeReadInvocation,
+        results: list[ClaudeToolResult],
         *,
-        result: str,
-        denied: bool,
         client: httpx.AsyncClient,
         emit: Emit,
         emit_progress: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         await self._require_live()
-        self._require_call(invocation)
+        provided = {}
+        for result in results:
+            if (
+                not isinstance(result, ClaudeToolResult)
+                or not isinstance(result.tool_use_id, str)
+                or type(result.is_error) is not bool
+                or result.tool_use_id in provided
+            ):
+                raise ClaudeMessagesRejected("Invalid Claude Messages continuation")
+            provided[result.tool_use_id] = result
         if (
-            self._result is None
-            or result != self._result
-            or denied is not (self._allowed is False)
+            not self._calls
+            or provided.keys() != self._calls.keys()
+            or any(call.result != provided[key] for key, call in self._calls.items())
         ):
             raise ClaudeMessagesRejected(
-                "Claude Messages continuation changed the authorized result"
+                "Claude Messages continuation does not match the authorized results"
             )
-        self._claim_leg(1)
-        call = {
-            "type": "tool_use",
-            "id": self._call.tool_use_id,
-            "name": self._call.name,
-            "input": deepcopy(self._call.arguments),
-        }
-        output = {
-            "type": "tool_result",
-            "tool_use_id": self._call.tool_use_id,
-            "content": self._result,
-            "is_error": denied,
-        }
-        messages = [
-            *self._messages,
-            {"role": "assistant", "content": [*self._assistant_text, call]},
-            {"role": "user", "content": [output]},
+        outputs = [
+            {
+                "type": "tool_result",
+                "tool_use_id": key,
+                "content": provided[key].content,
+                "is_error": provided[key].is_error,
+            }
+            for key in self._calls
         ]
-        await self._relay(1, messages, client, emit, emit_progress, None)
+        await self._relay(
+            [
+                *self._messages,
+                {"role": "assistant", "content": self._assistant_content},
+                {"role": "user", "content": outputs},
+            ],
+            client,
+            emit,
+            emit_progress,
+        )
 
-    def _claim_leg(self, leg):
-        if leg in self._attempted:
-            raise ClaudeMessagesRejected("Claude Messages attempt was already used")
-        self._attempted.add(leg)
-
-    def _require_call(self, invocation):
-        try:
-            matches = (
-                self._call is not None
-                and isinstance(invocation, ClaudeReadInvocation)
-                and invocation.tool_use_id == self._call.tool_use_id
-                and invocation.name == self._call.name
-                and json.dumps(invocation.arguments, sort_keys=True, allow_nan=False)
-                == json.dumps(self._call.arguments, sort_keys=True, allow_nan=False)
-            )
-        except TypeError, ValueError, RecursionError:
-            matches = False
-        if not matches:
+    def _require_call(self, invocation: ClaudeToolInvocation) -> _ToolCall:
+        call = (
+            self._calls.get(invocation.tool_use_id)
+            if isinstance(invocation, ClaudeToolInvocation)
+            and isinstance(invocation.tool_use_id, str)
+            else None
+        )
+        if (
+            call is None
+            or invocation.name != call.invocation.name
+            or not _same_arguments(invocation.arguments, call.invocation.arguments)
+        ):
             raise ClaudeMessagesRejected(
-                "Claude Messages read call does not match provider evidence"
+                "Claude Messages tool call does not match provider evidence"
             )
+        return call
 
     async def _require_live(self):
         if get_billing_context() != self._billing:
@@ -587,7 +757,7 @@ class ClaudeMessagesRelay:
         ):
             raise ReviewCancelledError("Claude Messages execution ownership was lost")
 
-    async def _relay(self, leg, messages, client, emit, emit_progress, tool):
+    async def _relay(self, messages, client, emit, emit_progress):
         candidate = self._candidate
         endpoint = candidate.endpoint
         adapter = AnthropicNativeAdapter()
@@ -600,26 +770,30 @@ class ClaudeMessagesRelay:
             "max_tokens": candidate.model.max_output_tokens,
             "thinking": {"type": "disabled"},
         }
-        if self._tool is not None:
+        if self._tools:
             body["tools"] = [
                 {
-                    "name": self._tool.name,
-                    "description": self._tool.description,
-                    "input_schema": self._tool.input_schema,
+                    "name": tool.name,
+                    "description": tool.description,
+                    "input_schema": tool.input_schema,
                 }
+                for tool in self._tools
             ]
-            body["tool_choice"] = (
-                {"type": "none"}
-                if leg
-                else {"type": "auto", "disable_parallel_tool_use": True}
-            )
+            body["tool_choice"] = {"type": "auto"}
+        if len(json.dumps(body, ensure_ascii=True, allow_nan=False)) > _REQUEST_BYTES:
+            raise ClaudeMessagesRejected("Claude Messages request exceeds its limit")
+        leg = self._next_leg
+        self._next_leg += 1
+        self._messages = messages
+        self._calls = {}
+        self._assistant_content = []
         call_id = str(
             uuid5(
                 NAMESPACE_URL,
                 f"sakura:claude-messages:{self._billing.operation_id}:{self._execution_id}:{leg}",
             )
         )
-        observed = _Message(candidate.model.model_id, tool, self._validator)
+        observed = _Message(candidate.model.model_id, self._validators)
 
         async def observe():
             async with ProviderUsageMeter(
@@ -681,20 +855,25 @@ class ClaudeMessagesRelay:
                             if observed.release(event):
                                 await emit(event)
             await self._require_live()
-            if observed.call is not None:
+            if observed.calls:
                 if not meter.usage_complete:
                     raise ClaudeMessagesRejected(
-                        "Claude Messages tool requires complete first-leg usage"
+                        "Claude Messages tool requires complete usage for its provider call"
                     )
-                self._call = observed.call
-                self._assistant_text = observed.assistant_text
+                if self._seen_call_ids.intersection(observed.calls):
+                    raise ClaudeMessagesRejected("Claude Messages tool call was already used")
+                self._seen_call_ids.update(observed.calls)
+                self._calls = {
+                    key: _ToolCall(invocation)
+                    for key, invocation in observed.calls.items()
+                }
+                self._assistant_content = observed.assistant_content
             try:
                 for frame in [*observed.held_frames, event]:
                     await self._require_live()
                     await emit(frame)
             except BaseException:
-                if leg == 0:
-                    self._call = None
+                self._calls = {}
                 raise
 
         with sensitive_log_scope(

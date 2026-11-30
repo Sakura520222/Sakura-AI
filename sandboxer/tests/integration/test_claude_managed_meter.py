@@ -131,9 +131,10 @@ async def test_enrolled_claude_runs_one_metered_native_turn(
         return admit_output(self, frame, data)
 
     monkeypatch.setattr(MeteredClaudeFrames, "admit_output", observe_output)
-    match_prompt = claude_provider_control._prompt_matches
+    relay = claude_provider_control.ClaudeMessagesRelay
+    forward_request = relay.forward_native_request
 
-    def observe_prompt(payload, prompt):
+    async def observe_prompt(self, payload, *, prompt, **kwargs):
         for message in payload.get("messages") or []:
             if not isinstance(message, dict):
                 native_prompts.append(type(message).__name__)
@@ -152,9 +153,9 @@ async def test_enrolled_claude_runs_one_metered_native_turn(
             else:
                 shape = (type(blocks).__name__, blocks == prompt)
             native_prompts.append((message.get("role"), shape))
-        return match_prompt(payload, prompt)
+        return await forward_request(self, payload, prompt=prompt, **kwargs)
 
-    monkeypatch.setattr(claude_provider_control, "_prompt_matches", observe_prompt)
+    monkeypatch.setattr(relay, "forward_native_request", observe_prompt)
 
     async def admit_session(session_id):
         if chat_scope is not None:

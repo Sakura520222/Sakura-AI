@@ -30,7 +30,10 @@ from backend.services.claude_code_contract import (
     ClaudeCodeLaunch,
     ClaudeCodeResult,
 )
-from backend.services.claude_messages_relay import ClaudeMessagesRelay
+from backend.services.claude_messages_relay import (
+    ClaudeMessagesRejected,
+    ClaudeMessagesRelay,
+)
 from backend.services.claude_sandbox_transport import SandboxClaudeSession
 from backend.services.codex_registration_authority import CodexRegistrationAuthority
 from backend.services.managed_agent_scope import managed_agent_task_is_live
@@ -42,30 +45,6 @@ from sandboxer.src.sakura_ai_sandboxer.claude_enrollment import (
     CLAUDE_CLI_VERSION,
     claude_provider_call_id,
 )
-
-
-def _prompt_matches(payload: dict, prompt: str) -> bool:
-    messages = payload.get("messages")
-    if not isinstance(messages, list) or len(messages) != 1:
-        return False
-    message = messages[0]
-    if not isinstance(message, dict) or message.get("role") != "user":
-        return False
-    content = message.get("content")
-    if isinstance(content, str):
-        return content == prompt
-    # Claude may attach text reminders. Only the App's bound prompt leaves
-    # the host, and native tool or image blocks are outside this route.
-    return (
-        isinstance(content, list)
-        and all(
-            isinstance(block, dict)
-            and block.get("type") == "text"
-            and isinstance(block.get("text"), str)
-            for block in content
-        )
-        and sum(block["text"] == prompt for block in content) == 1
-    )
 
 
 class ClaudeProviderControl:
@@ -232,10 +211,6 @@ class ClaudeProviderControl:
             or type(request.get("next_sequence")) is not int
             or request["next_sequence"] != 0
             or not isinstance(payload, dict)
-            or payload.get("model") != self._candidate.model.model_id
-            or payload.get("stream") is not True
-            or payload.get("tools") not in (None, [])
-            or not _prompt_matches(payload, prompt)
         ):
             raise ClaudeCodeError("claude_managed_provider_unverified")
         await native_ready.wait()
@@ -264,9 +239,16 @@ class ClaudeProviderControl:
         async def read_progress() -> None:
             await publish("progress")
 
-        await relay.initial(
-            prompt, client=provider_client, emit=emit, emit_progress=read_progress
-        )
+        try:
+            await relay.forward_native_request(
+                payload,
+                prompt=prompt,
+                client=provider_client,
+                emit=emit,
+                emit_progress=read_progress,
+            )
+        except ClaudeMessagesRejected as exc:
+            raise ClaudeCodeError("claude_managed_provider_unverified") from exc
         await publish("completed")
 
     async def run(
