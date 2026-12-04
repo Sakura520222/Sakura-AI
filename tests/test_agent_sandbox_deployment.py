@@ -433,7 +433,7 @@ def test_sandbox_workflow_builds_both_images_and_has_immutable_output():
     assert "SAKURA_SANDBOX_DOCKER_INTEGRATION: '1'" in quality
     assert "SAKURA_AGENT_RUNNER_IMAGE_DIGEST" in quality
     assert 'venv="$RUNNER_TEMP/sandboxer-quality-venv"' in quality
-    assert 'python -m venv "$venv"' in quality
+    assert 'UV_PROJECT_ENVIRONMENT="$venv" uv sync --locked' in quality
     assert 'SANDBOXER_QUALITY_PYTHON=$venv/bin/python' in quality
     assert 'SANDBOXER_QUALITY_RUFF=$venv/bin/ruff' in quality
     assert '"$SANDBOXER_QUALITY_PYTHON" -m pytest sandboxer/tests/integration/' in quality

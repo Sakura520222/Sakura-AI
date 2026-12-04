@@ -1,9 +1,14 @@
-"""动态配置翻译不得暴露已硬切换的旧 LLM 供应键。"""
+"""WebUI locale catalog and dynamic configuration translation contracts."""
 
+import json
+import sys
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 import yaml
+
+from scripts import sync_webui_translations
 
 TRANSLATIONS_DIR = (
     Path(__file__).resolve().parents[1] / "backend" / "webui" / "translations"
@@ -35,6 +40,48 @@ LEGACY_SAKURA_ROLE_KEYS = {
     "sakura_use_summary_model",
 }
 LEGACY_DYNAMIC_KEYS = LEGACY_SUPPLIER_KEYS | LEGACY_SAKURA_ROLE_KEYS
+
+
+def test_webui_compiles_only_yaml_overrides(tmp_path, monkeypatch):
+    translations = tmp_path / "backend/webui/translations"
+    translations.mkdir(parents=True)
+    frontend = tmp_path / "web/src/app"
+    frontend.mkdir(parents=True)
+    (tmp_path / "web/src/features/version").mkdir(parents=True)
+    messages = []
+    for key, zh, en in (("ready", "已就绪", "Ready"), ("run", "运行", "Run")):
+        messages.append(
+            {
+                "key": key,
+                "zh": zh,
+                "en": en,
+                "sourceKey": json.dumps(
+                    [zh, en], ensure_ascii=False, separators=(",", ":")
+                ),
+            }
+        )
+    for language, labels in (
+        ("zh-CN", {"ready": "已就绪", "run": "执行"}),
+        ("en", {"ready": "Ready", "run": "Run"}),
+    ):
+        (translations / f"{language}.yaml").write_text(
+            sync_webui_translations.MARKER
+            + yaml.safe_dump({"webui_v2": labels}, allow_unicode=True),
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(sync_webui_translations, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        sync_webui_translations.subprocess,
+        "run",
+        lambda args, **_: CompletedProcess(args, 0, stdout=json.dumps(messages)),
+    )
+    monkeypatch.setattr(sys, "argv", ["sync_webui_translations.py", "--write"])
+
+    sync_webui_translations.main()
+
+    compiled = json.loads((frontend / "messages.json").read_text(encoding="utf-8"))
+    assert compiled == {messages[1]["sourceKey"]: ["执行", "Run"]}
+    assert "已就绪" in (translations / "zh-CN.yaml").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("filename", ["zh-CN.yaml", "en.yaml"])

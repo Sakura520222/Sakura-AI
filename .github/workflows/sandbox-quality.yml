@@ -22,16 +22,14 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: '3.14'
-          cache: pip
-          cache-dependency-path: sandboxer/pyproject.toml
+      - uses: astral-sh/setup-uv@v7
 
-      - name: Install sandboxer test dependencies
+      - name: Install locked dependencies for Sandbox tests
         run: |
           set -euo pipefail
           venv="$RUNNER_TEMP/sandboxer-quality-venv"
-          python -m venv "$venv"
-          "$venv/bin/python" -m pip install --upgrade pip
-          "$venv/bin/python" -m pip install -e './sandboxer[dev]' ruff
+          # Sandbox integration tests also import the application.
+          UV_PROJECT_ENVIRONMENT="$venv" uv sync --locked
           echo "SANDBOXER_QUALITY_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
           echo "SANDBOXER_QUALITY_RUFF=$venv/bin/ruff" >> "$GITHUB_ENV"
 

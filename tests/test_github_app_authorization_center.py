@@ -763,7 +763,7 @@ def test_github_app_translations_cover_internal_repository_label() -> None:
             encoding="utf-8"
         )
     )
-    assert compiled[source_pair] == ["内部", "Internal"]
+    assert source_pair not in compiled
 
     for filename, label in (("zh-CN.yaml", "内部"), ("en.yaml", "Internal")):
         payload = yaml.safe_load(

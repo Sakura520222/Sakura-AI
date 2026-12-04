@@ -1,4 +1,4 @@
-"""Reconcile React copy with both existing YAML catalogs and compile its subset."""
+"""Reconcile React copy with both YAML catalogs and compile translation overrides."""
 
 import argparse
 import json
@@ -42,10 +42,13 @@ def main():
         expected = body + MARKER + yaml.safe_dump({"webui_v2": catalog}, allow_unicode=True, sort_keys=False, width=1000)
         pending.append((path, current, expected))
         catalogs[language] = catalog
-    compiled = {
-        item["sourceKey"]: [catalogs["zh-CN"][item["key"]], catalogs["en"][item["key"]]]
-        for item in messages
-    }
+    compiled = {}
+    for item in messages:
+        key = item["key"]
+        pair = [catalogs["zh-CN"][key], catalogs["en"][key]]
+        # React already ships the two literals used when this entry is absent.
+        if pair != [item["zh"], item["en"]]:
+            compiled[item["sourceKey"]] = pair
     path = ROOT / "web/src/app/messages.json"
     expected = json.dumps(compiled, ensure_ascii=False, indent=2) + "\n"
     pending.append((path, path.read_text(encoding="utf-8") if path.exists() else "", expected))
