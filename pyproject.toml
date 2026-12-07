@@ -46,7 +46,7 @@ dependencies = [
     "typing-extensions>=4.16.0",
     "pyyaml>=6.0.3",
     "pydantic>=2.14.2",
-    "pydantic-settings>=2.16.1",
+    "pydantic-settings>=2.16.4",
     "Pillow>=13.0.0",
     "tzlocal==5.4.5",
     "tzdata==2026.6",
