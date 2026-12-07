@@ -25,7 +25,7 @@ asyncpg>=0.31.0  # PostgreSQL 异步驱动（备用）
 alembic>=1.20.1
 
 # 任务队列
-redis>=8.1.0
+redis>=8.2.0
 APScheduler>=3.11.3
 
 # 工具库
