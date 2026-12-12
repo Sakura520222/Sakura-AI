@@ -644,4 +644,4 @@ tests/test_billing_* 使用真实 SQL 持久化及独立连接并发，覆盖钱
 TRIGGER/SUPER 权限的初始化场景），
 SQLite 并发证据不能当生产数据库实测证据。
 
-完整本地场景映射、命令和验证边界见 [验收证据](https://github.com/Sakura520222/Sakura-AI/blob/develop/docs/billing-2-acceptance.md)。
+完整本地场景映射、命令和验证边界见 [验收证据](https://github.com/Pyabunny/Sakura-AI/blob/develop/docs/billing-2-acceptance.md)。

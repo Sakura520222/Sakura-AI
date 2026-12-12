@@ -2,7 +2,7 @@
 
 > Claude Code Agent 工具系统的 Python 实现参考与最佳实践。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -1595,4 +1595,4 @@ print(
 
 ---
 
-*最后更新：2026-09-07 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-09-07 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

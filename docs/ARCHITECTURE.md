@@ -2,7 +2,7 @@
 
 > Sakura AI 的整体架构、技术栈、代码结构与客户端生态。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -207,4 +207,4 @@ Sakura-AI/
 
 ---
 
-*最后更新：2026-8-16 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-8-16 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

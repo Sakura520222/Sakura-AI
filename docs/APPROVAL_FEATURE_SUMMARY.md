@@ -2,7 +2,7 @@
 
 > 智能审查批准功能实现总结，介绍多维度决策引擎、幂等性保护和配置部署建议。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -250,4 +250,4 @@ FROM pr_reviews;
 
 ---
 
-*最后更新：2026-8-16 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-8-16 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

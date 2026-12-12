@@ -2,7 +2,7 @@
 
 > Sakura AI 全部配置项的位置、键名与说明。普通动态配置可即时生效；应用时区等重启键保存后必须重启。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -409,4 +409,4 @@ Bot 设置、通知端点绑定与命令参考详见 [Telegram Bot 集成指南]
 
 ---
 
-*最后更新：2026-10-4 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-10-4 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

@@ -2,7 +2,7 @@
 
 > Sakura AI 完整部署流程：Docker 镜像、源码部署、GitHub App、数据库、Setup Wizard 与 Host Updater 守护进程。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -33,10 +33,10 @@
 ```bash
 sudo install -d -o root -g root -m 0755 /opt/sakura-ai/docker
 sudo curl --fail --location \
-  https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/docker/docker-compose.prod.yml \
+  https://raw.githubusercontent.com/Pyabunny/Sakura-AI/main/docker/docker-compose.prod.yml \
   --output /opt/sakura-ai/docker/docker-compose.prod.yml
 sudo curl --fail --location \
-  https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.sh \
+  https://raw.githubusercontent.com/Pyabunny/Sakura-AI/main/start.sh \
   --output /opt/sakura-ai/start.sh
 sudo chmod 0644 /opt/sakura-ai/docker/docker-compose.prod.yml
 sudo chmod 0755 /opt/sakura-ai/start.sh
@@ -98,7 +98,7 @@ Agent 依赖环境只使用每个任务工作区内固定的 `.venv/local` 和
 ```bash
 mkdir sakura-ai && cd sakura-ai
 mkdir -p docker .deploy workplace
-curl -L https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/docker/docker-compose.prod.yml \
+curl -L https://raw.githubusercontent.com/Pyabunny/Sakura-AI/main/docker/docker-compose.prod.yml \
   -o docker/docker-compose.prod.yml
 umask 077
 printf 'SAKURA_DEPLOY_MODE=image\nSAKURA_AI_IMAGE=ghcr.io/sakura520222/sakura-ai:latest\nCOMPOSE_PROJECT_NAME=sakura-ai\nSAKURA_DB_PASSWORD=%s\nSAKURA_SANDBOX_WORKSPACE_ROOT=%s\n' \
@@ -113,7 +113,7 @@ New-Item -ItemType Directory -Force sakura-ai | Out-Null
 Set-Location sakura-ai
 New-Item -ItemType Directory -Force docker, .deploy, workplace | Out-Null
 Invoke-WebRequest `
-  -Uri "https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/docker/docker-compose.prod.yml" `
+  -Uri "https://raw.githubusercontent.com/Pyabunny/Sakura-AI/main/docker/docker-compose.prod.yml" `
   -OutFile "docker/docker-compose.prod.yml"
 $bytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
 $dbPassword = [Convert]::ToHexString($bytes).ToLowerInvariant()
@@ -244,14 +244,14 @@ sudo mysql -e "FLUSH PRIVILEGES;"
 
 ## 五、源码部署 / 开发模式
 
-[开发指南](development.md)集中介绍支持平台、依赖安装、本地启动、测试、代码检查和 Setup 调试。本节保留源码运行及生产服务边界。部署协作流程见 [CONTRIBUTING.md](https://github.com/Sakura520222/Sakura-AI/blob/develop/CONTRIBUTING.md)。
+[开发指南](development.md)集中介绍支持平台、依赖安装、本地启动、测试、代码检查和 Setup 调试。本节保留源码运行及生产服务边界。部署协作流程见 [CONTRIBUTING.md](https://github.com/Pyabunny/Sakura-AI/blob/develop/CONTRIBUTING.md)。
 
 正式 Release 源码包和容器镜像已经包含对应的前端 dist。Git 安装及源码更新后的首次启动会自动获取并校验匹配的前端包，无需安装 Node.js 或手动构建前端；更新源码和 Python 依赖后重启应用即可。已有匹配资源可离线使用，下载失败不会覆盖现有文件。分发与缓存约定见 [WebUI 运行说明](webui-2.md#published-frontend-artifacts)。
 
 通过 `python -m backend.main` 启动时，监督循环会在环境中未指定 `SAKURA_DEPLOY_MODE` 且没有镜像构建标记 `SAKURA_BUILD_CHANNEL` 时，将应用子进程识别为 `source`；显式设置的部署模式优先。开发环境的 `backend/` 代码改动通常在子进程内模块级热重载，进程级模块（如 `backend/main.py` 和数据库模型）仍需手动重启。Setup 完成或管理员请求重启时，监督循环会重新拉起应用进程。开发环境准备和 Setup Wizard 调试见[开发指南](development.md)。
 
 ```bash
-git clone https://github.com/Sakura520222/Sakura-AI.git
+git clone https://github.com/Pyabunny/Sakura-AI.git
 cd Sakura-AI
 ```
 
@@ -608,4 +608,4 @@ check/preflight 比较三个目标 digest、共同 revision、deployment.env 以
 
 ---
 
-*最后更新：2026-10-12 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-10-12 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

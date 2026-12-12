@@ -49,7 +49,7 @@ jobs:
 
       - name: Build static site
         env:
-          DOCS_BASE: ${{ steps.pages.outcome == 'success' && format('{0}/', steps.pages.outputs.base_path) || '/Sakura-AI/' }}
+          DOCS_BASE: ${{ steps.pages.outputs.base_path }}/
         run: npm run build --prefix docs -- --base "$DOCS_BASE"
 
       - name: Upload Pages artifact

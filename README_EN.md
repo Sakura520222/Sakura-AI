@@ -10,11 +10,11 @@ GitHub PR reviews, Issue analysis and Agent-assisted fixes
 
 **English** | [中文](README.md)
 
-[![Version](https://img.shields.io/badge/Version-3.2.6-blue.svg)](https://github.com/Sakura520222/Sakura-AI/releases)
-[![CI](https://github.com/Sakura520222/Sakura-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/Sakura520222/Sakura-AI/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/Version-3.2.6-blue.svg)](https://github.com/Pyabunny/Sakura-AI/releases)
+[![CI](https://github.com/Pyabunny/Sakura-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/Pyabunny/Sakura-AI/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.14+-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-AGPLv3-yellow.svg)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/Sakura520222/Sakura-AI)](https://github.com/Sakura520222/Sakura-AI/stargazers)
+[![Stars](https://img.shields.io/github/stars/Pyabunny/Sakura-AI)](https://github.com/Pyabunny/Sakura-AI/stargazers)
 
 </div>
 
@@ -66,7 +66,7 @@ The [hosted service](https://ai.firefly520.top/) needs no server setup. A full s
 Read the [deployment requirements](https://sakura-ai.pyabunny.com/quick-start), inspect the installation script and confirm its administrator privileges before running:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.sh | sudo bash -s -- --prod
+curl -fsSL https://raw.githubusercontent.com/Pyabunny/Sakura-AI/main/start.sh | sudo bash -s -- --prod
 ```
 
 This installs the stable channel with Web, MySQL, Redis, Host Updater and the Agent sandbox. When installation finishes, follow the script's instructions to open `/setup` and initialize the instance using the verification token from its private local file. The token is never written to application logs.
@@ -88,16 +88,16 @@ Code, documentation and bug reports are welcome. Create feature branches from `d
 
 ## Security and license
 
-Report vulnerabilities through [GitHub Private Vulnerability Reporting](https://github.com/Sakura520222/Sakura-AI/security/advisories/new) or <sakura520222@outlook.com>, rather than public Issues. See the [security policy](SECURITY.md).
+Report vulnerabilities through [GitHub Private Vulnerability Reporting](https://github.com/Pyabunny/Sakura-AI/security/advisories/new) or <sakura520222@outlook.com>, rather than public Issues. See the [security policy](SECURITY.md).
 
 Sakura AI is licensed under [GNU AGPLv3](LICENSE). You may use, modify and distribute it; if you run a modified version as a network service, you must provide the corresponding source under the license.
 
 ## Star History
 
-<a href="https://star-history.com/#Sakura520222/Sakura-AI&Date">
+<a href="https://star-history.com/#Pyabunny/Sakura-AI&Date">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Sakura520222/Sakura-AI&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Sakura520222/Sakura-AI&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Sakura520222/Sakura-AI&type=Date" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Pyabunny/Sakura-AI&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Pyabunny/Sakura-AI&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Pyabunny/Sakura-AI&type=Date" />
  </picture>
 </a>

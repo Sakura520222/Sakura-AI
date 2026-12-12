@@ -2,7 +2,7 @@
 
 > Telegram 是[统一通知中心](NOTIFICATION_CENTER.md)的可选 Provider 和一次性私聊绑定入口，支持按偏好投递业务事件及公告。账号登录、GitHub 身份、角色权限、配额、仓库和系统配置均在 WebUI 中管理。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -107,8 +107,8 @@ A: 绑定流程会使用 Telegram 私聊上下文自动识别 ID，不需要手�
 
 ## 📚 更多信息
 
-- 项目主页：[Sakura AI](https://github.com/Sakura520222/Sakura-AI)
-- 问题反馈：[Issues](https://github.com/Sakura520222/Sakura-AI/issues)
+- 项目主页：[Sakura AI](https://github.com/Pyabunny/Sakura-AI)
+- 问题反馈：[Issues](https://github.com/Pyabunny/Sakura-AI/issues)
 - [部署指南](DEPLOYMENT.md)
 
 ---
@@ -123,4 +123,4 @@ Made with 🌸 by [Sakura520222](https://github.com/Sakura520222)
 
 ---
 
-*最后更新：2026-10-02 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-10-02 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

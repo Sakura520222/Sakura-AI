@@ -2,7 +2,7 @@
 
 > 基于 `.sakura/` 目录的自我反思、知识合并、结构化提取与上下文注入。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -342,4 +342,4 @@ Sakura 为 AI 提供了三个专用工具来访问 `.sakura/` 下的文档和反
 
 ---
 
-*最后更新：2026-8-10 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-8-10 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

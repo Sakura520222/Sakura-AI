@@ -2,7 +2,7 @@
 
 > 在 GitHub PR 中发布 `/full-review` 评论触发审查，通过 GitHub、WebUI 或 API 查看结果。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -78,4 +78,4 @@ Telegram Bot 仅注册 `/start` 与 `/bind`，用于可选通知端点绑定。�
 
 ---
 
-*最后更新：2026-10-02 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-10-02 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

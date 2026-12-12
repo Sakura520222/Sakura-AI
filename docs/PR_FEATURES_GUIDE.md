@@ -2,7 +2,7 @@
 
 > PR 变更总结、依赖图、增量审查、Check Runs、大型 PR 上下文与超时配置。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -156,4 +156,4 @@ GitHub Checks 的主 Check 按五个阶段展示进度，`Analysis` 和 `Finding
 
 ---
 
-*最后更新：2026-10-2 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-10-2 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

@@ -2,7 +2,7 @@
 
 > AI 模型上下文窗口识别、安全预算、大型 PR compact diff 与对话历史自动压缩。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -202,4 +202,4 @@ AI 可按需调用：
 
 ---
 
-*最后更新：2026-8-10 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-8-10 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

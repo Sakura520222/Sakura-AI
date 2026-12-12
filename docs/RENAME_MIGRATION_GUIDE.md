@@ -2,7 +2,7 @@
 
 > 项目从 Sakura-AI-Reviewer 重命名为 Sakura AI 的运维步骤。改名已完成，本文档面向从旧版升级的维护者保留作历史参考。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -37,7 +37,7 @@
 ## 3. 本地 git remote 更新
 
 ```bash
-git remote set-url origin https://github.com/Sakura520222/Sakura-AI.git
+git remote set-url origin https://github.com/Pyabunny/Sakura-AI.git
 git remote -v  # 核对 fetch/push 均为新地址
 ```
 
@@ -137,4 +137,4 @@ Select-String -Path $files -Pattern 'Sakura AI Reviewer','Sakura-AI-Reviewer','s
 
 ---
 
-*最后更新：2026-8-10 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-8-10 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

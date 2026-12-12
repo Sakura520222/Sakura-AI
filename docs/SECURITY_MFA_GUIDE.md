@@ -2,7 +2,7 @@
 
 > Sakura AI 多因素认证（MFA）、Passkeys/WebAuthn、安全中心与安全审计能力的使用与管理指南。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ---
 
@@ -200,4 +200,4 @@ API v1 现已支持 Passkey 二次验证（`POST /auth/2fa/passkey/options` + `P
 
 ---
 
-*最后更新：2026-8-11 · 发现错误？[提 Issue](https://github.com/Sakura520222/Sakura-AI/issues)*
+*最后更新：2026-8-11 · 发现错误？[提 Issue](https://github.com/Pyabunny/Sakura-AI/issues)*

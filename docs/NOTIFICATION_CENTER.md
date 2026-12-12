@@ -1,6 +1,6 @@
 # Unified notification center / 统一通知中心
 
-Implemented for [Issue #646](https://github.com/Sakura520222/Sakura-AI/issues/646), using the existing notification endpoint table, delivery table, Provider registry and announcement lifecycle. There is no new authentication system, Telegram business sender or message broker.
+Implemented for [Issue #646](https://github.com/Pyabunny/Sakura-AI/issues/646), using the existing notification endpoint table, delivery table, Provider registry and announcement lifecycle. There is no new authentication system, Telegram business sender or message broker.
 
 The React WebUI uses versioned `/api/v1/notifications` adapters for the same endpoint, subscription, history and retry operations. These adapters retain the existing ownership checks, CSRF protection and delivery services; they do not create another event or sending pipeline. The bell opens the single React notification center at `/app/notifications`, with Messages, Announcements and Channels & preferences views. Saved announcement URLs redirect to `/app/notifications/announcements`; administrator publication controls remain in Administration. See [WebUI 2.0](webui-2.md).
 

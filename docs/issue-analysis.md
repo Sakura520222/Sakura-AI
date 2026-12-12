@@ -2,7 +2,7 @@
 
 > Issue 分析如何处理正文、评论和图片，怎样判断 Issue 关系，以及如何配置 PR 与 Issue 的语义关联。
 
-← [文档索引](README.md) · [README](https://github.com/Sakura520222/Sakura-AI#readme)
+← [文档索引](README.md) · [README](https://github.com/Pyabunny/Sakura-AI#readme)
 
 ## Issue 分析
 

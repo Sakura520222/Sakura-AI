@@ -37,4 +37,4 @@ npm run build --prefix docs
 
 ## GitHub Pages 配置
 
-仓库的 Pages 发布源设为 GitHub Actions，`github-pages` 环境允许 `main` 部署。`.github/workflows/docs-pages.yml` 将 `docs/.vitepress/dist` 上传为 Pages 构建产物。工作流从 Pages 读取站点路径，默认项目站使用 `/Sakura-AI/`，绑定独立域名时使用 `/`。排查发布问题时，先确认提交已进入 `main`，再查看该工作流的构建和部署记录。
+[Pyabunny/Sakura-AI](https://github.com/Pyabunny/Sakura-AI) 的 Pages 发布源设为 GitHub Actions，`github-pages` 环境允许 `main` 部署。`.github/workflows/docs-pages.yml` 将 `docs/.vitepress/dist` 上传为 Pages 构建产物。工作流从 Pages 读取站点路径，当前正式站 [sakura-ai.pyabunny.com](https://sakura-ai.pyabunny.com/) 使用 `/`，本地和 PR 构建也使用 `/`。排查发布问题时，先确认提交已进入 `main`，再查看该工作流的构建和部署记录。

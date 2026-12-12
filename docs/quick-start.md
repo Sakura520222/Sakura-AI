@@ -15,7 +15,7 @@
 下面的管道命令会以管理员权限运行下载的 `start.sh`。执行前请检查脚本内容；如需先下载再检查，请按[部署指南分步安装](DEPLOYMENT.md#full-deployment)。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.sh | sudo bash -s -- --prod
+curl -fsSL https://raw.githubusercontent.com/Pyabunny/Sakura-AI/main/start.sh | sudo bash -s -- --prod
 ```
 
 安装过程包含镜像检查、数据库与沙箱组件的准备，并非单容器启动。
@@ -24,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.s
 默认部署正式（stable）频道。如需首次部署就使用 development，在检查脚本后执行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Sakura520222/Sakura-AI/main/start.sh | sudo bash -s -- --channel=development --prod
+curl -fsSL https://raw.githubusercontent.com/Pyabunny/Sakura-AI/main/start.sh | sudo bash -s -- --channel=development --prod
 ```
 
 开发镜像可能包含未发布或仍在变更的功能，生产环境应优先选用正式版。已安装实例的频道切换和 Tag 说明见[部署指南](DEPLOYMENT.md)。

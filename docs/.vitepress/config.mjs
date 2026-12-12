@@ -4,7 +4,6 @@ export default defineConfig({
   lang: 'zh-CN',
   title: 'Sakura AI 文档',
   description: 'Sakura AI 官方文档：部署、配置、PR 审查、Issue 分析、Agent、计费和 API',
-  base: '/Sakura-AI/',
   cleanUrls: true,
   lastUpdated: true,
   srcExclude: [
@@ -89,12 +88,12 @@ export default defineConfig({
           { text: '技术架构', link: '/ARCHITECTURE' },
           { text: 'API v1 参考', link: '/api-v1-reference' },
           { text: '改名迁移', link: '/RENAME_MIGRATION_GUIDE' },
-          { text: '贡献指南', link: 'https://github.com/Sakura520222/Sakura-AI/blob/develop/CONTRIBUTING.md' }
+          { text: '贡献指南', link: 'https://github.com/Pyabunny/Sakura-AI/blob/develop/CONTRIBUTING.md' }
         ]
       }
     ],
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/Sakura520222/Sakura-AI' }
+      { icon: 'github', link: 'https://github.com/Pyabunny/Sakura-AI' }
     ],
     search: {
       provider: 'local',
@@ -124,7 +123,7 @@ export default defineConfig({
       }
     },
     editLink: {
-      pattern: 'https://github.com/Sakura520222/Sakura-AI/edit/develop/docs/:path',
+      pattern: 'https://github.com/Pyabunny/Sakura-AI/edit/develop/docs/:path',
       text: '在 GitHub 上编辑本页'
     },
     lastUpdated: { text: '最后更新' },

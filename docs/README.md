@@ -4,8 +4,8 @@
 
 - [文档站首页](index.md)
 - [快速开始](quick-start.md)
-- [项目仓库](https://github.com/Sakura520222/Sakura-AI)
-- [报告文档问题](https://github.com/Sakura520222/Sakura-AI/issues/new/choose)
+- [项目仓库](https://github.com/Pyabunny/Sakura-AI)
+- [报告文档问题](https://github.com/Pyabunny/Sakura-AI/issues/new/choose)
 
 ## 开始使用
 
@@ -59,11 +59,11 @@
 | [技术架构](ARCHITECTURE.md) | 系统架构、技术栈、模块和数据流 |
 | [API v1](api-v1-reference.md) | REST API、鉴权、MFA、SSE |
 | [重命名迁移](RENAME_MIGRATION_GUIDE.md) | 老版本部署或品牌迁移 |
-| [贡献指南](https://github.com/Sakura520222/Sakura-AI/blob/develop/CONTRIBUTING.md) | Gitflow 和开发环境 |
-| [Agent 规则](https://github.com/Sakura520222/Sakura-AI/blob/develop/AGENTS.md) | 代码贡献和自动化 Agent 约定 |
+| [贡献指南](https://github.com/Pyabunny/Sakura-AI/blob/develop/CONTRIBUTING.md) | Gitflow 和开发环境 |
+| [Agent 规则](https://github.com/Pyabunny/Sakura-AI/blob/develop/AGENTS.md) | 代码贡献和自动化 Agent 约定 |
 
 ## 历史设计与验收资料
 
-`docs/superpowers/` 中的设计和实施计划，以及部分研发验收记录属于开发工作产物，**保留在 GitHub 仓库中，但不参与公开文档站的页面生成和搜索索引**。可在 [GitHub docs 目录](https://github.com/Sakura520222/Sakura-AI/tree/develop/docs) 阅读它们。
+`docs/superpowers/` 中的设计和实施计划，以及部分研发验收记录属于开发工作产物，**保留在 GitHub 仓库中，但不参与公开文档站的页面生成和搜索索引**。可在 [GitHub docs 目录](https://github.com/Pyabunny/Sakura-AI/tree/develop/docs) 阅读它们。
 
 文档发现不准确或过期时，欢迎通过文章底部的“在 GitHub 上编辑本页”提交修改；新文档请遵循 [文档维护说明](DOCS_MAINTENANCE.md)。

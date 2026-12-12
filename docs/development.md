@@ -1,6 +1,6 @@
 # 本地开发
 
-本页介绍源码开发环境和常用验证命令。生产部署请看[部署指南](DEPLOYMENT.md)，协作流程见 [CONTRIBUTING.md](https://github.com/Sakura520222/Sakura-AI/blob/develop/CONTRIBUTING.md)。
+本页介绍源码开发环境和常用验证命令。生产部署请看[部署指南](DEPLOYMENT.md)，协作流程见 [CONTRIBUTING.md](https://github.com/Pyabunny/Sakura-AI/blob/develop/CONTRIBUTING.md)。
 
 ## 支持的平台
 
@@ -15,7 +15,7 @@ Intel Mac、macOS 13 及更早版本、Alpine/musl，以及 glibc 低于 2.28 �
 推荐使用 uv。在仓库根目录运行：
 
 ```bash
-git clone https://github.com/Sakura520222/Sakura-AI.git
+git clone https://github.com/Pyabunny/Sakura-AI.git
 cd Sakura-AI
 uv sync
 uv run python -m backend.main
@@ -91,4 +91,4 @@ The project stays on Python 3.14 for now. Dependabot ignores Python base-image v
 
 Published source packages and Git checkouts use matching prebuilt frontend assets. Contributors changing React should follow the [WebUI development guide](webui-2.md). `python -m backend.main` enables module-level hot reload for eligible `backend/` changes and supervises application restarts. It identifies the child process as `source` only when neither `SAKURA_DEPLOY_MODE` nor `SAKURA_BUILD_CHANNEL` is set.
 
-Running the application requires MySQL and Redis. Open `/setup` on first launch and read the verification token from the private `config/.setup-token` file (`Get-Content config/.setup-token` in PowerShell or `cat config/.setup-token` on POSIX). Tokens never enter application logs. For isolated Setup Wizard debugging, run `python scripts/dev_bootstrap.py`; its connection config and Setup Token stay beside each other under `.sakura/dev/` by default. See the [Deployment Guide](DEPLOYMENT.md) for deployment details and [CONTRIBUTING_EN.md](https://github.com/Sakura520222/Sakura-AI/blob/develop/CONTRIBUTING_EN.md) for the contribution process.
+Running the application requires MySQL and Redis. Open `/setup` on first launch and read the verification token from the private `config/.setup-token` file (`Get-Content config/.setup-token` in PowerShell or `cat config/.setup-token` on POSIX). Tokens never enter application logs. For isolated Setup Wizard debugging, run `python scripts/dev_bootstrap.py`; its connection config and Setup Token stay beside each other under `.sakura/dev/` by default. See the [Deployment Guide](DEPLOYMENT.md) for deployment details and [CONTRIBUTING_EN.md](https://github.com/Pyabunny/Sakura-AI/blob/develop/CONTRIBUTING_EN.md) for the contribution process.
